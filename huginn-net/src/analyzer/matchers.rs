@@ -92,230 +92,214 @@ pub(super) fn cache_sizes(config: &AnalysisConfig, max_connections: usize) -> (u
 }
 
 impl<'a> HuginnNet<'a> {
-    // Without the `db` feature these helpers never touch `self`, hence the scoped
-    // `unused_self` allows below.
-    #[cfg(feature = "tcp-mtu")]
-    #[cfg_attr(not(feature = "db"), allow(clippy::unused_self))]
+    // With `db`, these read the matcher on `self`. Without it, they are
+    // associated functions and return `Disabled`.
+    #[cfg(all(feature = "tcp-mtu", feature = "db"))]
     pub(super) fn match_mtu(&self, mtu: &u16) -> MTUQualityMatched {
-        #[cfg(feature = "db")]
-        {
-            simple_quality_match!(
-                enabled: self.config.matcher_enabled,
-                matcher: self.tcp_matcher,
-                method: match_mtu(*mtu),
-                success: found => MTUQualityMatched {
-                    link: Some(found.link),
-                    // An MTU lookup is an exact table hit or nothing.
-                    quality: TcpMatchQuality::Matched(TcpMatchRank::Specific),
-                },
-                failure: MTUQualityMatched {
-                    link: None,
-                    quality: TcpMatchQuality::NotMatched,
-                },
-                disabled: MTUQualityMatched {
-                    link: None,
-                    quality: TcpMatchQuality::Disabled,
-                }
-            )
-        }
-        #[cfg(not(feature = "db"))]
-        {
-            let _ = mtu;
-            MTUQualityMatched { link: None, quality: TcpMatchQuality::Disabled }
-        }
+        simple_quality_match!(
+            enabled: self.config.matcher_enabled,
+            matcher: self.tcp_matcher,
+            method: match_mtu(*mtu),
+            success: found => MTUQualityMatched {
+                link: Some(found.link),
+                // An MTU lookup is an exact table hit or nothing.
+                quality: TcpMatchQuality::Matched(TcpMatchRank::Specific),
+            },
+            failure: MTUQualityMatched {
+                link: None,
+                quality: TcpMatchQuality::NotMatched,
+            },
+            disabled: MTUQualityMatched {
+                link: None,
+                quality: TcpMatchQuality::Disabled,
+            }
+        )
     }
 
-    #[cfg(feature = "tcp-syn")]
-    #[cfg_attr(not(feature = "db"), allow(clippy::unused_self))]
+    #[cfg(all(feature = "tcp-mtu", not(feature = "db")))]
+    pub(super) fn match_mtu(_mtu: &u16) -> MTUQualityMatched {
+        MTUQualityMatched { link: None, quality: TcpMatchQuality::Disabled }
+    }
+
+    #[cfg(all(feature = "tcp-syn", feature = "db"))]
     pub(super) fn match_tcp_request(&self, observable_tcp: &ObservableTcp) -> OSQualityMatched {
-        #[cfg(feature = "db")]
-        {
-            let obs = &observable_tcp.matching;
-            simple_quality_match!(
-                enabled: self.config.matcher_enabled,
-                matcher: self.tcp_matcher,
-                method: match_tcp_request(obs),
-                success: found => OSQualityMatched {
-                    os: Some(found.os),
-                    quality: TcpMatchQuality::Matched(found.rank),
-                    dist: found.dist,
-                    random_ttl: found.random_ttl,
-                    excess_dist: found.excess_dist,
-                    tos: obs.tos,
-                },
-                failure: OSQualityMatched::without_match(TcpMatchQuality::NotMatched, obs),
-                disabled: OSQualityMatched::without_match(TcpMatchQuality::Disabled, obs)
-            )
-        }
-        #[cfg(not(feature = "db"))]
-        {
-            OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.matching)
-        }
+        let obs = &observable_tcp.matching;
+        simple_quality_match!(
+            enabled: self.config.matcher_enabled,
+            matcher: self.tcp_matcher,
+            method: match_tcp_request(obs),
+            success: found => OSQualityMatched {
+                os: Some(found.os),
+                quality: TcpMatchQuality::Matched(found.rank),
+                dist: found.dist,
+                random_ttl: found.random_ttl,
+                excess_dist: found.excess_dist,
+                tos: obs.tos,
+            },
+            failure: OSQualityMatched::without_match(TcpMatchQuality::NotMatched, obs),
+            disabled: OSQualityMatched::without_match(TcpMatchQuality::Disabled, obs)
+        )
     }
 
-    #[cfg(feature = "tcp-syn-ack")]
-    #[cfg_attr(not(feature = "db"), allow(clippy::unused_self))]
+    #[cfg(all(feature = "tcp-syn", not(feature = "db")))]
+    pub(super) fn match_tcp_request(observable_tcp: &ObservableTcp) -> OSQualityMatched {
+        OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.matching)
+    }
+
+    #[cfg(all(feature = "tcp-syn-ack", feature = "db"))]
     pub(super) fn match_tcp_response(&self, observable_tcp: &ObservableTcp) -> OSQualityMatched {
-        #[cfg(feature = "db")]
-        {
-            let obs = &observable_tcp.matching;
-            simple_quality_match!(
-                enabled: self.config.matcher_enabled,
-                matcher: self.tcp_matcher,
-                method: match_tcp_response(obs),
-                success: found => OSQualityMatched {
-                    os: Some(found.os),
-                    quality: TcpMatchQuality::Matched(found.rank),
-                    dist: found.dist,
-                    random_ttl: found.random_ttl,
-                    excess_dist: found.excess_dist,
-                    tos: obs.tos,
-                },
-                failure: OSQualityMatched::without_match(TcpMatchQuality::NotMatched, obs),
-                disabled: OSQualityMatched::without_match(TcpMatchQuality::Disabled, obs)
-            )
-        }
-        #[cfg(not(feature = "db"))]
-        {
-            OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.matching)
-        }
+        let obs = &observable_tcp.matching;
+        simple_quality_match!(
+            enabled: self.config.matcher_enabled,
+            matcher: self.tcp_matcher,
+            method: match_tcp_response(obs),
+            success: found => OSQualityMatched {
+                os: Some(found.os),
+                quality: TcpMatchQuality::Matched(found.rank),
+                dist: found.dist,
+                random_ttl: found.random_ttl,
+                excess_dist: found.excess_dist,
+                tos: obs.tos,
+            },
+            failure: OSQualityMatched::without_match(TcpMatchQuality::NotMatched, obs),
+            disabled: OSQualityMatched::without_match(TcpMatchQuality::Disabled, obs)
+        )
     }
 
-    #[cfg(feature = "http-p0f-request")]
-    #[cfg_attr(not(feature = "db"), allow(clippy::unused_self))]
+    #[cfg(all(feature = "tcp-syn-ack", not(feature = "db")))]
+    pub(super) fn match_tcp_response(observable_tcp: &ObservableTcp) -> OSQualityMatched {
+        OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.matching)
+    }
+
+    #[cfg(all(feature = "http-p0f-request", feature = "db"))]
     pub(super) fn match_http_request(
         &self,
         observable_http_request: &ObservableHttpRequest,
         os_observed: ObservedOsInput<'_>,
     ) -> HttpRequestMatchResult {
-        #[cfg(feature = "db")]
-        {
-            let observed = &observable_http_request.matching;
-            let (browser_quality, notes, req_match) = simple_quality_match!(
-                enabled: self.config.matcher_enabled,
-                matcher: self.http_matcher,
-                method: match_http_request(observed),
-                success: found => {
-                    let notes = MatchedSignatureNotes {
-                        dishonest: found.dishonest,
-                        generic: found.browser.kind == OsKind::Generic,
-                    };
-                    (
-                        BrowserQualityMatched {
-                            browser: Some(found.browser.clone()),
-                            quality: HttpMatchQuality::Matched(found.rank.clone()),
-                        },
-                        Some(notes),
-                        Some(found),
-                    )
-                },
-                failure: (
+        let observed = &observable_http_request.matching;
+        let (browser_quality, notes, req_match) = simple_quality_match!(
+            enabled: self.config.matcher_enabled,
+            matcher: self.http_matcher,
+            method: match_http_request(observed),
+            success: found => {
+                let notes = MatchedSignatureNotes {
+                    dishonest: found.dishonest,
+                    generic: found.browser.kind == OsKind::Generic,
+                };
+                (
                     BrowserQualityMatched {
-                        browser: None,
-                        quality: HttpMatchQuality::NotMatched,
+                        browser: Some(found.browser.clone()),
+                        quality: HttpMatchQuality::Matched(found.rank.clone()),
                     },
-                    None,
-                    None
-                ),
-                disabled: (
-                    BrowserQualityMatched {
-                        browser: None,
-                        quality: HttpMatchQuality::Disabled,
-                    },
-                    None,
-                    None
+                    Some(notes),
+                    Some(found),
                 )
-            );
-
-            let matcher: Option<&dyn HttpMatcher> =
-                self.http_matcher.as_ref().map(|m| m as &dyn HttpMatcher);
-            HttpRequestMatchResult {
-                params: build_params(&observed.expsw, notes),
-                browser_quality,
-                ua_os: check_ua_os_agreement(
-                    observable_http_request.user_agent.as_deref(),
-                    req_match.as_ref(),
-                    matcher,
-                    os_observed,
-                ),
-            }
-        }
-        #[cfg(not(feature = "db"))]
-        {
-            // Without the `db` feature nothing matched, so the only note we can
-            // still make is whether the client identified itself at all.
-            HttpRequestMatchResult {
-                params: build_params(&observable_http_request.matching.expsw, None),
-                browser_quality: BrowserQualityMatched {
+            },
+            failure: (
+                BrowserQualityMatched {
+                    browser: None,
+                    quality: HttpMatchQuality::NotMatched,
+                },
+                None,
+                None
+            ),
+            disabled: (
+                BrowserQualityMatched {
                     browser: None,
                     quality: HttpMatchQuality::Disabled,
                 },
-                ua_os: check_ua_os_agreement(
-                    observable_http_request.user_agent.as_deref(),
-                    None,
-                    None,
-                    os_observed,
-                ),
-            }
+                None,
+                None
+            )
+        );
+
+        let matcher: Option<&dyn HttpMatcher> =
+            self.http_matcher.as_ref().map(|m| m as &dyn HttpMatcher);
+        HttpRequestMatchResult {
+            params: build_params(&observed.expsw, notes),
+            browser_quality,
+            ua_os: check_ua_os_agreement(
+                observable_http_request.user_agent.as_deref(),
+                req_match.as_ref(),
+                matcher,
+                os_observed,
+            ),
         }
     }
 
-    #[cfg(feature = "http-p0f-response")]
-    #[cfg_attr(not(feature = "db"), allow(clippy::unused_self))]
+    #[cfg(all(feature = "http-p0f-request", not(feature = "db")))]
+    pub(super) fn match_http_request(
+        observable_http_request: &ObservableHttpRequest,
+        os_observed: ObservedOsInput<'_>,
+    ) -> HttpRequestMatchResult {
+        HttpRequestMatchResult {
+            params: build_params(&observable_http_request.matching.expsw, None),
+            browser_quality: BrowserQualityMatched {
+                browser: None,
+                quality: HttpMatchQuality::Disabled,
+            },
+            ua_os: check_ua_os_agreement(
+                observable_http_request.user_agent.as_deref(),
+                None,
+                None,
+                os_observed,
+            ),
+        }
+    }
+
+    #[cfg(all(feature = "http-p0f-response", feature = "db"))]
     pub(super) fn match_http_response(
         &self,
         observable_http_response: &ObservableHttpResponse,
     ) -> HttpResponseMatchResult {
-        #[cfg(feature = "db")]
-        {
-            let observed = &observable_http_response.matching;
-            let (web_server_quality, notes) = simple_quality_match!(
-                enabled: self.config.matcher_enabled,
-                matcher: self.http_matcher,
-                method: match_http_response(observed),
-                success: found => {
-                    let notes = MatchedSignatureNotes {
-                        dishonest: found.dishonest,
-                        generic: found.web_server.kind == OsKind::Generic,
-                    };
-                    (
-                        WebServerQualityMatched {
-                            web_server: Some(found.web_server),
-                            quality: HttpMatchQuality::Matched(found.rank),
-                        },
-                        Some(notes),
-                    )
-                },
-                failure: (
+        let observed = &observable_http_response.matching;
+        let (web_server_quality, notes) = simple_quality_match!(
+            enabled: self.config.matcher_enabled,
+            matcher: self.http_matcher,
+            method: match_http_response(observed),
+            success: found => {
+                let notes = MatchedSignatureNotes {
+                    dishonest: found.dishonest,
+                    generic: found.web_server.kind == OsKind::Generic,
+                };
+                (
                     WebServerQualityMatched {
-                        web_server: None,
-                        quality: HttpMatchQuality::NotMatched,
+                        web_server: Some(found.web_server),
+                        quality: HttpMatchQuality::Matched(found.rank),
                     },
-                    None
-                ),
-                disabled: (
-                    WebServerQualityMatched {
-                        web_server: None,
-                        quality: HttpMatchQuality::Disabled,
-                    },
-                    None
+                    Some(notes),
                 )
-            );
-
-            HttpResponseMatchResult {
-                params: build_params(&observed.expsw, notes),
-                web_server_quality,
-            }
-        }
-        #[cfg(not(feature = "db"))]
-        {
-            HttpResponseMatchResult {
-                params: build_params(&observable_http_response.matching.expsw, None),
-                web_server_quality: WebServerQualityMatched {
+            },
+            failure: (
+                WebServerQualityMatched {
+                    web_server: None,
+                    quality: HttpMatchQuality::NotMatched,
+                },
+                None
+            ),
+            disabled: (
+                WebServerQualityMatched {
                     web_server: None,
                     quality: HttpMatchQuality::Disabled,
                 },
-            }
+                None
+            )
+        );
+
+        HttpResponseMatchResult { params: build_params(&observed.expsw, notes), web_server_quality }
+    }
+
+    #[cfg(all(feature = "http-p0f-response", not(feature = "db")))]
+    pub(super) fn match_http_response(
+        observable_http_response: &ObservableHttpResponse,
+    ) -> HttpResponseMatchResult {
+        HttpResponseMatchResult {
+            params: build_params(&observable_http_response.matching.expsw, None),
+            web_server_quality: WebServerQualityMatched {
+                web_server: None,
+                quality: HttpMatchQuality::Disabled,
+            },
         }
     }
 }
