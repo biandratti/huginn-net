@@ -41,7 +41,16 @@ tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 ttl_cache = "0.5.1"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_qualifications = "warn"
+elided_lifetimes_in_paths = "warn"
+
 [workspace.lints.clippy]
+wildcard_imports = "warn"
+unused_self = "warn"
+string_slice = "deny"
+dbg_macro = "deny"
 expect_used = "deny"
 unreachable = "deny"
 arithmetic_side_effects = "deny"

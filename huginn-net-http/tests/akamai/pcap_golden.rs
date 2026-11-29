@@ -58,7 +58,7 @@ struct ActualFingerprint<'a> {
 }
 
 fn assert_fingerprint_matches(
-    actual: &ActualFingerprint,
+    actual: &ActualFingerprint<'_>,
     expected: &ExpectedFingerprint,
     test_name: &str,
 ) {
