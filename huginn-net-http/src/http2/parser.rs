@@ -554,15 +554,9 @@ impl<'a> Http2Parser<'a> {
                         continue;
                     }
 
-                    if let Some(eq_pos) = cookie_str.find('=') {
-                        let name = cookie_str.get(..eq_pos).unwrap_or("").trim().to_string();
-                        let value = Some(
-                            cookie_str
-                                .get(eq_pos.saturating_add(1)..)
-                                .unwrap_or("")
-                                .trim()
-                                .to_string(),
-                        );
+                    if let Some((raw_name, raw_value)) = cookie_str.split_once('=') {
+                        let name = raw_name.trim().to_string();
+                        let value = Some(raw_value.trim().to_string());
                         cookies.push(HttpCookie { name, value, position });
                     } else {
                         cookies.push(HttpCookie {

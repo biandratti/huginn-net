@@ -343,11 +343,9 @@ impl Http1Parser {
                 return Err(Http1ParseError::HeaderTooLong(line.len()));
             }
 
-            if let Some(colon_pos) = line.find(':') {
-                let name = line.get(..colon_pos).unwrap_or("").trim().to_string();
-                let value = line
-                    .get(colon_pos.saturating_add(1)..)
-                    .map(|v| v.trim().to_string());
+            if let Some((raw_name, raw_value)) = line.split_once(':') {
+                let name = raw_name.trim().to_string();
+                let value = Some(raw_value.trim().to_string());
 
                 if name.is_empty() {
                     has_malformed = true;
@@ -402,15 +400,9 @@ impl Http1Parser {
                 continue;
             }
 
-            if let Some(eq_pos) = cookie_str.find('=') {
-                let name = cookie_str.get(..eq_pos).unwrap_or("").trim().to_string();
-                let value = Some(
-                    cookie_str
-                        .get(eq_pos.saturating_add(1)..)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string(),
-                );
+            if let Some((raw_name, raw_value)) = cookie_str.split_once('=') {
+                let name = raw_name.trim().to_string();
+                let value = Some(raw_value.trim().to_string());
                 cookies.push(HttpCookie { name, value, position });
             } else {
                 cookies.push(HttpCookie { name: cookie_str.to_string(), value: None, position });
