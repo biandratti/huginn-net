@@ -97,6 +97,9 @@ cargo test --all
 # Lint - same command as CI; the lint levels live in [workspace.lints] in Cargo.toml
 cargo clippy --workspace --all-features --all-targets -- -D warnings
 
+# Default features. `--all-features` hides a dependency that only an optional feature uses.
+cargo check --workspace
+
 # Feature combinations: builds and clippy for each crate (run when touching cfg/features)
 ./scripts/feature-matrix.sh
 

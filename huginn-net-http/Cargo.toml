@@ -18,7 +18,7 @@ full = ["p0f-request", "p0f-response", "akamai"]
 json = ["dep:serde"]
 p0f-request = []
 p0f-response = []
-akamai = []
+akamai = ["dep:sha2"]
 
 [dependencies]
 crossbeam-channel = { workspace = true }
@@ -27,7 +27,7 @@ lazy_static = { workspace = true }
 pcap-file = { workspace = true }
 pnet = { workspace = true }
 serde = { workspace = true, optional = true }
-sha2 = { workspace = true }
+sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 ttl_cache = { workspace = true }
