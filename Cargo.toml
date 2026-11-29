@@ -45,6 +45,7 @@ ttl_cache = "0.5.1"
 unsafe_code = "forbid"
 unused_qualifications = "warn"
 elided_lifetimes_in_paths = "warn"
+unreachable_pub = "warn"
 
 [workspace.lints.clippy]
 wildcard_imports = "warn"
@@ -60,3 +61,6 @@ redundant_clone = "deny"
 unimplemented = "deny"
 missing_panics_doc = "deny"
 redundant_field_names = "deny"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
