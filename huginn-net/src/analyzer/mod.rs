@@ -385,7 +385,10 @@ impl<'a> HuginnNet<'a> {
             Ok(observable_package) => {
                 #[cfg(feature = "tcp-mtu")]
                 let mtu: Option<MTUOutput> = observable_package.mtu.map(|observable_mtu| {
+                    #[cfg(feature = "db")]
                     let link_quality = self.match_mtu(&observable_mtu.value);
+                    #[cfg(not(feature = "db"))]
+                    let link_quality = Self::match_mtu(&observable_mtu.value);
 
                     MTUOutput {
                         source: huginn_net_tcp::output::IpPort::new(
@@ -404,7 +407,10 @@ impl<'a> HuginnNet<'a> {
                 #[cfg(feature = "tcp-syn")]
                 let syn: Option<SynTCPOutput> =
                     observable_package.tcp_request.map(|observable_tcp| {
+                        #[cfg(feature = "db")]
                         let os_quality = self.match_tcp_request(&observable_tcp);
+                        #[cfg(not(feature = "db"))]
+                        let os_quality = Self::match_tcp_request(&observable_tcp);
                         #[cfg(all(feature = "db", feature = "http-p0f-request"))]
                         if let Some(os) = os_quality.os.as_ref() {
                             self.observed_os.remember(
@@ -431,7 +437,10 @@ impl<'a> HuginnNet<'a> {
                 #[cfg(feature = "tcp-syn-ack")]
                 let syn_ack: Option<SynAckTCPOutput> =
                     observable_package.tcp_response.map(|observable_tcp| {
+                        #[cfg(feature = "db")]
                         let os_quality = self.match_tcp_response(&observable_tcp);
+                        #[cfg(not(feature = "db"))]
+                        let os_quality = Self::match_tcp_response(&observable_tcp);
 
                         SynAckTCPOutput {
                             source: huginn_net_tcp::output::IpPort::new(
@@ -511,8 +520,12 @@ impl<'a> HuginnNet<'a> {
                             #[cfg(not(all(feature = "db", feature = "tcp-syn")))]
                             let observed = huginn_net_http::ObservedOsInput::NoSource;
 
+                            #[cfg(feature = "db")]
                             let HttpRequestMatchResult { browser_quality, params, ua_os } =
                                 self.match_http_request(&observable_http_request, observed);
+                            #[cfg(not(feature = "db"))]
+                            let HttpRequestMatchResult { browser_quality, params, ua_os } =
+                                Self::match_http_request(&observable_http_request, observed);
 
                             HttpRequestOutput {
                                 source: huginn_net_http::output::IpPort::new(
@@ -535,8 +548,12 @@ impl<'a> HuginnNet<'a> {
                 let http_response: Option<HttpResponseOutput> = observable_package
                     .http_response
                     .map(|observable_http_response| {
+                        #[cfg(feature = "db")]
                         let HttpResponseMatchResult { web_server_quality, params } =
                             self.match_http_response(&observable_http_response);
+                        #[cfg(not(feature = "db"))]
+                        let HttpResponseMatchResult { web_server_quality, params } =
+                            Self::match_http_response(&observable_http_response);
 
                         HttpResponseOutput {
                             source: huginn_net_http::output::IpPort::new(
