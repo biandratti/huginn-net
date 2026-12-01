@@ -323,7 +323,7 @@ impl TlsSession {
             return Ok(false);
         }
         let Some(built) =
-            store.with_entry(&random, |entry| self.build_phase(entry, &random, &server, suite))
+            store.with_entry(&random, |entry| Self::build_phase(entry, &random, &server, suite))
         else {
             return Ok(false);
         };
@@ -339,7 +339,6 @@ impl TlsSession {
     }
 
     fn build_phase(
-        &self,
         entry: &KeyEntry,
         client_random: &[u8; 32],
         server: &ServerHelloInfo,

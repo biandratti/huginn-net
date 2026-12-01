@@ -105,7 +105,7 @@ impl KeylogTracker {
     }
 
     /// Processes one IPv4 packet; returns an Akamai result when a connection completes.
-    pub fn process_ipv4(&mut self, packet: &Ipv4Packet) -> Option<AkamaiOutput> {
+    pub fn process_ipv4(&mut self, packet: &Ipv4Packet<'_>) -> Option<AkamaiOutput> {
         if packet.get_next_level_protocol() != IpNextHeaderProtocols::Tcp {
             return None;
         }
@@ -118,7 +118,7 @@ impl KeylogTracker {
     }
 
     /// Processes one IPv6 packet; returns an Akamai result when a connection completes.
-    pub fn process_ipv6(&mut self, packet: &Ipv6Packet) -> Option<AkamaiOutput> {
+    pub fn process_ipv6(&mut self, packet: &Ipv6Packet<'_>) -> Option<AkamaiOutput> {
         if packet.get_next_header() != IpNextHeaderProtocols::Tcp {
             return None;
         }
@@ -167,7 +167,12 @@ impl KeylogTracker {
         self.counters.snapshot(&self.store)
     }
 
-    fn process_tcp(&mut self, src: IpAddr, dst: IpAddr, tcp: &TcpPacket) -> Option<AkamaiOutput> {
+    fn process_tcp(
+        &mut self,
+        src: IpAddr,
+        dst: IpAddr,
+        tcp: &TcpPacket<'_>,
+    ) -> Option<AkamaiOutput> {
         let payload = tcp.payload();
         if payload.is_empty() {
             return None;

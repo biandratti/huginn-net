@@ -11,7 +11,7 @@ use huginn_net_http::{
 };
 use std::sync::mpsc;
 
-pub fn assert_matches(outputs: &[AkamaiOutput], snap: &Snapshot) {
+pub(crate) fn assert_matches(outputs: &[AkamaiOutput], snap: &Snapshot) {
     assert_eq!(
         outputs.len(),
         snap.connections.len(),
@@ -43,7 +43,7 @@ pub fn assert_matches(outputs: &[AkamaiOutput], snap: &Snapshot) {
     }
 }
 
-pub const HTTP2_FIXTURES: &[&str] = &[
+pub(crate) const HTTP2_FIXTURES: &[&str] = &[
     "akamai-tls13-aes128-chrome",
     "akamai-tls13-aes256-firefox",
     "akamai-tls13-chacha-curl",

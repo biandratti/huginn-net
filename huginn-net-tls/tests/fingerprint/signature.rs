@@ -155,6 +155,14 @@ fn test_tls_version_display() {
     assert_eq!(format!("{}", TlsVersion::Ssl3_0), "s3");
     assert_eq!(format!("{}", TlsVersion::Ssl2_0), "s2");
     assert_eq!(format!("{}", TlsVersion::Unknown(0x0305)), "00");
+
+    assert_eq!(TlsVersion::V1_0.label(), "1.0");
+    assert_eq!(TlsVersion::V1_1.label(), "1.1");
+    assert_eq!(TlsVersion::V1_2.label(), "1.2");
+    assert_eq!(TlsVersion::V1_3.label(), "1.3");
+    assert_eq!(TlsVersion::Ssl3_0.label(), "ssl3");
+    assert_eq!(TlsVersion::Ssl2_0.label(), "ssl2");
+    assert_eq!(TlsVersion::Unknown(0x0305).label(), "00");
 }
 
 #[test]
@@ -236,16 +244,16 @@ fn test_cipher_extension_count_limits() {
 
     // JA4_a format: protocol(1) + version(2) + sni(1) + cipher_count(2) + extension_count(2) + alpn_first(1) + alpn_last(1)
     // Example: "t13d9999h2" = t + 13 + d + 99 + 99 + h + 2
-    let cipher_count = &ja4.ja4_a[4..6]; // positions 4-5 for cipher count
-    assert_eq!(cipher_count, "99");
+    let cipher_count = ja4.ja4_a.get(4..6); // positions 4-5 for cipher count
+    assert_eq!(cipher_count, Some("99"));
 
     // Test with more than 99 extensions
     sig.extensions = (0..200).map(|i| i as u16).collect();
     let ja4 = sig.generate_ja4();
 
     // Should be limited to 99
-    let ext_count = &ja4.ja4_a[6..8]; // positions 6-7 for extension count
-    assert_eq!(ext_count, "99");
+    let ext_count = ja4.ja4_a.get(6..8); // positions 6-7 for extension count
+    assert_eq!(ext_count, Some("99"));
 }
 
 #[test]

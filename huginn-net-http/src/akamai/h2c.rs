@@ -14,7 +14,7 @@ use crate::http2::HTTP2_CONNECTION_PREFACE;
 use crate::process::reassembly::StreamReassembler;
 
 /// Most client bytes buffered per connection before giving up.
-pub const MAX_CLIENT_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_CLIENT_BYTES: usize = 64 * 1024;
 
 enum Phase {
     /// Not known yet whether the client speaks HTTP/2.
@@ -26,26 +26,26 @@ enum Phase {
 }
 
 /// Per-connection h2c state: rebuilds the client stream and emits one fingerprint.
-pub struct H2cTracker {
+pub(crate) struct H2cTracker {
     stream: StreamReassembler,
     phase: Phase,
 }
 
 impl H2cTracker {
     /// Starts tracking a connection whose client SYN carried sequence number `syn_seq`.
-    pub fn new(syn_seq: u32) -> Self {
+    pub(crate) fn new(syn_seq: u32) -> Self {
         let mut stream = StreamReassembler::new(MAX_CLIENT_BYTES);
         stream.set_isn(syn_seq);
         Self { stream, phase: Phase::Detect }
     }
 
     /// `true` once a fingerprint was emitted or the connection was found not to be h2c.
-    pub fn is_done(&self) -> bool {
+    pub(crate) fn is_done(&self) -> bool {
         matches!(self.phase, Phase::Done)
     }
 
     /// Adds one client TCP segment. Returns the fingerprint the first time it is complete.
-    pub fn push(&mut self, seq: u32, data: &[u8]) -> Option<AkamaiFingerprint> {
+    pub(crate) fn push(&mut self, seq: u32, data: &[u8]) -> Option<AkamaiFingerprint> {
         if self.is_done() {
             return None;
         }

@@ -51,9 +51,9 @@ This crate fingerprints HTTP traffic passively in two ways:
 
 ```toml
 [dependencies]
-huginn-net-http = { version = "2.2.1", features = ["full"] }
+huginn-net-http = { version = "2.2.2", features = ["full"] }
 # Optional: browser/server matching with the bundled p0f database (HTTP half only).
-huginn-net-db = { version = "2.2.1", features = ["http"] }
+huginn-net-db = { version = "2.2.2", features = ["http"] }
 ```
 
 ### Cargo Features
@@ -73,10 +73,10 @@ on `HttpAnalysisResult`.
 
 ```toml
 # Only client-side p0f signatures
-huginn-net-http = { version = "2.2.1", features = ["p0f-request"] }
+huginn-net-http = { version = "2.2.2", features = ["p0f-request"] }
 
 # Only the standalone Akamai extractor, no packet pipeline cost
-huginn-net-http = { version = "2.2.1", features = ["akamai"] }
+huginn-net-http = { version = "2.2.2", features = ["akamai"] }
 ```
 
 ### Basic Usage

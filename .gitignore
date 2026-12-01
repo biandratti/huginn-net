@@ -11,3 +11,4 @@ __pycache__/
 /fuzz/artifacts/
 /fuzz/coverage/
 /fuzz/corpus/
+/result

@@ -9,7 +9,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 keywords = ["http", "fingerprinting", "browser", "p0f", "security"]
 categories = ["network-programming", "web-programming"]
 
@@ -19,7 +18,7 @@ full = ["p0f-request", "p0f-response", "akamai", "akamai-cleartext", "akamai-key
 json = ["dep:serde"]
 p0f-request = []
 p0f-response = []
-akamai = []
+akamai = ["dep:sha2"]
 akamai-cleartext = ["akamai"]
 akamai-keylog = [
     "akamai",
@@ -60,10 +59,12 @@ serde_json = { workspace = true }
 tracing-appender = { workspace = true }
 tracing-subscriber = { workspace = true }
 
+[lints]
+workspace = true
+
 [[example]]
 name = "cli-http"
 path = "../examples/cli-http.rs"
-required-features = ["p0f-request", "p0f-response"]
 
 [[bench]]
 name = "bench_http"
