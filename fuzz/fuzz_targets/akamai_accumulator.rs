@@ -2,7 +2,7 @@
 //! accumulator that builds the Akamai fingerprint.
 #![no_main]
 
-use huginn_net_http::keylog_internals::AkamaiAccumulator;
+use huginn_net_http::akamai_internals::AkamaiAccumulator;
 use libfuzzer_sys::fuzz_target;
 
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";

@@ -1,5 +1,5 @@
 use huginn_net_http::HTTP2_CONNECTION_PREFACE;
-use huginn_net_http::keylog_internals::{AccumulatorError, AkamaiAccumulator};
+use huginn_net_http::akamai_internals::{AccumulatorError, AkamaiAccumulator};
 
 const LIMIT: usize = 64 * 1024;
 use huginn_net_http::extract_akamai_fingerprint_from_bytes;

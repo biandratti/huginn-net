@@ -2,7 +2,7 @@
 //! buffered bytes stay within the limit and that consuming never panics.
 #![no_main]
 
-use huginn_net_http::keylog_internals::StreamReassembler;
+use huginn_net_http::akamai_internals::StreamReassembler;
 use libfuzzer_sys::fuzz_target;
 
 const LIMIT: usize = 4096;

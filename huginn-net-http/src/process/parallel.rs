@@ -37,31 +37,19 @@ pub(crate) struct WorkerExtras {
     pub(crate) keylog: Option<crate::tls_keylog::KeylogTracker>,
 }
 
+#[cfg(feature = "akamai-keylog")]
 impl WorkerExtras {
-    /// State for one worker: shares the key log store and counters, own connection table.
-    fn for_worker(&self) -> Self {
-        Self {
-            #[cfg(feature = "akamai-keylog")]
-            keylog: self
-                .keylog
-                .as_ref()
-                .map(crate::tls_keylog::KeylogTracker::for_worker),
-        }
-    }
-
     /// Results of connections that completed while waiting (late key log secrets).
     fn sweep(&mut self, force: bool) -> Vec<HttpAnalysisResult> {
-        #[cfg(feature = "akamai-keylog")]
-        if let Some(keylog) = self.keylog.as_mut() {
-            let outputs = if force {
-                keylog.sweep(true)
-            } else {
-                keylog.sweep_due()
-            };
-            return outputs.into_iter().map(super::akamai_only).collect();
-        }
-        let _ = force;
-        Vec::new()
+        let Some(keylog) = self.keylog.as_mut() else {
+            return Vec::new();
+        };
+        let outputs = if force {
+            keylog.sweep(true)
+        } else {
+            keylog.sweep_due()
+        };
+        outputs.into_iter().map(super::akamai_only).collect()
     }
 }
 
@@ -148,11 +136,12 @@ impl WorkerPool {
             os_source,
             max_connections,
             filter_config,
-            WorkerExtras::default(),
+            WorkerExtras::default,
         )
     }
 
-    /// Like [`Self::new`], with optional extra per-worker state.
+    /// Like [`Self::new`], with optional extra per-worker state built by `make_extras`,
+    /// called once per worker.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_with_extras(
         num_workers: usize,
@@ -164,7 +153,7 @@ impl WorkerPool {
         os_source: Option<SharedObservedOsSource>,
         max_connections: usize,
         filter_config: Option<FilterConfig>,
-        extras: WorkerExtras,
+        make_extras: impl Fn() -> WorkerExtras,
     ) -> Result<Arc<Self>, HuginnNetHttpError> {
         let num_workers_nz = std::num::NonZeroUsize::new(num_workers).ok_or_else(|| {
             HuginnNetHttpError::Misconfiguration("Worker count must be at least 1".to_string())
@@ -186,7 +175,7 @@ impl WorkerPool {
             let shutdown_flag_clone = Arc::clone(&shutdown_flag);
             let worker_filter = filter_config.clone();
             let dropped_clone = Arc::clone(dropped_slot);
-            let worker_extras = extras.for_worker();
+            let worker_extras = make_extras();
 
             thread::Builder::new()
                 .name(format!("http-worker-{worker_id}"))
@@ -299,6 +288,7 @@ impl WorkerPool {
                 }
             }
 
+            #[cfg(feature = "akamai-keylog")]
             for result in extras.sweep(false) {
                 if !send(result) {
                     return;
@@ -313,6 +303,7 @@ impl WorkerPool {
         }
 
         // Connections still waiting for a key log secret can't complete any more.
+        #[cfg(feature = "akamai-keylog")]
         for result in extras.sweep(true) {
             if !send(result) {
                 break;

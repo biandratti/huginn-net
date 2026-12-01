@@ -1,4 +1,4 @@
-use huginn_net_http::keylog_internals::{OverLimit, StreamReassembler};
+use huginn_net_http::akamai_internals::{OverLimit, StreamReassembler};
 
 fn ready(r: &StreamReassembler) -> Vec<u8> {
     r.ready_bytes().to_vec()

@@ -156,13 +156,20 @@ pub mod http1_process {
     pub use crate::http1::process::*;
 }
 
+/// Internals shared by the cleartext and key log Akamai pipelines, exposed only for the
+/// integration tests and fuzz targets. Not part of the public API and may change in any release.
+#[cfg(any(feature = "akamai-cleartext", feature = "akamai-keylog"))]
+#[doc(hidden)]
+pub mod akamai_internals {
+    pub use crate::akamai::pipeline::{AccumulatorError, AkamaiAccumulator};
+    pub use crate::process::reassembly::{OverLimit, StreamReassembler};
+}
+
 /// Internals of the key log pipeline, exposed only for the integration tests and fuzz
 /// targets. Not part of the public API and may change in any release.
 #[cfg(feature = "akamai-keylog")]
 #[doc(hidden)]
 pub mod keylog_internals {
-    pub use crate::akamai::pipeline::{AccumulatorError, AkamaiAccumulator};
-    pub use crate::process::reassembly::{OverLimit, StreamReassembler};
     pub use crate::tls_keylog::follow::{FollowHandle, LineSplitter, load_file};
     pub use crate::tls_keylog::handshake::{
         HRR_RANDOM, HS_CLIENT_HELLO, HS_SERVER_HELLO, HandshakeError, ServerHelloInfo,

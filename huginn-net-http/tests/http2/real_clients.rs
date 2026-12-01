@@ -189,7 +189,7 @@ fn incremental_extractor_gives_the_same_result_when_frames_arrive_separately() {
         // browsers write them.
         let before_headers = ends.len().checked_sub(2).map(|i| ends[i]).unwrap_or(0);
         let cases: [(&str, Vec<usize>); 3] = [
-            ("one piece per frame", ends.clone()),
+            ("one piece per frame", ends),
             ("settings first, then headers", vec![before_headers]),
             ("byte by byte", (1..bytes.len()).collect()),
         ];
