@@ -2,12 +2,14 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::{Commands, FilterOptions, LiveMode, initialize_logging};
+use support::{Commands, FilterOptions, LiveMode, ShutdownOptions, initialize_logging};
 
 use clap::Parser;
 use huginn_net_db::{SharedTcpSignatureMatcher, TcpDatabase};
 use huginn_net_tcp::matcher_api::TcpMatcher;
-use huginn_net_tcp::{FilterConfig, HuginnNetTcp, IpFilter, PortFilter, TcpAnalysisResult};
+use huginn_net_tcp::{
+    FilterConfig, HuginnNetTcp, IpFilter, PortFilter, ShutdownConfig, TcpAnalysisResult,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -23,6 +25,9 @@ struct Args {
 
     #[command(flatten)]
     filter: FilterOptions,
+
+    #[command(flatten)]
+    shutdown: ShutdownOptions,
 
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
@@ -110,6 +115,11 @@ fn main() {
             analyzer
         }
     };
+
+    analyzer = analyzer.with_shutdown(ShutdownConfig {
+        drain_delay: args.shutdown.drain_delay(),
+        shutdown_timeout: args.shutdown.shutdown_timeout(),
+    });
 
     if matches!(&args.command, Commands::Live { mode: LiveMode::Parallel { .. } }) {
         if let Err(e) = analyzer.init_pool(sender.clone()) {

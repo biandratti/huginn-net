@@ -2,12 +2,14 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::{Commands, FilterOptions, LiveMode, initialize_logging};
+use support::{Commands, FilterOptions, LiveMode, ShutdownOptions, initialize_logging};
 
 use clap::Parser;
 use huginn_net_db::{HttpDatabase, SharedHttpSignatureMatcher};
 use huginn_net_http::matcher_api::HttpMatcher;
-use huginn_net_http::{FilterConfig, HttpAnalysisResult, HuginnNetHttp, IpFilter, PortFilter};
+use huginn_net_http::{
+    FilterConfig, HttpAnalysisResult, HuginnNetHttp, IpFilter, PortFilter, ShutdownConfig,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -22,6 +24,9 @@ struct Args {
 
     #[command(flatten)]
     filter: FilterOptions,
+
+    #[command(flatten)]
+    shutdown: ShutdownOptions,
 
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
@@ -89,13 +94,20 @@ fn main() {
         return;
     }
 
+    let shutdown = ShutdownConfig {
+        drain_delay: args.shutdown.drain_delay(),
+        shutdown_timeout: args.shutdown.shutdown_timeout(),
+    };
+
     thread::spawn(move || {
         let filter_config = build_filter(&args.filter);
 
         match args.command {
             Commands::Live { mode: LiveMode::Single { interface } } => {
                 info!("Initializing HTTP analyzer in sequential mode");
-                let mut analyzer = HuginnNetHttp::new(1000).with_matcher(matcher.clone());
+                let mut analyzer = HuginnNetHttp::new(1000)
+                    .with_matcher(matcher.clone())
+                    .with_shutdown(shutdown);
                 if let Some(ref filter_cfg) = filter_config {
                     analyzer = analyzer.with_filter(filter_cfg.clone());
                     info!("Packet filtering enabled");
@@ -114,7 +126,8 @@ fn main() {
                 );
                 let mut analyzer = HuginnNetHttp::new(1000)
                     .with_parallel(workers, queue_size, 16, 10)
-                    .with_matcher(matcher.clone());
+                    .with_matcher(matcher.clone())
+                    .with_shutdown(shutdown);
                 if let Some(ref filter_cfg) = filter_config {
                     analyzer = analyzer.with_filter(filter_cfg.clone());
                     info!("Packet filtering enabled");
@@ -134,7 +147,9 @@ fn main() {
             }
             Commands::Pcap { file } => {
                 info!("Initializing HTTP analyzer in sequential mode for PCAP analysis");
-                let mut analyzer = HuginnNetHttp::new(1000).with_matcher(matcher.clone());
+                let mut analyzer = HuginnNetHttp::new(1000)
+                    .with_matcher(matcher.clone())
+                    .with_shutdown(shutdown);
                 if let Some(ref filter_cfg) = filter_config {
                     analyzer = analyzer.with_filter(filter_cfg.clone());
                     info!("Packet filtering enabled");
