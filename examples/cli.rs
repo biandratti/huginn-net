@@ -8,12 +8,13 @@ use clap::{Parser, Subcommand};
 #[cfg(feature = "db")]
 use huginn_net::Database;
 use huginn_net::output::FingerprintResult;
-use huginn_net::{FilterConfig, HuginnNet, IpFilter, PortFilter};
+use huginn_net::{FilterConfig, HuginnNet, IpFilter, PortFilter, ShutdownConfig};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 use tracing::{error, info};
 
 #[derive(Parser, Debug)]
@@ -28,6 +29,10 @@ struct Args {
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
+
+    /// Seconds to keep capturing after Ctrl-C, so connections in progress can complete
+    #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
+    drain_delay: u64,
 }
 
 #[derive(Subcommand, Debug)]
@@ -84,7 +89,7 @@ fn main() {
 
     let cancel_signal = Arc::new(AtomicBool::new(false));
     let ctrl_c_signal = cancel_signal.clone();
-    let thread_cancel_signal = cancel_signal.clone();
+    let thread_cancel_signal = cancel_signal;
 
     if let Err(e) = ctrlc::set_handler(move || {
         info!("Received signal, initiating graceful shutdown...");
@@ -125,6 +130,12 @@ fn main() {
             analyzer = analyzer.with_filter(filter_cfg.clone());
         }
 
+        // The unified analyzer is sequential, so only the drain delay applies.
+        analyzer = analyzer.with_shutdown(ShutdownConfig {
+            drain_delay: Duration::from_secs(args.drain_delay),
+            ..ShutdownConfig::default()
+        });
+
         let result = match args.command {
             Commands::Live { interface } => {
                 info!("Starting live capture on interface: {interface}");
@@ -141,12 +152,8 @@ fn main() {
         }
     });
 
+    // Ends once the analyzer has stopped, including the results produced while it drains.
     for output in receiver {
-        if cancel_signal.load(Ordering::Relaxed) {
-            info!("Shutdown signal received, stopping result processing");
-            break;
-        }
-
         print_human(&output);
     }
 

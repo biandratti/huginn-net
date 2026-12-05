@@ -3,6 +3,7 @@ use huginn_net_tcp::parallel::{DispatchResult, PoolStats, WorkerPool, WorkerStat
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 fn unwrap_worker_pool(result: Result<WorkerPool, HuginnNetTcpError>) -> WorkerPool {
     match result {
@@ -297,12 +298,14 @@ fn test_concurrent_dispatch() {
 
 #[test]
 fn test_worker_stats_display() {
-    let worker = WorkerStats { id: 0, queue_size: 5, dropped: 10 };
+    let worker = WorkerStats { id: 0, queue_size: 5, dispatched: 9, dropped: 10, discarded: 4 };
 
     let output = format!("{worker}");
     assert!(output.contains("Worker 0"));
     assert!(output.contains("queue_size=5"));
+    assert!(output.contains("dispatched=9"));
     assert!(output.contains("dropped=10"));
+    assert!(output.contains("discarded=4"));
 }
 
 #[test]
@@ -310,15 +313,17 @@ fn test_pool_stats_display() {
     let stats = PoolStats {
         total_dispatched: 100,
         total_dropped: 5,
+        total_discarded: 7,
         workers: vec![
-            WorkerStats { id: 0, queue_size: 2, dropped: 3 },
-            WorkerStats { id: 1, queue_size: 1, dropped: 2 },
+            WorkerStats { id: 0, queue_size: 2, dispatched: 9, dropped: 3, discarded: 4 },
+            WorkerStats { id: 1, queue_size: 1, dispatched: 9, dropped: 2, discarded: 3 },
         ],
     };
 
     let output = format!("{stats}");
     assert!(output.contains("dispatched: 100"));
     assert!(output.contains("dropped: 5"));
+    assert!(output.contains("discarded: 7"));
     assert!(output.contains("Worker 0"));
     assert!(output.contains("Worker 1"));
 }
@@ -365,4 +370,44 @@ fn test_state_isolation() {
         workers_with_queue > 0 || stats.total_dropped > 0,
         "Expected workers to have packets in queue or have dropped packets"
     );
+}
+
+/// Sum of one counter over the workers.
+fn worker_sum(stats: &PoolStats, count: fn(&WorkerStats) -> u64) -> u64 {
+    stats
+        .workers
+        .iter()
+        .fold(0u64, |total, w| total.saturating_add(count(w)))
+}
+
+/// Every `dispatch` call is counted once, as dispatched or dropped, on the worker it was routed
+/// to, including calls made while the pool is stopping. Each pool total is the sum over the
+/// workers.
+#[test]
+fn test_counters_add_up_per_worker() {
+    const CALLS: u16 = 200;
+    let (tx, _rx) = mpsc::channel();
+    // Small queues, so some packets are dropped.
+    let pool = unwrap_worker_pool(WorkerPool::new(2, 4, 32, 10, tx, None, 1000, None));
+
+    for i in 0..CALLS {
+        pool.dispatch(create_ipv4_packet([10, 0, (i >> 8) as u8, i as u8]));
+    }
+    pool.shutdown_and_wait(Duration::ZERO);
+
+    let late = create_ipv4_packet([192, 168, 1, 1]);
+    let late_worker = pool.worker_index_for_packet(&late);
+    let before = pool.stats().workers[late_worker].dropped;
+    assert_eq!(pool.dispatch(late), DispatchResult::Dropped);
+
+    let stats = pool.stats();
+    assert_eq!(stats.workers[late_worker].dropped, before.saturating_add(1));
+    assert_eq!(
+        stats.total_dispatched.saturating_add(stats.total_dropped),
+        u64::from(CALLS).saturating_add(1)
+    );
+    assert!(stats.total_dropped > 1, "the queues were large enough to never drop");
+    assert_eq!(worker_sum(&stats, |w| w.dispatched), stats.total_dispatched);
+    assert_eq!(worker_sum(&stats, |w| w.dropped), stats.total_dropped);
+    assert_eq!(worker_sum(&stats, |w| w.discarded), stats.total_discarded);
 }

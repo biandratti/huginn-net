@@ -154,6 +154,18 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 pcap -f <PCAP_FILE>
 ```
 
+#### Stopping
+
+Ctrl-C stops the capture. Two flags, set before the subcommand, control how:
+
+- `--drain-delay <SECS>` (default 0): keep capturing and processing for this long after Ctrl-C, so connections in progress can complete. All CLIs.
+- `--shutdown-timeout <SECS>` (default 5): in parallel mode, how long workers may spend on packets already queued once capture has stopped (Ctrl-C plus drain delay, or end of a pcap). Packets still queued at the deadline are reported as discarded in the pool stats; 0 stops at once. `cli-tcp`, `cli-tls` and `cli-http` only; `cli` is sequential.
+
+```
+# Keep capturing 10 s after Ctrl-C, then give the workers up to 30 s to finish
+sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --drain-delay 10 --shutdown-timeout 30 live parallel -i <INTERFACE> -w 4
+```
+
 #### Differences between examples:
 - **`capture`**: Full analysis (TCP fingerprinting, HTTP analysis, TLS JA4, database matching)
 - **`cli-tls`**: TLS-only analysis (JA4 fingerprinting, supports sequential and parallel modes with hash-based worker assignment)

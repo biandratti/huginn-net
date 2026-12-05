@@ -1,10 +1,12 @@
 pub mod flow;
 pub mod parallel;
+pub mod shutdown;
 
 pub use flow::{FlowKey, HttpProcessors, ObservableHttpPackage, TcpFlow};
 pub use parallel::{
     DispatchResult, PoolStats, SharedHttpMatcher, SharedObservedOsSource, WorkerPool, WorkerStats,
 };
+pub use shutdown::ShutdownConfig;
 
 use self::flow as http_process;
 use crate::error::HuginnNetHttpError;

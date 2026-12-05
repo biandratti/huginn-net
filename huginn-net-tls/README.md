@@ -154,6 +154,50 @@ The library supports packet filtering to reduce processing overhead and focus on
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net-tls/latest/huginn_net_tls/filter/index.html) for complete details.
 
+### Stopping
+
+`analyze_network` and `analyze_pcap` go through this lifecycle, configured with `with_shutdown`:
+
+```text
+  RUNNING      capture and process packets
+     |
+     | cancel signal                               end of input (pcap)
+     v                                                    |
+  DRAINING     keep capturing and processing              |
+     |         for drain_delay                            |
+     |                                                    |
+     | drain_delay elapsed, or end of input               |
+     v                                                    |
+  FINISHING    capture stopped; workers finish the  <-----+
+     |         packets already in their queues
+     |
+     | queues empty, or shutdown_timeout elapsed
+     | (packets still queued are discarded)
+     v
+  STOPPED      analyze_network / analyze_pcap returns
+```
+
+- `drain_delay` (default: 0) keeps capturing after the cancel signal, so connections in progress
+  can complete. Zero skips DRAINING. Capture notices the cancel signal within 100 ms even when
+  no traffic arrives.
+- `shutdown_timeout` (default: 5 s) limits FINISHING in parallel mode. Packets still queued at
+  the deadline are not processed and are counted in `stats().total_discarded`. Sequential mode
+  has no queue, so FINISHING is immediate.
+
+```rust
+use huginn_net_tls::{HuginnNetTls, ShutdownConfig};
+use std::time::Duration;
+
+let analyzer = HuginnNetTls::new(1000)
+    .with_parallel(4, 1000, 32, 10)
+    .with_shutdown(ShutdownConfig {
+        drain_delay: Duration::from_secs(2),
+        shutdown_timeout: Duration::from_secs(5),
+    });
+```
+
+A `shutdown_timeout` of zero stops at once and leaves queued packets unprocessed.
+
 ### Example Output
 
 ```text

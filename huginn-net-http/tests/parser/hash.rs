@@ -160,3 +160,66 @@ fn test_hash_consistency_across_workers() {
     assert!(worker_4 < 4);
     assert!(worker_8 < 8);
 }
+
+/// Ethernet + IPv4 + TCP packet from `src:src_port` to `dst:dst_port`.
+fn ipv4_tcp(src: [u8; 4], src_port: u16, dst: [u8; 4], dst_port: u16) -> Vec<u8> {
+    let mut packet = vec![0u8; 54];
+    packet[12] = 0x08;
+    packet[13] = 0x00;
+    packet[14] = 0x45;
+    packet[23] = 6;
+    packet[26..30].copy_from_slice(&src);
+    packet[30..34].copy_from_slice(&dst);
+    packet[34..36].copy_from_slice(&src_port.to_be_bytes());
+    packet[36..38].copy_from_slice(&dst_port.to_be_bytes());
+    packet
+}
+
+/// Ethernet + IPv6 + TCP packet from `src:src_port` to `dst:dst_port`.
+fn ipv6_tcp(src: [u8; 16], src_port: u16, dst: [u8; 16], dst_port: u16) -> Vec<u8> {
+    let mut packet = vec![0u8; 74];
+    packet[12] = 0x86;
+    packet[13] = 0xDD;
+    packet[14] = 0x60;
+    packet[20] = 6;
+    packet[22..38].copy_from_slice(&src);
+    packet[38..54].copy_from_slice(&dst);
+    packet[54..56].copy_from_slice(&src_port.to_be_bytes());
+    packet[56..58].copy_from_slice(&dst_port.to_be_bytes());
+    packet
+}
+
+/// Request and response of one connection must reach the same worker, or the worker that
+/// tracks the request never sees the response. Before the fix the hash was directional and,
+/// with 4 workers, about 3 in 4 connections were split.
+#[test]
+fn test_hash_both_directions_same_worker() {
+    const WORKERS: usize = 4;
+    let server_v4 = [10, 0, 0, 1];
+    let server_v6 = [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+
+    let mut split = 0usize;
+    for i in 0..1000u16 {
+        let [hi, lo] = i.to_be_bytes();
+        let client_port = 40000u16.wrapping_add(i);
+
+        let client_v4 = [192, 168, hi, lo];
+        let request = ipv4_tcp(client_v4, client_port, server_v4, 443);
+        let response = ipv4_tcp(server_v4, 443, client_v4, client_port);
+        if hash_flow(&request, WORKERS) != hash_flow(&response, WORKERS) {
+            split = split.saturating_add(1);
+        }
+
+        let mut client_v6 = [0u8; 16];
+        client_v6[0] = 0xfd;
+        client_v6[14] = hi;
+        client_v6[15] = lo;
+        let request = ipv6_tcp(client_v6, client_port, server_v6, 443);
+        let response = ipv6_tcp(server_v6, 443, client_v6, client_port);
+        if hash_flow(&request, WORKERS) != hash_flow(&response, WORKERS) {
+            split = split.saturating_add(1);
+        }
+    }
+
+    assert_eq!(split, 0, "connections whose two directions hash to different workers");
+}

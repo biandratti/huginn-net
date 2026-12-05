@@ -1,1 +1,3 @@
+#[cfg(all(feature = "syn", feature = "syn-ack"))]
+mod parallel;
 mod pcap_golden;

@@ -5,17 +5,19 @@ use crate::http::ObservedOsSource;
 use crate::matcher_api::HttpMatcher;
 use crate::output::HttpAnalysisResult;
 use crate::parser::packet::{IpPacket, parse_packet};
+use crate::process::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
 use crate::process::{
-    FlowKey, HttpProcessors, PoolStats, SharedHttpMatcher, SharedObservedOsSource, TcpFlow,
-    WorkerPool,
+    FlowKey, HttpProcessors, PoolStats, SharedHttpMatcher, SharedObservedOsSource, ShutdownConfig,
+    TcpFlow, WorkerPool,
 };
 use pcap_file::pcap::PcapReader;
 use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
+use std::io::ErrorKind;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use tracing::{debug, error};
+use tracing::debug;
 use ttl_cache::TtlCache;
 
 #[derive(Debug, Clone)]
@@ -83,6 +85,7 @@ pub struct HuginnNetHttp {
     os_source: Option<SharedObservedOsSource>,
     max_connections: usize,
     filter_config: Option<FilterConfig>,
+    shutdown_config: ShutdownConfig,
 }
 
 impl HuginnNetHttp {
@@ -100,7 +103,16 @@ impl HuginnNetHttp {
             os_source: None,
             max_connections,
             filter_config: None,
+            shutdown_config: ShutdownConfig::default(),
         }
+    }
+
+    /// Configure how analysis stops (builder pattern): how long to keep capturing after the
+    /// cancel signal, and how long parallel workers may take to finish the packets already
+    /// queued. See [`ShutdownConfig`].
+    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
+        self.shutdown_config = config;
+        self
     }
 
     /// Enable parallel processing (builder pattern).
@@ -194,83 +206,61 @@ impl HuginnNetHttp {
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError>
     where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetHttpError>>,
+        F: FnMut() -> Next<HuginnNetHttpError>,
     {
         if self.parallel_config.is_some() {
             self.process_parallel(packet_fn, cancel_signal)
         } else {
-            self.process_sequential(packet_fn, sender, cancel_signal)
+            self.process_sequential(packet_fn, sender, cancel_signal);
+            Ok(())
         }
     }
 
     fn process_sequential<F>(
         &mut self,
-        mut packet_fn: F,
+        packet_fn: F,
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetHttpError>
-    where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetHttpError>>,
+    ) where
+        F: FnMut() -> Next<HuginnNetHttpError>,
     {
-        while let Some(packet_result) = packet_fn() {
-            if let Some(ref cancel) = cancel_signal {
-                if cancel.load(Ordering::Relaxed) {
-                    debug!("Cancellation signal received, stopping packet processing");
-                    break;
+        let drain_delay = self.shutdown_config.drain_delay;
+        run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
+            match self.process_packet(&packet) {
+                Ok(result) => sender.send(result).is_ok(),
+                Err(http_error) => {
+                    debug!("Error processing packet: {}", http_error);
+                    true
                 }
             }
-
-            match packet_result {
-                Ok(packet) => match self.process_packet(&packet) {
-                    Ok(result) => {
-                        if sender.send(result).is_err() {
-                            error!("Receiver dropped, stopping packet processing");
-                            break;
-                        }
-                    }
-                    Err(http_error) => {
-                        debug!("Error processing packet: {}", http_error);
-                    }
-                },
-                Err(e) => {
-                    error!("Failed to read packet: {}", e);
-                }
-            }
-        }
-        Ok(())
+        });
     }
 
+    /// Dispatches every packet to the worker pool, then stops the pool and waits for the
+    /// workers to finish the packets already queued (up to the shutdown timeout).
     fn process_parallel<F>(
         &mut self,
-        mut packet_fn: F,
+        packet_fn: F,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError>
     where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetHttpError>>,
+        F: FnMut() -> Next<HuginnNetHttpError>,
     {
         let worker_pool = self.worker_pool.as_ref().ok_or_else(|| {
             HuginnNetHttpError::Misconfiguration("Worker pool not initialized".to_string())
         })?;
 
-        while let Some(packet_result) = packet_fn() {
-            if let Some(ref cancel) = cancel_signal {
-                if cancel.load(Ordering::Relaxed) {
-                    debug!("Cancellation signal received, stopping packet processing");
-                    break;
-                }
-            }
+        run_capture(
+            packet_fn,
+            cancel_signal.as_deref(),
+            self.shutdown_config.drain_delay,
+            |packet| {
+                let _ = worker_pool.dispatch(packet);
+                true
+            },
+        );
 
-            match packet_result {
-                Ok(packet) => {
-                    let _ = worker_pool.dispatch(packet);
-                }
-                Err(e) => {
-                    error!("Failed to read packet: {}", e);
-                }
-            }
-        }
-
-        worker_pool.shutdown();
+        worker_pool.shutdown_and_wait(self.shutdown_config.shutdown_timeout);
         Ok(())
     }
 
@@ -293,7 +283,12 @@ impl HuginnNetHttp {
 
         debug!("Using network interface: {}", interface.name);
 
-        let config = Config { promiscuous: true, ..Config::default() };
+        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        let config = Config {
+            promiscuous: true,
+            read_timeout: Some(CAPTURE_POLL_INTERVAL),
+            ..Config::default()
+        };
 
         let (_tx, mut rx) = match datalink::channel(&interface, config) {
             Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
@@ -305,9 +300,10 @@ impl HuginnNetHttp {
 
         self.process_with(
             move || match rx.next() {
-                Ok(packet) => Some(Ok(packet.to_vec())),
+                Ok(packet) => Next::Packet(packet.to_vec()),
+                Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
                 Err(e) => {
-                    Some(Err(HuginnNetHttpError::Parse(format!("Error receiving packet: {e}"))))
+                    Next::Error(HuginnNetHttpError::Parse(format!("Error receiving packet: {e}")))
                 }
             },
             sender,
@@ -329,11 +325,11 @@ impl HuginnNetHttp {
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Some(Ok(packet.data().to_vec())),
-                Some(Err(e)) => {
-                    Some(Err(HuginnNetHttpError::Parse(format!("Error reading PCAP packet: {e}"))))
-                }
-                None => None,
+                Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
+                Some(Err(e)) => Next::Error(HuginnNetHttpError::Parse(format!(
+                    "Error reading PCAP packet: {e}"
+                ))),
+                None => Next::End,
             },
             sender,
             cancel_signal,

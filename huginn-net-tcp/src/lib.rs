@@ -70,7 +70,7 @@ pub use filter::*;
 pub use mtu::ObservableMtu;
 pub use output::*;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
-pub use process::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
+pub use process::{DispatchResult, PoolStats, ShutdownConfig, WorkerPool, WorkerStats};
 pub use tcp::observable::{ObservableTcp, TcpObservation};
 #[cfg(feature = "uptime")]
 pub use uptime::{
@@ -113,6 +113,11 @@ pub mod parallel {
 
 pub mod raw_filter {
     pub use crate::filter::raw::*;
+}
+
+#[doc(hidden)]
+pub mod shutdown {
+    pub use crate::process::shutdown::*;
 }
 
 pub mod syn_options {

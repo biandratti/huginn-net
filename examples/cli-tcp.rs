@@ -2,12 +2,14 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::{Commands, FilterOptions, LiveMode, initialize_logging};
+use support::{Commands, FilterOptions, LiveMode, ShutdownOptions, initialize_logging};
 
 use clap::Parser;
 use huginn_net_db::{SharedTcpSignatureMatcher, TcpDatabase};
 use huginn_net_tcp::matcher_api::TcpMatcher;
-use huginn_net_tcp::{FilterConfig, HuginnNetTcp, IpFilter, PortFilter, TcpAnalysisResult};
+use huginn_net_tcp::{
+    FilterConfig, HuginnNetTcp, IpFilter, PortFilter, ShutdownConfig, TcpAnalysisResult,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -23,6 +25,9 @@ struct Args {
 
     #[command(flatten)]
     filter: FilterOptions,
+
+    #[command(flatten)]
+    shutdown: ShutdownOptions,
 
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
@@ -111,6 +116,11 @@ fn main() {
         }
     };
 
+    analyzer = analyzer.with_shutdown(ShutdownConfig {
+        drain_delay: args.shutdown.drain_delay(),
+        shutdown_timeout: args.shutdown.shutdown_timeout(),
+    });
+
     if matches!(&args.command, Commands::Live { mode: LiveMode::Parallel { .. } }) {
         if let Err(e) = analyzer.init_pool(sender.clone()) {
             error!("Failed to initialize worker pool: {e}");
@@ -119,20 +129,15 @@ fn main() {
     }
 
     let worker_pool_monitor = analyzer.worker_pool();
-    let worker_pool_shutdown = worker_pool_monitor.clone();
 
     let cancel_signal = Arc::new(AtomicBool::new(false));
     let ctrl_c_signal = cancel_signal.clone();
-    let thread_cancel_signal = cancel_signal.clone();
+    let thread_cancel_signal = cancel_signal;
 
-    // Setup Ctrl-C handler with pool shutdown
+    // Ctrl-C sets the cancel signal; the analyzer drains and stops the pool.
     if let Err(e) = ctrlc::set_handler(move || {
         info!("Received signal, initiating graceful shutdown...");
         ctrl_c_signal.store(true, Ordering::Relaxed);
-
-        if let Some(ref pool) = worker_pool_shutdown {
-            pool.shutdown();
-        }
     }) {
         error!("Error setting signal handler: {e}");
         return;
@@ -173,12 +178,8 @@ fn main() {
     const LOG_STATS_EVERY: u64 = 1000;
     let mut packet_count: u64 = 0;
 
+    // Ends once the analyzer has stopped, including the results produced while it drains.
     for output in receiver {
-        if cancel_signal.load(Ordering::Relaxed) {
-            info!("Shutdown signal received, stopping result processing");
-            break;
-        }
-
         print_tcp(&output);
 
         if let Some(ref pool) = worker_pool_monitor {

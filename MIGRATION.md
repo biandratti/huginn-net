@@ -2,6 +2,76 @@
 
 ---
 
+## Unreleased
+
+**Crates:** [`huginn-net-tcp`](huginn-net-tcp), [`huginn-net-http`](huginn-net-http),
+[`huginn-net-tls`](huginn-net-tls), [`huginn-net`](huginn-net).
+
+### Shutdown: queued packets are processed
+
+Before, parallel workers stopped as soon as shutdown was requested and dropped the packets
+still in their queues. `analyze_pcap` dispatches the whole file and then shuts down, so in
+parallel mode most of a pcap could go unreported. Now:
+
+- `analyze_network` / `analyze_pcap` in parallel mode return only after the workers have
+  processed their queues (or `shutdown_timeout` expired), so `stats()` is final when they
+  return.
+- `WorkerPool::shutdown` still returns at once, but the workers now finish their queue before
+  stopping. `WorkerPool::shutdown_and_wait(timeout)` is new and waits for them.
+- Live capture uses a 100 ms read timeout, so the cancel signal is noticed even when no traffic
+  arrives. Before, capture stopped only on the next packet.
+- New `with_shutdown(ShutdownConfig { drain_delay, shutdown_timeout })` on every analyzer.
+  Defaults: `drain_delay` 0 (stop capturing at once, as before), `shutdown_timeout` 5 s.
+
+To keep the old behavior of dropping queued packets, use a zero `shutdown_timeout`:
+
+```rust
+use huginn_net_tcp::{HuginnNetTcp, ShutdownConfig};
+use std::time::Duration;
+
+let analyzer = HuginnNetTcp::new(1000)
+    .with_parallel(4, 100, 32, 10)
+    .with_shutdown(ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() });
+```
+
+### Pool statistics: same counters in every crate
+
+`PoolStats` and `WorkerStats` now mean the same thing in TCP, HTTP and TLS. Every packet passed
+to `dispatch` is counted once, on the worker its flow hash selects:
+
+- `dispatched`: queued to the worker.
+- `dropped`: not queued, because the worker's queue was full or the pool was stopping.
+- `discarded` (new): still queued when the shutdown timeout expired, never processed.
+
+Each `total_*` in `PoolStats` is the sum of that counter over `workers`, and once the pool has
+stopped, `dispatched` is the packets processed plus `discarded`. Changes from before:
+
+| Crate | Before | Now |
+|---|---|---|
+| HTTP, TLS | `total_dispatched` also counted packets then dropped because the queue was full | only packets queued |
+| HTTP | `WorkerStats::dropped` also counted packets the worker failed to process | only packets not queued; processing errors are logged at debug level, as in TCP and TLS |
+| TCP, TLS | packets passed to `dispatch` while the pool was stopping were not counted | counted as `dropped` |
+| HTTP | packets dropped while stopping counted only in `total_dropped` | also counted on their worker |
+| TLS | packets with no TCP flow (too short, not IP) were dropped at dispatch | queued on worker 0, which finds nothing in them; new `WorkerPool::worker_index_for_packet`, as in TCP and HTTP |
+
+New fields: `WorkerStats::dispatched`, `WorkerStats::discarded`, `PoolStats::total_discarded`.
+Code that builds these structs with a struct literal must add them:
+
+```rust
+// before
+WorkerStats { id: 0, queue_size: 0, dropped: 0 }
+// after
+WorkerStats { id: 0, queue_size: 0, dispatched: 0, dropped: 0, discarded: 0 }
+```
+
+### `huginn-net-http`: request and response on the same worker
+
+The parallel flow hash now puts both directions of a connection on the same worker. Before,
+a request and its response could land on different workers and the response was not reported
+(about 3 in 4 connections with 4 workers). No API change.
+
+---
+
 ## v2.1.0 → v2.2.0
 
 **Crate:** [`huginn-net-tls`](huginn-net-tls). Same types if you consume TLS through

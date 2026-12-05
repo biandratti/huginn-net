@@ -2,6 +2,7 @@
 
 use std::io::{IsTerminal, Write};
 use std::net::IpAddr;
+use std::time::Duration;
 
 use clap::Subcommand;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -16,6 +17,29 @@ pub struct FilterOptions {
 
     #[arg(short = 'I', long = "ip")]
     pub ip: Option<String>,
+}
+
+/// How the analyzer stops after Ctrl-C (or at the end of a pcap).
+#[derive(clap::Args, Debug)]
+pub struct ShutdownOptions {
+    /// Seconds to keep capturing after Ctrl-C, so connections in progress can complete
+    #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
+    pub drain_delay: u64,
+
+    /// Seconds parallel workers may spend on packets already queued once capture has stopped;
+    /// what is left is reported as discarded (0 stops at once)
+    #[arg(long = "shutdown-timeout", value_name = "SECS", default_value_t = 5)]
+    pub shutdown_timeout: u64,
+}
+
+impl ShutdownOptions {
+    pub fn drain_delay(&self) -> Duration {
+        Duration::from_secs(self.drain_delay)
+    }
+
+    pub fn shutdown_timeout(&self) -> Duration {
+        Duration::from_secs(self.shutdown_timeout)
+    }
 }
 
 #[derive(Subcommand, Debug)]

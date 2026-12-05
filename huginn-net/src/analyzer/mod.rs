@@ -29,10 +29,11 @@ use huginn_net_tls::output::TlsClientOutput;
 use pcap_file::pcap::PcapReader;
 use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
+use std::io::ErrorKind;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use tracing::{debug, error};
+use tracing::debug;
 use ttl_cache::TtlCache;
 
 #[cfg(feature = "db")]
@@ -42,8 +43,9 @@ use huginn_net_db::Database;
 pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
-use huginn_net_tcp::FilterConfig;
 pub use huginn_net_tcp::observable::ObservableTcp;
+use huginn_net_tcp::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
+use huginn_net_tcp::{FilterConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
 
 /// Configuration for protocol analysis
@@ -123,6 +125,7 @@ pub struct HuginnNet<'a> {
     observed_os: observed_os::ObservedOsCache,
     pub(crate) config: AnalysisConfig,
     filter_config: Option<FilterConfig>,
+    shutdown_config: ShutdownConfig,
     #[cfg(not(feature = "db"))]
     _lifetime: std::marker::PhantomData<&'a ()>,
 }
@@ -188,6 +191,7 @@ impl<'a> HuginnNet<'a> {
             observed_os: observed_os::ObservedOsCache::new(connection_tracker_size),
             config,
             filter_config: None,
+            shutdown_config: ShutdownConfig::default(),
         })
     }
 
@@ -216,6 +220,7 @@ impl<'a> HuginnNet<'a> {
             http_processors: HttpProcessors::new(),
             config,
             filter_config: None,
+            shutdown_config: ShutdownConfig::default(),
             _lifetime: std::marker::PhantomData,
         })
     }
@@ -235,43 +240,34 @@ impl<'a> HuginnNet<'a> {
         self
     }
 
+    /// Configure how analysis stops (builder pattern). After the cancel signal, capture and
+    /// processing continue for `drain_delay`. `shutdown_timeout` does not apply: this
+    /// analyzer is sequential and has no queue. See [`ShutdownConfig`].
+    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
+        self.shutdown_config = config;
+        self
+    }
+
     fn process_with<F>(
         &mut self,
-        mut packet_fn: F,
+        packet_fn: F,
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError>
     where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetError>>,
+        F: FnMut() -> Next<HuginnNetError>,
     {
-        while let Some(packet_result) = packet_fn() {
-            if let Some(ref cancel) = cancel_signal {
-                if cancel.load(Ordering::Relaxed) {
-                    debug!("Cancellation signal received, stopping packet processing");
-                    break;
+        let drain_delay = self.shutdown_config.drain_delay;
+        run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
+            if let Some(ref filter) = self.filter_config {
+                if !huginn_net_tcp::raw_filter::apply(&packet, filter) {
+                    debug!("Filtered out packet before parsing");
+                    return true;
                 }
             }
-
-            match packet_result {
-                Ok(packet) => {
-                    if let Some(ref filter) = self.filter_config {
-                        if !huginn_net_tcp::raw_filter::apply(&packet, filter) {
-                            debug!("Filtered out packet before parsing");
-                            continue;
-                        }
-                    }
-
-                    let output = self.analyze_tcp(&packet);
-                    if sender.send(output).is_err() {
-                        error!("Receiver dropped, stopping packet processing");
-                        break;
-                    }
-                }
-                Err(e) => {
-                    error!("Failed to read packet: {}", e);
-                }
-            }
-        }
+            let output = self.analyze_tcp(&packet);
+            sender.send(output).is_ok()
+        });
         Ok(())
     }
 
@@ -304,7 +300,12 @@ impl<'a> HuginnNet<'a> {
 
         debug!("Using network interface: {}", interface.name);
 
-        let config = Config { promiscuous: true, ..Config::default() };
+        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        let config = Config {
+            promiscuous: true,
+            read_timeout: Some(CAPTURE_POLL_INTERVAL),
+            ..Config::default()
+        };
 
         let (_tx, mut rx) = match datalink::channel(&interface, config) {
             Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
@@ -322,10 +323,11 @@ impl<'a> HuginnNet<'a> {
 
         self.process_with(
             move || match rx.next() {
-                Ok(packet) => Some(Ok(packet.to_vec())),
-                Err(e) => Some(Err(HuginnNetError::MissConfiguration(format!(
+                Ok(packet) => Next::Packet(packet.to_vec()),
+                Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
+                Err(e) => Next::Error(HuginnNetError::MissConfiguration(format!(
                     "Error receiving packet: {e}"
-                )))),
+                ))),
             },
             sender,
             cancel_signal,
@@ -356,11 +358,11 @@ impl<'a> HuginnNet<'a> {
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Some(Ok(packet.data().to_vec())),
-                Some(Err(e)) => Some(Err(HuginnNetError::MissConfiguration(format!(
+                Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
+                Some(Err(e)) => Next::Error(HuginnNetError::MissConfiguration(format!(
                     "Error reading PCAP packet: {e}"
-                )))),
-                None => None,
+                ))),
+                None => Next::End,
             },
             sender,
             cancel_signal,
