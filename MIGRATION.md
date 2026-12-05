@@ -34,16 +34,34 @@ let analyzer = HuginnNetTcp::new(1000)
     .with_shutdown(ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() });
 ```
 
-### New fields in `PoolStats` and `WorkerStats`
+### Pool statistics: same counters in every crate
 
-`PoolStats::total_discarded` and `WorkerStats::discarded` count packets still queued when the
-shutdown timeout expired. Code that builds these structs with a struct literal must add them:
+`PoolStats` and `WorkerStats` now mean the same thing in TCP, HTTP and TLS. Every packet passed
+to `dispatch` is counted once, on the worker its flow hash selects:
+
+- `dispatched`: queued to the worker.
+- `dropped`: not queued, because the worker's queue was full or the pool was stopping.
+- `discarded` (new): still queued when the shutdown timeout expired, never processed.
+
+Each `total_*` in `PoolStats` is the sum of that counter over `workers`, and once the pool has
+stopped, `dispatched` is the packets processed plus `discarded`. Changes from before:
+
+| Crate | Before | Now |
+|---|---|---|
+| HTTP, TLS | `total_dispatched` also counted packets then dropped because the queue was full | only packets queued |
+| HTTP | `WorkerStats::dropped` also counted packets the worker failed to process | only packets not queued; processing errors are logged at debug level, as in TCP and TLS |
+| TCP, TLS | packets passed to `dispatch` while the pool was stopping were not counted | counted as `dropped` |
+| HTTP | packets dropped while stopping counted only in `total_dropped` | also counted on their worker |
+| TLS | packets with no TCP flow (too short, not IP) were dropped at dispatch | queued on worker 0, which finds nothing in them; new `WorkerPool::worker_index_for_packet`, as in TCP and HTTP |
+
+New fields: `WorkerStats::dispatched`, `WorkerStats::discarded`, `PoolStats::total_discarded`.
+Code that builds these structs with a struct literal must add them:
 
 ```rust
 // before
 WorkerStats { id: 0, queue_size: 0, dropped: 0 }
 // after
-WorkerStats { id: 0, queue_size: 0, dropped: 0, discarded: 0 }
+WorkerStats { id: 0, queue_size: 0, dispatched: 0, dropped: 0, discarded: 0 }
 ```
 
 ### `huginn-net-http`: request and response on the same worker
