@@ -1,11 +1,28 @@
-//! How an analyzer stops, in sequential and in parallel mode.
+//! Analyzer lifecycle: how an analyzer stops, in sequential and in parallel mode.
 //!
 //! ```text
-//!  cancel ──▶ drain_delay ──────────────▶ capture stops ──▶ shutdown_timeout ──▶ return
-//!             (still capturing and                          (workers finish the
-//!              processing)                                   packets already queued)
-//!  end of input ─────────────────────────▶ capture stops ──▶ shutdown_timeout ──▶ return
+//!   RUNNING      capture and process packets
+//!      |
+//!      | cancel signal                               end of input (pcap)
+//!      v                                                    |
+//!   DRAINING     keep capturing and processing              |
+//!      |         for drain_delay                            |
+//!      |                                                    |
+//!      | drain_delay elapsed, or end of input               |
+//!      v                                                    |
+//!   FINISHING    capture stopped; workers finish the  <-----+
+//!      |         packets already in their queues
+//!      |
+//!      | queues empty, or shutdown_timeout elapsed
+//!      | (packets still queued are discarded)
+//!      v
+//!   STOPPED      analyze_network / analyze_pcap returns
 //! ```
+//!
+//! - DRAINING is skipped when `drain_delay` is zero.
+//! - FINISHING is immediate in sequential mode, which has no queue.
+//! - Packets discarded at the `shutdown_timeout` deadline are not processed and are counted in
+//!   the pool statistics (`total_discarded`).
 //!
 //! The same phases apply to every analyzer, so a capture stopped by a cancel signal and a pcap
 //! that reached its end both report every packet that was accepted, unless the timeout cuts the
@@ -27,7 +44,7 @@ pub const CAPTURE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 ///   so connections in progress can complete. Default: zero (stop capturing at once).
 /// - `shutdown_timeout`: once capture has stopped (cancel plus `drain_delay`, or end of a pcap),
 ///   how long parallel workers may keep processing the packets already in their queues. Packets
-///   still queued at the deadline are not processed and are counted as `abandoned` in the pool
+///   still queued at the deadline are not processed and are counted as `discarded` in the pool
 ///   statistics. Zero stops at once. Default: 5 seconds. Sequential mode has no queue, so the
 ///   timeout does not apply to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,9 +167,9 @@ pub fn drain_queue<T>(
             Err(_) => return 0,
         }
     }
-    let mut abandoned = 0u64;
+    let mut discarded = 0u64;
     while rx.try_recv().is_ok() {
-        abandoned = abandoned.saturating_add(1);
+        discarded = discarded.saturating_add(1);
     }
-    abandoned
+    discarded
 }

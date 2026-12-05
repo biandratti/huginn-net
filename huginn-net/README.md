@@ -247,10 +247,26 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 
 ### Stopping
 
-After the cancel signal, `analyze_network` and `analyze_pcap` keep capturing for `drain_delay`
-(default: 0), set with `with_shutdown(ShutdownConfig { .. })`. Capture notices the cancel
-signal within 100 ms even when no traffic arrives. This analyzer is sequential, so
-`shutdown_timeout` does not apply; see the protocol crates for parallel mode.
+`analyze_network` and `analyze_pcap` go through this lifecycle, configured with
+`with_shutdown(ShutdownConfig { .. })`:
+
+```text
+  RUNNING      capture and process packets
+     |
+     | cancel signal                               end of input (pcap)
+     v                                                    |
+  DRAINING     keep capturing and processing              |
+     |         for drain_delay                            |
+     |                                                    |
+     | drain_delay elapsed, or end of input               |
+     v                                                    |
+  STOPPED      analyze_network / analyze_pcap returns <---+
+```
+
+`drain_delay` (default: 0) keeps capturing after the cancel signal, so connections in progress
+can complete. Zero skips DRAINING. Capture notices the cancel signal within 100 ms even when no
+traffic arrives. This analyzer is sequential, so `shutdown_timeout` does not apply; see the
+protocol crates for parallel mode and its FINISHING phase.
 
 > **Note:** This crate provides sequential (single-threaded) analysis for all protocols. For production high-throughput scenarios, use the protocol-specific crates (`huginn-net-tcp`, `huginn-net-http`, `huginn-net-tls`) with their optimized parallel processing modes.
 

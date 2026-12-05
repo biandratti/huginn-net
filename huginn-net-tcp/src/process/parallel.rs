@@ -43,15 +43,15 @@ pub struct WorkerStats {
     /// Number of packets dropped by this worker
     pub dropped: u64,
     /// Packets still queued when the shutdown timeout expired, never processed
-    pub abandoned: u64,
+    pub discarded: u64,
 }
 
 impl std::fmt::Display for WorkerStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Worker {}: queue_size={}, dropped={}, abandoned={}",
-            self.id, self.queue_size, self.dropped, self.abandoned
+            "Worker {}: queue_size={}, dropped={}, discarded={}",
+            self.id, self.queue_size, self.dropped, self.discarded
         )
     }
 }
@@ -64,7 +64,7 @@ pub struct PoolStats {
     /// Total packets dropped
     pub total_dropped: u64,
     /// Total packets still queued when the shutdown timeout expired, never processed
-    pub total_abandoned: u64,
+    pub total_discarded: u64,
     /// Per-worker statistics
     pub workers: Vec<WorkerStats>,
 }
@@ -73,8 +73,8 @@ impl std::fmt::Display for PoolStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(
             f,
-            "TCP Pool Stats - packets dispatched: {}, packets dropped: {}, packets abandoned: {}",
-            self.total_dispatched, self.total_dropped, self.total_abandoned
+            "TCP Pool Stats - packets dispatched: {}, packets dropped: {}, packets discarded: {}",
+            self.total_dispatched, self.total_dropped, self.total_discarded
         )?;
         for worker in &self.workers {
             writeln!(f, "  {worker}")?;
@@ -93,7 +93,7 @@ pub struct WorkerPool {
     dispatched_count: AtomicU64,
     dropped_count: AtomicU64,
     worker_dropped: Vec<AtomicU64>,
-    worker_abandoned: Vec<AtomicU64>,
+    worker_discarded: Vec<AtomicU64>,
     pub batch_size: usize,
     pub timeout_ms: u64,
 }
@@ -167,7 +167,7 @@ impl WorkerPool {
 
         let worker_dropped: Vec<AtomicU64> =
             (0..num_workers.get()).map(|_| AtomicU64::new(0)).collect();
-        let worker_abandoned: Vec<AtomicU64> =
+        let worker_discarded: Vec<AtomicU64> =
             (0..num_workers.get()).map(|_| AtomicU64::new(0)).collect();
 
         Ok(Self {
@@ -179,7 +179,7 @@ impl WorkerPool {
             dispatched_count: AtomicU64::new(0),
             dropped_count: AtomicU64::new(0),
             worker_dropped,
-            worker_abandoned,
+            worker_discarded,
             batch_size,
             timeout_ms,
         })
@@ -218,7 +218,7 @@ impl WorkerPool {
                         filter_config.as_ref(),
                     )
                 });
-                tracing::debug!("TCP worker {worker_id} stopping, {left} packets abandoned");
+                tracing::debug!("TCP worker {worker_id} stopping, {left} packets discarded");
                 return left;
             }
 
@@ -355,16 +355,16 @@ impl WorkerPool {
                 id,
                 queue_size: sender.len(),
                 dropped: self.worker_dropped[id].load(Ordering::Relaxed),
-                abandoned: self.worker_abandoned[id].load(Ordering::Relaxed),
+                discarded: self.worker_discarded[id].load(Ordering::Relaxed),
             });
         }
 
         PoolStats {
             total_dispatched: self.dispatched_count.load(Ordering::Relaxed),
             total_dropped: self.dropped_count.load(Ordering::Relaxed),
-            total_abandoned: workers
+            total_discarded: workers
                 .iter()
-                .fold(0u64, |total, w| total.saturating_add(w.abandoned)),
+                .fold(0u64, |total, w| total.saturating_add(w.discarded)),
             workers,
         }
     }
@@ -381,7 +381,7 @@ impl WorkerPool {
 
     /// Stops accepting packets and waits for the workers to finish the packets already in
     /// their queues, for at most `timeout`. Packets still queued at the deadline are not
-    /// processed and are counted as `abandoned` in [`Self::stats`]. With a zero timeout the
+    /// processed and are counted as `discarded` in [`Self::stats`]. With a zero timeout the
     /// workers stop after the packet they are processing.
     ///
     /// Once this returns, every worker has stopped and [`Self::stats`] is final.
@@ -394,10 +394,10 @@ impl WorkerPool {
             Ok(mut workers) => std::mem::take(&mut *workers),
             Err(_) => return,
         };
-        for ((handle, sender), abandoned) in handles
+        for ((handle, sender), discarded) in handles
             .into_iter()
             .zip(self.packet_senders.iter())
-            .zip(&self.worker_abandoned)
+            .zip(&self.worker_discarded)
         {
             let left = handle.join().unwrap_or_else(|_| {
                 tracing::error!("TCP worker panicked");
@@ -406,7 +406,7 @@ impl WorkerPool {
             // A packet dispatched from another thread while the worker was stopping can still
             // be queued: it will never be processed.
             let queued = u64::try_from(sender.len()).unwrap_or(u64::MAX);
-            abandoned.fetch_add(left.saturating_add(queued), Ordering::Relaxed);
+            discarded.fetch_add(left.saturating_add(queued), Ordering::Relaxed);
         }
     }
 }

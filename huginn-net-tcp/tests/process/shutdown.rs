@@ -165,12 +165,12 @@ fn test_shutdown_and_wait_processes_every_queued_packet() {
 
     let stats = pool.stats();
     assert_eq!(stats.total_dropped, 0);
-    assert_eq!(stats.total_abandoned, 0);
+    assert_eq!(stats.total_discarded, 0);
     assert_eq!(rx.try_iter().count(), PACKETS);
 }
 
 /// With a zero timeout the workers stop at once. Every dispatched packet is either
-/// processed or counted as abandoned.
+/// processed or counted as discarded.
 #[test]
 fn test_shutdown_and_wait_zero_timeout_accounts_for_every_packet() {
     const PACKETS: usize = 2_000;
@@ -191,12 +191,12 @@ fn test_shutdown_and_wait_zero_timeout_accounts_for_every_packet() {
     let stats = pool.stats();
     let processed = u64::try_from(rx.try_iter().count()).unwrap_or(u64::MAX);
     assert_eq!(stats.total_dropped, 0);
-    assert_eq!(processed.saturating_add(stats.total_abandoned), stats.total_dispatched);
+    assert_eq!(processed.saturating_add(stats.total_discarded), stats.total_dispatched);
     let per_worker = stats
         .workers
         .iter()
-        .fold(0u64, |total, w| total.saturating_add(w.abandoned));
-    assert_eq!(per_worker, stats.total_abandoned);
+        .fold(0u64, |total, w| total.saturating_add(w.discarded));
+    assert_eq!(per_worker, stats.total_discarded);
 }
 
 /// `shutdown` returns at once; the workers still finish their queue.

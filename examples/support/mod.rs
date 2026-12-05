@@ -27,7 +27,7 @@ pub struct ShutdownOptions {
     pub drain_delay: u64,
 
     /// Seconds parallel workers may spend on packets already queued once capture has stopped;
-    /// what is left is reported as abandoned (0 stops at once)
+    /// what is left is reported as discarded (0 stops at once)
     #[arg(long = "shutdown-timeout", value_name = "SECS", default_value_t = 5)]
     pub shutdown_timeout: u64,
 }

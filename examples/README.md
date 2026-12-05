@@ -159,7 +159,7 @@ RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-captur
 Ctrl-C stops the capture. Two flags, set before the subcommand, control how:
 
 - `--drain-delay <SECS>` (default 0): keep capturing and processing for this long after Ctrl-C, so connections in progress can complete. All CLIs.
-- `--shutdown-timeout <SECS>` (default 5): in parallel mode, how long workers may spend on packets already queued once capture has stopped (Ctrl-C plus drain delay, or end of a pcap). Packets still queued at the deadline are reported as abandoned in the pool stats; 0 stops at once. `cli-tcp`, `cli-tls` and `cli-http` only; `cli` is sequential.
+- `--shutdown-timeout <SECS>` (default 5): in parallel mode, how long workers may spend on packets already queued once capture has stopped (Ctrl-C plus drain delay, or end of a pcap). Packets still queued at the deadline are reported as discarded in the pool stats; 0 stops at once. `cli-tcp`, `cli-tls` and `cli-http` only; `cli` is sequential.
 
 ```
 # Keep capturing 10 s after Ctrl-C, then give the workers up to 30 s to finish

@@ -36,14 +36,14 @@ let analyzer = HuginnNetTcp::new(1000)
 
 ### New fields in `PoolStats` and `WorkerStats`
 
-`PoolStats::total_abandoned` and `WorkerStats::abandoned` count packets still queued when the
+`PoolStats::total_discarded` and `WorkerStats::discarded` count packets still queued when the
 shutdown timeout expired. Code that builds these structs with a struct literal must add them:
 
 ```rust
 // before
 WorkerStats { id: 0, queue_size: 0, dropped: 0 }
 // after
-WorkerStats { id: 0, queue_size: 0, dropped: 0, abandoned: 0 }
+WorkerStats { id: 0, queue_size: 0, dropped: 0, discarded: 0 }
 ```
 
 ### `huginn-net-http`: request and response on the same worker

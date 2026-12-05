@@ -104,7 +104,7 @@ fn analyze_sequential(path: &Path) -> Vec<TlsClientOutput> {
     receiver.try_iter().collect()
 }
 
-/// Runs the analyzer in parallel mode. Returns the results and the abandoned packet count.
+/// Runs the analyzer in parallel mode. Returns the results and the discarded packet count.
 fn analyze_parallel(
     path: &Path,
     workers: usize,
@@ -127,18 +127,18 @@ fn analyze_parallel(
         .stats()
         .unwrap_or_else(|| panic!("parallel mode has no pool stats"));
     assert_eq!(stats.total_dropped, 0, "dispatch dropped packets, the queue is too small");
-    (receiver.try_iter().collect(), stats.total_abandoned)
+    (receiver.try_iter().collect(), stats.total_discarded)
 }
 
 fn assert_same_as_sequential(name: &str, workers: usize) {
     let path = synthetic_pcap(name);
     let sequential = client_ports(&analyze_sequential(&path));
-    let (results, abandoned) = analyze_parallel(&path, workers, ShutdownConfig::default());
+    let (results, discarded) = analyze_parallel(&path, workers, ShutdownConfig::default());
     let _ = std::fs::remove_file(&path);
 
     let expected: Vec<u16> = (0..CONNECTIONS).map(|i| 20000u16.wrapping_add(i)).collect();
     assert_eq!(sequential, expected, "sequential: one ClientHello per connection");
-    assert_eq!(abandoned, 0, "parallel with {workers} workers abandoned packets");
+    assert_eq!(discarded, 0, "parallel with {workers} workers discarded packets");
     assert_eq!(results.len(), sequential.len(), "parallel with {workers} workers: ClientHellos");
     assert_eq!(client_ports(&results), sequential, "parallel with {workers} workers");
 }
@@ -158,14 +158,14 @@ fn test_parallel_reports_like_sequential() {
 /// finishing the queue. Only some packets produce a ClientHello, so the check is that the
 /// counts stay within bounds.
 #[test]
-fn test_parallel_zero_shutdown_timeout_reports_abandoned() {
+fn test_parallel_zero_shutdown_timeout_reports_discarded() {
     let path = synthetic_pcap("timeout");
     let shutdown = ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() };
-    let (results, abandoned) = analyze_parallel(&path, 1, shutdown);
+    let (results, discarded) = analyze_parallel(&path, 1, shutdown);
     let _ = std::fs::remove_file(&path);
 
     let packets_per_connection = 37u64;
     let total = u64::from(CONNECTIONS).saturating_mul(packets_per_connection);
     assert!(results.len() <= usize::from(CONNECTIONS));
-    assert!(abandoned <= total);
+    assert!(discarded <= total);
 }
