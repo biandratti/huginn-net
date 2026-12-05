@@ -183,7 +183,8 @@ impl WorkerPool {
         let mut batch = Vec::with_capacity(config.batch_size);
 
         loop {
-            if shutdown_flag.load(Ordering::Relaxed) {
+            // On shutdown, finish the packets already queued before stopping.
+            if shutdown_flag.load(Ordering::Relaxed) && rx.is_empty() {
                 debug!("HTTP worker {} received shutdown signal", worker_id);
                 break;
             }
@@ -228,7 +229,7 @@ impl WorkerPool {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    if shutdown_flag.load(Ordering::Relaxed) {
+                    if shutdown_flag.load(Ordering::Relaxed) && rx.is_empty() {
                         debug!("HTTP worker {} received shutdown signal", worker_id);
                         break;
                     }
@@ -325,6 +326,9 @@ impl WorkerPool {
     }
 
     /// Initiates graceful shutdown of the worker pool.
+    ///
+    /// New packets are no longer accepted. Each worker processes the packets already in its
+    /// queue, sends their results, and then stops.
     pub fn shutdown(&self) {
         self.shutdown_flag.store(true, Ordering::Relaxed);
 
