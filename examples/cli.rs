@@ -28,6 +28,17 @@ struct Args {
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
+
+    /// TLS key log file (SSLKEYLOGFILE format) used to decrypt HTTP/2 over TLS for Akamai
+    /// fingerprints. Read once for `pcap`, followed for `live`.
+    #[cfg(feature = "http-akamai-keylog")]
+    #[arg(long = "keylog")]
+    keylog: Option<String>,
+
+    /// How long a connection waits for its key log secret, in milliseconds.
+    #[cfg(feature = "http-akamai-keylog")]
+    #[arg(long = "keylog-wait", default_value = "2000")]
+    keylog_wait: u64,
 }
 
 #[derive(Subcommand, Debug)]
@@ -105,7 +116,7 @@ fn main() {
     #[cfg(feature = "db")]
     tracing::debug!("Loaded p0f TCP+HTTP database successfully");
 
-    thread::spawn(move || {
+    let analysis = thread::spawn(move || {
         let filter_config = build_filter(&args.filter);
 
         #[cfg(feature = "db")]
@@ -125,6 +136,27 @@ fn main() {
             analyzer = analyzer.with_filter(filter_cfg.clone());
         }
 
+        #[cfg(feature = "http-akamai-keylog")]
+        if let Some(path) = args.keylog.as_deref() {
+            use huginn_net::{KeylogConfig, KeylogSource};
+            let source = match args.command {
+                Commands::Live { .. } => KeylogSource::Follow(path.into()),
+                Commands::Pcap { .. } => KeylogSource::File(path.into()),
+            };
+            let config = KeylogConfig::new(source)
+                .pending_timeout(std::time::Duration::from_millis(args.keylog_wait.max(1)));
+            analyzer = match analyzer.with_keylog(config) {
+                Ok(analyzer) => {
+                    info!("Key log decryption enabled ({path})");
+                    analyzer
+                }
+                Err(e) => {
+                    error!("Cannot use key log: {e}");
+                    return;
+                }
+            };
+        }
+
         let result = match args.command {
             Commands::Live { interface } => {
                 info!("Starting live capture on interface: {interface}");
@@ -139,6 +171,8 @@ fn main() {
         if let Err(e) = result {
             error!("Analysis failed: {e}");
         }
+        #[cfg(feature = "http-akamai-keylog")]
+        info!("Key log stats: {:?}", analyzer.keylog_stats());
     });
 
     for output in receiver {
@@ -150,6 +184,8 @@ fn main() {
         print_human(&output);
     }
 
+    // Wait for the analysis thread so its final messages (key log stats) are printed.
+    let _ = analysis.join();
     info!("Analysis shutdown completed");
 }
 
@@ -234,6 +270,19 @@ fn print_human(output: &FingerprintResult) {
                     (server.name.as_str(), server.family.as_deref(), server.variant.as_deref())
                 },
             )))
+            .emit();
+    }
+    #[cfg(any(feature = "http-akamai-cleartext", feature = "http-akamai-keylog"))]
+    if let Some(akamai) = &output.http_akamai {
+        support::Event::new(support::Kind::HttpAkamai)
+            .between(
+                &akamai.source.ip,
+                akamai.source.port,
+                &akamai.destination.ip,
+                akamai.destination.port,
+            )
+            .signature(&akamai.fingerprint.fingerprint)
+            .note(akamai.transport.to_string())
             .emit();
     }
     if let Some(tls) = &output.tls_client {
