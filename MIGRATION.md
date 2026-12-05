@@ -2,6 +2,58 @@
 
 ---
 
+## Unreleased
+
+**Crates:** [`huginn-net-tcp`](huginn-net-tcp), [`huginn-net-http`](huginn-net-http),
+[`huginn-net-tls`](huginn-net-tls), [`huginn-net`](huginn-net).
+
+### Shutdown: queued packets are processed
+
+Before, parallel workers stopped as soon as shutdown was requested and dropped the packets
+still in their queues. `analyze_pcap` dispatches the whole file and then shuts down, so in
+parallel mode most of a pcap could go unreported. Now:
+
+- `analyze_network` / `analyze_pcap` in parallel mode return only after the workers have
+  processed their queues (or `shutdown_timeout` expired), so `stats()` is final when they
+  return.
+- `WorkerPool::shutdown` still returns at once, but the workers now finish their queue before
+  stopping. `WorkerPool::shutdown_and_wait(timeout)` is new and waits for them.
+- Live capture uses a 100 ms read timeout, so the cancel signal is noticed even when no traffic
+  arrives. Before, capture stopped only on the next packet.
+- New `with_shutdown(ShutdownConfig { drain_delay, shutdown_timeout })` on every analyzer.
+  Defaults: `drain_delay` 0 (stop capturing at once, as before), `shutdown_timeout` 5 s.
+
+To keep the old behavior of dropping queued packets, use a zero `shutdown_timeout`:
+
+```rust
+use huginn_net_tcp::{HuginnNetTcp, ShutdownConfig};
+use std::time::Duration;
+
+let analyzer = HuginnNetTcp::new(1000)
+    .with_parallel(4, 100, 32, 10)
+    .with_shutdown(ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() });
+```
+
+### New fields in `PoolStats` and `WorkerStats`
+
+`PoolStats::total_abandoned` and `WorkerStats::abandoned` count packets still queued when the
+shutdown timeout expired. Code that builds these structs with a struct literal must add them:
+
+```rust
+// before
+WorkerStats { id: 0, queue_size: 0, dropped: 0 }
+// after
+WorkerStats { id: 0, queue_size: 0, dropped: 0, abandoned: 0 }
+```
+
+### `huginn-net-http`: request and response on the same worker
+
+The parallel flow hash now puts both directions of a connection on the same worker. Before,
+a request and its response could land on different workers and the response was not reported
+(about 3 in 4 connections with 4 workers). No API change.
+
+---
+
 ## v2.1.0 → v2.2.0
 
 **Crate:** [`huginn-net-tls`](huginn-net-tls). Same types if you consume TLS through

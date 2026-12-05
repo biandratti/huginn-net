@@ -245,6 +245,13 @@ The library supports packet filtering to reduce processing overhead and focus on
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net/latest/huginn_net/filter/index.html) for complete details.
 
+### Stopping
+
+After the cancel signal, `analyze_network` and `analyze_pcap` keep capturing for `drain_delay`
+(default: 0), set with `with_shutdown(ShutdownConfig { .. })`. Capture notices the cancel
+signal within 100 ms even when no traffic arrives. This analyzer is sequential, so
+`shutdown_timeout` does not apply; see the protocol crates for parallel mode.
+
 > **Note:** This crate provides sequential (single-threaded) analysis for all protocols. For production high-throughput scenarios, use the protocol-specific crates (`huginn-net-tcp`, `huginn-net-http`, `huginn-net-tls`) with their optimized parallel processing modes.
 
 ### Example Output

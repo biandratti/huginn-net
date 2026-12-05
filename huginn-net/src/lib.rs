@@ -105,7 +105,7 @@ pub use huginn_net_tls::output::TlsClientOutput;
 pub use huginn_net_tcp::observable::ObservableTcp;
 
 pub use huginn_net_tcp;
-pub use huginn_net_tcp::{FilterConfig, IpFilter, PortFilter, SubnetFilter};
+pub use huginn_net_tcp::{FilterConfig, IpFilter, PortFilter, ShutdownConfig, SubnetFilter};
 
 pub use huginn_net_http;
 pub use huginn_net_http::{

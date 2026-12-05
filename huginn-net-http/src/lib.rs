@@ -95,6 +95,7 @@ pub use http2::process::{Http2Processor, parse_http2_request};
 pub use http2::{HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, Http2Parser};
 pub use matcher_api::{HttpMatcher, HttpRequestMatch, HttpResponseMatch, UaOsMatch};
 pub use output::*;
+pub use process::ShutdownConfig;
 pub use process::{
     DispatchResult, PoolStats, SharedHttpMatcher, SharedObservedOsSource, WorkerPool, WorkerStats,
 };
@@ -175,4 +176,9 @@ pub mod parallel {
 
 pub mod raw_filter {
     pub use crate::filter::raw::*;
+}
+
+#[doc(hidden)]
+pub mod shutdown {
+    pub use crate::process::shutdown::*;
 }

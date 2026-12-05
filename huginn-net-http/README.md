@@ -241,6 +241,31 @@ The library supports packet filtering to reduce processing overhead and focus on
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net-http/latest/huginn_net_http/filter/index.html) for complete details.
 
+### Stopping
+
+`analyze_network` and `analyze_pcap` stop in two phases, set with `with_shutdown`:
+
+1. After the cancel signal, capture and processing continue for `drain_delay` (default: 0).
+   Capture notices the cancel signal within 100 ms even when no traffic arrives.
+2. Capture stops (also at the end of a pcap). In parallel mode the workers finish the packets
+   already in their queues, for at most `shutdown_timeout` (default: 5 s). `analyze_*`
+   returns once they have stopped. Packets still queued at the deadline are counted in
+   `stats().total_abandoned`.
+
+```rust
+use huginn_net_http::{HuginnNetHttp, ShutdownConfig};
+use std::time::Duration;
+
+let analyzer = HuginnNetHttp::new(1000)
+    .with_parallel(4, 1000, 32, 10)
+    .with_shutdown(ShutdownConfig {
+        drain_delay: Duration::from_secs(2),
+        shutdown_timeout: Duration::from_secs(5),
+    });
+```
+
+A `shutdown_timeout` of zero stops at once and leaves queued packets unprocessed.
+
 ### Example Output
 
 ```text

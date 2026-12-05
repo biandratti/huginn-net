@@ -59,6 +59,10 @@ pub mod parallel {
 pub mod raw_filter {
     pub use crate::filter::raw::*;
 }
+#[doc(hidden)]
+pub mod shutdown {
+    pub use crate::process::shutdown::*;
+}
 
 // Re-exports: public API surface
 pub use analyzer::HuginnNetTls;
@@ -68,6 +72,7 @@ pub use fingerprint::*;
 pub use output::*;
 pub use parser::TlsClientHelloReader;
 pub use process::parallel::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
+pub use process::shutdown::ShutdownConfig;
 pub use process::tls::{
     parse_tls_client_hello, parse_tls_client_hello_ja4, process_tls_ipv4, process_tls_ipv6,
 };

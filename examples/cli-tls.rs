@@ -107,7 +107,7 @@ fn main() {
 
     let cancel_signal = Arc::new(AtomicBool::new(false));
     let ctrl_c_signal = cancel_signal.clone();
-    let thread_cancel_signal = cancel_signal.clone();
+    let thread_cancel_signal = cancel_signal;
 
     let mut analyzer = match &args.command {
         Commands::Live { mode } => match mode {
@@ -158,15 +158,10 @@ fn main() {
     }
 
     let worker_pool_monitor = analyzer.worker_pool();
-    let worker_pool_shutdown = worker_pool_monitor.clone();
 
     if let Err(e) = ctrlc::set_handler(move || {
         info!("Received signal, initiating graceful shutdown...");
         ctrl_c_signal.store(true, Ordering::Relaxed);
-
-        if let Some(ref pool) = worker_pool_shutdown {
-            pool.shutdown();
-        }
     }) {
         error!("Error setting signal handler: {e}");
         return;
@@ -209,12 +204,8 @@ fn main() {
         });
     }
 
+    // Ends once the analyzer has stopped, including the results produced while it drains.
     for output in receiver {
-        if cancel_signal.load(Ordering::Relaxed) {
-            info!("Shutdown signal received, stopping result processing");
-            break;
-        }
-
         print_tls(&output);
 
         if let Some(ref pool) = worker_pool_monitor {

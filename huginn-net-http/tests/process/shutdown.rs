@@ -1,0 +1,132 @@
+use huginn_net_http::ShutdownConfig;
+use huginn_net_http::shutdown::{Next, run_capture};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[test]
+fn test_shutdown_config_defaults() {
+    let config = ShutdownConfig::default();
+    assert_eq!(config.drain_delay, Duration::ZERO);
+    assert_eq!(config.shutdown_timeout, Duration::from_secs(5));
+}
+
+#[test]
+fn test_run_capture_stops_at_end_of_input() {
+    let mut packets = vec![vec![1u8], vec![2u8], vec![3u8]].into_iter();
+    let mut seen = Vec::new();
+    run_capture::<String>(
+        || packets.next().map_or(Next::End, Next::Packet),
+        None,
+        Duration::ZERO,
+        |packet| {
+            seen.push(packet);
+            true
+        },
+    );
+    assert_eq!(seen, vec![vec![1u8], vec![2u8], vec![3u8]]);
+}
+
+#[test]
+fn test_run_capture_continues_after_read_errors() {
+    let mut steps = vec![
+        Next::Error("bad packet".to_string()),
+        Next::Packet(vec![1u8]),
+        Next::Idle,
+        Next::Packet(vec![2u8]),
+    ]
+    .into_iter();
+    let mut seen = 0usize;
+    run_capture(
+        || steps.next().unwrap_or(Next::End),
+        None,
+        Duration::ZERO,
+        |_| {
+            seen = seen.saturating_add(1);
+            true
+        },
+    );
+    assert_eq!(seen, 2);
+}
+
+#[test]
+fn test_run_capture_stops_when_handler_refuses() {
+    let mut handled = 0usize;
+    run_capture::<String>(
+        || Next::Packet(vec![0u8]),
+        None,
+        Duration::ZERO,
+        |_| {
+            handled = handled.saturating_add(1);
+            handled < 3
+        },
+    );
+    assert_eq!(handled, 3);
+}
+
+/// With no traffic, a live source only returns `Idle`. Cancel must still stop the capture;
+/// before `Idle` existed the read blocked until the next packet.
+#[test]
+fn test_run_capture_sees_cancel_without_traffic() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let canceller = Arc::clone(&cancel);
+    let setter = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        canceller.store(true, Ordering::Relaxed);
+    });
+
+    let start = Instant::now();
+    run_capture::<String>(
+        || {
+            thread::sleep(Duration::from_millis(1));
+            Next::Idle
+        },
+        Some(&cancel),
+        Duration::ZERO,
+        |_| true,
+    );
+    let _ = setter.join();
+    assert!(start.elapsed() < Duration::from_secs(5), "capture did not stop on cancel");
+}
+
+/// After cancel, packets keep being processed for `drain_delay`, then capture stops.
+#[test]
+fn test_run_capture_keeps_capturing_for_drain_delay() {
+    let cancel = AtomicBool::new(true);
+    let drain_delay = Duration::from_millis(100);
+    let mut handled = 0usize;
+    let start = Instant::now();
+    run_capture::<String>(
+        || {
+            thread::sleep(Duration::from_millis(5));
+            Next::Packet(vec![0u8])
+        },
+        Some(&cancel),
+        drain_delay,
+        |_| {
+            handled = handled.saturating_add(1);
+            true
+        },
+    );
+    let elapsed = start.elapsed();
+    assert!(elapsed >= drain_delay, "stopped before the drain delay: {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(5), "did not stop after the drain delay");
+    assert!(handled > 1, "packets after cancel were not processed: {handled}");
+}
+
+#[test]
+fn test_run_capture_without_drain_delay_stops_at_once() {
+    let cancel = AtomicBool::new(true);
+    let mut handled = 0usize;
+    run_capture::<String>(
+        || Next::Packet(vec![0u8]),
+        Some(&cancel),
+        Duration::ZERO,
+        |_| {
+            handled = handled.saturating_add(1);
+            true
+        },
+    );
+    assert_eq!(handled, 0);
+}

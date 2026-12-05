@@ -297,12 +297,13 @@ fn test_concurrent_dispatch() {
 
 #[test]
 fn test_worker_stats_display() {
-    let worker = WorkerStats { id: 0, queue_size: 5, dropped: 10 };
+    let worker = WorkerStats { id: 0, queue_size: 5, dropped: 10, abandoned: 4 };
 
     let output = format!("{worker}");
     assert!(output.contains("Worker 0"));
     assert!(output.contains("queue_size=5"));
     assert!(output.contains("dropped=10"));
+    assert!(output.contains("abandoned=4"));
 }
 
 #[test]
@@ -310,15 +311,17 @@ fn test_pool_stats_display() {
     let stats = PoolStats {
         total_dispatched: 100,
         total_dropped: 5,
+        total_abandoned: 7,
         workers: vec![
-            WorkerStats { id: 0, queue_size: 2, dropped: 3 },
-            WorkerStats { id: 1, queue_size: 1, dropped: 2 },
+            WorkerStats { id: 0, queue_size: 2, dropped: 3, abandoned: 4 },
+            WorkerStats { id: 1, queue_size: 1, dropped: 2, abandoned: 3 },
         ],
     };
 
     let output = format!("{stats}");
     assert!(output.contains("dispatched: 100"));
     assert!(output.contains("dropped: 5"));
+    assert!(output.contains("abandoned: 7"));
     assert!(output.contains("Worker 0"));
     assert!(output.contains("Worker 1"));
 }

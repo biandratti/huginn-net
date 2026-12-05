@@ -1,3 +1,4 @@
+use super::shutdown::{StopSignal, drain_queue};
 use super::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
 use crate::error::HuginnNetTcpError;
 use crate::filter::FilterConfig;
@@ -8,9 +9,10 @@ use crate::parser::hash as packet_hash;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crossbeam_channel::{Sender, TrySendError, bounded};
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 type SharedMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 
@@ -40,14 +42,16 @@ pub struct WorkerStats {
     pub queue_size: usize,
     /// Number of packets dropped by this worker
     pub dropped: u64,
+    /// Packets still queued when the shutdown timeout expired, never processed
+    pub abandoned: u64,
 }
 
 impl std::fmt::Display for WorkerStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Worker {}: queue_size={}, dropped={}",
-            self.id, self.queue_size, self.dropped
+            "Worker {}: queue_size={}, dropped={}, abandoned={}",
+            self.id, self.queue_size, self.dropped, self.abandoned
         )
     }
 }
@@ -59,6 +63,8 @@ pub struct PoolStats {
     pub total_dispatched: u64,
     /// Total packets dropped
     pub total_dropped: u64,
+    /// Total packets still queued when the shutdown timeout expired, never processed
+    pub total_abandoned: u64,
     /// Per-worker statistics
     pub workers: Vec<WorkerStats>,
 }
@@ -67,8 +73,8 @@ impl std::fmt::Display for PoolStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(
             f,
-            "TCP Pool Stats - packets dispatched: {}, packets dropped: {}",
-            self.total_dispatched, self.total_dropped
+            "TCP Pool Stats - packets dispatched: {}, packets dropped: {}, packets abandoned: {}",
+            self.total_dispatched, self.total_dropped, self.total_abandoned
         )?;
         for worker in &self.workers {
             writeln!(f, "  {worker}")?;
@@ -79,14 +85,15 @@ impl std::fmt::Display for PoolStats {
 
 /// Worker pool for parallel TCP processing with hash-based dispatch.
 pub struct WorkerPool {
-    _workers: Vec<thread::JoinHandle<()>>,
+    workers: Mutex<Vec<thread::JoinHandle<u64>>>,
     packet_senders: Arc<Vec<Sender<Vec<u8>>>>,
     result_sender: Arc<Mutex<Option<std::sync::mpsc::Sender<TcpAnalysisResult>>>>,
-    shutdown_flag: Arc<AtomicBool>,
+    stop: Arc<StopSignal>,
     pub num_workers: NonZeroUsize,
     dispatched_count: AtomicU64,
     dropped_count: AtomicU64,
     worker_dropped: Vec<AtomicU64>,
+    worker_abandoned: Vec<AtomicU64>,
     pub batch_size: usize,
     pub timeout_ms: u64,
 }
@@ -124,14 +131,14 @@ impl WorkerPool {
 
         let mut workers = Vec::new();
         let mut packet_senders = Vec::new();
-        let shutdown_flag = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(StopSignal::default());
 
         for worker_id in 0..num_workers.get() {
             let (tx, rx) = bounded::<Vec<u8>>(queue_size);
             packet_senders.push(tx);
 
             let result_sender_clone = result_sender.clone();
-            let shutdown_flag_clone = Arc::clone(&shutdown_flag);
+            let stop_clone = Arc::clone(&stop);
 
             let worker_matcher = matcher.as_ref().map(Arc::clone);
             let worker_filter = filter_config.clone();
@@ -144,10 +151,10 @@ impl WorkerPool {
                         rx,
                         result_sender_clone,
                         worker_matcher,
-                        shutdown_flag_clone,
+                        stop_clone,
                         WorkerConfig { batch_size, timeout_ms, max_connections },
                         worker_filter,
-                    );
+                    )
                 })
                 .map_err(|e| {
                     HuginnNetTcpError::Misconfiguration(format!(
@@ -160,16 +167,19 @@ impl WorkerPool {
 
         let worker_dropped: Vec<AtomicU64> =
             (0..num_workers.get()).map(|_| AtomicU64::new(0)).collect();
+        let worker_abandoned: Vec<AtomicU64> =
+            (0..num_workers.get()).map(|_| AtomicU64::new(0)).collect();
 
         Ok(Self {
-            _workers: workers,
+            workers: Mutex::new(workers),
             packet_senders: Arc::new(packet_senders),
             result_sender: Arc::new(Mutex::new(Some(result_sender))),
-            shutdown_flag,
+            stop,
             num_workers,
             dispatched_count: AtomicU64::new(0),
             dropped_count: AtomicU64::new(0),
             worker_dropped,
+            worker_abandoned,
             batch_size,
             timeout_ms,
         })
@@ -180,10 +190,10 @@ impl WorkerPool {
         rx: crossbeam_channel::Receiver<Vec<u8>>,
         result_sender: std::sync::mpsc::Sender<TcpAnalysisResult>,
         matcher: Option<SharedMatcher>,
-        shutdown_flag: Arc<AtomicBool>,
+        stop: Arc<StopSignal>,
         config: WorkerConfig,
         filter_config: Option<FilterConfig>,
-    ) {
+    ) -> u64 {
         use crossbeam_channel::RecvTimeoutError;
         use std::time::Duration;
 
@@ -197,23 +207,25 @@ impl WorkerPool {
         let timeout = Duration::from_millis(config.timeout_ms);
 
         loop {
-            if shutdown_flag.load(Ordering::Relaxed) {
-                tracing::debug!("TCP worker {worker_id} received shutdown signal");
-                break;
+            if stop.is_stopping() {
+                // Finish the packets already queued, up to the shutdown deadline.
+                let left = drain_queue(&rx, &stop, |packet| {
+                    Self::process_packet(
+                        &packet,
+                        &mut connection_tracker,
+                        matcher_ref,
+                        &result_sender,
+                        filter_config.as_ref(),
+                    )
+                });
+                tracing::debug!("TCP worker {worker_id} stopping, {left} packets abandoned");
+                return left;
             }
 
             // Blocking receive for first packet in batch
             let first_packet = match rx.recv_timeout(timeout) {
                 Ok(packet) => packet,
-                Err(RecvTimeoutError::Timeout) => {
-                    if shutdown_flag.load(Ordering::Relaxed) {
-                        tracing::debug!(
-                            "TCP worker {worker_id} received shutdown signal during timeout"
-                        );
-                        break;
-                    }
-                    continue;
-                }
+                Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     tracing::debug!("TCP worker {worker_id}: channel disconnected");
                     break;
@@ -244,7 +256,7 @@ impl WorkerPool {
                             filter_config.as_ref(),
                         ) {
                             tracing::debug!("TCP worker {worker_id}: result channel closed");
-                            return;
+                            return 0;
                         }
                     }
                     Err(_) => break, // No more packets available, continue to next batch
@@ -253,6 +265,7 @@ impl WorkerPool {
         }
 
         tracing::debug!("TCP worker {worker_id} exiting");
+        0
     }
 
     /// Processes a single packet and sends the result.
@@ -315,7 +328,7 @@ impl WorkerPool {
     /// always go to the same worker, maintaining state consistency.
     pub fn dispatch(&self, packet: Vec<u8>) -> DispatchResult {
         // Check if pool is shutting down
-        if self.shutdown_flag.load(Ordering::Relaxed) {
+        if self.stop.is_stopping() {
             return DispatchResult::Dropped;
         }
 
@@ -342,22 +355,58 @@ impl WorkerPool {
                 id,
                 queue_size: sender.len(),
                 dropped: self.worker_dropped[id].load(Ordering::Relaxed),
+                abandoned: self.worker_abandoned[id].load(Ordering::Relaxed),
             });
         }
 
         PoolStats {
             total_dispatched: self.dispatched_count.load(Ordering::Relaxed),
             total_dropped: self.dropped_count.load(Ordering::Relaxed),
+            total_abandoned: workers
+                .iter()
+                .fold(0u64, |total, w| total.saturating_add(w.abandoned)),
             workers,
         }
     }
 
-    /// Initiates graceful shutdown of the worker pool.
+    /// Stops accepting packets. Each worker processes the packets already in its queue and
+    /// then stops. Returns at once; use [`Self::shutdown_and_wait`] to wait for the workers.
     pub fn shutdown(&self) {
-        self.shutdown_flag.store(true, Ordering::Relaxed);
+        self.stop.stop(None);
         // Drop result sender to signal workers
         if let Ok(mut sender) = self.result_sender.lock() {
             *sender = None;
+        }
+    }
+
+    /// Stops accepting packets and waits for the workers to finish the packets already in
+    /// their queues, for at most `timeout`. Packets still queued at the deadline are not
+    /// processed and are counted as `abandoned` in [`Self::stats`]. With a zero timeout the
+    /// workers stop after the packet they are processing.
+    ///
+    /// Once this returns, every worker has stopped and [`Self::stats`] is final.
+    pub fn shutdown_and_wait(&self, timeout: Duration) {
+        self.stop.stop(Some(timeout));
+        if let Ok(mut sender) = self.result_sender.lock() {
+            *sender = None;
+        }
+        let handles = match self.workers.lock() {
+            Ok(mut workers) => std::mem::take(&mut *workers),
+            Err(_) => return,
+        };
+        for ((handle, sender), abandoned) in handles
+            .into_iter()
+            .zip(self.packet_senders.iter())
+            .zip(&self.worker_abandoned)
+        {
+            let left = handle.join().unwrap_or_else(|_| {
+                tracing::error!("TCP worker panicked");
+                0
+            });
+            // A packet dispatched from another thread while the worker was stopping can still
+            // be queued: it will never be processed.
+            let queued = u64::try_from(sender.len()).unwrap_or(u64::MAX);
+            abandoned.fetch_add(left.saturating_add(queued), Ordering::Relaxed);
         }
     }
 }

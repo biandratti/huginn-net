@@ -5,14 +5,16 @@ use crate::output::TlsClientOutput;
 use crate::parser::TlsClientHelloReader;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::process::parallel::WorkerPool;
+use crate::process::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig, run_capture};
 use crate::process::{FlowKey, process_ipv4_packet, process_ipv6_packet};
 use pcap_file::pcap::PcapReader;
 use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
+use std::io::ErrorKind;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use tracing::{debug, error};
+use tracing::debug;
 use ttl_cache::TtlCache;
 
 /// Configuration for parallel processing
@@ -77,6 +79,7 @@ pub struct HuginnNetTls {
     filter_config: Option<FilterConfig>,
     max_connections: usize,
     s1_excluded_extensions: Arc<[u16]>,
+    shutdown_config: ShutdownConfig,
 }
 
 impl HuginnNetTls {
@@ -92,7 +95,16 @@ impl HuginnNetTls {
             filter_config: None,
             max_connections,
             s1_excluded_extensions: Arc::from([]),
+            shutdown_config: ShutdownConfig::default(),
         }
+    }
+
+    /// Configure how analysis stops (builder pattern): how long to keep capturing after the
+    /// cancel signal, and how long parallel workers may take to finish the packets already
+    /// queued. See [`ShutdownConfig`].
+    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
+        self.shutdown_config = config;
+        self
     }
 
     /// Enable parallel processing (builder pattern).
@@ -179,22 +191,25 @@ impl HuginnNetTls {
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError>
     where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetTlsError>>,
+        F: FnMut() -> Next<HuginnNetTlsError>,
     {
         if self.parallel_config.is_some() {
             self.process_parallel(packet_fn, cancel_signal)
         } else {
-            self.process_sequential(packet_fn, sender, cancel_signal)
+            self.process_sequential(packet_fn, sender, cancel_signal);
+            Ok(())
         }
     }
 
+    /// Dispatches every packet to the worker pool, then stops the pool and waits for the
+    /// workers to finish the packets already queued (up to the shutdown timeout).
     fn process_parallel<F>(
         &mut self,
-        mut packet_fn: F,
+        packet_fn: F,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError>
     where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetTlsError>>,
+        F: FnMut() -> Next<HuginnNetTlsError>,
     {
         let worker_pool = self
             .worker_pool
@@ -206,66 +221,42 @@ impl HuginnNetTls {
             })?
             .clone();
 
-        while let Some(packet_result) = packet_fn() {
-            if let Some(ref cancel) = cancel_signal {
-                if cancel.load(Ordering::Relaxed) {
-                    debug!("Cancellation signal received, stopping packet processing");
-                    break;
-                }
-            }
+        run_capture(
+            packet_fn,
+            cancel_signal.as_deref(),
+            self.shutdown_config.drain_delay,
+            |packet| {
+                let _ = worker_pool.dispatch(packet);
+                true
+            },
+        );
 
-            match packet_result {
-                Ok(packet) => {
-                    let _ = worker_pool.dispatch(packet);
-                }
-                Err(e) => {
-                    error!("Failed to read packet: {e}");
-                }
-            }
-        }
-
-        worker_pool.shutdown();
+        worker_pool.shutdown_and_wait(self.shutdown_config.shutdown_timeout);
         Ok(())
     }
 
     fn process_sequential<F>(
         &mut self,
-        mut packet_fn: F,
+        packet_fn: F,
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetTlsError>
-    where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetTlsError>>,
+    ) where
+        F: FnMut() -> Next<HuginnNetTlsError>,
     {
-        while let Some(packet_result) = packet_fn() {
-            if let Some(ref cancel) = cancel_signal {
-                if cancel.load(Ordering::Relaxed) {
-                    debug!("Cancellation signal received, stopping packet processing");
-                    break;
+        let drain_delay = self.shutdown_config.drain_delay;
+        run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
+            match self.process_packet(&packet) {
+                Ok(Some(result)) => sender.send(result).is_ok(),
+                Ok(None) => {
+                    debug!("No TLS found, continuing packet processing");
+                    true
+                }
+                Err(tls_error) => {
+                    debug!("Error processing packet: {tls_error}");
+                    true
                 }
             }
-
-            match packet_result {
-                Ok(packet) => match self.process_packet(&packet) {
-                    Ok(Some(result)) => {
-                        if sender.send(result).is_err() {
-                            error!("Receiver dropped, stopping packet processing");
-                            break;
-                        }
-                    }
-                    Ok(None) => {
-                        debug!("No TLS found, continuing packet processing");
-                    }
-                    Err(tls_error) => {
-                        debug!("Error processing packet: {tls_error}");
-                    }
-                },
-                Err(e) => {
-                    error!("Failed to read packet: {e}");
-                }
-            }
-        }
-        Ok(())
+        });
     }
 
     /// Captures and analyzes packets on the specified network interface.
@@ -290,7 +281,12 @@ impl HuginnNetTls {
 
         debug!("Using network interface: {}", interface.name);
 
-        let config = Config { promiscuous: true, ..Config::default() };
+        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        let config = Config {
+            promiscuous: true,
+            read_timeout: Some(CAPTURE_POLL_INTERVAL),
+            ..Config::default()
+        };
 
         let (_tx, mut rx) = match datalink::channel(&interface, config) {
             Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
@@ -302,9 +298,10 @@ impl HuginnNetTls {
 
         self.process_with(
             move || match rx.next() {
-                Ok(packet) => Some(Ok(packet.to_vec())),
+                Ok(packet) => Next::Packet(packet.to_vec()),
+                Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
                 Err(e) => {
-                    Some(Err(HuginnNetTlsError::Parse(format!("Error receiving packet: {e}"))))
+                    Next::Error(HuginnNetTlsError::Parse(format!("Error receiving packet: {e}")))
                 }
             },
             sender,
@@ -329,11 +326,11 @@ impl HuginnNetTls {
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Some(Ok(packet.data().to_vec())),
+                Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
                 Some(Err(e)) => {
-                    Some(Err(HuginnNetTlsError::Parse(format!("Error reading PCAP packet: {e}"))))
+                    Next::Error(HuginnNetTlsError::Parse(format!("Error reading PCAP packet: {e}")))
                 }
-                None => None,
+                None => Next::End,
             },
             sender,
             cancel_signal,
