@@ -7,7 +7,7 @@ use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::parser::hash as packet_hash;
 use crate::parser::packet::{IpPacket, parse_packet};
-use crossbeam_channel::{Sender, TrySendError, bounded};
+use crossbeam_channel::{Sender, bounded};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,16 +33,23 @@ pub enum DispatchResult {
     Dropped,
 }
 
-/// Statistics for a single worker.
+/// Statistics of one worker of the parallel-mode pool.
+///
+/// Every packet passed to `dispatch` is counted once, on the worker its flow hash selects, as
+/// either `dispatched` or `dropped`. Once the pool has stopped, `dispatched` is the packets
+/// processed plus `discarded`.
+///
+/// - `id`: worker index.
+/// - `queue_size`: packets waiting in its queue when the stats were read.
+/// - `dispatched`: packets queued to this worker.
+/// - `dropped`: packets not queued because its queue was full or the pool was stopping.
+/// - `discarded`: packets still in its queue when the shutdown timeout expired, never processed.
 #[derive(Debug, Clone)]
 pub struct WorkerStats {
-    /// Worker ID
     pub id: usize,
-    /// Current queue size
     pub queue_size: usize,
-    /// Number of packets dropped by this worker
+    pub dispatched: u64,
     pub dropped: u64,
-    /// Packets still queued when the shutdown timeout expired, never processed
     pub discarded: u64,
 }
 
@@ -50,22 +57,25 @@ impl std::fmt::Display for WorkerStats {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Worker {}: queue_size={}, dropped={}, discarded={}",
-            self.id, self.queue_size, self.dropped, self.discarded
+            "Worker {}: queue_size={}, dispatched={}, dropped={}, discarded={}",
+            self.id, self.queue_size, self.dispatched, self.dropped, self.discarded
         )
     }
 }
 
-/// Statistics for the entire worker pool.
+/// Statistics of the parallel-mode worker pool, accumulated since it started. Each total is the
+/// sum of that counter over `workers`.
+///
+/// - `total_dispatched`: packets queued to a worker.
+/// - `total_dropped`: packets not queued because a queue was full or the pool was stopping.
+/// - `total_discarded`: packets still queued when the shutdown timeout expired, never
+///   processed.
+/// - `workers`: the counters of each worker.
 #[derive(Debug, Clone)]
 pub struct PoolStats {
-    /// Total packets dispatched
     pub total_dispatched: u64,
-    /// Total packets dropped
     pub total_dropped: u64,
-    /// Total packets still queued when the shutdown timeout expired, never processed
     pub total_discarded: u64,
-    /// Per-worker statistics
     pub workers: Vec<WorkerStats>,
 }
 
@@ -83,6 +93,14 @@ impl std::fmt::Display for PoolStats {
     }
 }
 
+/// Counters of one worker. The pool totals in [`PoolStats`] are their sums.
+#[derive(Debug, Default)]
+struct WorkerCounters {
+    dispatched: AtomicU64,
+    dropped: AtomicU64,
+    discarded: AtomicU64,
+}
+
 /// Worker pool for parallel TCP processing with hash-based dispatch.
 pub struct WorkerPool {
     workers: Mutex<Vec<thread::JoinHandle<u64>>>,
@@ -90,10 +108,7 @@ pub struct WorkerPool {
     result_sender: Arc<Mutex<Option<std::sync::mpsc::Sender<TcpAnalysisResult>>>>,
     stop: Arc<StopSignal>,
     pub num_workers: NonZeroUsize,
-    dispatched_count: AtomicU64,
-    dropped_count: AtomicU64,
-    worker_dropped: Vec<AtomicU64>,
-    worker_discarded: Vec<AtomicU64>,
+    counters: Vec<WorkerCounters>,
     pub batch_size: usize,
     pub timeout_ms: u64,
 }
@@ -165,21 +180,15 @@ impl WorkerPool {
             workers.push(handle);
         }
 
-        let worker_dropped: Vec<AtomicU64> =
-            (0..num_workers.get()).map(|_| AtomicU64::new(0)).collect();
-        let worker_discarded: Vec<AtomicU64> =
-            (0..num_workers.get()).map(|_| AtomicU64::new(0)).collect();
-
         Ok(Self {
             workers: Mutex::new(workers),
             packet_senders: Arc::new(packet_senders),
             result_sender: Arc::new(Mutex::new(Some(result_sender))),
             stop,
             num_workers,
-            dispatched_count: AtomicU64::new(0),
-            dropped_count: AtomicU64::new(0),
-            worker_dropped,
-            worker_discarded,
+            counters: (0..num_workers.get())
+                .map(|_| WorkerCounters::default())
+                .collect(),
             batch_size,
             timeout_ms,
         })
@@ -327,44 +336,46 @@ impl WorkerPool {
     /// Uses hash-based assignment to ensure packets from the same source IP
     /// always go to the same worker, maintaining state consistency.
     pub fn dispatch(&self, packet: Vec<u8>) -> DispatchResult {
-        // Check if pool is shutting down
-        if self.stop.is_stopping() {
-            return DispatchResult::Dropped;
-        }
-
         let worker_id = self.worker_index_for_packet(&packet);
-
-        match self.packet_senders[worker_id].try_send(packet) {
-            Ok(()) => {
-                self.dispatched_count.fetch_add(1, Ordering::Relaxed);
-                DispatchResult::Queued
-            }
-            Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
-                self.dropped_count.fetch_add(1, Ordering::Relaxed);
-                self.worker_dropped[worker_id].fetch_add(1, Ordering::Relaxed);
-                DispatchResult::Dropped
-            }
+        let (Some(sender), Some(counters)) =
+            (self.packet_senders.get(worker_id), self.counters.get(worker_id))
+        else {
+            // Not reached: the worker index is always below the number of workers.
+            return DispatchResult::Dropped;
+        };
+        if !self.stop.is_stopping() && sender.try_send(packet).is_ok() {
+            counters.dispatched.fetch_add(1, Ordering::Relaxed);
+            DispatchResult::Queued
+        } else {
+            counters.dropped.fetch_add(1, Ordering::Relaxed);
+            DispatchResult::Dropped
         }
     }
 
+    /// Current statistics of the pool and of each worker.
     pub fn stats(&self) -> PoolStats {
-        let mut workers = Vec::new();
-
-        for (id, sender) in self.packet_senders.iter().enumerate() {
-            workers.push(WorkerStats {
+        let workers: Vec<WorkerStats> = self
+            .packet_senders
+            .iter()
+            .zip(&self.counters)
+            .enumerate()
+            .map(|(id, (sender, counters))| WorkerStats {
                 id,
                 queue_size: sender.len(),
-                dropped: self.worker_dropped[id].load(Ordering::Relaxed),
-                discarded: self.worker_discarded[id].load(Ordering::Relaxed),
-            });
-        }
-
-        PoolStats {
-            total_dispatched: self.dispatched_count.load(Ordering::Relaxed),
-            total_dropped: self.dropped_count.load(Ordering::Relaxed),
-            total_discarded: workers
+                dispatched: counters.dispatched.load(Ordering::Relaxed),
+                dropped: counters.dropped.load(Ordering::Relaxed),
+                discarded: counters.discarded.load(Ordering::Relaxed),
+            })
+            .collect();
+        let total = |count: fn(&WorkerStats) -> u64| {
+            workers
                 .iter()
-                .fold(0u64, |total, w| total.saturating_add(w.discarded)),
+                .fold(0u64, |total, w| total.saturating_add(count(w)))
+        };
+        PoolStats {
+            total_dispatched: total(|w| w.dispatched),
+            total_dropped: total(|w| w.dropped),
+            total_discarded: total(|w| w.discarded),
             workers,
         }
     }
@@ -394,10 +405,10 @@ impl WorkerPool {
             Ok(mut workers) => std::mem::take(&mut *workers),
             Err(_) => return,
         };
-        for ((handle, sender), discarded) in handles
+        for ((handle, sender), counters) in handles
             .into_iter()
             .zip(self.packet_senders.iter())
-            .zip(&self.worker_discarded)
+            .zip(&self.counters)
         {
             let left = handle.join().unwrap_or_else(|_| {
                 tracing::error!("TCP worker panicked");
@@ -406,7 +417,9 @@ impl WorkerPool {
             // A packet dispatched from another thread while the worker was stopping can still
             // be queued: it will never be processed.
             let queued = u64::try_from(sender.len()).unwrap_or(u64::MAX);
-            discarded.fetch_add(left.saturating_add(queued), Ordering::Relaxed);
+            counters
+                .discarded
+                .fetch_add(left.saturating_add(queued), Ordering::Relaxed);
         }
     }
 }
