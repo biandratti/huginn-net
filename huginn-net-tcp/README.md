@@ -24,7 +24,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Same accuracy as p0f** - Validated against extensive device testing
 - **Pure Rust implementation** - No system libraries required
-- **Exceptional performance** - 1.25M pps for full analysis, 166.7M pps detection (fewer features enabled means higher throughput)
+- **Exceptional performance** - 2.55M pps for full analysis, 109M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TCP signatures, MTU values, uptime data, and other observable signals for custom fingerprinting and analysis
@@ -136,14 +136,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (sender, receiver) = mpsc::channel::<TcpAnalysisResult>();
 
-    // Live capture (use parallel mode for high throughput)
+    // Live capture (sequential here; see "Parallel mode" below)
     std::thread::spawn(move || {
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
         }
     });
 
-    // Or PCAP analysis (always use sequential mode)
+    // Or PCAP analysis (sequential or parallel)
     // std::thread::spawn(move || {
     //     if let Err(e) = analyzer.analyze_pcap("capture.pcap", sender, None) {
     //         eprintln!("Analysis error: {e}");
@@ -209,6 +209,57 @@ The library supports packet filtering to reduce processing overhead and focus on
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net-tcp/latest/huginn_net_tcp/filter/index.html) for complete details.
 
+### Parallel mode
+
+```rust
+use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
+
+let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
+let analyzer = HuginnNetTcp::new(1000).with_parallel(config);
+```
+
+Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
+returning. Packets of one source IP always go to the same worker, which keeps that connection
+state; `max_connections` applies per worker. When a worker's queue (default 1000 packets) is
+full, the packet is dropped and counted rather than slowing capture down.
+
+**When it helps:** for TCP alone, rarely. Processing a TCP packet costs about as much as
+handing it to a worker, and one thread dispatches every packet, so in the benchmarks
+sequential mode stayed faster even with thousands of hosts
+([benches](../benches/README.md#many-flows)). Measure before choosing parallel mode.
+
+### Statistics
+
+```rust
+let stats = analyzer.stats(); // cheap handle: clone it, read it from any thread
+// ... analyze_network / analyze_pcap runs on another thread ...
+println!("{}", stats.snapshot());
+// tcp: packets=43 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+```
+
+`stats().snapshot()` returns an `AnalyzerStats`, in sequential and parallel mode alike:
+
+- `packets`: read from the capture; once a run has ended,
+  `packets == processed + dropped + discarded`.
+- `processed`, `filtered` (rejected by the filter), `errors` (processing failed).
+- `results`: results sent on the channel, per kind: `syn`, `syn_ack`, `mtu`, `uptime` (client and server uptime each count once). Only packets that carry
+  something produce a result.
+- `pool`: parallel mode only. `dispatched`, `dropped` (queue full), `discarded` (still queued
+  at the shutdown timeout), and the same per worker plus its current `queued` depth.
+
+The counters are monotonic, cumulative over every `analyze_*` call, and cost one plain store
+per event (no locks, no telemetry dependency). To export them (OpenTelemetry, Prometheus, ...),
+read `metrics()` when your backend collects. `metrics::CATALOG` lists every metric up front
+(name such as `huginn_net.packets.processed`, unit, counter or gauge), for backends that
+register instruments first:
+
+```rust
+for m in stats.snapshot().metrics() {
+    // m.name, m.unit, m.monotonic, m.value; attributes m.protocol ("tcp"),
+    // m.worker (parallel mode) and m.result (result kind, for huginn_net.results)
+}
+```
+
 ### Stopping
 
 `analyze_network` and `analyze_pcap` go through this lifecycle, configured with `with_shutdown`:
@@ -236,15 +287,15 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
   can complete. Zero skips DRAINING. Capture notices the cancel signal within 100 ms even when
   no traffic arrives.
 - `shutdown_timeout` (default: 5 s) limits FINISHING in parallel mode. Packets still queued at
-  the deadline are not processed and are counted in `stats().total_discarded`. Sequential mode
-  has no queue, so FINISHING is immediate.
+  the deadline are not processed and are counted as `discarded` in the statistics. Sequential
+  mode has no queue, so FINISHING is immediate.
 
 ```rust
-use huginn_net_tcp::{HuginnNetTcp, ShutdownConfig};
+use huginn_net_tcp::{HuginnNetTcp, ParallelConfig, ShutdownConfig};
 use std::time::Duration;
 
 let analyzer = HuginnNetTcp::new(1000)
-    .with_parallel(4, 1000, 32, 10)
+    .with_parallel(ParallelConfig::new(4)?)
     .with_shutdown(ShutdownConfig {
         drain_delay: Duration::from_secs(2),
         shutdown_timeout: Duration::from_secs(5),

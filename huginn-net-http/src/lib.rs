@@ -53,6 +53,17 @@
 //! # Akamai HTTP/2 fingerprinting only, no p0f path compiled in at all.
 //! huginn-net-http = { version = "2.0.0", features = ["akamai"] }
 //! ```
+//!
+//! ## Parallel mode and statistics
+//!
+//! [`HuginnNetHttp::with_parallel`] takes a [`ParallelConfig`] (workers, queue size per worker);
+//! packets are routed to workers by flow (both directions of a connection on one worker).
+//! [`HuginnNetHttp::stats`] returns a [`StatsHandle`] whose [`StatsHandle::snapshot`] gives an
+//! [`AnalyzerStats`] in either mode: packets processed, filtered and failed, results per kind,
+//! and in parallel mode the pool ([`PoolStats`]: dispatched, dropped, discarded, per worker).
+//! [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] feed an application's telemetry backend
+//! without a dependency here.
+//! [`ShutdownConfig`] sets how a run stops (see [`HuginnNetHttp::with_shutdown`]).
 
 // ---------------------------------------------------------------------------
 // Domain modules (canonical locations)

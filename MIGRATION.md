@@ -7,68 +7,115 @@
 **Crates:** [`huginn-net-tcp`](huginn-net-tcp), [`huginn-net-http`](huginn-net-http),
 [`huginn-net-tls`](huginn-net-tls), [`huginn-net`](huginn-net).
 
-### Shutdown: queued packets are processed
+The three protocol crates now share one worker pool, one statistics model and one shutdown
+lifecycle. Most code changes in three places: `with_parallel`, `init_pool` and `stats()`.
 
-Before, parallel workers stopped as soon as shutdown was requested and dropped the packets
-still in their queues. `analyze_pcap` dispatches the whole file and then shuts down, so in
-parallel mode most of a pcap could go unreported. Now:
-
-- `analyze_network` / `analyze_pcap` in parallel mode return only after the workers have
-  processed their queues (or `shutdown_timeout` expired), so `stats()` is final when they
-  return.
-- `WorkerPool::shutdown` still returns at once, but the workers now finish their queue before
-  stopping. `WorkerPool::shutdown_and_wait(timeout)` is new and waits for them.
-- Live capture uses a 100 ms read timeout, so the cancel signal is noticed even when no traffic
-  arrives. Before, capture stopped only on the next packet.
-- New `with_shutdown(ShutdownConfig { drain_delay, shutdown_timeout })` on every analyzer.
-  Defaults: `drain_delay` 0 (stop capturing at once, as before), `shutdown_timeout` 5 s.
-
-To keep the old behavior of dropping queued packets, use a zero `shutdown_timeout`:
-
-```rust
-use huginn_net_tcp::{HuginnNetTcp, ShutdownConfig};
-use std::time::Duration;
-
-let analyzer = HuginnNetTcp::new(1000)
-    .with_parallel(4, 100, 32, 10)
-    .with_shutdown(ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() });
-```
-
-### Pool statistics: same counters in every crate
-
-`PoolStats` and `WorkerStats` now mean the same thing in TCP, HTTP and TLS. Every packet passed
-to `dispatch` is counted once, on the worker its flow hash selects:
-
-- `dispatched`: queued to the worker.
-- `dropped`: not queued, because the worker's queue was full or the pool was stopping.
-- `discarded` (new): still queued when the shutdown timeout expired, never processed.
-
-Each `total_*` in `PoolStats` is the sum of that counter over `workers`, and once the pool has
-stopped, `dispatched` is the packets processed plus `discarded`. Changes from before:
-
-| Crate | Before | Now |
-|---|---|---|
-| HTTP, TLS | `total_dispatched` also counted packets then dropped because the queue was full | only packets queued |
-| HTTP | `WorkerStats::dropped` also counted packets the worker failed to process | only packets not queued; processing errors are logged at debug level, as in TCP and TLS |
-| TCP, TLS | packets passed to `dispatch` while the pool was stopping were not counted | counted as `dropped` |
-| HTTP | packets dropped while stopping counted only in `total_dropped` | also counted on their worker |
-| TLS | packets with no TCP flow (too short, not IP) were dropped at dispatch | queued on worker 0, which finds nothing in them; new `WorkerPool::worker_index_for_packet`, as in TCP and HTTP |
-
-New fields: `WorkerStats::dispatched`, `WorkerStats::discarded`, `PoolStats::total_discarded`.
-Code that builds these structs with a struct literal must add them:
+### Parallel mode: `ParallelConfig`, no `init_pool`
 
 ```rust
 // before
-WorkerStats { id: 0, queue_size: 0, dropped: 0 }
+let mut analyzer = HuginnNetTcp::new(1000).with_parallel(4, 1000, 32, 10);
+analyzer.init_pool(sender.clone())?;
+let pool = analyzer.worker_pool();
+analyzer.analyze_pcap(path, sender, None)?;
+
 // after
-WorkerStats { id: 0, queue_size: 0, dispatched: 0, dropped: 0, discarded: 0 }
+let mut analyzer = HuginnNetTcp::new(1000).with_parallel(ParallelConfig::new(4)?);
+analyzer.analyze_pcap(path, sender, None)?;
 ```
+
+- `with_parallel(workers, queue_size, batch_size, timeout_ms)` becomes
+  `with_parallel(ParallelConfig)`. `ParallelConfig::new(workers)` and `.with_queue_size(n)`
+  (default 1000) return `InvalidConfig` for zero. `batch_size` and `timeout_ms` are gone: a
+  worker blocks on its queue and processes packets as they come.
+- `init_pool` and `worker_pool()` are removed. Each `analyze_network` / `analyze_pcap` call starts
+  its workers and stops them before returning; the analyzer can run again afterwards.
+- `WorkerPool`, `DispatchResult` and the `parallel` module are no longer public.
+
+Same in `HuginnNetHttp` and `HuginnNetTls`.
+
+### Statistics: `stats()` returns a handle
+
+```rust
+// before: parallel mode only
+let stats: Option<PoolStats> = analyzer.stats();
+
+// after: both modes; take the handle before the run, read it from any thread
+let stats = analyzer.stats();
+analyzer.analyze_pcap(path, sender, None)?;
+let snapshot: AnalyzerStats = stats.snapshot(); // snapshot.pool: Option<PoolStats>
+println!("{snapshot}");
+```
+
+`AnalyzerStats` has `packets`, `processed`, `filtered`, `errors`, `results` (per result kind)
+and, in parallel mode, `pool`. Once a run has ended,
+`packets == processed + dropped + discarded`. Changes in `PoolStats` / `WorkerStats`:
+
+| Before | Now |
+|---|---|
+| `PoolStats::total_dispatched` / `total_dropped` | `dispatched` / `dropped`, packets queued / not queued (HTTP and TLS used to count dropped packets in `total_dispatched`) |
+| (none) | `PoolStats::discarded`: still queued when the shutdown timeout expired |
+| `WorkerStats::queue_size` | `queued` |
+| `WorkerStats::dropped` (HTTP: also processing failures) | `dropped`: only packets not queued; failures are `errors` |
+| (none) | `WorkerStats::{dispatched, discarded, processed, filtered, errors, results}` |
+
+The structs are `#[non_exhaustive]`: read them, do not build them. The counters are cumulative
+over the analyzer's lifetime. `with_parallel` starts them over (call `stats()` after it).
+
+New for telemetry: `AnalyzerStats::metrics()` and the `metrics` module (`CATALOG`, one
+`Descriptor` per metric). See the crate READMEs, section "Statistics".
+
+### Only results with content are sent
+
+`HuginnNetTcp`, `HuginnNetHttp` and `HuginnNet` sent one result per packet, mostly empty. They
+now send a result only when it carries something (TLS already did). Code that counted results
+to count packets should use `stats()`; `is_empty()` checks on received results are no longer
+needed.
+
+### Shutdown: queued packets are processed
+
+Before, `analyze_pcap` in parallel mode dispatched the file, then stopped the workers at once,
+and most of the queued packets were never processed. Now every `analyze_*` call goes through
+RUNNING, DRAINING, FINISHING, STOPPED (diagram in the crate READMEs, section "Stopping"):
+
+- New `with_shutdown(ShutdownConfig { drain_delay, shutdown_timeout })` on every analyzer.
+  `drain_delay` (default 0) keeps capturing after the cancel signal; `shutdown_timeout`
+  (default 5 s) bounds how long workers may spend on queued packets. What is left is counted as
+  `discarded`.
+- `analyze_*` returns once the workers are done, so `stats()` is final when it returns.
+- Live capture uses a 100 ms read timeout, so the cancel signal is noticed even when no traffic
+  arrives. Before, capture stopped only on the next packet.
+
+To drop queued packets as before, use `ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() }`.
+
+### Errors
+
+`Misconfiguration` is removed from `HuginnNetTcpError`, `HuginnNetHttpError` and
+`HuginnNetTlsError`. New variants: `InvalidConfig(InvalidConfig)` (a zero in `ParallelConfig`,
+also via `?` thanks to `From`) and `Io(std::io::Error)` (a worker thread could not be started).
+Match arms on `Misconfiguration` must go; an exhaustive `match` needs the two new arms.
+
+A packet that is not TCP (UDP, ICMP, ...) is no longer a processing error: it counts as
+processed and produces nothing.
 
 ### `huginn-net-http`: request and response on the same worker
 
 The parallel flow hash now puts both directions of a connection on the same worker. Before,
 a request and its response could land on different workers and the response was not reported
 (about 3 in 4 connections with 4 workers). No API change.
+
+### `huginn-net`: `stats()`
+
+`HuginnNet` gets `stats() -> HuginnNetStatsHandle`; its snapshot `HuginnNetStats` holds one
+`AnalyzerStats` per enabled protocol (`tcp`, `http`, `tls`; `None` when disabled in
+`AnalysisConfig`), with `metrics()` and `Display`. `FingerprintResult` implements `Default`.
+New re-exports: `AnalyzerStats`, `Metric`, `ResultCount`, `metrics`.
+
+### Example CLIs
+
+- `cli-tls`: `-b/--batch-size` and `-t/--timeout-ms` are removed.
+- All CLIs: `--stats-interval <SECS>` (default 10) logs the statistics while running;
+  `--drain-delay` and (parallel CLIs) `--shutdown-timeout` set the `ShutdownConfig`.
 
 ---
 

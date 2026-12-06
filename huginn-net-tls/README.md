@@ -29,7 +29,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Official JA4 (TCP)** - FoxIO spec for TLS ClientHello on TCP
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 84.6K pps sequential, 608.8K pps parallel (8 cores) (fewer features enabled means higher throughput)
+- **High performance** - 83K pps full JA4 analysis, 90M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](../benches/README.md))
 - **Parallel processing** - Multi-threaded worker pool for production workloads
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TLS extensions, cipher suites, SNI, ALPN, and other observable signals for custom fingerprinting and analysis
@@ -119,14 +119,14 @@ fn main() -> Result<(), HuginnNetTlsError> {
     
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
     
-    // Live capture (use parallel mode for high throughput)
+    // Live capture (sequential here; see "Parallel mode" below)
     std::thread::spawn(move || {
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
         }
     });
     
-    // Or PCAP analysis (always use sequential mode)
+    // Or PCAP analysis (sequential or parallel)
     // std::thread::spawn(move || {
     //     if let Err(e) = analyzer.analyze_pcap("capture.pcap", sender, None) {
     //         eprintln!("Analysis error: {e}");
@@ -153,6 +153,58 @@ The library supports packet filtering to reduce processing overhead and focus on
 - **Subnet Filter**: Filter by CIDR subnets (supports IPv4 and IPv6)
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net-tls/latest/huginn_net_tls/filter/index.html) for complete details.
+
+### Parallel mode
+
+```rust
+use huginn_net_tls::{HuginnNetTls, ParallelConfig};
+
+let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
+let analyzer = HuginnNetTls::new(1000).with_parallel(config);
+```
+
+Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
+returning. Both directions of a connection always go to the same worker, which keeps the
+ClientHello reassembly state; `max_connections` applies per worker. When a worker's queue
+(default 1000 packets) is full, the packet is dropped and counted rather than slowing capture
+down.
+
+**When it helps:** with many concurrent flows. ClientHello processing is expensive, so the
+pool scales well: in the benchmarks, 8 workers processed ~4.2× the packets of sequential mode
+with many flows, and nothing more with a single one
+([benches](../benches/README.md#many-flows)).
+
+### Statistics
+
+```rust
+let stats = analyzer.stats(); // cheap handle: clone it, read it from any thread
+// ... analyze_network / analyze_pcap runs on another thread ...
+println!("{}", stats.snapshot());
+// tls: packets=37 processed=37 filtered=0 errors=0 results[client_hello=1]
+```
+
+`stats().snapshot()` returns an `AnalyzerStats`, in sequential and parallel mode alike:
+
+- `packets`: read from the capture; once a run has ended,
+  `packets == processed + dropped + discarded`.
+- `processed`, `filtered` (rejected by the filter), `errors` (processing failed).
+- `results`: results sent on the channel, per kind: `client_hello`. Only packets that carry
+  something produce a result.
+- `pool`: parallel mode only. `dispatched`, `dropped` (queue full), `discarded` (still queued
+  at the shutdown timeout), and the same per worker plus its current `queued` depth.
+
+The counters are monotonic, cumulative over every `analyze_*` call, and cost one plain store
+per event (no locks, no telemetry dependency). To export them (OpenTelemetry, Prometheus, ...),
+read `metrics()` when your backend collects. `metrics::CATALOG` lists every metric up front
+(name such as `huginn_net.packets.processed`, unit, counter or gauge), for backends that
+register instruments first:
+
+```rust
+for m in stats.snapshot().metrics() {
+    // m.name, m.unit, m.monotonic, m.value; attributes m.protocol ("tls"),
+    // m.worker (parallel mode) and m.result (result kind, for huginn_net.results)
+}
+```
 
 ### Stopping
 
@@ -181,15 +233,15 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
   can complete. Zero skips DRAINING. Capture notices the cancel signal within 100 ms even when
   no traffic arrives.
 - `shutdown_timeout` (default: 5 s) limits FINISHING in parallel mode. Packets still queued at
-  the deadline are not processed and are counted in `stats().total_discarded`. Sequential mode
-  has no queue, so FINISHING is immediate.
+  the deadline are not processed and are counted as `discarded` in the statistics. Sequential
+  mode has no queue, so FINISHING is immediate.
 
 ```rust
-use huginn_net_tls::{HuginnNetTls, ShutdownConfig};
+use huginn_net_tls::{HuginnNetTls, ParallelConfig, ShutdownConfig};
 use std::time::Duration;
 
 let analyzer = HuginnNetTls::new(1000)
-    .with_parallel(4, 1000, 32, 10)
+    .with_parallel(ParallelConfig::new(4)?)
     .with_shutdown(ShutdownConfig {
         drain_delay: Duration::from_secs(2),
         shutdown_timeout: Duration::from_secs(5),

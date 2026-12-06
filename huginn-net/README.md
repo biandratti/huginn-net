@@ -22,7 +22,7 @@ This is the main orchestrator crate that combines all protocol analyzers into a 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - TCP: 1.25M pps, HTTP: 562.1K pps, TLS: 84.6K pps (measured with `full`; fewer features enabled means higher throughput)
+- **High performance** - TCP: 2.55M pps, HTTP: 1.10M pps, TLS: 83K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Same accuracy as p0f** - Validated against extensive device testing
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
@@ -244,6 +244,32 @@ The library supports packet filtering to reduce processing overhead and focus on
 - **Subnet Filter**: Filter by CIDR subnets (supports IPv4 and IPv6)
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net/latest/huginn_net/filter/index.html) for complete details.
+
+### Statistics
+
+```rust
+let stats = analyzer.stats(); // cheap handle: clone it, read it from any thread
+// ... analyze_network / analyze_pcap runs on another thread ...
+println!("{}", stats.snapshot());
+// tcp: packets=16 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// http: packets=16 processed=16 filtered=0 errors=0 results[request=1 response=1]
+// tls: packets=16 processed=16 filtered=0 errors=0 results[client_hello=0]
+```
+
+`stats().snapshot()` returns a `HuginnNetStats` with one `AnalyzerStats` block per protocol
+(`tcp`, `http`, `tls`; `None` for a protocol disabled in `AnalysisConfig`), counted as that
+protocol's own crate counts:
+
+- every packet is `processed` once per enabled protocol; a packet rejected by the filter is
+  `filtered` for all of them;
+- `errors` go to the protocol that failed; a packet whose IP or TCP header cannot be read is an
+  error for all of them; a packet that is not TCP is no error and produces nothing;
+- `results` count what was sent on the channel, per kind. Only packets that carry at least one
+  fingerprint produce a `FingerprintResult`.
+
+The counters are monotonic and cumulative over every `analyze_*` call. `metrics()` reports the
+blocks of every enabled protocol (attribute `protocol`) for an OpenTelemetry or Prometheus
+bridge; see the protocol crates' READMEs and `huginn_net::metrics::CATALOG`.
 
 ### Stopping
 

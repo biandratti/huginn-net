@@ -48,6 +48,16 @@
 //! # Cherry-pick only what you need (smallest possible build).
 //! huginn-net-tcp = { version = "2.0.0", features = ["syn"] }
 //! ```
+//!
+//! ## Parallel mode and statistics
+//!
+//! [`HuginnNetTcp::with_parallel`] takes a [`ParallelConfig`] (workers, queue size per worker);
+//! packets are routed to workers by source IP. [`HuginnNetTcp::stats`] returns a
+//! [`StatsHandle`] whose [`StatsHandle::snapshot`] gives an [`AnalyzerStats`] in either mode:
+//! packets processed, filtered and failed, results per kind, and in parallel mode the pool
+//! ([`PoolStats`]: dispatched, dropped, discarded, per worker). [`AnalyzerStats::metrics`] and
+//! [`metrics::CATALOG`] feed an application's telemetry backend without a dependency here.
+//! [`ShutdownConfig`] sets how a run stops (see [`HuginnNetTcp::with_shutdown`]).
 
 pub mod analyzer;
 pub mod error;

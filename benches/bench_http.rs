@@ -1003,13 +1003,15 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
     }
 }
 
-/// Dispatches `packets` to a pool of `workers` (queue of 100 packets each; packets that do not
-/// fit are dropped), waits for the workers to finish their queues and drains the results.
+/// Dispatches `packets` to a pool of `workers` and waits until every one is processed. Each
+/// queue holds the whole set, so nothing is dropped and the time covers all the work (a small
+/// queue would drop packets and inflate the throughput).
 fn run_parallel(workers: usize, packets: &[Vec<u8>], matcher: &Arc<dyn HttpMatcher + Send + Sync>) {
-    let config = match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(100)) {
-        Ok(config) => config,
-        Err(e) => panic!("invalid parallel config: {e}"),
-    };
+    let config =
+        match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {
+            Ok(config) => config,
+            Err(e) => panic!("invalid parallel config: {e}"),
+        };
     let counters = Counters::for_processor::<HttpPacketProcessor>(Some(&config));
     let (tx, rx) = std::sync::mpsc::channel();
     let make = || HttpPacketProcessor::new(1000, Some(Arc::clone(matcher)), None, None);
@@ -1023,6 +1025,9 @@ fn run_parallel(workers: usize, packets: &[Vec<u8>], matcher: &Arc<dyn HttpMatch
     }
     pool.finish(Duration::from_secs(3600));
     while rx.recv().is_ok() {}
+    if let Some(pool) = counters.snapshot().pool {
+        assert_eq!(pool.dropped, 0, "parallel bench dropped packets");
+    }
 }
 
 /// Benchmark HTTP parallel processing with different worker counts

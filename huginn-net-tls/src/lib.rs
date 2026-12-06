@@ -24,6 +24,17 @@
 //! # Core JA4 only, no stable variant.
 //! huginn-net-tls = "2.0.0"
 //! ```
+//!
+//! ## Parallel mode and statistics
+//!
+//! [`HuginnNetTls::with_parallel`] takes a [`ParallelConfig`] (workers, queue size per worker);
+//! packets are routed to workers by flow (both directions of a connection on one worker).
+//! [`HuginnNetTls::stats`] returns a [`StatsHandle`] whose [`StatsHandle::snapshot`] gives an
+//! [`AnalyzerStats`] in either mode: packets processed, filtered and failed, results per kind,
+//! and in parallel mode the pool ([`PoolStats`]: dispatched, dropped, discarded, per worker).
+//! [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] feed an application's telemetry backend
+//! without a dependency here.
+//! [`ShutdownConfig`] sets how a run stops (see [`HuginnNetTls::with_shutdown`]).
 
 pub mod analyzer;
 pub mod error;
