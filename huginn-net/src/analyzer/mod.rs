@@ -139,6 +139,7 @@ pub struct HuginnNet<'a> {
     connection_tracker: ConnectionTracker,
     http_flows: TtlCache<FlowKey, TcpFlow>,
     http_processors: HttpProcessors,
+    tls_flows: TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>,
     #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
     observed_os: observed_os::ObservedOsCache,
     pub(crate) config: AnalysisConfig,
@@ -156,7 +157,7 @@ impl<'a> HuginnNet<'a> {
     /// - `database`: Optional reference to the database containing known TCP/Http signatures from p0f.
     ///   Only loaded if `matcher_enabled` is true and HTTP or TCP analysis is enabled.
     ///   Not needed for TLS-only analysis or when fingerprint matching is disabled.
-    /// - `max_connections`: The maximum number of connections to maintain in the connection tracker and HTTP flows.
+    /// - `max_connections`: The maximum number of connections to maintain in the connection tracker, HTTP flows and TLS flows.
     /// - `config`: Optional configuration specifying which protocols to analyze. If None, uses default (all enabled).
     ///   When `matcher_enabled` is false, the database won't be loaded and no signature matching will be performed.
     ///
@@ -198,13 +199,15 @@ impl<'a> HuginnNet<'a> {
             None
         };
 
-        let (connection_tracker_size, http_flows_size) = cache_sizes(&config, max_connections);
+        let (connection_tracker_size, http_flows_size, tls_flows_size) =
+            cache_sizes(&config, max_connections);
 
         Ok(Self {
             tcp_matcher,
             http_matcher,
             connection_tracker: ConnectionTracker::new(connection_tracker_size),
             http_flows: TtlCache::new(http_flows_size),
+            tls_flows: TtlCache::new(tls_flows_size),
             http_processors: HttpProcessors::new(),
             #[cfg(all(feature = "tcp-syn", feature = "http-p0f-request"))]
             observed_os: observed_os::ObservedOsCache::new(connection_tracker_size),
@@ -232,11 +235,13 @@ impl<'a> HuginnNet<'a> {
         config: Option<AnalysisConfig>,
     ) -> Result<Self, HuginnNetError> {
         let config = config.unwrap_or_default();
-        let (connection_tracker_size, http_flows_size) = cache_sizes(&config, max_connections);
+        let (connection_tracker_size, http_flows_size, tls_flows_size) =
+            cache_sizes(&config, max_connections);
 
         Ok(Self {
             connection_tracker: ConnectionTracker::new(connection_tracker_size),
             http_flows: TtlCache::new(http_flows_size),
+            tls_flows: TtlCache::new(tls_flows_size),
             http_processors: HttpProcessors::new(),
             counters: ProtocolCounters::new(&config),
             config,
@@ -429,6 +434,7 @@ impl<'a> HuginnNet<'a> {
             &mut self.connection_tracker,
             &mut self.http_flows,
             &self.http_processors,
+            &mut self.tls_flows,
             &self.config,
         )?;
 

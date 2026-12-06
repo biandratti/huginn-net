@@ -139,7 +139,9 @@ What gets reported changes in these cases:
   of order, retransmitted or across a sequence-number wrap is read. A connection whose first
   bytes are not a ClientHello is given up at once, and at most one record (16,389 bytes) is
   buffered.
-- FIN or RST from either side removes the flow.
+- A ClientHello is read once per connection: its flow stays, without data, until FIN or RST
+  from either side or until it expires, so a retransmitted copy is not reported again. A
+  connection that is given up is removed at once.
 
 `TlsClientHelloReader` stays for callers that feed it in-order bytes; it now discards a buffer
 that does not start with a handshake record instead of keeping it.
@@ -150,6 +152,16 @@ that does not start with a handshake record instead of keeping it.
 `AnalyzerStats` per enabled protocol (`tcp`, `http`, `tls`; `None` when disabled in
 `AnalysisConfig`), with `metrics()` and `Display`. `FingerprintResult` implements `Default`.
 New re-exports: `AnalyzerStats`, `Metric`, `ResultCount`, `metrics`.
+
+### `huginn-net`: TLS through the TLS flow tracking
+
+`HuginnNet` read a ClientHello only when it fit in one packet, and read a retransmitted one
+again. It now uses `huginn-net-tls`'s flow tracking, so a ClientHello split across segments
+(current browsers send one larger than a segment, with a post-quantum key share) is reassembled
+and fingerprinted, once per connection. `max_connections` also bounds the TLS flows.
+
+`ObservablePackage::extract` and `process::process_ipv4` / `process_ipv6` take a
+`&mut TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>` after the HTTP processors.
 
 ### Example CLIs
 

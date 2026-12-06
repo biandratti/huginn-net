@@ -326,20 +326,65 @@ fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Vec<u8>>, Box<dyn Error
     Ok(packets)
 }
 
-/// Load packets from PCAP and repeat them for stable benchmarks
+/// Load packets from PCAP and repeat them for stable benchmarks. Each repetition gets its own
+/// client port, so it is a new connection: the same packets on the same ports would be
+/// retransmissions of one connection, whose ClientHello the analyzer reads only once.
 fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
     let packets = load_packets_from_pcap(pcap_path)?;
-    if packets.is_empty() {
+    let Some(client_port) = packets
+        .first()
+        .and_then(|p| tcp_ports(p))
+        .map(|(src, _)| src)
+    else {
         return Ok(packets);
-    }
+    };
 
-    // Repeat packets to get a stable benchmark dataset
     let capacity = packets.len().saturating_mul(repeat);
     let mut repeated = Vec::with_capacity(capacity);
-    for _ in 0..repeat {
-        repeated.extend(packets.iter().cloned());
+    for round in 0..repeat {
+        let port = u16::try_from(round % 50_000).map_or(client_port, |n| n.saturating_add(10_000));
+        repeated.extend(packets.iter().map(|p| with_port(p, client_port, port)));
     }
     Ok(repeated)
+}
+
+/// Where the TCP header of a frame starts.
+fn tcp_offset(packet: &[u8]) -> Option<usize> {
+    let (ip, header_len) = match huginn_net_tls::packet_parser::parse_packet(packet) {
+        huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {
+            (ipv4.packet().as_ptr(), usize::from(ipv4.get_header_length()).checked_mul(4)?)
+        }
+        huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => (ipv6.packet().as_ptr(), 40),
+        huginn_net_tls::packet_parser::IpPacket::None => return None,
+    };
+    (ip as usize)
+        .checked_sub(packet.as_ptr() as usize)?
+        .checked_add(header_len)
+}
+
+/// The source and destination ports of a frame.
+fn tcp_ports(packet: &[u8]) -> Option<(u16, u16)> {
+    let at = tcp_offset(packet)?;
+    let ports = packet.get(at..at.checked_add(4)?)?;
+    Some((
+        u16::from_be_bytes([ports[0], ports[1]]),
+        u16::from_be_bytes([ports[2], ports[3]]),
+    ))
+}
+
+/// A copy of the frame with the TCP port `from` (source or destination) replaced by `to`.
+fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
+    let mut out = packet.to_vec();
+    if let Some(at) = tcp_offset(packet) {
+        for field in [at, at.saturating_add(2)] {
+            if let Some(port) = out.get_mut(field..field.saturating_add(2)) {
+                if *port == from.to_be_bytes() {
+                    port.copy_from_slice(&to.to_be_bytes());
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Detect if packet contains TLS traffic (using library function)

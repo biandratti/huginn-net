@@ -1,7 +1,7 @@
 //! TLS flow tracking: only the client's ClientHello is reassembled, from the client's SYN (or
 //! from the first segment of the ClientHello when the SYN was not seen), in sequence order,
-//! ignoring retransmissions; anything else is given up, and the flow is removed once read,
-//! given up or closed.
+//! ignoring retransmissions, and read once; anything else is given up and removed, and a flow is
+//! removed when the connection closes.
 
 use huginn_net_tls::{FlowKey, TlsClientOutput, TlsFlow, process_ipv4_packet};
 use pnet::packet::ip::IpNextHeaderProtocols;
@@ -161,12 +161,21 @@ fn sni(output: Option<TlsClientOutput>) -> String {
 }
 
 #[test]
-fn test_client_hello_is_read_and_the_flow_removed() {
+fn test_client_hello_is_read_once_until_the_connection_closes() {
     let mut flows = Flows::new();
     flows.handshake();
     assert_eq!(flows.tracked(), 1);
-    let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
+    let hello = client_hello(0);
+    let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &hello);
     assert_eq!(sni(out), SNI);
+    // A retransmitted copy is not read again.
+    assert!(
+        flows
+            .feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &hello)
+            .is_none()
+    );
+    assert_eq!(flows.tracked(), 1);
+    flows.feed(Dir::ToClient, 9000, TcpFlags::FIN | TcpFlags::ACK, &[]);
     assert_eq!(flows.tracked(), 0);
 }
 
@@ -230,7 +239,8 @@ fn test_client_hello_without_the_syn_is_read() {
     assert_eq!(flows.tracked(), 1);
     let out = flows.feed(Dir::ToServer, offset(head_seq, head.len()), PSH_ACK, tail);
     assert_eq!(sni(out), SNI);
-    assert_eq!(flows.tracked(), 0);
+    // Retransmitted after the read: not read again.
+    assert!(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head).is_none());
 }
 
 #[test]

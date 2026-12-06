@@ -77,7 +77,10 @@ pub(super) struct HttpResponseMatchResult {
 
 /// Compute the connection-tracker and HTTP flow cache sizes based on which
 /// protocols the user enabled. Disabled protocols don't reserve memory.
-pub(super) fn cache_sizes(config: &AnalysisConfig, max_connections: usize) -> (usize, usize) {
+pub(super) fn cache_sizes(
+    config: &AnalysisConfig,
+    max_connections: usize,
+) -> (usize, usize, usize) {
     let connection_tracker_size = if config.tcp_enabled {
         max_connections
     } else {
@@ -88,7 +91,12 @@ pub(super) fn cache_sizes(config: &AnalysisConfig, max_connections: usize) -> (u
     } else {
         0
     };
-    (connection_tracker_size, http_flows_size)
+    let tls_flows_size = if config.tls_enabled {
+        max_connections
+    } else {
+        0
+    };
+    (connection_tracker_size, http_flows_size, tls_flows_size)
 }
 
 impl<'a> HuginnNet<'a> {

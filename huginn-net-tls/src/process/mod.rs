@@ -92,8 +92,9 @@ const CLIENT_HELLO: u8 = 0x01;
 const FLOW_TTL: Duration = Duration::from_secs(20);
 
 /// The client side of a TCP connection, tracked for its ClientHello: from the client's SYN (or
-/// from the first segment of the ClientHello when the SYN was not seen) until the ClientHello is
-/// read or given up, the connection closes, or the entry expires.
+/// from the first segment of the ClientHello when the SYN was not seen) until the connection
+/// closes or the entry expires. Once the ClientHello is read the entry holds no data and only
+/// keeps a retransmitted copy from being read again; a connection given up is removed.
 pub struct TlsFlow {
     client: StreamHead,
 }
@@ -174,6 +175,7 @@ fn process_tcp_packet(
     let mut output = None;
     if !payload.is_empty() {
         if let Some(flow) = tcp_flows.get_mut(&flow_key) {
+            let was_done = flow.client.is_done();
             // The SYN flag takes one sequence number: data on a SYN (TCP Fast Open) starts after.
             let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
             output = flow
@@ -184,7 +186,7 @@ fn process_tcp_packet(
                     destination: IpPort::new(dst_ip, dst_port),
                     sig: observe(signature, s1_excluded_extensions),
                 });
-            if flow.client.is_done() {
+            if !was_done && flow.client.is_done() && output.is_none() {
                 tcp_flows.remove(&flow_key);
             }
         }
