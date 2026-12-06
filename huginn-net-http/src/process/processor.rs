@@ -9,7 +9,7 @@ use crate::filter::raw as raw_filter;
 use crate::http::ObservedOsSource;
 use crate::matcher_api::HttpMatcher;
 use crate::output::HttpAnalysisResult;
-use crate::parser::hash::hash_flow;
+use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
@@ -118,7 +118,9 @@ impl Processor for HttpPacketProcessor {
         next(output.http_response.is_some());
     }
 
-    fn route(packet: &[u8], workers: NonZeroUsize) -> usize {
-        hash_flow(packet, workers.get())
+    fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
+        // A packet without a TCP connection goes to worker 0, which processes it like any other:
+        // not TCP is nothing to report, an unreadable header is an error.
+        hash_connection(packet).unwrap_or(0)
     }
 }

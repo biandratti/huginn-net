@@ -8,7 +8,7 @@ use crate::filter::FilterConfig;
 use crate::filter::raw as raw_filter;
 use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
-use crate::parser::hash::hash_source_ip;
+use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 /// Processes TCP packets: raw filter, parsing, connection tracking and matching.
 ///
 /// Each processor owns its connection tracker, so a worker keeps the state of the flows routed
-/// to it. Packets are routed by source IP, so both directions of a handshake reach the same
+/// to it. Packets are routed by connection, so both directions of a handshake reach the same
 /// processor.
 pub struct TcpPacketProcessor {
     tracker: ConnectionTracker,
@@ -115,6 +115,8 @@ impl Processor for TcpPacketProcessor {
     }
 
     fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
-        hash_source_ip(packet)
+        // A packet without a TCP connection goes to worker 0, which processes it like any other:
+        // not TCP is nothing to report, an unreadable header is an error.
+        hash_connection(packet).unwrap_or(0)
     }
 }

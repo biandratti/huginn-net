@@ -24,12 +24,12 @@ PCAP dataset: `macos_tcp_flags.pcap` repeated 1000x for statistical stability.
 
 | Operation | Time/Packet | Throughput | Notes |
 |-----------|-------------|------------|-------|
-| Packet Parsing | ~9 ns | ~109M pps | Ethernet/IP/TCP header parsing |
-| Full TCP Analysis | ~392 ns | ~2.55M pps | Complete flow processing |
-| With OS Matching | ~392 ns | ~2.55M pps | p0f SYN/SYN-ACK database lookup |
-| Without OS Matching | ~373 ns | ~2.68M pps | Skip OS database |
-| With MTU Matching | ~392 ns | ~2.55M pps | MTU-to-link-type database lookup |
-| Without MTU Matching | ~379 ns | ~2.64M pps | Skip link-type lookup |
+| Packet Parsing | ~9 ns | ~115M pps | Ethernet/IP/TCP header parsing |
+| Full TCP Analysis | ~398 ns | ~2.51M pps | Complete flow processing |
+| With OS Matching | ~409 ns | ~2.45M pps | p0f SYN/SYN-ACK database lookup |
+| Without OS Matching | ~389 ns | ~2.57M pps | Skip OS database |
+| With MTU Matching | ~409 ns | ~2.45M pps | MTU-to-link-type database lookup |
+| Without MTU Matching | ~387 ns | ~2.58M pps | Skip link-type lookup |
 
 > Numbers are medians across 5 Criterion sessions. Per-run variance is typically ±5–10%; outlier runs are filtered out by taking the median.
 
@@ -37,15 +37,15 @@ PCAP dataset: `macos_tcp_flags.pcap` repeated 1000x for statistical stability.
 
 | Feature | Without | With | Overhead | Notes |
 |---------|---------|------|----------|-------|
-| OS Matching | ~373 ns (2.68M pps) | ~392 ns (2.55M pps) | ~5% | p0f database lookup per SYN/SYN-ACK |
-| MTU/Link Matching | ~379 ns (2.64M pps) | ~392 ns (2.55M pps) | ~3% | MTU database scan |
+| OS Matching | ~389 ns (2.57M pps) | ~409 ns (2.45M pps) | ~5% | p0f database lookup per SYN/SYN-ACK |
+| MTU/Link Matching | ~387 ns (2.58M pps) | ~409 ns (2.45M pps) | ~6% | MTU database scan |
 
 ### Uptime Cache Size Impact
 
 | Cache Size | Time/Packet | Throughput | Notes |
 |------------|-------------|------------|-------|
-| Small (100) | ~378 ns | ~2.65M pps | Sufficient for this PCAP (0 uptime hits) |
-| Large (10K) | ~377 ns | ~2.66M pps | Better under real uptime tracking load |
+| Small (100) | ~391 ns | ~2.56M pps | Sufficient for this PCAP (0 uptime hits) |
+| Large (10K) | ~390 ns | ~2.56M pps | Better under real uptime tracking load |
 
 **Note**: This PCAP has 0 uptime calculations (no TCP timestamp options), so cache size differences are minimal here. Expect a larger gap in real traffic with uptime-bearing flows.
 
@@ -55,12 +55,12 @@ Each iteration starts the pool, dispatches all 43,000 packets (queues large enou
 
 | Workers | Time/Packet | Throughput | vs Sequential | 1 Gbps CPU | 10 Gbps CPU |
 |---------|-------------|------------|---------|------------|-------------|
-| 1 (seq) | ~392 ns | ~2.55M pps | 1.00x | ~3.2% ✓ | ~32% ✓ |
-| 2 | ~881 ns | ~1.14M pps | 0.44x | ~7.2% ✓ | ~72% ✓ |
-| 4 | ~903 ns | ~1.11M pps | 0.43x | ~7.3% ✓ | ~73% ✓ |
-| 8 | ~937 ns | ~1.07M pps | 0.42x | ~7.6% ✓ | ~76% ✓ |
+| 1 (seq) | ~398 ns | ~2.51M pps | 1.00x | ~3.2% ✓ | ~32% ✓ |
+| 2 | ~902 ns | ~1.11M pps | 0.44x | ~7.3% ✓ | ~73% ✓ |
+| 4 | ~917 ns | ~1.09M pps | 0.43x | ~7.4% ✓ | ~74% ✓ |
+| 8 | ~924 ns | ~1.08M pps | 0.43x | ~7.5% ✓ | ~75% ✓ |
 
-**Key Insight**: packets are routed by source IP, and this pcap comes from few hosts, so one worker does most of the work while each packet also pays a clone, a queue hop and the pool start/stop. On this workload sequential is faster, and it stays faster with many hosts too: with the addresses rewritten so 2,000 host pairs share the load, 4 workers reach ~1.19M pps against ~1.57M pps sequential (see [Many flows](README.md#many-flows)). TCP processing costs about as much as dispatching a packet to a worker, and one thread dispatches every packet. Prefer sequential mode for TCP.
+**Key Insight**: packets are routed by connection, and this pcap is one connection, so one worker does all the work while each packet also pays a clone, a queue hop and the pool start/stop. On this workload sequential is faster, and it stays faster with many connections too: with the addresses rewritten so 2,000 host pairs share the load, 4 workers reach ~1.22M pps against ~1.59M pps sequential (see [Many flows](README.md#many-flows)). TCP processing costs about as much as dispatching a packet to a worker, and one thread dispatches every packet.
 
 ### Network Capacity
 
@@ -68,8 +68,8 @@ Each iteration starts the pool, dispatches all 43,000 packets (queues large enou
 
 | Scenario | Sequential | 2 Workers | 4 Workers | 8 Workers |
 |----------|-----------|-----------|-----------|-----------|
-| 1 Gbps (81,274 pps) | ~3.2% ✓ | ~7.2% ✓ | ~7.3% ✓ | ~7.6% ✓ |
-| 10 Gbps (812,740 pps) | ~32% ✓ | ~72% ✓ | ~73% ✓ | ~76% ✓ |
+| 1 Gbps (81,274 pps) | ~3.2% ✓ | ~7.3% ✓ | ~7.4% ✓ | ~7.5% ✓ |
+| 10 Gbps (812,740 pps) | ~32% ✓ | ~73% ✓ | ~74% ✓ | ~75% ✓ |
 
 **TCP projects to handle 10 Gbps in all modes, even in power-saver mode.**
 
@@ -77,15 +77,15 @@ Each iteration starts the pool, dispatches all 43,000 packets (queues large enou
 
 ### Performance Characteristics
 
-1. **Sequential**: ~2.55M pps full analysis; 10 Gbps projects to ~32% CPU on a single core
+1. **Sequential**: ~2.51M pps full analysis; 10 Gbps projects to ~32% CPU on a single core
 2. **OS matching overhead**: ~5%
-3. **MTU matching overhead**: ~3%
-4. **Parallel**: 1.07–1.14M pps with 2–8 workers on this pcap; below sequential even with many hosts, because dispatch costs as much as TCP processing
+3. **MTU matching overhead**: ~6%
+4. **Parallel**: 1.08–1.11M pps with 2–8 workers on this pcap; below sequential even with many hosts, because dispatch costs as much as TCP processing
 5. **Capacity**: 10 Gbps projects in every mode
 
 ### Architectural Insights
 
-The pool routes packets by source IP, so the packets of one host always reach the same worker, which keeps their connection state in its own `TtlCache` (SYN/SYN-ACK correlation, uptime). `max_connections` applies per worker.
+The pool routes packets by connection, so both directions of a connection always reach the same worker, which keeps its state in its own `TtlCache` (the SYN's MSS for the SYN+ACK, uptime). `max_connections` applies per worker.
 
 ## Running Benchmarks
 

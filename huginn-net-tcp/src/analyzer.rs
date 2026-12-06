@@ -55,7 +55,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///     .unwrap();
 /// ```
 ///
-/// **Parallel, with statistics:** packets of one source IP always go to the same worker.
+/// **Parallel, with statistics:** both directions of a connection always go to the same worker.
 ///
 /// ```no_run
 /// use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
@@ -116,8 +116,8 @@ impl HuginnNetTcp {
     /// Enable parallel processing (builder pattern).
     ///
     /// Each `analyze_*` call starts `config.workers()` worker threads, dispatches every packet
-    /// to one of them by source IP (packets of one source always reach the same worker, which
-    /// keeps its flow state), and stops them before returning.
+    /// to one of them by connection (both directions of a connection reach the same worker,
+    /// which keeps its flow state), and stops them before returning.
     ///
     /// The statistics start over with the new mode: call [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {

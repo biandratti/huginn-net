@@ -24,7 +24,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Same accuracy as p0f** - Validated against extensive device testing
 - **Pure Rust implementation** - No system libraries required
-- **Exceptional performance** - 2.55M pps for full analysis, 109M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
+- **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TCP signatures, MTU values, uptime data, and other observable signals for custom fingerprinting and analysis
@@ -219,14 +219,15 @@ let analyzer = HuginnNetTcp::new(1000).with_parallel(config);
 ```
 
 Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
-returning. Packets of one source IP always go to the same worker, which keeps that connection
-state; `max_connections` applies per worker. When a worker's queue (default 1000 packets) is
+returning. Both directions of a connection always go to the same worker, which keeps that
+connection's state (the SYN's MSS for the SYN+ACK, uptime samples); `max_connections` applies per worker. When a worker's queue (default 1000 packets) is
 full, the packet is dropped and counted rather than slowing capture down.
 
-**When it helps:** for TCP alone, rarely. Processing a TCP packet costs about as much as
-handing it to a worker, and one thread dispatches every packet, so in the benchmarks
-sequential mode stayed faster even with thousands of hosts
-([benches](../benches/README.md#many-flows)). Measure before choosing parallel mode.
+**When it helps:** with balanced traffic, many connections spread across the workers. In
+production, parallel mode was validated on such traffic and is the recommended mode for live
+capture. The benchmarks measure the cost of each stage to compare changes; their pcap is one
+connection, so its parallel numbers show the dispatch cost, not the scaling
+([benches](../benches/README.md#parallel-mode)).
 
 ### Statistics
 

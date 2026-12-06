@@ -22,7 +22,7 @@ This is the main orchestrator crate that combines all protocol analyzers into a 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - TCP: 2.55M pps, HTTP: 699K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
+- **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Same accuracy as p0f** - Validated against extensive device testing
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
@@ -352,7 +352,7 @@ For production deployments or high-throughput scenarios, use the protocol-specif
 
 | Crate | Purpose | Parallel Support | Best For |
 |-------|---------|------------------|----------|
-| **[huginn-net-tcp](../huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Source IP hash routing | Live capture, connection tracking |
+| **[huginn-net-tcp](../huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Flow-based hash routing | Live capture, connection tracking |
 | **[huginn-net-http](../huginn-net-http/README.md)** | HTTP browser/server detection | Flow-based hash routing | Live capture, request/response matching |
 | **[huginn-net-tls](../huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
 

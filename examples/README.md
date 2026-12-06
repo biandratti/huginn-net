@@ -184,5 +184,5 @@ sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --stats-
 #### Differences between examples:
 - **`cli`**: Full analysis (TCP fingerprinting, HTTP analysis, TLS JA4, database matching), sequential only
 - **`cli-tls`**: TLS-only analysis (JA4 fingerprinting, supports sequential and parallel modes with flow-based routing)
-- **`cli-tcp`**: TCP-only analysis (OS fingerprinting, MTU detection, uptime estimation, requires database, supports sequential and parallel modes with routing by source IP)
+- **`cli-tcp`**: TCP-only analysis (OS fingerprinting, MTU detection, uptime estimation, requires database, supports sequential and parallel modes with routing by connection)
 - **`cli-http`**: HTTP-only analysis (browser fingerprinting, web server detection, language detection, requires database, supports sequential and parallel modes with flow-based routing)

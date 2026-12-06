@@ -52,7 +52,7 @@
 //! ## Parallel mode and statistics
 //!
 //! [`HuginnNetTcp::with_parallel`] takes a [`ParallelConfig`] (workers, queue size per worker);
-//! packets are routed to workers by source IP. [`HuginnNetTcp::stats`] returns a
+//! packets are routed to workers by connection. [`HuginnNetTcp::stats`] returns a
 //! [`StatsHandle`] whose [`StatsHandle::snapshot`] gives an [`AnalyzerStats`] in either mode:
 //! packets processed, filtered and failed, results per kind, and in parallel mode the pool
 //! ([`PoolStats`]: dispatched, dropped, discarded, per worker). [`AnalyzerStats::metrics`] and

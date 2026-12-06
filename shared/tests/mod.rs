@@ -7,6 +7,7 @@
 mod config;
 mod pool;
 mod reassembly;
+mod route;
 mod shutdown;
 mod stats;
 mod support;

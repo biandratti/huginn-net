@@ -104,6 +104,27 @@ The parallel flow hash now puts both directions of a connection on the same work
 a request and its response could land on different workers and the response was not reported
 (about 3 in 4 connections with 4 workers). No API change.
 
+### Routing: both directions of a connection on the same worker
+
+TCP, HTTP and TLS now route parallel-mode packets with one function: the hash of the packet's TCP
+connection, its two endpoints in a fixed order, so both directions reach the same worker. A
+packet without a TCP connection goes to worker 0, which processes it like any other (not TCP:
+nothing to report; an unreadable header: an error). No more guessing for such packets (HTTP
+hashed them by source IP or by their bytes).
+
+- TCP routed by source IP, so a SYN and its SYN+ACK usually reached different workers. The
+  SYN+ACK then lacked the client's MSS, and a window that is a multiple of it was reported as a
+  plain number (`7000`) instead of `mss*7`, which can change the OS match.
+- TLS hashed each direction separately, so the server's FIN or RST did not reach the worker
+  tracking the client's ClientHello flow.
+- HTTP already kept both directions together (see above); only its fallbacks change.
+
+`packet_hash::hash_source_ip(packet) -> usize` (TCP) and `packet_hash::hash_flow(packet,
+workers)` (HTTP: `usize`, TLS: `Option<usize>`) are replaced by
+`packet_hash::hash_connection(packet) -> Option<usize>` in the three crates: a hash, not a
+worker index (take it modulo the number of workers); `None` when the packet has no TCP
+connection.
+
 ### `huginn-net-http`: flow tracking
 
 No API change; what gets reported changes in these cases:

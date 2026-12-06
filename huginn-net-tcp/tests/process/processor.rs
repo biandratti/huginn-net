@@ -1,11 +1,9 @@
-use huginn_net_tcp::packet_hash::hash_source_ip;
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::{
     FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
 };
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
-use std::num::NonZeroUsize;
 use std::sync::mpsc;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
@@ -119,13 +117,6 @@ fn test_only_fingerprints_are_results() {
     }
     assert!(results > 0, "no results");
     assert!(results < packets.len(), "every packet reported a result");
-}
-
-#[test]
-fn test_route_is_the_source_ip_hash() {
-    let packet = syn_packet();
-    let workers = NonZeroUsize::MIN;
-    assert_eq!(TcpPacketProcessor::route(&packet, workers), hash_source_ip(&packet));
 }
 
 /// The analyzer sends only results that carry a fingerprint.

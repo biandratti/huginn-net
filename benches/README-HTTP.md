@@ -29,12 +29,12 @@ PCAP dataset: `http-simple-get.pcap` repeated 1000x for statistical stability.
 
 | Operation | Time/Packet | Throughput | Notes |
 |-----------|-------------|------------|-------|
-| Packet Parsing | ~6 ns | ~165M pps | Ethernet/IP/TCP header parsing |
-| Full HTTP Analysis | ~1.43 µs | ~699K pps | Complete flow processing (request + response + matching) |
-| With Browser Matching | ~1.43 µs | ~698K pps | UA → browser DB lookup |
-| Without Browser Matching | ~1.24 µs | ~809K pps | Skip UA lookup |
-| With Server Matching | ~1.48 µs | ~677K pps | Server header → server DB lookup |
-| Without Server Matching | ~1.26 µs | ~792K pps | Skip server lookup |
+| Packet Parsing | ~6 ns | ~163M pps | Ethernet/IP/TCP header parsing |
+| Full HTTP Analysis | ~1.42 µs | ~705K pps | Complete flow processing (request + response + matching) |
+| With Browser Matching | ~1.41 µs | ~711K pps | UA → browser DB lookup |
+| Without Browser Matching | ~1.23 µs | ~813K pps | Skip UA lookup |
+| With Server Matching | ~1.45 µs | ~691K pps | Server header → server DB lookup |
+| Without Server Matching | ~1.27 µs | ~788K pps | Skip server lookup |
 
 > **Matching cost** — browser and server matching perform DB lookups on successful detection. Disable matching for use cases that only need flow tracking / header capture without UA fingerprinting.
 
@@ -42,17 +42,17 @@ PCAP dataset: `http-simple-get.pcap` repeated 1000x for statistical stability.
 
 | Feature | Without | With | Delta | Notes |
 |---------|---------|------|-------|-------|
-| Browser Matching | ~1.24 µs (809K pps) | ~1.43 µs (698K pps) | ~16% | UA → browser DB lookup |
-| Server Matching | ~1.26 µs (792K pps) | ~1.48 µs (677K pps) | ~17% | Response header scan + DB lookup |
-| Protocol Detection | — | ~1.22 µs (822K pps) | — | Fast-reject heuristic + parser dispatch |
-| Header Analysis | — | ~1.23 µs (815K pps) | — | Per-packet header extraction |
+| Browser Matching | ~1.23 µs (813K pps) | ~1.41 µs (711K pps) | ~14% | UA → browser DB lookup |
+| Server Matching | ~1.27 µs (788K pps) | ~1.45 µs (691K pps) | ~14% | Response header scan + DB lookup |
+| Protocol Detection | — | ~1.20 µs (835K pps) | — | Fast-reject heuristic + parser dispatch |
+| Header Analysis | — | ~1.19 µs (838K pps) | — | Per-packet header extraction |
 
 ### Cache Size Impact
 
 | Cache Size | Time/Packet | Throughput | Notes |
 |------------|-------------|------------|-------|
-| Small (100) | ~1.20 µs | ~836K pps | Frequent evictions under load |
-| Large (10K) | ~1.20 µs | ~837K pps | Better flow retention |
+| Small (100) | ~1.15 µs | ~867K pps | Frequent evictions under load |
+| Large (10K) | ~1.17 µs | ~856K pps | Better flow retention |
 
 **Note**: Cache size difference is small for this workload. The PCAP keeps few concurrent flows, so the 100-slot cache rarely evicts.
 
@@ -62,12 +62,12 @@ Each iteration starts the pool, dispatches all 16,000 packets (queues large enou
 
 | Workers | Time/Packet | Throughput | vs Sequential | 1 Gbps CPU | 10 Gbps CPU |
 |---------|-------------|------------|---------|------------|-------------|
-| 1 (seq) | ~1.43 µs | ~699K pps | 1.00x | ~12% ✓ | ~116% **[OVERLOAD]** |
-| 2 | ~2.44 µs | ~410K pps | 0.59x | ~20% ✓ | ~198% **[OVERLOAD]** |
-| 4 | ~2.43 µs | ~412K pps | 0.59x | ~20% ✓ | ~197% **[OVERLOAD]** |
-| 8 | ~2.46 µs | ~406K pps | 0.58x | ~20% ✓ | ~200% **[OVERLOAD]** |
+| 1 (seq) | ~1.42 µs | ~705K pps | 1.00x | ~12% ✓ | ~115% **[OVERLOAD]** |
+| 2 | ~2.37 µs | ~421K pps | 0.60x | ~19% ✓ | ~193% **[OVERLOAD]** |
+| 4 | ~2.41 µs | ~415K pps | 0.59x | ~20% ✓ | ~196% **[OVERLOAD]** |
+| 8 | ~2.41 µs | ~415K pps | 0.59x | ~20% ✓ | ~196% **[OVERLOAD]** |
 
-**Key Insight**: the pcap is a single connection, and both directions of a connection go to the same worker, so one worker processes everything whatever the worker count; each packet also pays a clone, a queue hop and the pool start/stop. With many connections the pool helps: with the addresses rewritten so 5,000 connections share the load, 8 workers reach ~749K pps against ~535K pps sequential, ~1.4× (see [Many flows](README.md#many-flows)).
+**Key Insight**: the pcap is a single connection, and both directions of a connection go to the same worker, so one worker processes everything whatever the worker count; each packet also pays a clone, a queue hop and the pool start/stop. With many connections the pool helps: with the addresses rewritten so 5,000 connections share the load, 8 workers reach ~767K pps against ~567K pps sequential, ~1.4× (see [Many flows](README.md#many-flows)).
 
 ### Network Capacity
 
@@ -75,20 +75,20 @@ Each iteration starts the pool, dispatches all 16,000 packets (queues large enou
 
 | Scenario | Sequential | 2 Workers | 4 Workers | 8 Workers |
 |----------|-----------|-----------|-----------|-----------|
-| 1 Gbps (81,274 pps) | ~12% ✓ | ~20% ✓ | ~20% ✓ | ~20% ✓ |
-| 10 Gbps (812,740 pps) | ~116% **[OVERLOAD]** | ~198% **[OVERLOAD]** | ~197% **[OVERLOAD]** | ~200% **[OVERLOAD]** |
+| 1 Gbps (81,274 pps) | ~12% ✓ | ~19% ✓ | ~20% ✓ | ~20% ✓ |
+| 10 Gbps (812,740 pps) | ~115% **[OVERLOAD]** | ~193% **[OVERLOAD]** | ~196% **[OVERLOAD]** | ~196% **[OVERLOAD]** |
 
-**1 Gbps projects comfortably in every mode; 10 Gbps projects just over one core sequential** (~116% CPU in power-saver mode; single-connection pcap, with many connections the pool spreads the load).
+**1 Gbps projects comfortably in every mode; 10 Gbps projects just over one core sequential** (~115% CPU in power-saver mode; single-connection pcap, with many connections the pool spreads the load).
 
 ## Key Findings
 
 ### Performance Characteristics
 
 1. **Fast parsing**: HTTP packet structure validation in ~6 nanoseconds
-2. **Flow processing**: Complete analysis in ~1.43 µs per packet (sequential, full analysis with matching)
-3. **Matching cost**: browser matching ~16%; server matching ~17%
-4. **Parallel**: ~410K pps with any worker count on this pcap (one connection, one worker); ~1.4× sequential with 8 workers and many connections
-5. **10 Gbps capacity**: sequential projects to ~116% CPU, just over one core in power-saver mode
+2. **Flow processing**: Complete analysis in ~1.42 µs per packet (sequential, full analysis with matching)
+3. **Matching cost**: browser matching ~14%; server matching ~14%
+4. **Parallel**: ~415–421K pps with any worker count on this pcap (one connection, one worker); ~1.4× sequential with 8 workers and many connections
+5. **10 Gbps capacity**: sequential projects to ~115% CPU, just over one core in power-saver mode
 
 ### Architectural Insights
 

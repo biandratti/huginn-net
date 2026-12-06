@@ -10,5 +10,6 @@
 
 pub mod pool;
 pub mod reassembly;
+pub mod route;
 pub mod shutdown;
 pub mod stats;

@@ -1,7 +1,7 @@
-//! TCP routing through the worker pool: packets of one source IP always reach the same worker.
+//! TCP routing through the worker pool: packets of one connection always reach the same worker.
 
 use huginn_net_tcp::TcpPacketProcessor;
-use huginn_net_tcp::packet_hash::hash_source_ip;
+use huginn_net_tcp::packet_hash::hash_connection;
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tcp::shared::stats::{Counters, WorkerStats};
 use std::sync::{Arc, mpsc};
@@ -41,10 +41,13 @@ fn workers(counters: &Counters) -> Vec<WorkerStats> {
 }
 
 #[test]
-fn test_one_source_ip_goes_to_one_worker() {
+fn test_one_connection_goes_to_one_worker() {
     let (mut pool, counters) = pool(4);
     let packet = ipv4_packet([192, 168, 1, 100]);
-    let expected = hash_source_ip(&packet).checked_rem(4).unwrap_or(0);
+    let expected = hash_connection(&packet)
+        .unwrap_or_else(|| panic!("no connection"))
+        .checked_rem(4)
+        .unwrap_or(0);
     for _ in 0..256 {
         pool.dispatch(packet.clone());
     }
@@ -58,7 +61,7 @@ fn test_one_source_ip_goes_to_one_worker() {
 }
 
 #[test]
-fn test_source_ips_spread_over_workers() {
+fn test_connections_spread_over_workers() {
     let (mut pool, counters) = pool(4);
     for last in 1..=64u8 {
         pool.dispatch(ipv4_packet([10, 0, 0, last]));
@@ -69,7 +72,7 @@ fn test_source_ips_spread_over_workers() {
         .iter()
         .filter(|w| w.dispatched > 0)
         .count();
-    assert!(busy > 1, "64 source IPs reached only {busy} worker(s)");
+    assert!(busy > 1, "64 connections reached only {busy} worker(s)");
 }
 
 /// Once `finish` returns, every dispatched packet has been processed by its worker.
