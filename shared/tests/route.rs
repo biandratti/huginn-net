@@ -69,6 +69,18 @@ fn test_raw_ip_packet_hashes_like_the_ethernet_one() {
 }
 
 #[test]
+fn test_null_datalink_packet_hashes_like_the_ethernet_one() {
+    // NULL datalink (macOS loopback and utun): a 4-byte header, then the IP packet, as
+    // `parse_packet` reads it.
+    for framed in [ipv4(CLIENT, SERVER), ipv6((1, 50000), (2, 443))] {
+        let mut null = vec![0x1e, 0x00, 0x00, 0x00];
+        null.extend_from_slice(&framed[14..]);
+        assert!(hash_connection(&framed).is_some());
+        assert_eq!(hash_connection(&null), hash_connection(&framed));
+    }
+}
+
+#[test]
 fn test_packet_without_a_tcp_connection_has_no_hash() {
     let mut cut = ipv4(CLIENT, SERVER);
     cut.truncate(36); // TCP header cut off before the ports

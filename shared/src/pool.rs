@@ -61,13 +61,12 @@ impl ParallelConfig {
 }
 
 /// Why a [`ParallelConfig`] could not be built.
-///
-/// - `ZeroWorkers`: `workers` was zero.
-/// - `ZeroQueueSize`: `queue_size` was zero (every packet would be dropped).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InvalidConfig {
+    /// `workers` was zero.
     ZeroWorkers,
+    /// `queue_size` was zero (every packet would be dropped).
     ZeroQueueSize,
 }
 
@@ -83,14 +82,13 @@ impl fmt::Display for InvalidConfig {
 impl std::error::Error for InvalidConfig {}
 
 /// What processing one packet produced.
-///
-/// - `Filtered`: the raw filter rejected the packet.
-/// - `Nothing`: processed, nothing to report.
-/// - `Result`: a result, sent to the result channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome<T> {
+    /// The raw filter rejected the packet.
     Filtered,
+    /// Processed, nothing to report.
     Nothing,
+    /// A result, sent to the result channel.
     Result(T),
 }
 

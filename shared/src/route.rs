@@ -15,15 +15,17 @@ use std::hash::{Hash, Hasher};
 /// TCP, or its ports cut off.
 #[inline]
 pub fn hash_connection(packet: &[u8]) -> Option<usize> {
-    // Skip Ethernet header (14 bytes) if present
-    // Both IPv4 (0x0800) and IPv6 (0x86DD) use same offset
-    let ip_start: usize = if packet.len() > 14
+    // The link layers `parse_packet` reads, in its order: Ethernet with an IPv4 (0x0800) or IPv6
+    // (0x86DD) ethertype, raw IP, NULL datalink (a 4-byte header starting 0x1e 0x00).
+    let ethernet = packet.len() > 14
         && ((packet[12] == 0x08 && packet[13] == 0x00)
-            || (packet[12] == 0x86 && packet[13] == 0xDD))
-    {
+            || (packet[12] == 0x86 && packet[13] == 0xDD));
+    let ip_start: usize = if ethernet {
         14
+    } else if packet.starts_with(&[0x1e, 0x00]) {
+        4
     } else {
-        0 // Raw IP packet
+        0
     };
     let ip_packet = packet.get(ip_start..)?;
 

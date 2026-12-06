@@ -143,6 +143,7 @@ pub struct HuginnNet<'a> {
     #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
     observed_os: observed_os::ObservedOsCache,
     pub(crate) config: AnalysisConfig,
+    max_connections: usize,
     filter_config: Option<FilterConfig>,
     shutdown_config: ShutdownConfig,
     counters: ProtocolCounters,
@@ -213,6 +214,7 @@ impl<'a> HuginnNet<'a> {
             observed_os: observed_os::ObservedOsCache::new(connection_tracker_size),
             counters: ProtocolCounters::new(&config),
             config,
+            max_connections,
             filter_config: None,
             shutdown_config: ShutdownConfig::default(),
         })
@@ -245,6 +247,7 @@ impl<'a> HuginnNet<'a> {
             http_processors: HttpProcessors::new(),
             counters: ProtocolCounters::new(&config),
             config,
+            max_connections,
             filter_config: None,
             shutdown_config: ShutdownConfig::default(),
             _lifetime: std::marker::PhantomData,
@@ -281,8 +284,23 @@ impl<'a> HuginnNet<'a> {
         self.counters.handle()
     }
 
-    /// Runs one analysis over `packet_fn`: counts every packet, sends every result with
-    /// content, and returns once the capture has ended or the drain delay has passed.
+    /// Empties the flow state, so that every `analyze_network` / `analyze_pcap` run starts
+    /// clean, as in the protocol crates.
+    fn clear_flows(&mut self) {
+        let (connection_tracker_size, http_flows_size, tls_flows_size) =
+            cache_sizes(&self.config, self.max_connections);
+        self.connection_tracker = ConnectionTracker::new(connection_tracker_size);
+        self.http_flows = TtlCache::new(http_flows_size);
+        self.tls_flows = TtlCache::new(tls_flows_size);
+        #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
+        {
+            self.observed_os = observed_os::ObservedOsCache::new(connection_tracker_size);
+        }
+    }
+
+    /// Runs one analysis over `packet_fn` with empty flow state: counts every packet, sends
+    /// every result with content, and returns once the capture has ended or the drain delay
+    /// has passed.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -292,6 +310,7 @@ impl<'a> HuginnNet<'a> {
     where
         F: FnMut() -> Next<HuginnNetError>,
     {
+        self.clear_flows();
         let drain_delay = self.shutdown_config.drain_delay;
         run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
             self.counters.processed();

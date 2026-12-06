@@ -1,6 +1,7 @@
 //! HTTP flow tracking: a flow starts at the client's SYN only, each side is parsed once, a side
 //! that is not HTTP or grows past `MAX_BUFFERED_BYTES` is given up, retransmissions are ignored,
-//! and the flow is removed once done or closed, whichever side closes it.
+//! a FIN closes only the side that sent it, and the flow is removed once both sides are done
+//! or on a RST from either side.
 
 use huginn_net_http::http_process::{
     FlowKey, HttpProcessors, MAX_BUFFERED_BYTES, ObservableHttpPackage, TcpFlow, process_http_ipv4,
@@ -234,13 +235,54 @@ fn test_side_past_the_buffer_limit_is_given_up() {
 }
 
 #[test]
-fn test_fin_without_payload_removes_the_flow_from_either_side() {
+fn test_client_half_close_still_gets_the_response() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    // The client closes its side before the server answers (`nc -N`, `shutdown(SHUT_WR)`).
+    let request_end = 1001u32.wrapping_add(u32::try_from(REQUEST.len()).unwrap_or(u32::MAX));
+    flows.feed(Dir::ToServer, request_end, TcpFlags::FIN | TcpFlags::ACK, &[]);
+    assert_eq!(flows.tracked(), 1);
+
+    let response = flows.feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE);
+    assert!(response.http_response.is_some());
+    assert_eq!(flows.tracked(), 0);
+}
+
+#[test]
+fn test_request_carrying_the_fin_still_gets_the_response() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let request = flows.feed(Dir::ToServer, 1001, TcpFlags::FIN | PSH_ACK, REQUEST);
+    assert!(request.http_request.is_some());
+    assert!(
+        flows
+            .feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE)
+            .http_response
+            .is_some()
+    );
+}
+
+#[test]
+fn test_fin_from_both_sides_removes_the_flow() {
+    for (first, second) in [(Dir::ToServer, Dir::ToClient), (Dir::ToClient, Dir::ToServer)] {
+        let mut flows = Flows::new();
+        flows.handshake();
+        flows.feed(first, 9000, TcpFlags::FIN | TcpFlags::ACK, &[]);
+        assert_eq!(flows.tracked(), 1);
+        flows.feed(second, 9000, TcpFlags::FIN | TcpFlags::ACK, &[]);
+        assert_eq!(flows.tracked(), 0);
+    }
+}
+
+#[test]
+fn test_rst_removes_the_flow_from_either_side() {
     for closer in [Dir::ToServer, Dir::ToClient] {
         let mut flows = Flows::new();
         flows.handshake();
         flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
         assert_eq!(flows.tracked(), 1);
-        flows.feed(closer, 9000, TcpFlags::FIN | TcpFlags::ACK, &[]);
+        flows.feed(closer, 9000, TcpFlags::RST, &[]);
         assert_eq!(flows.tracked(), 0);
     }
 }

@@ -297,6 +297,19 @@ impl TcpFlow {
             self.server.is_done()
         }
     }
+
+    /// The side that sent a FIN sends no more data, so it is done, parsed or not. The other side
+    /// may still send: a client that half-closes after its request still gets the response.
+    fn close(&mut self, from_client: bool) {
+        #[cfg(feature = "p0f-request")]
+        if from_client {
+            self.client.close();
+        }
+        #[cfg(feature = "p0f-response")]
+        if !from_client {
+            self.server.close();
+        }
+    }
 }
 
 #[inline]
@@ -429,7 +442,10 @@ fn process_tcp_packet(
             }
         }
 
-        if flow.is_done() || flags & (TcpFlags::FIN | TcpFlags::RST) != 0 {
+        if flags & TcpFlags::FIN != 0 {
+            flow.close(from_client);
+        }
+        if flow.is_done() || flags & TcpFlags::RST != 0 {
             http_flows.remove(&key);
         }
 

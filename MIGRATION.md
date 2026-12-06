@@ -136,8 +136,10 @@ No API change; what gets reported changes in these cases:
   bytes are not HTTP (TLS, for example), the side is given up. Before, such data was kept and
   parsed again on every packet, so the cost grew with the square of the connection's packets.
 - Retransmitted segments are ignored instead of being reassembled twice.
-- FIN or RST from either side removes the flow, with or without payload. A request sent with the
-  SYN (TCP Fast Open) and a request whose sequence numbers wrap around are parsed.
+- A FIN closes the side that sent it: a client that half-closes after its request still gets
+  its response reported. The flow is removed once both sides are done, or on a RST from either
+  side. A request sent with the SYN (TCP Fast Open) and a request whose sequence numbers wrap
+  around are parsed.
 
 ### `huginn-net-tls`: ClientHello reassembly
 
@@ -166,6 +168,18 @@ What gets reported changes in these cases:
 
 `TlsClientHelloReader` stays for callers that feed it in-order bytes; it now discards a buffer
 that does not start with a handshake record instead of keeping it.
+
+### Every run starts with empty flow state
+
+Each `analyze_network` / `analyze_pcap` call starts with no tracked flows, in every crate and in
+`HuginnNet`, sequential or parallel. Before, `HuginnNetHttp`, `HuginnNetTls` and `HuginnNet` kept
+their flows from one call to the next (`HuginnNetTcp` already started clean). A connection
+split across two calls is now seen as two halves: with rotated capture files, an HTTP request
+whose SYN is in one file and its data in the next is not reported, and neither is a ClientHello
+split across two files. Feed
+such files through one call (one `analyze_network`, or one pcap) to keep the connection
+together. `HuginnNet::analyze_tcp` keeps its state from one packet to the next, until the next
+`analyze_*` run.
 
 ### `huginn-net`: `stats()`
 

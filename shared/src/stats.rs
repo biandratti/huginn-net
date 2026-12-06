@@ -51,32 +51,29 @@ impl Counter {
 
 /// Counters of one worker written by the capture thread. Aligned to its own cache lines, so the
 /// capture thread and the worker never write the same line.
-///
-/// - `dispatched`: packets queued to the worker.
-/// - `dropped`: packets not queued because the worker's queue was full (or the worker had
-///   stopped).
 #[derive(Debug, Default)]
 #[repr(align(128))]
 pub struct DispatchSide {
+    /// Packets queued to the worker.
     pub dispatched: Counter,
+    /// Packets not queued because the worker's queue was full (or the worker had stopped).
     pub dropped: Counter,
 }
 
 /// Counters of one worker written by that worker (by the capture thread in sequential mode).
 /// Aligned to its own cache lines.
-///
-/// - `processed`: packets that went through processing.
-/// - `filtered`: processed packets rejected by the raw filter.
-/// - `errors`: processed packets whose processing failed.
-/// - `discarded`: packets still queued when the shutdown timeout expired, never processed.
-/// - `results`: results sent, one counter per result kind of the crate.
 #[derive(Debug, Default)]
 #[repr(align(128))]
 pub struct WorkSide {
+    /// Packets that went through processing.
     pub processed: Counter,
+    /// Processed packets rejected by the raw filter.
     pub filtered: Counter,
+    /// Processed packets whose processing failed.
     pub errors: Counter,
+    /// Packets still queued when the shutdown timeout expired, never processed.
     pub discarded: Counter,
+    /// Results sent, one counter per result kind of the crate.
     pub results: [Counter; MAX_RESULT_KINDS],
 }
 
@@ -229,90 +226,88 @@ impl StatsHandle {
 }
 
 /// Statistics of an analyzer, cumulative over its lifetime.
-///
-/// - `protocol`: `tcp`, `http` or `tls`.
-/// - `packets`: packets read from the capture. Once a run has ended,
-///   `packets == processed + dropped + discarded` (the last two only in parallel mode).
-/// - `processed`: packets that went through processing.
-/// - `filtered`: processed packets rejected by the raw filter.
-/// - `errors`: processed packets whose processing failed.
-/// - `results`: results sent to the result channel, per result kind.
-/// - `pool`: worker pool statistics, `Some` only in parallel mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AnalyzerStats {
+    /// `tcp`, `http` or `tls`.
     pub protocol: &'static str,
+    /// Packets read from the capture. Once a run has ended, `packets == processed + dropped +
+    /// discarded` (the last two only in parallel mode).
     pub packets: u64,
+    /// Packets that went through processing.
     pub processed: u64,
+    /// Processed packets rejected by the raw filter.
     pub filtered: u64,
+    /// Processed packets whose processing failed.
     pub errors: u64,
+    /// Results sent to the result channel, per result kind.
     pub results: Vec<ResultCount>,
+    /// Worker pool statistics, `Some` only in parallel mode.
     pub pool: Option<PoolStats>,
 }
 
 /// Results sent for one result kind.
-///
-/// - `kind`: result kind (TCP: `syn`, `syn_ack`, `mtu`, `uptime`; HTTP: `request`, `response`;
-///   TLS: `client_hello`).
-/// - `count`: results of that kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ResultCount {
+    /// Result kind (TCP: `syn`, `syn_ack`, `mtu`, `uptime`; HTTP: `request`, `response`; TLS:
+    /// `client_hello`).
     pub kind: &'static str,
+    /// Results of that kind.
     pub count: u64,
 }
 
 /// Statistics of the parallel-mode worker pool. Each total is the sum over `workers`; once a run
 /// has ended, `dispatched == processed + discarded`.
-///
-/// - `dispatched`: packets queued to a worker.
-/// - `dropped`: packets not queued because a queue was full.
-/// - `discarded`: packets still queued when the shutdown timeout expired, never processed.
-/// - `workers`: the statistics of each worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PoolStats {
+    /// Packets queued to a worker.
     pub dispatched: u64,
+    /// Packets not queued because a queue was full.
     pub dropped: u64,
+    /// Packets still queued when the shutdown timeout expired, never processed.
     pub discarded: u64,
+    /// The statistics of each worker.
     pub workers: Vec<WorkerStats>,
 }
 
 /// Statistics of one worker of the parallel-mode pool.
-///
-/// - `id`: worker index.
-/// - `queued`: packets waiting in its queue (`dispatched - processed - discarded`).
-/// - `dispatched`: packets queued to this worker.
-/// - `dropped`: packets not queued because its queue was full.
-/// - `discarded`: packets still in its queue when the shutdown timeout expired, never processed.
-/// - `processed`, `filtered`, `errors`, `results`: as in [`AnalyzerStats`], for this worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WorkerStats {
+    /// Worker index.
     pub id: usize,
+    /// Packets waiting in its queue (`dispatched - processed - discarded`).
     pub queued: u64,
+    /// Packets queued to this worker.
     pub dispatched: u64,
+    /// Packets not queued because its queue was full.
     pub dropped: u64,
+    /// Packets still in its queue when the shutdown timeout expired, never processed.
     pub discarded: u64,
+    /// Packets this worker processed.
     pub processed: u64,
+    /// Packets this worker processed that the raw filter rejected.
     pub filtered: u64,
+    /// Packets this worker failed to process.
     pub errors: u64,
+    /// Results this worker sent, per result kind.
     pub results: Vec<ResultCount>,
 }
 
 /// Description of one metric of the [`CATALOG`].
-///
-/// - `name`: stable metric name, OpenTelemetry style (`huginn_net.packets.processed`); a
-///   Prometheus exporter turns it into `huginn_net_packets_processed_total`.
-/// - `description`: one line for the backend.
-/// - `unit`: UCUM-style unit (`{packet}`, `{result}`).
-/// - `monotonic`: `true` for a counter, `false` for a gauge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Descriptor {
+    /// Stable metric name, OpenTelemetry style (`huginn_net.packets.processed`); a Prometheus
+    /// exporter turns it into `huginn_net_packets_processed_total`.
     pub name: &'static str,
+    /// One line for the backend.
     pub description: &'static str,
+    /// UCUM-style unit (`{packet}`, `{result}`).
     pub unit: &'static str,
+    /// `true` for a counter, `false` for a gauge.
     pub monotonic: bool,
 }
 
@@ -374,22 +369,24 @@ pub const CATALOG: &[Descriptor] = &[
 ///
 /// Every field is a std type, so one bridge function in the application can export the metrics
 /// of every protocol crate.
-///
-/// - `name`, `description`, `unit`, `monotonic`: from the [`Descriptor`].
-/// - `protocol`: attribute, `tcp`, `http` or `tls`.
-/// - `worker`: attribute, the worker index in parallel mode, `None` in sequential mode.
-/// - `result`: attribute, the result kind, only for `huginn_net.results`.
-/// - `value`: the counter or gauge value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Metric {
+    /// [`Descriptor::name`].
     pub name: &'static str,
+    /// [`Descriptor::description`].
     pub description: &'static str,
+    /// [`Descriptor::unit`].
     pub unit: &'static str,
+    /// [`Descriptor::monotonic`].
     pub monotonic: bool,
+    /// Attribute: `tcp`, `http` or `tls`.
     pub protocol: &'static str,
+    /// Attribute: the worker index in parallel mode, `None` in sequential mode.
     pub worker: Option<usize>,
+    /// Attribute: the result kind, only for `huginn_net.results`.
     pub result: Option<&'static str>,
+    /// The counter or gauge value.
     pub value: u64,
 }
 
