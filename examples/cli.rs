@@ -2,7 +2,7 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::{FilterOptions, initialize_logging};
+use support::{FilterOptions, StatsOptions, initialize_logging};
 
 use clap::{Parser, Subcommand};
 #[cfg(feature = "db")]
@@ -25,6 +25,9 @@ struct Args {
 
     #[command(flatten)]
     filter: FilterOptions,
+
+    #[command(flatten)]
+    stats: StatsOptions,
 
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
@@ -136,6 +139,8 @@ fn main() {
     });
 
     let stats = analyzer.stats();
+    let stats_monitor =
+        support::StatsMonitor::start(args.stats.interval(), move || stats.snapshot());
 
     // A scoped thread, because the analyzer borrows the database.
     thread::scope(|scope| {
@@ -156,21 +161,13 @@ fn main() {
             }
         });
 
-        const LOG_STATS_EVERY: u64 = 1000;
-        let mut result_count: u64 = 0;
-
         // Ends once the analyzer has stopped, including the results produced while it drains.
         for output in receiver {
             print_human(&output);
-
-            result_count = result_count.saturating_add(1);
-            if result_count % LOG_STATS_EVERY == 0 {
-                info!("{}", stats.snapshot());
-            }
         }
     });
 
-    info!("{}", stats.snapshot());
+    stats_monitor.finish();
     info!("Analysis shutdown completed");
 }
 

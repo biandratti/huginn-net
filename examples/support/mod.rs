@@ -1,7 +1,10 @@
 #![allow(dead_code, unreachable_pub)]
 
+use std::fmt::Display;
 use std::io::{IsTerminal, Write};
 use std::net::IpAddr;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use clap::Subcommand;
@@ -39,6 +42,58 @@ impl ShutdownOptions {
 
     pub fn shutdown_timeout(&self) -> Duration {
         Duration::from_secs(self.shutdown_timeout)
+    }
+}
+
+/// How often the analyzer statistics are logged.
+#[derive(clap::Args, Debug)]
+pub struct StatsOptions {
+    /// Seconds between two statistics logs while the analyzer runs (0: only at the end)
+    #[arg(long = "stats-interval", value_name = "SECS", default_value_t = 10)]
+    pub stats_interval: u64,
+}
+
+impl StatsOptions {
+    pub fn interval(&self) -> Option<Duration> {
+        (self.stats_interval > 0).then(|| Duration::from_secs(self.stats_interval))
+    }
+}
+
+/// Logs the analyzer statistics from its own thread: every `interval` while the analyzer runs
+/// (live capture can go long without a result, so this does not wait for results), and once
+/// more, final and exact, on [`StatsMonitor::finish`].
+pub struct StatsMonitor {
+    stop: mpsc::Sender<()>,
+    thread: JoinHandle<()>,
+}
+
+impl StatsMonitor {
+    pub fn start<S, F>(interval: Option<Duration>, snapshot: F) -> Self
+    where
+        S: Display,
+        F: Fn() -> S + Send + 'static,
+    {
+        let (stop, stopped) = mpsc::channel::<()>();
+        let thread = thread::spawn(move || {
+            if let Some(interval) = interval {
+                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(interval) {
+                    tracing::info!("{}", snapshot());
+                }
+            } else {
+                let _ = stopped.recv();
+            }
+            tracing::info!("{}", snapshot());
+        });
+        Self { stop, thread }
+    }
+
+    /// Stops the periodic logs and logs the final statistics. Call it once the analyzer has
+    /// returned.
+    pub fn finish(self) {
+        drop(self.stop);
+        if self.thread.join().is_err() {
+            tracing::error!("statistics thread panicked");
+        }
     }
 }
 

@@ -2,7 +2,9 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::{Commands, FilterOptions, LiveMode, ShutdownOptions, initialize_logging};
+use support::{
+    Commands, FilterOptions, LiveMode, ShutdownOptions, StatsOptions, initialize_logging,
+};
 
 use clap::Parser;
 use huginn_net_tls::{
@@ -24,6 +26,9 @@ struct Args {
 
     #[command(flatten)]
     filter: FilterOptions,
+
+    #[command(flatten)]
+    stats: StatsOptions,
 
     #[command(flatten)]
     shutdown: ShutdownOptions,
@@ -100,6 +105,8 @@ fn main() {
         info!("Packet filtering enabled");
     }
     let stats = analyzer.stats();
+    let stats_monitor =
+        support::StatsMonitor::start(args.stats.interval(), move || stats.snapshot());
 
     if let Err(e) = ctrlc::set_handler(move || {
         info!("Received signal, initiating graceful shutdown...");
@@ -126,20 +133,12 @@ fn main() {
         }
     });
 
-    const LOG_STATS_EVERY: u64 = 100;
-    let mut result_count: u64 = 0;
-
     // Ends once the analyzer has stopped, including the results produced while it drains.
     for output in receiver {
         print_tls(&output);
-
-        result_count = result_count.saturating_add(1);
-        if result_count % LOG_STATS_EVERY == 0 {
-            info!("{}", stats.snapshot());
-        }
     }
 
-    info!("{}", stats.snapshot());
+    stats_monitor.finish();
     info!("Analysis shutdown completed");
 }
 
