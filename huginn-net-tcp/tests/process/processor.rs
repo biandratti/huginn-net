@@ -1,6 +1,8 @@
 use huginn_net_tcp::packet_hash::hash_source_ip;
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
-use huginn_net_tcp::{FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpProcessor};
+use huginn_net_tcp::{
+    FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
+};
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
 use std::num::NonZeroUsize;
@@ -31,8 +33,8 @@ fn syn_packet() -> Vec<u8> {
 
 fn kinds(result: &TcpAnalysisResult) -> Vec<&'static str> {
     let mut kinds = Vec::new();
-    TcpProcessor::kinds(result, |index| {
-        if let Some(kind) = TcpProcessor::RESULT_KINDS.get(index) {
+    TcpPacketProcessor::kinds(result, |index| {
+        if let Some(kind) = TcpPacketProcessor::RESULT_KINDS.get(index) {
             kinds.push(*kind);
         }
     });
@@ -49,13 +51,13 @@ fn has_fingerprint(result: &TcpAnalysisResult) -> bool {
 
 #[test]
 fn test_result_kinds_with_every_feature() {
-    assert_eq!(TcpProcessor::PROTOCOL, "tcp");
-    assert_eq!(TcpProcessor::RESULT_KINDS, &["syn", "syn_ack", "mtu", "uptime"]);
+    assert_eq!(TcpPacketProcessor::PROTOCOL, "tcp");
+    assert_eq!(TcpPacketProcessor::RESULT_KINDS, &["syn", "syn_ack", "mtu", "uptime"]);
 }
 
 #[test]
 fn test_syn_is_a_result_with_its_kinds() {
-    let mut processor = TcpProcessor::new(100, None, None);
+    let mut processor = TcpPacketProcessor::new(100, None, None);
     match processor.process(&syn_packet()) {
         Ok(Outcome::Result(result)) => {
             assert!(result.syn.is_some());
@@ -72,7 +74,7 @@ fn test_syn_is_a_result_with_its_kinds() {
 #[test]
 fn test_filter_rejection_is_filtered() {
     let filter = FilterConfig::new().with_port_filter(PortFilter::new().destination(1));
-    let mut processor = TcpProcessor::new(100, None, Some(filter));
+    let mut processor = TcpPacketProcessor::new(100, None, Some(filter));
     assert!(matches!(processor.process(&syn_packet()), Ok(Outcome::Filtered)));
 }
 
@@ -81,15 +83,27 @@ fn test_non_ip_packet_is_nothing() {
     let mut arp = vec![0u8; 42];
     arp[12] = 0x08;
     arp[13] = 0x06;
-    let mut processor = TcpProcessor::new(100, None, None);
+    let mut processor = TcpPacketProcessor::new(100, None, None);
     assert!(matches!(processor.process(&arp), Ok(Outcome::Nothing)));
+}
+
+/// A packet that is not TCP has nothing for this analyzer; it is not a processing error.
+#[test]
+fn test_non_tcp_packet_is_nothing() {
+    let mut udp = vec![0u8; 42];
+    udp[12] = 0x08; // EtherType IPv4
+    udp[14] = 0x45; // version 4, IHL 5
+    udp[16..18].copy_from_slice(&28u16.to_be_bytes());
+    udp[23] = 0x11; // protocol UDP
+    let mut processor = TcpPacketProcessor::new(100, None, None);
+    assert!(matches!(processor.process(&udp), Ok(Outcome::Nothing)));
 }
 
 /// Packets that carry no fingerprint report `Nothing`; whatever is a result carries at least
 /// one kind.
 #[test]
 fn test_only_fingerprints_are_results() {
-    let mut processor = TcpProcessor::new(100, None, None);
+    let mut processor = TcpPacketProcessor::new(100, None, None);
     let mut results = 0usize;
     let packets = pcap_packets();
     for packet in &packets {
@@ -111,7 +125,7 @@ fn test_only_fingerprints_are_results() {
 fn test_route_is_the_source_ip_hash() {
     let packet = syn_packet();
     let workers = NonZeroUsize::MIN;
-    assert_eq!(TcpProcessor::route(&packet, workers), hash_source_ip(&packet));
+    assert_eq!(TcpPacketProcessor::route(&packet, workers), hash_source_ip(&packet));
 }
 
 /// The analyzer sends only results that carry a fingerprint.

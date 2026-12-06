@@ -3,7 +3,9 @@ use huginn_net_db::{Database, SharedTcpSignatureMatcher, TcpSignatureMatcher};
 use huginn_net_tcp::matcher_api::TcpMatcher;
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
-use huginn_net_tcp::{ConnectionTracker, TcpProcessor, process_ipv4_packet, process_ipv6_packet};
+use huginn_net_tcp::{
+    ConnectionTracker, TcpPacketProcessor, process_ipv4_packet, process_ipv6_packet,
+};
 use std::sync::Arc;
 
 fn shared_matcher(db: Arc<Database>) -> Arc<dyn TcpMatcher + Send + Sync> {
@@ -925,9 +927,9 @@ fn run_parallel(workers: usize, packets: &[Vec<u8>], matcher: &Arc<dyn TcpMatche
         Ok(config) => config,
         Err(e) => panic!("invalid parallel config: {e}"),
     };
-    let counters = Counters::for_processor::<TcpProcessor>(Some(&config));
+    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
     let (tx, rx) = std::sync::mpsc::channel();
-    let make = || TcpProcessor::new(1000, Some(Arc::clone(matcher)), None);
+    let make = || TcpPacketProcessor::new(1000, Some(Arc::clone(matcher)), None);
     let mut pool = match WorkerPool::new(&config, make, &tx, &counters) {
         Ok(pool) => pool,
         Err(e) => panic!("Failed to create worker pool: {e}"),

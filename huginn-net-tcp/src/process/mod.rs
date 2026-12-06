@@ -25,7 +25,7 @@ use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 
-pub use processor::TcpProcessor;
+pub use processor::TcpPacketProcessor;
 
 /// Per-flow connection state used by uptime tracking and SYN+ACK fingerprinting.
 ///

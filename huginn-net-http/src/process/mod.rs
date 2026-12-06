@@ -1,12 +1,8 @@
 pub mod flow;
-pub mod parallel;
-pub mod shutdown;
+pub mod processor;
 
 pub use flow::{FlowKey, HttpProcessors, ObservableHttpPackage, TcpFlow};
-pub use parallel::{
-    DispatchResult, PoolStats, SharedHttpMatcher, SharedObservedOsSource, WorkerPool, WorkerStats,
-};
-pub use shutdown::ShutdownConfig;
+pub use processor::HttpPacketProcessor;
 
 use self::flow as http_process;
 use crate::error::HuginnNetHttpError;
@@ -28,7 +24,16 @@ use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
+use std::sync::Arc;
 use ttl_cache::TtlCache;
+
+/// Shared, thread-safe HTTP matcher used by [`crate::HuginnNetHttp`] and its workers. The
+/// reference implementation is provided by `huginn-net-db` (`SharedHttpSignatureMatcher`).
+pub type SharedHttpMatcher = Arc<dyn HttpMatcher + Send + Sync>;
+
+/// Shared, thread-safe observed-OS source used by [`crate::HuginnNetHttp`] and its workers.
+/// Mirrors [`SharedHttpMatcher`].
+pub type SharedObservedOsSource = Arc<dyn ObservedOsSource + Send + Sync>;
 
 pub struct ObservablePackage {
     pub source: IpPort,

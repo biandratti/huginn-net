@@ -69,6 +69,8 @@ pub mod matcher_api;
 pub mod output;
 pub mod parser;
 pub mod process;
+#[doc(hidden)]
+pub mod shared;
 
 // ---------------------------------------------------------------------------
 // Top-level re-exports
@@ -95,12 +97,14 @@ pub use http2::process::{Http2Processor, parse_http2_request};
 pub use http2::{HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, Http2Parser};
 pub use matcher_api::{HttpMatcher, HttpRequestMatch, HttpResponseMatch, UaOsMatch};
 pub use output::*;
-pub use process::ShutdownConfig;
-pub use process::{
-    DispatchResult, PoolStats, SharedHttpMatcher, SharedObservedOsSource, WorkerPool, WorkerStats,
-};
+#[doc(hidden)]
+pub use process::HttpPacketProcessor;
 pub use process::{FlowKey, HttpProcessors, TcpFlow};
+pub use process::{SharedHttpMatcher, SharedObservedOsSource};
 pub use process::{process_ipv4_packet, process_ipv6_packet};
+pub use shared::pool::{InvalidConfig, ParallelConfig};
+pub use shared::shutdown::ShutdownConfig;
+pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
 pub use ua_os::{
     NotCheckedReason, ObservedOs, ObservedOsInput, ObservedOsSource, UaOsAgreement,
     check_ua_os_agreement,
@@ -170,15 +174,15 @@ pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
 
-pub mod parallel {
-    pub use crate::process::parallel::*;
+/// The metric catalog: every metric [`AnalyzerStats::metrics`] can report, for metric backends
+/// that register their instruments up front.
+pub mod metrics {
+    pub use crate::shared::stats::{
+        CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
+        PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+    };
 }
 
 pub mod raw_filter {
     pub use crate::filter::raw::*;
-}
-
-#[doc(hidden)]
-pub mod shutdown {
-    pub use crate::process::shutdown::*;
 }

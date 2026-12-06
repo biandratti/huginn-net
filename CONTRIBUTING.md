@@ -30,6 +30,17 @@ huginn-net is a Cargo workspace with multiple crates:
 
 Changes affecting public APIs should also update the relevant `README.md` inside the crate directory and `MIGRATION.md` if they introduce breaking changes.
 
+### Shared code (`shared/`)
+
+The worker pool, the statistics and the capture lifecycle are the same in `huginn-net-tcp`, `huginn-net-http` and `huginn-net-tls`. They live once in `shared/` at the repository root (a plain folder, not a crate) and are linked into each protocol crate with symlinks:
+
+- `huginn-net-{tcp,http,tls}/src/shared` -> `../../shared/src`
+- `huginn-net-{tcp,http,tls}/tests/shared/cases` -> `../../../shared/tests`
+
+Edit the files in `shared/` only. `cargo package` stores the linked files in each `.crate` as regular files, so every published crate carries its own copy and nothing extra is published; CI runs `cargo package` for the three crates to check it.
+
+**Windows:** git checks symlinks out as small text files unless they are enabled. Before cloning, enable Developer Mode (or run as administrator) and clone with `git clone -c core.symlinks=true ...`, or run `git config core.symlinks true` and check the files out again. This only affects working from a git checkout; crates from crates.io contain plain files.
+
 ---
 
 ## Getting Started

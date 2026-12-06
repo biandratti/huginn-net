@@ -8,7 +8,8 @@ use clap::Parser;
 use huginn_net_db::{HttpDatabase, SharedHttpSignatureMatcher};
 use huginn_net_http::matcher_api::HttpMatcher;
 use huginn_net_http::{
-    FilterConfig, HttpAnalysisResult, HuginnNetHttp, IpFilter, PortFilter, ShutdownConfig,
+    FilterConfig, HttpAnalysisResult, HuginnNetHttp, IpFilter, ParallelConfig, PortFilter,
+    ShutdownConfig,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,75 +100,61 @@ fn main() {
         shutdown_timeout: args.shutdown.shutdown_timeout(),
     };
 
-    thread::spawn(move || {
-        let filter_config = build_filter(&args.filter);
-
-        match args.command {
-            Commands::Live { mode: LiveMode::Single { interface } } => {
-                info!("Initializing HTTP analyzer in sequential mode");
-                let mut analyzer = HuginnNetHttp::new(1000)
-                    .with_matcher(matcher.clone())
-                    .with_shutdown(shutdown);
-                if let Some(ref filter_cfg) = filter_config {
-                    analyzer = analyzer.with_filter(filter_cfg.clone());
-                    info!("Packet filtering enabled");
-                }
-
-                info!("Starting HTTP live capture on interface: {interface}");
-                if let Err(e) =
-                    analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
-                {
-                    error!("HTTP analysis failed: {e}");
-                }
-            }
-            Commands::Live { mode: LiveMode::Parallel { interface, workers, queue_size } } => {
-                info!(
-                    "Initializing HTTP analyzer with {workers} worker threads (flow-based routing)"
-                );
-                let mut analyzer = HuginnNetHttp::new(1000)
-                    .with_parallel(workers, queue_size, 16, 10)
-                    .with_matcher(matcher.clone())
-                    .with_shutdown(shutdown);
-                if let Some(ref filter_cfg) = filter_config {
-                    analyzer = analyzer.with_filter(filter_cfg.clone());
-                    info!("Packet filtering enabled");
-                }
-
-                if let Err(e) = analyzer.init_pool(sender.clone()) {
-                    error!("Failed to initialize worker pool: {e}");
+    let mut analyzer = HuginnNetHttp::new(1000)
+        .with_matcher(matcher)
+        .with_shutdown(shutdown);
+    match &args.command {
+        Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
+            info!("Initializing HTTP analyzer with {workers} worker threads (flow-based routing)");
+            match ParallelConfig::new(*workers).and_then(|c| c.with_queue_size(*queue_size)) {
+                Ok(config) => analyzer = analyzer.with_parallel(config),
+                Err(e) => {
+                    error!("Invalid parallel configuration: {e}");
                     return;
-                }
-
-                info!("Starting HTTP live capture on interface: {interface}");
-                if let Err(e) =
-                    analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
-                {
-                    error!("HTTP analysis failed: {e}");
-                }
-            }
-            Commands::Pcap { file } => {
-                info!("Initializing HTTP analyzer in sequential mode for PCAP analysis");
-                let mut analyzer = HuginnNetHttp::new(1000)
-                    .with_matcher(matcher.clone())
-                    .with_shutdown(shutdown);
-                if let Some(ref filter_cfg) = filter_config {
-                    analyzer = analyzer.with_filter(filter_cfg.clone());
-                    info!("Packet filtering enabled");
-                }
-
-                info!("Analyzing PCAP file: {file}");
-                if let Err(e) = analyzer.analyze_pcap(&file, sender, Some(thread_cancel_signal)) {
-                    error!("HTTP analysis failed: {e}");
                 }
             }
         }
+        Commands::Live { mode: LiveMode::Single { .. } } | Commands::Pcap { .. } => {
+            info!("Initializing HTTP analyzer in sequential mode");
+        }
+    }
+    if let Some(filter_config) = build_filter(&args.filter) {
+        analyzer = analyzer.with_filter(filter_config);
+        info!("Packet filtering enabled");
+    }
+    let stats = analyzer.stats();
+
+    thread::spawn(move || {
+        let result = match &args.command {
+            Commands::Live { mode: LiveMode::Single { interface } }
+            | Commands::Live { mode: LiveMode::Parallel { interface, .. } } => {
+                info!("Starting HTTP live capture on interface: {interface}");
+                analyzer.analyze_network(interface, sender, Some(thread_cancel_signal))
+            }
+            Commands::Pcap { file } => {
+                info!("Analyzing PCAP file: {file}");
+                analyzer.analyze_pcap(file, sender, Some(thread_cancel_signal))
+            }
+        };
+        if let Err(e) = result {
+            error!("HTTP analysis failed: {e}");
+        }
     });
+
+    const LOG_STATS_EVERY: u64 = 1000;
+    let mut result_count: u64 = 0;
 
     // Ends once the analyzer has stopped, including the results produced while it drains.
     for output in receiver {
         print_http(&output);
+
+        result_count = result_count.saturating_add(1);
+        if result_count % LOG_STATS_EVERY == 0 {
+            info!("{}", stats.snapshot());
+        }
     }
 
+    info!("{}", stats.snapshot());
     info!("Analysis shutdown completed");
 }
 

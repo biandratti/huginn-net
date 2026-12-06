@@ -1,9 +1,7 @@
-pub mod parallel;
-pub mod shutdown;
+pub mod processor;
 pub mod tls;
 
-pub use parallel::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
-pub use shutdown::ShutdownConfig;
+pub use processor::TlsPacketProcessor;
 pub use tls::{
     determine_tls_version, extract_tls_signature_from_client_hello, is_tls_traffic,
     parse_tls_client_hello, parse_tls_client_hello_ja4, process_tls_ipv4, process_tls_ipv6,

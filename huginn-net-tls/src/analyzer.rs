@@ -1,12 +1,10 @@
 use crate::error::HuginnNetTlsError;
 use crate::filter::FilterConfig;
-use crate::filter::raw as raw_filter;
 use crate::output::TlsClientOutput;
-use crate::parser::TlsClientHelloReader;
-use crate::parser::packet::{IpPacket, parse_packet};
-use crate::process::parallel::WorkerPool;
-use crate::process::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig, run_capture};
-use crate::process::{FlowKey, process_ipv4_packet, process_ipv6_packet};
+use crate::process::TlsPacketProcessor;
+use crate::shared::pool::{self, ParallelConfig};
+use crate::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig};
+use crate::shared::stats::{Counters, StatsHandle};
 use pcap_file::pcap::PcapReader;
 use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
@@ -15,18 +13,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use tracing::debug;
-use ttl_cache::TtlCache;
-
-/// Configuration for parallel processing
-///
-/// Controls the behavior of worker threads in parallel mode.
-#[derive(Debug, Clone)]
-struct ParallelConfig {
-    num_workers: usize,
-    queue_size: usize,
-    batch_size: usize,
-    timeout_ms: u64,
-}
 
 /// A TLS-focused passive fingerprinting analyzer using JA4 methodology.
 ///
@@ -61,41 +47,43 @@ struct ParallelConfig {
 /// HuginnNetTls::new(10000).analyze_network("eth0", tx, None).unwrap();
 /// ```
 ///
-/// **Parallel: worker pool for high-throughput live capture:**
+/// **Parallel, with statistics:** every segment of a flow goes to the same worker.
 ///
 /// ```no_run
-/// use huginn_net_tls::HuginnNetTls;
+/// use huginn_net_tls::{HuginnNetTls, ParallelConfig};
 /// use std::sync::mpsc;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let mut analyzer = HuginnNetTls::new(10000).with_parallel(ParallelConfig::new(4)?);
+/// let stats = analyzer.stats(); // readable from any thread, during and after the run
 /// let (tx, rx) = mpsc::channel();
-/// let mut analyzer = HuginnNetTls::new(10000).with_parallel(4, 100, 32, 10);
-/// analyzer.init_pool(tx.clone()).unwrap();
-/// analyzer.analyze_network("eth0", tx, None).unwrap();
+/// analyzer.analyze_network("eth0", tx, None)?;
+/// println!("{}", stats.snapshot());
+/// # Ok(())
+/// # }
 /// ```
 pub struct HuginnNetTls {
-    tcp_flows: TtlCache<FlowKey, TlsClientHelloReader>,
-    parallel_config: Option<ParallelConfig>,
-    worker_pool: Option<Arc<WorkerPool>>,
-    filter_config: Option<FilterConfig>,
     max_connections: usize,
+    parallel: Option<ParallelConfig>,
+    filter_config: Option<FilterConfig>,
     s1_excluded_extensions: Arc<[u16]>,
     shutdown_config: ShutdownConfig,
+    counters: Arc<Counters>,
 }
 
 impl HuginnNetTls {
     /// Creates a new instance of `HuginnNetTls` in sequential mode (single-threaded).
     ///
     /// # Parameters
-    /// - `max_connections`: Maximum number of TCP flows to track
+    /// - `max_connections`: Maximum number of TCP flows to track (per worker in parallel mode)
     pub fn new(max_connections: usize) -> Self {
         Self {
-            tcp_flows: TtlCache::new(max_connections),
-            parallel_config: None,
-            worker_pool: None,
-            filter_config: None,
             max_connections,
+            parallel: None,
+            filter_config: None,
             s1_excluded_extensions: Arc::from([]),
             shutdown_config: ShutdownConfig::default(),
+            counters: Counters::for_processor::<TlsPacketProcessor>(None),
         }
     }
 
@@ -109,20 +97,14 @@ impl HuginnNetTls {
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// # Parameters
-    /// - `num_workers`: Number of worker threads (recommended: 2-4 on 8-core systems)
-    /// - `queue_size`: Size of packet queue per worker (typical: 100-200)
-    /// - `batch_size`: Maximum packets to process in one batch (typical: 16-64, recommended: 32)
-    /// - `timeout_ms`: Worker receive timeout in milliseconds (typical: 5-50, recommended: 10)
-    pub fn with_parallel(
-        mut self,
-        num_workers: usize,
-        queue_size: usize,
-        batch_size: usize,
-        timeout_ms: u64,
-    ) -> Self {
-        self.parallel_config =
-            Some(ParallelConfig { num_workers, queue_size, batch_size, timeout_ms });
+    /// Each `analyze_*` call starts `config.workers()` worker threads, dispatches every packet
+    /// to one of them by flow (every segment of a ClientHello reaches the same worker, which
+    /// reassembles it), and stops them before returning.
+    ///
+    /// The statistics start over with the new mode: call [`Self::stats`] after this.
+    pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
+        self.parallel = Some(config);
+        self.counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
         self
     }
 
@@ -144,46 +126,16 @@ impl HuginnNetTls {
         self.s1_excluded_extensions = excluded.into();
         self
     }
-}
 
-impl HuginnNetTls {
-    /// Get worker pool statistics (only available in parallel mode, after analyze_* is called)
-    pub fn stats(&self) -> Option<crate::process::parallel::PoolStats> {
-        self.worker_pool.as_ref().map(|pool| pool.stats())
+    /// Handle on the analyzer's statistics. Cheap to clone, readable from any thread before,
+    /// during and after a run. The counters are cumulative over every `analyze_*` call.
+    pub fn stats(&self) -> StatsHandle {
+        StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Get a reference to the worker pool (only available in parallel mode, after analyze_* is called)
-    pub fn worker_pool(&self) -> Option<Arc<WorkerPool>> {
-        self.worker_pool.clone()
-    }
-
-    /// Initialize the worker pool (only for parallel mode, called automatically by analyze_*)
-    ///
-    /// # Errors
-    /// - If the worker pool creation fails.
-    pub fn init_pool(&mut self, sender: Sender<TlsClientOutput>) -> Result<(), HuginnNetTlsError> {
-        let config = self.parallel_config.as_ref().ok_or_else(|| {
-            HuginnNetTlsError::Parse(
-                "Parallel config not set. Use with_parallel() to enable parallel processing"
-                    .to_string(),
-            )
-        })?;
-        if self.worker_pool.is_none() {
-            let worker_pool = Arc::new(WorkerPool::new(
-                config.num_workers,
-                config.queue_size,
-                config.batch_size,
-                config.timeout_ms,
-                sender,
-                self.max_connections,
-                self.filter_config.clone(),
-                Arc::clone(&self.s1_excluded_extensions),
-            )?);
-            self.worker_pool = Some(worker_pool);
-        }
-        Ok(())
-    }
-
+    /// Runs one analysis over `packet_fn`, in sequential mode or with a fresh worker pool, and
+    /// returns once every accepted packet is processed or the shutdown timeout has cut the
+    /// rest.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -193,70 +145,23 @@ impl HuginnNetTls {
     where
         F: FnMut() -> Next<HuginnNetTlsError>,
     {
-        if self.parallel_config.is_some() {
-            self.process_parallel(packet_fn, cancel_signal)
-        } else {
-            self.process_sequential(packet_fn, sender, cancel_signal);
-            Ok(())
-        }
-    }
-
-    /// Dispatches every packet to the worker pool, then stops the pool and waits for the
-    /// workers to finish the packets already queued (up to the shutdown timeout).
-    fn process_parallel<F>(
-        &mut self,
-        packet_fn: F,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetTlsError>
-    where
-        F: FnMut() -> Next<HuginnNetTlsError>,
-    {
-        let worker_pool = self
-            .worker_pool
-            .as_ref()
-            .ok_or_else(|| {
-                HuginnNetTlsError::Parse(
-                    "Worker pool not initialized. Call init_pool() before processing".to_string(),
-                )
-            })?
-            .clone();
-
-        run_capture(
+        let processor = || {
+            TlsPacketProcessor::new(
+                self.max_connections,
+                self.filter_config.clone(),
+                Arc::clone(&self.s1_excluded_extensions),
+            )
+        };
+        pool::run(
             packet_fn,
             cancel_signal.as_deref(),
-            self.shutdown_config.drain_delay,
-            |packet| {
-                let _ = worker_pool.dispatch(packet);
-                true
-            },
-        );
-
-        worker_pool.shutdown_and_wait(self.shutdown_config.shutdown_timeout);
+            &self.shutdown_config,
+            self.parallel.as_ref(),
+            processor,
+            &sender,
+            &self.counters,
+        )?;
         Ok(())
-    }
-
-    fn process_sequential<F>(
-        &mut self,
-        packet_fn: F,
-        sender: Sender<TlsClientOutput>,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) where
-        F: FnMut() -> Next<HuginnNetTlsError>,
-    {
-        let drain_delay = self.shutdown_config.drain_delay;
-        run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
-            match self.process_packet(&packet) {
-                Ok(Some(result)) => sender.send(result).is_ok(),
-                Ok(None) => {
-                    debug!("No TLS found, continuing packet processing");
-                    true
-                }
-                Err(tls_error) => {
-                    debug!("Error processing packet: {tls_error}");
-                    true
-                }
-            }
-        });
     }
 
     /// Captures and analyzes packets on the specified network interface.
@@ -335,31 +240,5 @@ impl HuginnNetTls {
             sender,
             cancel_signal,
         )
-    }
-
-    fn process_packet(
-        &mut self,
-        packet: &[u8],
-    ) -> Result<Option<TlsClientOutput>, HuginnNetTlsError> {
-        if let Some(ref filter) = self.filter_config {
-            if !raw_filter::apply(packet, filter) {
-                debug!("Filtered out packet before parsing");
-                return Ok(None);
-            }
-        }
-
-        match parse_packet(packet) {
-            IpPacket::Ipv4(ipv4) => process_ipv4_packet(
-                &ipv4,
-                &mut self.tcp_flows,
-                self.s1_excluded_extensions.as_ref(),
-            ),
-            IpPacket::Ipv6(ipv6) => process_ipv6_packet(
-                &ipv6,
-                &mut self.tcp_flows,
-                self.s1_excluded_extensions.as_ref(),
-            ),
-            IpPacket::None => Ok(None),
-        }
     }
 }

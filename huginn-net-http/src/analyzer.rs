@@ -1,15 +1,10 @@
 use crate::error::HuginnNetHttpError;
 use crate::filter::FilterConfig;
-use crate::filter::raw as raw_filter;
-use crate::http::ObservedOsSource;
-use crate::matcher_api::HttpMatcher;
 use crate::output::HttpAnalysisResult;
-use crate::parser::packet::{IpPacket, parse_packet};
-use crate::process::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
-use crate::process::{
-    FlowKey, HttpProcessors, PoolStats, SharedHttpMatcher, SharedObservedOsSource, ShutdownConfig,
-    TcpFlow, WorkerPool,
-};
+use crate::process::{HttpPacketProcessor, SharedHttpMatcher, SharedObservedOsSource};
+use crate::shared::pool::{self, ParallelConfig};
+use crate::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig};
+use crate::shared::stats::{Counters, StatsHandle};
 use pcap_file::pcap::PcapReader;
 use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
@@ -18,20 +13,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use tracing::debug;
-use ttl_cache::TtlCache;
-
-#[derive(Debug, Clone)]
-struct ParallelConfig {
-    num_workers: usize,
-    queue_size: usize,
-    batch_size: usize,
-    timeout_ms: u64,
-}
 
 /// An HTTP-focused passive fingerprinting analyzer.
 ///
 /// Extracts HTTP/1.x and HTTP/2 observable signals and optionally matches them
 /// against a signature database for browser and web-server identification.
+///
+/// Only packets that complete a request or a response produce a result on the channel.
 ///
 /// # Examples
 ///
@@ -64,46 +52,47 @@ struct ParallelConfig {
 ///     .unwrap();
 /// ```
 ///
-/// **Parallel: flow-based routing so HTTP reassembly state stays per-worker:**
+/// **Parallel, with statistics:** both directions of a connection go to the same worker, so
+/// HTTP reassembly state stays per worker.
 ///
 /// ```no_run
-/// use huginn_net_http::HuginnNetHttp;
+/// use huginn_net_http::{HuginnNetHttp, ParallelConfig};
 /// use std::sync::mpsc;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let mut analyzer = HuginnNetHttp::new(1000).with_parallel(ParallelConfig::new(2)?);
+/// let stats = analyzer.stats(); // readable from any thread, during and after the run
 /// let (tx, rx) = mpsc::channel();
-/// let mut analyzer = HuginnNetHttp::new(1000).with_parallel(2, 100, 16, 10);
-/// // Results are delivered via the sender given to init_pool.
-/// analyzer.init_pool(tx.clone()).unwrap();
-/// analyzer.analyze_pcap("capture.pcap", tx, None).unwrap();
+/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
+/// println!("{}", stats.snapshot());
+/// # Ok(())
+/// # }
 /// ```
 pub struct HuginnNetHttp {
-    http_flows: TtlCache<FlowKey, TcpFlow>,
-    http_processors: HttpProcessors,
-    parallel_config: Option<ParallelConfig>,
-    worker_pool: Option<Arc<WorkerPool>>,
     matcher: Option<SharedHttpMatcher>,
     os_source: Option<SharedObservedOsSource>,
     max_connections: usize,
+    parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
     shutdown_config: ShutdownConfig,
+    counters: Arc<Counters>,
 }
 
 impl HuginnNetHttp {
     /// Creates a new instance of `HuginnNetHttp` in sequential mode.
     ///
     /// # Parameters
-    /// - `max_connections`: Maximum number of HTTP flows to track
+    /// - `max_connections`: Maximum number of HTTP flows to track (per worker in parallel
+    ///   mode)
     pub fn new(max_connections: usize) -> Self {
         Self {
-            http_flows: TtlCache::new(max_connections),
-            http_processors: HttpProcessors::new(),
-            parallel_config: None,
-            worker_pool: None,
             matcher: None,
             os_source: None,
             max_connections,
+            parallel: None,
             filter_config: None,
             shutdown_config: ShutdownConfig::default(),
+            counters: Counters::for_processor::<HttpPacketProcessor>(None),
         }
     }
 
@@ -117,20 +106,14 @@ impl HuginnNetHttp {
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// # Parameters
-    /// - `num_workers`: Number of worker threads (recommended: 2 for HTTP due to flow tracking)
-    /// - `queue_size`: Size of each worker's packet queue (typical: 100-200)
-    /// - `batch_size`: Maximum packets to process in one batch (typical: 8-32, recommended: 16)
-    /// - `timeout_ms`: Worker receive timeout in milliseconds (typical: 5-20, recommended: 10)
-    pub fn with_parallel(
-        mut self,
-        num_workers: usize,
-        queue_size: usize,
-        batch_size: usize,
-        timeout_ms: u64,
-    ) -> Self {
-        self.parallel_config =
-            Some(ParallelConfig { num_workers, queue_size, batch_size, timeout_ms });
+    /// Each `analyze_*` call starts `config.workers()` worker threads, dispatches every packet
+    /// to one of them by flow (both directions of a connection reach the same worker, which
+    /// keeps its reassembly state), and stops them before returning.
+    ///
+    /// The statistics start over with the new mode: call [`Self::stats`] after this.
+    pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
+        self.parallel = Some(config);
+        self.counters = Counters::for_processor::<HttpPacketProcessor>(Some(&config));
         self
     }
 
@@ -160,45 +143,15 @@ impl HuginnNetHttp {
         self
     }
 
-    /// Initializes the worker pool for parallel processing.
-    ///
-    /// Must be called after `with_parallel` and before calling `analyze_network` or `analyze_pcap`.
-    pub fn init_pool(
-        &mut self,
-        result_tx: Sender<HttpAnalysisResult>,
-    ) -> Result<(), HuginnNetHttpError> {
-        if let Some(config) = &self.parallel_config {
-            let pool = WorkerPool::new(
-                config.num_workers,
-                config.queue_size,
-                config.batch_size,
-                config.timeout_ms,
-                result_tx,
-                self.matcher.clone(),
-                self.os_source.clone(),
-                self.max_connections,
-                self.filter_config.clone(),
-            )?;
-            self.worker_pool = Some(pool);
-            Ok(())
-        } else {
-            Err(HuginnNetHttpError::Misconfiguration(
-                "Parallel config not set. Use with_parallel() to enable parallel processing"
-                    .to_string(),
-            ))
-        }
+    /// Handle on the analyzer's statistics. Cheap to clone, readable from any thread before,
+    /// during and after a run. The counters are cumulative over every `analyze_*` call.
+    pub fn stats(&self) -> StatsHandle {
+        StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Returns a reference to the worker pool if initialized.
-    pub fn worker_pool(&self) -> Option<Arc<WorkerPool>> {
-        self.worker_pool.as_ref().map(Arc::clone)
-    }
-
-    /// Returns current worker pool statistics if parallel mode is active.
-    pub fn stats(&self) -> Option<PoolStats> {
-        self.worker_pool.as_ref().map(|pool| pool.stats())
-    }
-
+    /// Runs one analysis over `packet_fn`, in sequential mode or with a fresh worker pool, and
+    /// returns once every accepted packet is processed or the shutdown timeout has cut the
+    /// rest.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -208,59 +161,23 @@ impl HuginnNetHttp {
     where
         F: FnMut() -> Next<HuginnNetHttpError>,
     {
-        if self.parallel_config.is_some() {
-            self.process_parallel(packet_fn, cancel_signal)
-        } else {
-            self.process_sequential(packet_fn, sender, cancel_signal);
-            Ok(())
-        }
-    }
-
-    fn process_sequential<F>(
-        &mut self,
-        packet_fn: F,
-        sender: Sender<HttpAnalysisResult>,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) where
-        F: FnMut() -> Next<HuginnNetHttpError>,
-    {
-        let drain_delay = self.shutdown_config.drain_delay;
-        run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
-            match self.process_packet(&packet) {
-                Ok(result) => sender.send(result).is_ok(),
-                Err(http_error) => {
-                    debug!("Error processing packet: {}", http_error);
-                    true
-                }
-            }
-        });
-    }
-
-    /// Dispatches every packet to the worker pool, then stops the pool and waits for the
-    /// workers to finish the packets already queued (up to the shutdown timeout).
-    fn process_parallel<F>(
-        &mut self,
-        packet_fn: F,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetHttpError>
-    where
-        F: FnMut() -> Next<HuginnNetHttpError>,
-    {
-        let worker_pool = self.worker_pool.as_ref().ok_or_else(|| {
-            HuginnNetHttpError::Misconfiguration("Worker pool not initialized".to_string())
-        })?;
-
-        run_capture(
+        let processor = || {
+            HttpPacketProcessor::new(
+                self.max_connections,
+                self.matcher.as_ref().map(Arc::clone),
+                self.os_source.as_ref().map(Arc::clone),
+                self.filter_config.clone(),
+            )
+        };
+        pool::run(
             packet_fn,
             cancel_signal.as_deref(),
-            self.shutdown_config.drain_delay,
-            |packet| {
-                let _ = worker_pool.dispatch(packet);
-                true
-            },
-        );
-
-        worker_pool.shutdown_and_wait(self.shutdown_config.shutdown_timeout);
+            &self.shutdown_config,
+            self.parallel.as_ref(),
+            processor,
+            &sender,
+            &self.counters,
+        )?;
         Ok(())
     }
 
@@ -334,40 +251,5 @@ impl HuginnNetHttp {
             sender,
             cancel_signal,
         )
-    }
-
-    /// Processes a single packet and extracts HTTP information if present.
-    fn process_packet(&mut self, packet: &[u8]) -> Result<HttpAnalysisResult, HuginnNetHttpError> {
-        if let Some(ref filter) = self.filter_config {
-            if !raw_filter::apply(packet, filter) {
-                debug!("Filtered out packet before parsing");
-                return Ok(HttpAnalysisResult::empty());
-            }
-        }
-
-        let matcher: Option<&dyn HttpMatcher> =
-            self.matcher.as_deref().map(|m| m as &dyn HttpMatcher);
-        let os_source: Option<&dyn ObservedOsSource> = self
-            .os_source
-            .as_deref()
-            .map(|s| s as &dyn ObservedOsSource);
-
-        match parse_packet(packet) {
-            IpPacket::Ipv4(ipv4) => crate::process::process_ipv4_packet(
-                &ipv4,
-                &mut self.http_flows,
-                &self.http_processors,
-                matcher,
-                os_source,
-            ),
-            IpPacket::Ipv6(ipv6) => crate::process::process_ipv6_packet(
-                &ipv6,
-                &mut self.http_flows,
-                &self.http_processors,
-                matcher,
-                os_source,
-            ),
-            IpPacket::None => Ok(HttpAnalysisResult::empty()),
-        }
     }
 }

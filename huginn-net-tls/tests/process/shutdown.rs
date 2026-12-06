@@ -1,132 +1,76 @@
-use huginn_net_tls::ShutdownConfig;
-use huginn_net_tls::shutdown::{Next, run_capture};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+//! Stopping a TLS worker pool: queued packets are processed up to the shutdown timeout, and
+//! every packet is accounted for.
 
-#[test]
-fn test_shutdown_config_defaults() {
-    let config = ShutdownConfig::default();
-    assert_eq!(config.drain_delay, Duration::ZERO);
-    assert_eq!(config.shutdown_timeout, Duration::from_secs(5));
+use huginn_net_tls::TlsPacketProcessor;
+use huginn_net_tls::shared::pool::{ParallelConfig, WorkerPool};
+use huginn_net_tls::shared::stats::Counters;
+use pcap_file::pcap::PcapReader;
+use std::fs::File;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+const SOURCE_PCAP: &str = "../pcap/sigalg-grease.pcap";
+
+fn pcap_packets() -> Vec<Vec<u8>> {
+    let file = File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
+    let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read pcap: {e}"));
+    let mut packets = Vec::new();
+    while let Some(packet) = reader.next_packet() {
+        match packet {
+            Ok(packet) => packets.push(packet.data().to_vec()),
+            Err(e) => panic!("bad packet in {SOURCE_PCAP}: {e}"),
+        }
+    }
+    packets
 }
 
-#[test]
-fn test_run_capture_stops_at_end_of_input() {
-    let mut packets = vec![vec![1u8], vec![2u8], vec![3u8]].into_iter();
-    let mut seen = Vec::new();
-    run_capture::<String>(
-        || packets.next().map_or(Next::End, Next::Packet),
-        None,
-        Duration::ZERO,
-        |packet| {
-            seen.push(packet);
-            true
-        },
-    );
-    assert_eq!(seen, vec![vec![1u8], vec![2u8], vec![3u8]]);
+fn run(timeout: Duration) -> (u64, Arc<Counters>) {
+    let config = ParallelConfig::new(2)
+        .and_then(|c| c.with_queue_size(1_000))
+        .unwrap_or_else(|e| panic!("invalid config: {e}"));
+    let counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
+    let (tx, rx) = mpsc::channel();
+    let make = || TlsPacketProcessor::new(1_000, None, Arc::from([]));
+    let mut pool =
+        WorkerPool::new(&config, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
+    for packet in pcap_packets() {
+        pool.dispatch(packet);
+    }
+    pool.finish(timeout);
+    (u64::try_from(rx.try_iter().count()).unwrap_or(u64::MAX), counters)
 }
 
-#[test]
-fn test_run_capture_continues_after_read_errors() {
-    let mut steps = vec![
-        Next::Error("bad packet".to_string()),
-        Next::Packet(vec![1u8]),
-        Next::Idle,
-        Next::Packet(vec![2u8]),
-    ]
-    .into_iter();
-    let mut seen = 0usize;
-    run_capture(
-        || steps.next().unwrap_or(Next::End),
-        None,
-        Duration::ZERO,
-        |_| {
-            seen = seen.saturating_add(1);
-            true
-        },
-    );
-    assert_eq!(seen, 2);
+fn hellos(counters: &Counters) -> u64 {
+    counters
+        .snapshot()
+        .results
+        .iter()
+        .find(|r| r.kind == "client_hello")
+        .map_or(0, |r| r.count)
 }
 
+/// Every queued packet is processed before `finish` returns: the ClientHello is reported.
 #[test]
-fn test_run_capture_stops_when_handler_refuses() {
-    let mut handled = 0usize;
-    run_capture::<String>(
-        || Next::Packet(vec![0u8]),
-        None,
-        Duration::ZERO,
-        |_| {
-            handled = handled.saturating_add(1);
-            handled < 3
-        },
-    );
-    assert_eq!(handled, 3);
+fn test_finish_processes_every_queued_packet() {
+    let (sent, counters) = run(Duration::from_secs(60));
+    let stats = counters.snapshot();
+    let pool = stats
+        .pool
+        .unwrap_or_else(|| panic!("parallel stats without pool"));
+    assert_eq!((pool.dropped, pool.discarded), (0, 0));
+    assert_eq!(stats.processed, stats.packets);
+    assert_eq!((hellos(&counters), sent), (1, 1));
 }
 
-/// With no traffic, a live source only returns `Idle`. Cancel must still stop the capture;
-/// before `Idle` existed the read blocked until the next packet.
+/// With a zero timeout every dispatched packet is either processed or discarded, and the
+/// ClientHello count matches what was sent.
 #[test]
-fn test_run_capture_sees_cancel_without_traffic() {
-    let cancel = Arc::new(AtomicBool::new(false));
-    let canceller = Arc::clone(&cancel);
-    let setter = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
-        canceller.store(true, Ordering::Relaxed);
-    });
-
-    let start = Instant::now();
-    run_capture::<String>(
-        || {
-            thread::sleep(Duration::from_millis(1));
-            Next::Idle
-        },
-        Some(&cancel),
-        Duration::ZERO,
-        |_| true,
-    );
-    let _ = setter.join();
-    assert!(start.elapsed() < Duration::from_secs(5), "capture did not stop on cancel");
-}
-
-/// After cancel, packets keep being processed for `drain_delay`, then capture stops.
-#[test]
-fn test_run_capture_keeps_capturing_for_drain_delay() {
-    let cancel = AtomicBool::new(true);
-    let drain_delay = Duration::from_millis(100);
-    let mut handled = 0usize;
-    let start = Instant::now();
-    run_capture::<String>(
-        || {
-            thread::sleep(Duration::from_millis(5));
-            Next::Packet(vec![0u8])
-        },
-        Some(&cancel),
-        drain_delay,
-        |_| {
-            handled = handled.saturating_add(1);
-            true
-        },
-    );
-    let elapsed = start.elapsed();
-    assert!(elapsed >= drain_delay, "stopped before the drain delay: {elapsed:?}");
-    assert!(elapsed < Duration::from_secs(5), "did not stop after the drain delay");
-    assert!(handled > 1, "packets after cancel were not processed: {handled}");
-}
-
-#[test]
-fn test_run_capture_without_drain_delay_stops_at_once() {
-    let cancel = AtomicBool::new(true);
-    let mut handled = 0usize;
-    run_capture::<String>(
-        || Next::Packet(vec![0u8]),
-        Some(&cancel),
-        Duration::ZERO,
-        |_| {
-            handled = handled.saturating_add(1);
-            true
-        },
-    );
-    assert_eq!(handled, 0);
+fn test_zero_timeout_accounts_for_every_packet() {
+    let (sent, counters) = run(Duration::ZERO);
+    let stats = counters.snapshot();
+    let pool = stats
+        .pool
+        .unwrap_or_else(|| panic!("parallel stats without pool"));
+    assert_eq!(pool.dispatched, stats.processed.saturating_add(pool.discarded));
+    assert_eq!(hellos(&counters), sent);
 }

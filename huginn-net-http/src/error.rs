@@ -8,12 +8,15 @@ pub enum HuginnNetHttpError {
     #[error("Unsupported protocol: {0}")]
     UnsupportedProtocol(String),
 
-    #[error("Unacceptable configuration: {0}")]
-    Misconfiguration(String),
-
     #[error("No SETTINGS frame found in captured frames")]
     NoSettingsFrame,
 
     #[error("Malformed pseudo-headers in HEADERS frame: {0}")]
     MalformedPseudoHeaders(String),
+
+    #[error("Invalid parallel configuration: {0}")]
+    InvalidConfig(#[from] crate::shared::pool::InvalidConfig),
+
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
 }

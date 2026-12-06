@@ -1,6 +1,6 @@
 //! TCP routing through the worker pool: packets of one source IP always reach the same worker.
 
-use huginn_net_tcp::TcpProcessor;
+use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::packet_hash::hash_source_ip;
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tcp::shared::stats::{Counters, WorkerStats};
@@ -20,14 +20,15 @@ fn ipv4_packet(src_ip: [u8; 4]) -> Vec<u8> {
     packet
 }
 
-fn pool(workers: usize) -> (WorkerPool<TcpProcessor>, Arc<Counters>) {
+fn pool(workers: usize) -> (WorkerPool<TcpPacketProcessor>, Arc<Counters>) {
     let config = ParallelConfig::new(workers)
         .and_then(|c| c.with_queue_size(10_000))
         .unwrap_or_else(|e| panic!("invalid config: {e}"));
-    let counters = Counters::for_processor::<TcpProcessor>(Some(&config));
+    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
     let (tx, _rx) = mpsc::channel();
-    let pool = WorkerPool::new(&config, || TcpProcessor::new(1000, None, None), &tx, &counters)
-        .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    let pool =
+        WorkerPool::new(&config, || TcpPacketProcessor::new(1000, None, None), &tx, &counters)
+            .unwrap_or_else(|e| panic!("pool failed: {e}"));
     (pool, counters)
 }
 

@@ -32,6 +32,8 @@ pub mod fingerprint;
 pub mod output;
 pub mod parser;
 pub mod process;
+#[doc(hidden)]
+pub mod shared;
 
 // Backward-compat module shims: re-export so old paths still compile
 // (types are the same objects, no mismatch)
@@ -53,15 +55,16 @@ pub mod packet_hash {
 pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
-pub mod parallel {
-    pub use crate::process::parallel::*;
-}
 pub mod raw_filter {
     pub use crate::filter::raw::*;
 }
-#[doc(hidden)]
-pub mod shutdown {
-    pub use crate::process::shutdown::*;
+/// The metric catalog: every metric [`AnalyzerStats::metrics`] can report, for metric backends
+/// that register their instruments up front.
+pub mod metrics {
+    pub use crate::shared::stats::{
+        CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
+        PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+    };
 }
 
 // Re-exports: public API surface
@@ -71,9 +74,12 @@ pub use filter::*;
 pub use fingerprint::*;
 pub use output::*;
 pub use parser::TlsClientHelloReader;
-pub use process::parallel::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
-pub use process::shutdown::ShutdownConfig;
+#[doc(hidden)]
+pub use process::TlsPacketProcessor;
 pub use process::tls::{
     parse_tls_client_hello, parse_tls_client_hello_ja4, process_tls_ipv4, process_tls_ipv6,
 };
 pub use process::{FlowKey, ObservablePackage, process_ipv4_packet, process_ipv6_packet};
+pub use shared::pool::{InvalidConfig, ParallelConfig};
+pub use shared::shutdown::ShutdownConfig;
+pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};

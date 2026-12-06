@@ -2,7 +2,7 @@ use crate::error::HuginnNetTcpError;
 use crate::filter::FilterConfig;
 use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
-use crate::process::TcpProcessor;
+use crate::process::TcpPacketProcessor;
 use crate::shared::pool::{self, ParallelConfig};
 use crate::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig};
 use crate::shared::stats::{Counters, StatsHandle};
@@ -101,7 +101,7 @@ impl HuginnNetTcp {
             parallel: None,
             filter_config: None,
             shutdown_config: ShutdownConfig::default(),
-            counters: Counters::for_processor::<TcpProcessor>(None),
+            counters: Counters::for_processor::<TcpPacketProcessor>(None),
         }
     }
 
@@ -122,7 +122,7 @@ impl HuginnNetTcp {
     /// The statistics start over with the new mode: call [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
-        self.counters = Counters::for_processor::<TcpProcessor>(Some(&config));
+        self.counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
         self
     }
 
@@ -160,7 +160,7 @@ impl HuginnNetTcp {
         F: FnMut() -> Next<HuginnNetTcpError>,
     {
         let processor = || {
-            TcpProcessor::new(
+            TcpPacketProcessor::new(
                 self.max_connections,
                 self.matcher.as_ref().map(Arc::clone),
                 self.filter_config.clone(),

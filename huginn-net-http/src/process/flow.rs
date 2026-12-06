@@ -81,7 +81,7 @@ fn looks_like_http_response(data: &[u8]) -> bool {
 
 /// HTTP parser that automatically detects and processes different HTTP versions
 pub struct HttpProcessors {
-    parsers: Vec<Box<dyn HttpParser>>,
+    parsers: Vec<Box<dyn HttpParser + Send>>,
 }
 
 impl HttpProcessors {

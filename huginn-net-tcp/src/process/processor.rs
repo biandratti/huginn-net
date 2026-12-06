@@ -1,4 +1,4 @@
-//! The TCP side of the shared packet processing: one [`TcpProcessor`] per sequential run or per
+//! The TCP side of the shared packet processing: one [`TcpPacketProcessor`] per sequential run or per
 //! worker.
 
 use super::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
@@ -11,6 +11,7 @@ use crate::output::TcpAnalysisResult;
 use crate::parser::hash::hash_source_ip;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::pool::{Outcome, Processor};
+use pnet::packet::ip::IpNextHeaderProtocols;
 use std::num::NonZeroUsize;
 
 /// Processes TCP packets: raw filter, parsing, connection tracking and matching.
@@ -18,13 +19,13 @@ use std::num::NonZeroUsize;
 /// Each processor owns its connection tracker, so a worker keeps the state of the flows routed
 /// to it. Packets are routed by source IP, so both directions of a handshake reach the same
 /// processor.
-pub struct TcpProcessor {
+pub struct TcpPacketProcessor {
     tracker: ConnectionTracker,
     matcher: Option<SharedTcpMatcher>,
     filter: Option<FilterConfig>,
 }
 
-impl TcpProcessor {
+impl TcpPacketProcessor {
     /// A processor tracking at most `max_connections` flows, matching with `matcher` and
     /// skipping packets `filter` rejects.
     pub fn new(
@@ -36,7 +37,7 @@ impl TcpProcessor {
     }
 }
 
-impl Processor for TcpProcessor {
+impl Processor for TcpPacketProcessor {
     type Output = TcpAnalysisResult;
     type Error = HuginnNetTcpError;
     const PROTOCOL: &'static str = "tcp";
@@ -60,6 +61,15 @@ impl Processor for TcpProcessor {
         }
         let matcher = self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
         let result = match parse_packet(packet) {
+            // Not TCP: nothing for this analyzer, not a processing error.
+            IpPacket::Ipv4(ipv4)
+                if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
+            {
+                return Ok(Outcome::Nothing);
+            }
+            IpPacket::Ipv6(ipv6) if ipv6.get_next_header() != IpNextHeaderProtocols::Tcp => {
+                return Ok(Outcome::Nothing);
+            }
             IpPacket::Ipv4(ipv4) => process_ipv4_packet(&ipv4, &mut self.tracker, matcher)?,
             IpPacket::Ipv6(ipv6) => process_ipv6_packet(&ipv6, &mut self.tracker, matcher)?,
             IpPacket::None => return Ok(Outcome::Nothing),

@@ -1,7 +1,7 @@
 //! Stopping a TCP worker pool: queued packets are processed up to the shutdown timeout, and
 //! every packet is accounted for.
 
-use huginn_net_tcp::TcpProcessor;
+use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
 use pcap_file::pcap::PcapReader;
@@ -41,10 +41,10 @@ fn config(workers: usize, queue_size: usize) -> ParallelConfig {
 fn test_finish_processes_every_queued_packet() {
     const PACKETS: u64 = 2_000;
     let config = config(1, 2_000);
-    let counters = Counters::for_processor::<TcpProcessor>(Some(&config));
+    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
     let (tx, rx) = mpsc::channel();
     let mut pool =
-        WorkerPool::new(&config, || TcpProcessor::new(10_000, None, None), &tx, &counters)
+        WorkerPool::new(&config, || TcpPacketProcessor::new(10_000, None, None), &tx, &counters)
             .unwrap_or_else(|e| panic!("pool failed: {e}"));
 
     for packet in syn_packets(PACKETS) {
@@ -70,10 +70,10 @@ fn test_finish_processes_every_queued_packet() {
 fn test_zero_timeout_accounts_for_every_packet() {
     const PACKETS: u64 = 2_000;
     let config = config(2, 2_000);
-    let counters = Counters::for_processor::<TcpProcessor>(Some(&config));
+    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
     let (tx, rx) = mpsc::channel();
     let mut pool =
-        WorkerPool::new(&config, || TcpProcessor::new(10_000, None, None), &tx, &counters)
+        WorkerPool::new(&config, || TcpPacketProcessor::new(10_000, None, None), &tx, &counters)
             .unwrap_or_else(|e| panic!("pool failed: {e}"));
 
     for packet in syn_packets(PACKETS) {
