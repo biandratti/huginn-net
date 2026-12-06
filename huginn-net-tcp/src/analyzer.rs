@@ -1,14 +1,11 @@
 use crate::error::HuginnNetTcpError;
 use crate::filter::FilterConfig;
-use crate::filter::raw as raw_filter;
 use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
-use crate::parser::packet::{IpPacket, parse_packet};
 use crate::process::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
-use crate::process::{
-    ConnectionTracker, PoolStats, ShutdownConfig, WorkerPool, process_ipv4_packet,
-    process_ipv6_packet,
-};
+use crate::process::{PoolStats, ShutdownConfig, TcpProcessor, WorkerPool};
+use crate::shared::pool;
+use crate::shared::stats::Counters;
 use pcap_file::pcap::PcapReader;
 use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
@@ -83,6 +80,7 @@ pub struct HuginnNetTcp {
     worker_pool: Option<Arc<WorkerPool>>,
     filter_config: Option<FilterConfig>,
     shutdown_config: ShutdownConfig,
+    counters: Arc<Counters>,
 }
 
 impl HuginnNetTcp {
@@ -108,6 +106,7 @@ impl HuginnNetTcp {
             worker_pool: None,
             filter_config: None,
             shutdown_config: ShutdownConfig::default(),
+            counters: Counters::for_processor::<TcpProcessor>(None),
         }
     }
 
@@ -216,33 +215,36 @@ impl HuginnNetTcp {
         if self.parallel_config.is_some() {
             self.process_parallel(packet_fn, cancel_signal)
         } else {
-            self.process_sequential(packet_fn, sender, cancel_signal);
-            Ok(())
+            self.process_sequential(packet_fn, &sender, cancel_signal)
         }
     }
 
     fn process_sequential<F>(
-        &mut self,
+        &self,
         packet_fn: F,
-        sender: Sender<TcpAnalysisResult>,
+        sender: &Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
-    ) where
+    ) -> Result<(), HuginnNetTcpError>
+    where
         F: FnMut() -> Next<HuginnNetTcpError>,
     {
-        let mut connection_tracker = ConnectionTracker::new(self.max_connections);
-
-        run_capture(
+        let processor = || {
+            TcpProcessor::new(
+                self.max_connections,
+                self.matcher.as_ref().map(Arc::clone),
+                self.filter_config.clone(),
+            )
+        };
+        pool::run(
             packet_fn,
             cancel_signal.as_deref(),
-            self.shutdown_config.drain_delay,
-            |packet| match self.process_packet(&packet, &mut connection_tracker) {
-                Ok(result) => sender.send(result).is_ok(),
-                Err(tcp_error) => {
-                    debug!("Error processing packet: {tcp_error}");
-                    true
-                }
-            },
-        );
+            &self.shutdown_config,
+            None,
+            processor,
+            sender,
+            &self.counters,
+        )
+        .map_err(|e| HuginnNetTcpError::Misconfiguration(e.to_string()))
     }
 
     /// Dispatches every packet to the worker pool, then stops the pool and waits for the
@@ -346,50 +348,5 @@ impl HuginnNetTcp {
             sender,
             cancel_signal,
         )
-    }
-
-    /// Processes a single packet and extracts TCP information if present.
-    fn process_packet(
-        &self,
-        packet: &[u8],
-        connection_tracker: &mut ConnectionTracker,
-    ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-        if let Some(ref filter) = self.filter_config {
-            if !raw_filter::apply(packet, filter) {
-                debug!("Filtered out packet before parsing");
-                return Ok(TcpAnalysisResult {
-                    #[cfg(feature = "syn")]
-                    syn: None,
-                    #[cfg(feature = "syn-ack")]
-                    syn_ack: None,
-                    #[cfg(feature = "mtu")]
-                    mtu: None,
-                    #[cfg(feature = "uptime")]
-                    client_uptime: None,
-                    #[cfg(feature = "uptime")]
-                    server_uptime: None,
-                });
-            }
-        }
-
-        let matcher_ref: Option<&dyn TcpMatcher> =
-            self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
-
-        match parse_packet(packet) {
-            IpPacket::Ipv4(ipv4) => process_ipv4_packet(&ipv4, connection_tracker, matcher_ref),
-            IpPacket::Ipv6(ipv6) => process_ipv6_packet(&ipv6, connection_tracker, matcher_ref),
-            IpPacket::None => Ok(TcpAnalysisResult {
-                #[cfg(feature = "syn")]
-                syn: None,
-                #[cfg(feature = "syn-ack")]
-                syn_ack: None,
-                #[cfg(feature = "mtu")]
-                mtu: None,
-                #[cfg(feature = "uptime")]
-                client_uptime: None,
-                #[cfg(feature = "uptime")]
-                server_uptime: None,
-            }),
-        }
     }
 }

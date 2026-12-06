@@ -1,12 +1,11 @@
+use super::processor::TcpProcessor;
 use super::shutdown::{StopSignal, drain_queue};
-use super::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
 use crate::error::HuginnNetTcpError;
 use crate::filter::FilterConfig;
-use crate::filter::raw as raw_filter;
 use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::parser::hash as packet_hash;
-use crate::parser::packet::{IpPacket, parse_packet};
+use crate::shared::pool::{Outcome, Processor};
 use crossbeam_channel::{Sender, bounded};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +20,6 @@ type SharedMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 struct WorkerConfig {
     batch_size: usize,
     timeout_ms: u64,
-    max_connections: usize,
 }
 
 /// Result of packet dispatch to worker queue.
@@ -155,8 +153,11 @@ impl WorkerPool {
             let result_sender_clone = result_sender.clone();
             let stop_clone = Arc::clone(&stop);
 
-            let worker_matcher = matcher.as_ref().map(Arc::clone);
-            let worker_filter = filter_config.clone();
+            let processor = TcpProcessor::new(
+                max_connections,
+                matcher.as_ref().map(Arc::clone),
+                filter_config.clone(),
+            );
 
             let handle = thread::Builder::new()
                 .name(format!("tcp-worker-{worker_id}"))
@@ -165,10 +166,9 @@ impl WorkerPool {
                         worker_id,
                         rx,
                         result_sender_clone,
-                        worker_matcher,
+                        processor,
                         stop_clone,
-                        WorkerConfig { batch_size, timeout_ms, max_connections },
-                        worker_filter,
+                        WorkerConfig { batch_size, timeout_ms },
                     )
                 })
                 .map_err(|e| {
@@ -198,20 +198,14 @@ impl WorkerPool {
         worker_id: usize,
         rx: crossbeam_channel::Receiver<Vec<u8>>,
         result_sender: std::sync::mpsc::Sender<TcpAnalysisResult>,
-        matcher: Option<SharedMatcher>,
+        mut processor: TcpProcessor,
         stop: Arc<StopSignal>,
         config: WorkerConfig,
-        filter_config: Option<FilterConfig>,
     ) -> u64 {
         use crossbeam_channel::RecvTimeoutError;
         use std::time::Duration;
 
         tracing::debug!("TCP worker {worker_id} starting");
-
-        let matcher_ref: Option<&dyn TcpMatcher> = matcher.as_deref().map(|m| m as &dyn TcpMatcher);
-
-        // Each worker maintains its own connection tracker (state isolation)
-        let mut connection_tracker = ConnectionTracker::new(config.max_connections);
 
         let timeout = Duration::from_millis(config.timeout_ms);
 
@@ -219,13 +213,7 @@ impl WorkerPool {
             if stop.is_stopping() {
                 // Finish the packets already queued, up to the shutdown deadline.
                 let left = drain_queue(&rx, &stop, |packet| {
-                    Self::process_packet(
-                        &packet,
-                        &mut connection_tracker,
-                        matcher_ref,
-                        &result_sender,
-                        filter_config.as_ref(),
-                    )
+                    Self::process_packet(&packet, &mut processor, &result_sender)
                 });
                 tracing::debug!("TCP worker {worker_id} stopping, {left} packets discarded");
                 return left;
@@ -242,13 +230,7 @@ impl WorkerPool {
             };
 
             // Process first packet
-            if !Self::process_packet(
-                &first_packet,
-                &mut connection_tracker,
-                matcher_ref,
-                &result_sender,
-                filter_config.as_ref(),
-            ) {
+            if !Self::process_packet(&first_packet, &mut processor, &result_sender) {
                 tracing::debug!("TCP worker {worker_id}: result channel closed");
                 break;
             }
@@ -257,13 +239,7 @@ impl WorkerPool {
             for _ in 1..config.batch_size {
                 match rx.try_recv() {
                     Ok(packet) => {
-                        if !Self::process_packet(
-                            &packet,
-                            &mut connection_tracker,
-                            matcher_ref,
-                            &result_sender,
-                            filter_config.as_ref(),
-                        ) {
+                        if !Self::process_packet(&packet, &mut processor, &result_sender) {
                             tracing::debug!("TCP worker {worker_id}: result channel closed");
                             return 0;
                         }
@@ -277,43 +253,18 @@ impl WorkerPool {
         0
     }
 
-    /// Processes a single packet and sends the result.
+    /// Processes a single packet and sends the result, if there is one.
     /// Returns `false` if the result channel is closed (signal to exit).
     fn process_packet(
         packet: &[u8],
-        connection_tracker: &mut ConnectionTracker,
-        matcher: Option<&dyn TcpMatcher>,
+        processor: &mut TcpProcessor,
         result_sender: &std::sync::mpsc::Sender<TcpAnalysisResult>,
-        filter: Option<&FilterConfig>,
     ) -> bool {
-        if let Some(filter_cfg) = filter {
-            if !raw_filter::apply(packet, filter_cfg) {
-                tracing::debug!("Filtered out packet before parsing");
-                return true;
-            }
-        }
-
-        let result = match parse_packet(packet) {
-            IpPacket::Ipv4(ipv4) => process_ipv4_packet(&ipv4, connection_tracker, matcher),
-            IpPacket::Ipv6(ipv6) => process_ipv6_packet(&ipv6, connection_tracker, matcher),
-            IpPacket::None => Ok(TcpAnalysisResult {
-                #[cfg(feature = "syn")]
-                syn: None,
-                #[cfg(feature = "syn-ack")]
-                syn_ack: None,
-                #[cfg(feature = "mtu")]
-                mtu: None,
-                #[cfg(feature = "uptime")]
-                client_uptime: None,
-                #[cfg(feature = "uptime")]
-                server_uptime: None,
-            }),
-        };
-
-        match result {
-            Ok(analysis_result) => result_sender.send(analysis_result).is_ok(),
-            Err(_e) => {
-                tracing::debug!("Error processing packet: {_e}");
+        match processor.process(packet) {
+            Ok(Outcome::Result(result)) => result_sender.send(result).is_ok(),
+            Ok(Outcome::Nothing | Outcome::Filtered) => true,
+            Err(e) => {
+                tracing::debug!("Error processing packet: {e}");
                 true // Continue processing despite error
             }
         }

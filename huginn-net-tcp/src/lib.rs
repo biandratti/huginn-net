@@ -71,6 +71,8 @@ pub use filter::*;
 #[cfg(feature = "mtu")]
 pub use mtu::ObservableMtu;
 pub use output::*;
+#[doc(hidden)]
+pub use process::TcpProcessor;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
 pub use process::{DispatchResult, PoolStats, ShutdownConfig, WorkerPool, WorkerStats};
 pub use tcp::observable::{ObservableTcp, TcpObservation};
