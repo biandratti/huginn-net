@@ -1,12 +1,11 @@
 //! The TLS side of the shared packet processing: one [`TlsPacketProcessor`] per sequential run
 //! or per worker.
 
-use super::{FlowKey, process_ipv4_packet, process_ipv6_packet};
+use super::{FlowKey, TlsFlow, process_ipv4_packet, process_ipv6_packet};
 use crate::error::HuginnNetTlsError;
 use crate::filter::FilterConfig;
 use crate::filter::raw as raw_filter;
 use crate::output::TlsClientOutput;
-use crate::parser::TlsClientHelloReader;
 use crate::parser::hash::hash_flow;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::pool::{Outcome, Processor};
@@ -20,7 +19,7 @@ use ttl_cache::TtlCache;
 /// Each processor owns its flow cache, so a worker keeps the state of the flows routed to it.
 /// Packets are routed by flow, so every segment of a ClientHello reaches the same processor.
 pub struct TlsPacketProcessor {
-    flows: TtlCache<FlowKey, TlsClientHelloReader>,
+    flows: TtlCache<FlowKey, TlsFlow>,
     filter: Option<FilterConfig>,
     s1_excluded_extensions: Arc<[u16]>,
 }

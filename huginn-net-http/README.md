@@ -24,7 +24,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Comprehensive analysis** - Browser, server, and language detection
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 692K pps for full analysis, 170M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
+- **High performance** - 699K pps for full analysis, 165M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **HTTP/1.x & HTTP/2** - Support for both major protocol versions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed HTTP headers, header ordering, language preferences, and other observable signals for custom fingerprinting and analysis
@@ -257,7 +257,7 @@ worker. When a worker's queue (default 1000 packets) is full, the packet is drop
 rather than slowing capture down.
 
 **When it helps:** with many concurrent connections. In the benchmarks, 8 workers processed
-~1.3× the packets of sequential mode with 5,000 connections, and nothing more with a single
+~1.4× the packets of sequential mode with 5,000 connections, and nothing more with a single
 one ([benches](../benches/README.md#many-flows)).
 
 ### Statistics

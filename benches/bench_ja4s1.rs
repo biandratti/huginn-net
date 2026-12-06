@@ -16,7 +16,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_tls::{
-    FlowKey, Ja4Payload, S1_SESSION_EXTENSIONS, Signature, TlsClientHelloReader, packet_parser,
+    FlowKey, Ja4Payload, S1_SESSION_EXTENSIONS, Signature, TlsFlow, packet_parser,
     process_ipv4_packet, process_ipv6_packet,
 };
 use pcap_file::pcap::PcapReader;
@@ -41,7 +41,7 @@ criterion_main!(ja4s1_benches);
 
 fn process_tls_packet(
     packet: &[u8],
-    tcp_flows: &mut TtlCache<FlowKey, TlsClientHelloReader>,
+    tcp_flows: &mut TtlCache<FlowKey, TlsFlow>,
 ) -> Option<huginn_net_tls::TlsClientOutput> {
     match packet_parser::parse_packet(packet) {
         packet_parser::IpPacket::Ipv4(ipv4) => {

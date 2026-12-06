@@ -3,6 +3,8 @@ use crate::http::common::HttpProcessor;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 use crate::http1::process as http1_process;
 use crate::http2::process as http2_process;
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+use crate::shared::reassembly::{Head, StreamHead};
 use pnet::packet::Packet;
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::Ipv4Packet;
@@ -11,8 +13,6 @@ use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use std::time::Duration;
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-use tracing::debug;
 use ttl_cache::TtlCache;
 
 /// FlowKey: (Client IP, Server IP, Client Port, Server Port)
@@ -233,98 +233,18 @@ impl ObservableHttpPackage {
 #[doc(hidden)]
 pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
 
+/// What the head of one side reads as: rejected when `is_not_http`, parsed when `parse` succeeds,
+/// else incomplete.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-struct TcpData {
-    /// Offset from the first payload byte of the side when its start is known, else the raw
-    /// sequence number.
-    position: u32,
-    data: Vec<u8>,
-}
-
-/// One direction of a flow: its payload segments, until its HTTP head is parsed or given up.
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-struct Side {
-    /// Sequence number of the side's first payload byte (its SYN's sequence number plus one),
-    /// once the SYN of that side was seen.
-    start: Option<u32>,
-    /// Ordered by position, one segment per position.
-    segments: Vec<TcpData>,
-    bytes: usize,
-    /// Parsed, or given up: later payload is ignored.
-    done: bool,
-}
-
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-impl Side {
-    const fn new() -> Self {
-        Self { start: None, segments: Vec::new(), bytes: 0, done: false }
+fn read_head<T>(
+    data: &[u8],
+    is_not_http: fn(&[u8]) -> bool,
+    parse: impl FnOnce(&[u8]) -> Option<T>,
+) -> Head<T> {
+    if is_not_http(data) {
+        return Head::Rejected;
     }
-
-    /// Records the side's SYN (or SYN+ACK) sequence number, if nothing is buffered yet. Positions
-    /// are then offsets from it, which keeps the order right across a sequence-number wrap.
-    fn begin(&mut self, syn_sequence: u32) {
-        if self.segments.is_empty() {
-            self.start = Some(syn_sequence.wrapping_add(1));
-        }
-    }
-
-    /// Adds `payload` and tries `parse` on the reassembled data. The side is done once it parses,
-    /// once its data `is_not_http`, or once it holds more than [`MAX_BUFFERED_BYTES`]. A
-    /// retransmitted segment (same position) is ignored. When the start is known, nothing is
-    /// judged before the segment at the start has arrived (segments can come out of order).
-    fn feed<T>(
-        &mut self,
-        sequence: u32,
-        payload: &[u8],
-        is_not_http: fn(&[u8]) -> bool,
-        parse: impl FnOnce(&[u8]) -> Option<T>,
-    ) -> Option<T> {
-        if self.done {
-            return None;
-        }
-        let position = self
-            .start
-            .map_or(sequence, |start| sequence.wrapping_sub(start));
-        let at = self.segments.partition_point(|s| s.position < position);
-        if self
-            .segments
-            .get(at)
-            .is_some_and(|s| s.position == position)
-        {
-            return None;
-        }
-        self.segments
-            .insert(at, TcpData { position, data: payload.to_vec() });
-        self.bytes = self.bytes.saturating_add(payload.len());
-        if self.bytes > MAX_BUFFERED_BYTES {
-            debug!("HTTP head not complete after {} bytes, giving up this side", self.bytes);
-            self.close();
-            return None;
-        }
-        if self.start.is_some() && self.segments.first().is_some_and(|s| s.position != 0) {
-            return None;
-        }
-        let mut data = Vec::with_capacity(self.bytes);
-        for segment in &self.segments {
-            data.extend_from_slice(&segment.data);
-        }
-        if is_not_http(&data) {
-            self.close();
-            return None;
-        }
-        let parsed = parse(&data);
-        if parsed.is_some() {
-            self.close();
-        }
-        parsed
-    }
-
-    /// Marks the side done and frees its buffer.
-    fn close(&mut self) {
-        self.done = true;
-        self.segments = Vec::new();
-        self.bytes = 0;
-    }
+    parse(data).map_or(Head::Incomplete, Head::Parsed)
 }
 
 /// Does `data`, long enough to tell, not start an HTTP request?
@@ -347,9 +267,9 @@ fn is_not_http_response(data: &[u8]) -> bool {
 )]
 pub struct TcpFlow {
     #[cfg(feature = "p0f-request")]
-    client: Side,
+    client: StreamHead,
     #[cfg(feature = "p0f-response")]
-    server: Side,
+    server: StreamHead,
 }
 
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
@@ -357,24 +277,24 @@ impl TcpFlow {
     const fn new() -> Self {
         Self {
             #[cfg(feature = "p0f-request")]
-            client: Side::new(),
+            client: StreamHead::new(),
             #[cfg(feature = "p0f-response")]
-            server: Side::new(),
+            server: StreamHead::new(),
         }
     }
 
     fn is_done(&self) -> bool {
         #[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
         {
-            self.client.done && self.server.done
+            self.client.is_done() && self.server.is_done()
         }
         #[cfg(all(feature = "p0f-request", not(feature = "p0f-response")))]
         {
-            self.client.done
+            self.client.is_done()
         }
         #[cfg(all(not(feature = "p0f-request"), feature = "p0f-response"))]
         {
-            self.server.done
+            self.server.is_done()
         }
     }
 }
@@ -489,8 +409,10 @@ fn process_tcp_packet(
                 {
                     observable_http_package.http_request =
                         flow.client
-                            .feed(sequence, payload, is_not_http_request, |data| {
-                                processors.parse_request(data)
+                            .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                                read_head(data, is_not_http_request, |d| {
+                                    processors.parse_request(d)
+                                })
                             });
                 }
             } else {
@@ -498,8 +420,10 @@ fn process_tcp_packet(
                 {
                     observable_http_package.http_response =
                         flow.server
-                            .feed(sequence, payload, is_not_http_response, |data| {
-                                processors.parse_response(data)
+                            .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                                read_head(data, is_not_http_response, |d| {
+                                    processors.parse_response(d)
+                                })
                             });
                 }
             }

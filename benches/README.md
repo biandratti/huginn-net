@@ -24,8 +24,8 @@ Performance benchmarks for all Huginn-Net protocol libraries.
 | Protocol | Time/Packet | Throughput | 1 Gbps CPU | 10 Gbps CPU |
 |----------|-------------|------------|------------|-------------|
 | **TCP** | ~392 ns | ~2.55M pps | ~3.2% ✓ | ~32% ✓ |
-| **HTTP** | ~1.44 µs | ~692K pps | ~12% ✓ | ~117% **[OVERLOAD]** |
-| **TLS** | ~12.0 µs | ~83K pps | ~98% ✓ | ~979% **[OVERLOAD]** |
+| **HTTP** | ~1.43 µs | ~699K pps | ~12% ✓ | ~116% **[OVERLOAD]** |
+| **TLS** | ~11.4 µs | ~88K pps | ~92% ✓ | ~923% **[OVERLOAD]** |
 
 ### Parallel Mode
 
@@ -46,19 +46,19 @@ Routing keeps a flow on one worker: TCP by source IP, HTTP and TLS by connection
 
 | Workers | Throughput | vs Sequential | 1 Gbps CPU | 10 Gbps CPU |
 |---------|------------|---------|------------|-------------|
-| 1 (seq) | ~692K pps | 1.00x | ~12% ✓ | ~117% **[OVERLOAD]** |
-| 2 | ~409K pps | 0.59x | ~20% ✓ | ~199% **[OVERLOAD]** |
-| 4 | ~412K pps | 0.60x | ~20% ✓ | ~197% **[OVERLOAD]** |
-| 8 | ~404K pps | 0.58x | ~20% ✓ | ~201% **[OVERLOAD]** |
+| 1 (seq) | ~699K pps | 1.00x | ~12% ✓ | ~116% **[OVERLOAD]** |
+| 2 | ~410K pps | 0.59x | ~20% ✓ | ~198% **[OVERLOAD]** |
+| 4 | ~412K pps | 0.59x | ~20% ✓ | ~197% **[OVERLOAD]** |
+| 8 | ~406K pps | 0.58x | ~20% ✓ | ~200% **[OVERLOAD]** |
 
 #### TLS
 
 | Workers | Throughput | vs Sequential | 1 Gbps CPU | 10 Gbps CPU |
 |---------|------------|---------|------------|-------------|
-| 1 (seq) | ~83K pps | 1.00x | ~98% ✓ | ~979% **[OVERLOAD]** |
-| 2 | ~49K pps | 0.60x | ~164% **[OVERLOAD]** | ~1640% **[OVERLOAD]** |
-| 4 | ~49K pps | 0.59x | ~167% **[OVERLOAD]** | ~1670% **[OVERLOAD]** |
-| 8 | ~53K pps | 0.64x | ~153% **[OVERLOAD]** | ~1530% **[OVERLOAD]** |
+| 1 (seq) | ~88K pps | 1.00x | ~92% ✓ | ~923% **[OVERLOAD]** |
+| 2 | ~51K pps | 0.58x | ~158% **[OVERLOAD]** | ~1581% **[OVERLOAD]** |
+| 4 | ~50K pps | 0.57x | ~162% **[OVERLOAD]** | ~1620% **[OVERLOAD]** |
+| 8 | ~54K pps | 0.61x | ~152% **[OVERLOAD]** | ~1517% **[OVERLOAD]** |
 
 ### Many flows
 
@@ -66,12 +66,12 @@ The Criterion pcaps hold one or a few flows. To see what the pool does with real
 
 | Packets per second | Sequential | 1 worker | 2 workers | 4 workers | 8 workers |
 |---|---|---|---|---|---|
-| TLS (50k packets, 50k flows) | 71K | 66K | 117K | 172K | **296K** (4.2× sequential) |
-| HTTP (80k packets, 5k connections) | 557K | 480K | 593K | 662K | **718K** (1.3×) |
+| TLS (50k packets, 50k flows) | 74K | 69K | 127K | 182K | **302K** (4.1× sequential) |
+| HTTP (80k packets, 5k connections) | 535K | 458K | 601K | 689K | **749K** (1.4×) |
 | TCP (86k packets, 2k host pairs) | **1.57M** | 0.97M | 1.10M | 1.19M | 0.99M |
 
 - **TLS** scales almost linearly: a ClientHello costs ~14 µs, so handing a packet to a worker is negligible next to it.
-- **HTTP** gains up to ~1.3× with 8 workers (median of 3 runs).
+- **HTTP** gains up to ~1.4× with 8 workers.
 - **TCP** does not beat sequential: processing a TCP packet costs about as much as dispatching it (routing, copy into the queue, hand-off to another core), and one thread dispatches every packet, so that thread is the limit. On this machine, sequential is the better choice for TCP.
 
 ## Key Insights
@@ -79,8 +79,8 @@ The Criterion pcaps hold one or a few flows. To see what the pool does with real
 ### Protocol Ranking by Throughput
 
 1. **TCP** — ~2.55M pps sequential. 10 Gbps **projects** on a single core (~32% CPU) even in power-saver mode.
-2. **HTTP** — ~692K pps sequential. 1 Gbps projects to ~12% CPU; 10 Gbps to ~117%, just over one core in power-saver mode.
-3. **TLS** — ~83K pps sequential. 1 Gbps projects to ~98% CPU in power-saver mode. 10 Gbps **not projected feasible** on this hardware; JA4 calculation and TCP reassembly dominate the cost.
+2. **HTTP** — ~699K pps sequential. 1 Gbps projects to ~12% CPU; 10 Gbps to ~116%, just over one core in power-saver mode.
+3. **TLS** — ~88K pps sequential. 1 Gbps projects to ~92% CPU in power-saver mode. 10 Gbps **not projected feasible** on this hardware; JA4 calculation and TCP reassembly dominate the cost.
 
 ### Feature Overhead
 
@@ -88,16 +88,16 @@ The Criterion pcaps hold one or a few flows. To see what the pool does with real
 |----------|---------|---------|------|----------|
 | TCP | OS matching | ~373 ns (2.68M pps) | ~392 ns (2.55M pps) | ~5% |
 | TCP | MTU/link matching | ~379 ns (2.64M pps) | ~392 ns (2.55M pps) | ~3% |
-| HTTP | Browser matching | ~1.29 µs (775K pps) | ~1.41 µs (707K pps) | ~10% |
-| HTTP | Server matching | ~1.39 µs (719K pps) | ~1.49 µs (672K pps) | ~7% |
+| HTTP | Browser matching | ~1.24 µs (809K pps) | ~1.43 µs (698K pps) | ~16% |
+| HTTP | Server matching | ~1.26 µs (792K pps) | ~1.48 µs (677K pps) | ~17% |
 
 > **Matching cost** — OS/MTU/browser/server matching perform database lookups on successful detection. Disable matching for use cases that only need flow tracking / header capture without OS/UA fingerprinting.
 
 ### Parallel Scaling Behavior
 
 - **TCP**: 1.07–1.14M pps with 2–8 workers, against 2.55M pps sequential. The pcap comes from few source IPs, so one worker does most of the work, and each packet also pays a copy and a queue hop. Even with many hosts the pool stays below sequential (see [Many flows](#many-flows)): TCP processing is as cheap as the dispatch itself.
-- **HTTP**: ~410K pps with any worker count: the pcap is one connection, so one worker processes everything. With many connections, 8 workers reach ~1.3× sequential.
-- **TLS**: 49–53K pps: the pcap is a single flow, so one worker processes everything. With many flows, 8 workers reach ~4.2× sequential; reassembly and JA4 dominate the cost, so the dispatch is negligible.
+- **HTTP**: ~410K pps with any worker count: the pcap is one connection, so one worker processes everything. With many connections, 8 workers reach ~1.4× sequential.
+- **TLS**: 50–54K pps: the pcap is a single flow, so one worker processes everything. With many flows, 8 workers reach ~4.1× sequential; reassembly and JA4 dominate the cost, so the dispatch is negligible.
 
 ## Detailed Analysis Reports
 

@@ -4,7 +4,7 @@ use huginn_net_tls::shared::stats::Counters;
 use huginn_net_tls::{
     FlowKey, process_ipv4_packet, process_ipv6_packet, tls_process::is_tls_traffic,
 };
-use huginn_net_tls::{TlsClientHelloReader, TlsPacketProcessor};
+use huginn_net_tls::{TlsFlow, TlsPacketProcessor};
 use pcap_file::pcap::PcapReader;
 use pnet::packet::Packet;
 use pnet::packet::ethernet::{EtherTypes, EthernetPacket};
@@ -381,7 +381,7 @@ fn detect_tls_in_packet(packet: &[u8]) -> bool {
 /// Process a packet using the public TLS API
 fn process_tls_packet(
     packet: &[u8],
-    tcp_flows: &mut TtlCache<FlowKey, TlsClientHelloReader>,
+    tcp_flows: &mut TtlCache<FlowKey, TlsFlow>,
 ) -> Option<huginn_net_tls::TlsClientOutput> {
     match huginn_net_tls::packet_parser::parse_packet(packet) {
         huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {

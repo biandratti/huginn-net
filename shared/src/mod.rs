@@ -9,5 +9,6 @@
 //! trait.
 
 pub mod pool;
+pub mod reassembly;
 pub mod shutdown;
 pub mod stats;

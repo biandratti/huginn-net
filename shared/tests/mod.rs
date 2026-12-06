@@ -6,6 +6,7 @@
 
 mod config;
 mod pool;
+mod reassembly;
 mod shutdown;
 mod stats;
 mod support;

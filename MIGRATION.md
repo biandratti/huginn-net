@@ -118,6 +118,32 @@ No API change; what gets reported changes in these cases:
 - FIN or RST from either side removes the flow, with or without payload. A request sent with the
   SYN (TCP Fast Open) and a request whose sequence numbers wrap around are parsed.
 
+### `huginn-net-tls`: ClientHello reassembly
+
+`process_ipv4_packet` / `process_ipv6_packet` take `&mut TtlCache<FlowKey, TlsFlow>` instead of
+`TtlCache<FlowKey, TlsClientHelloReader>`. `TlsFlow` is opaque: create the cache and pass it.
+
+```rust
+// before
+let mut flows: TtlCache<FlowKey, TlsClientHelloReader> = TtlCache::new(10_000);
+// after
+let mut flows: TtlCache<FlowKey, TlsFlow> = TtlCache::new(10_000);
+```
+
+What gets reported changes in these cases:
+
+- Only the client's ClientHello is tracked, from the client's SYN, or from the first segment of
+  the ClientHello when the SYN was not seen. Before, a ServerHello also started a flow, and every
+  later byte the server sent was buffered until the flow expired (20 s).
+- Segments are placed by sequence number: a ClientHello split across segments that arrive out
+  of order, retransmitted or across a sequence-number wrap is read. A connection whose first
+  bytes are not a ClientHello is given up at once, and at most one record (16,389 bytes) is
+  buffered.
+- FIN or RST from either side removes the flow.
+
+`TlsClientHelloReader` stays for callers that feed it in-order bytes; it now discards a buffer
+that does not start with a handshake record instead of keeping it.
+
 ### `huginn-net`: `stats()`
 
 `HuginnNet` gets `stats() -> HuginnNetStatsHandle`; its snapshot `HuginnNetStats` holds one

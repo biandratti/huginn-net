@@ -29,7 +29,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Official JA4 (TCP)** - FoxIO spec for TLS ClientHello on TCP
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 83K pps full JA4 analysis, 90M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](../benches/README.md))
+- **High performance** - 88K pps full JA4 analysis, 87M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](../benches/README.md))
 - **Parallel processing** - Multi-threaded worker pool for production workloads
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TLS extensions, cipher suites, SNI, ALPN, and other observable signals for custom fingerprinting and analysis
@@ -170,7 +170,7 @@ ClientHello reassembly state; `max_connections` applies per worker. When a worke
 down.
 
 **When it helps:** with many concurrent flows. ClientHello processing is expensive, so the
-pool scales well: in the benchmarks, 8 workers processed ~4.2× the packets of sequential mode
+pool scales well: in the benchmarks, 8 workers processed ~4.1× the packets of sequential mode
 with many flows, and nothing more with a single one
 ([benches](../benches/README.md#many-flows)).
 
