@@ -110,53 +110,67 @@ fn main() {
     #[cfg(feature = "db")]
     tracing::debug!("Loaded p0f TCP+HTTP database successfully");
 
-    thread::spawn(move || {
-        let filter_config = build_filter(&args.filter);
+    let filter_config = build_filter(&args.filter);
 
-        #[cfg(feature = "db")]
-        let built = HuginnNet::new(Some(&db), 100, None);
-        #[cfg(not(feature = "db"))]
-        let built = HuginnNet::new_observable(100, None);
+    #[cfg(feature = "db")]
+    let built = HuginnNet::new(Some(&db), 100, None);
+    #[cfg(not(feature = "db"))]
+    let built = HuginnNet::new_observable(100, None);
 
-        let mut analyzer = match built {
-            Ok(analyzer) => analyzer,
-            Err(e) => {
-                error!("Failed to create HuginnNet analyzer: {e}");
-                return;
-            }
-        };
-
-        if let Some(ref filter_cfg) = filter_config {
-            analyzer = analyzer.with_filter(filter_cfg.clone());
+    let mut analyzer = match built {
+        Ok(analyzer) => analyzer,
+        Err(e) => {
+            error!("Failed to create HuginnNet analyzer: {e}");
+            return;
         }
+    };
 
-        // The unified analyzer is sequential, so only the drain delay applies.
-        analyzer = analyzer.with_shutdown(ShutdownConfig {
-            drain_delay: Duration::from_secs(args.drain_delay),
-            ..ShutdownConfig::default()
+    if let Some(filter_cfg) = filter_config {
+        analyzer = analyzer.with_filter(filter_cfg);
+    }
+
+    // The unified analyzer is sequential, so only the drain delay applies.
+    analyzer = analyzer.with_shutdown(ShutdownConfig {
+        drain_delay: Duration::from_secs(args.drain_delay),
+        ..ShutdownConfig::default()
+    });
+
+    let stats = analyzer.stats();
+
+    // A scoped thread, because the analyzer borrows the database.
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let result = match args.command {
+                Commands::Live { interface } => {
+                    info!("Starting live capture on interface: {interface}");
+                    analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
+                }
+                Commands::Pcap { file } => {
+                    info!("Analyzing PCAP file: {file}");
+                    analyzer.analyze_pcap(&file, sender, Some(thread_cancel_signal))
+                }
+            };
+
+            if let Err(e) = result {
+                error!("Analysis failed: {e}");
+            }
         });
 
-        let result = match args.command {
-            Commands::Live { interface } => {
-                info!("Starting live capture on interface: {interface}");
-                analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal.clone()))
-            }
-            Commands::Pcap { file } => {
-                info!("Analyzing PCAP file: {file}");
-                analyzer.analyze_pcap(&file, sender, Some(thread_cancel_signal))
-            }
-        };
+        const LOG_STATS_EVERY: u64 = 1000;
+        let mut result_count: u64 = 0;
 
-        if let Err(e) = result {
-            error!("Analysis failed: {e}");
+        // Ends once the analyzer has stopped, including the results produced while it drains.
+        for output in receiver {
+            print_human(&output);
+
+            result_count = result_count.saturating_add(1);
+            if result_count % LOG_STATS_EVERY == 0 {
+                info!("{}", stats.snapshot());
+            }
         }
     });
 
-    // Ends once the analyzer has stopped, including the results produced while it drains.
-    for output in receiver {
-        print_human(&output);
-    }
-
+    info!("{}", stats.snapshot());
     info!("Analysis shutdown completed");
 }
 

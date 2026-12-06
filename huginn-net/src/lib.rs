@@ -52,6 +52,7 @@ pub mod matcher;
 pub mod output;
 pub mod parser;
 pub mod process;
+pub mod stats;
 
 // ---------------------------------------------------------------------------
 // Top-level re-exports
@@ -59,6 +60,7 @@ pub mod process;
 pub use analyzer::{AnalysisConfig, HuginnNet};
 pub use error::HuginnNetError;
 pub use output::FingerprintResult;
+pub use stats::{HuginnNetStats, HuginnNetStatsHandle};
 
 #[cfg(feature = "db")]
 pub use huginn_net_db::{Database, Label, db_matching_trait};
@@ -105,7 +107,10 @@ pub use huginn_net_tls::output::TlsClientOutput;
 pub use huginn_net_tcp::observable::ObservableTcp;
 
 pub use huginn_net_tcp;
-pub use huginn_net_tcp::{FilterConfig, IpFilter, PortFilter, ShutdownConfig, SubnetFilter};
+pub use huginn_net_tcp::{
+    AnalyzerStats, FilterConfig, IpFilter, Metric, PortFilter, ResultCount, ShutdownConfig,
+    SubnetFilter, metrics,
+};
 
 pub use huginn_net_http;
 pub use huginn_net_http::{
