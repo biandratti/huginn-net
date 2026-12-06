@@ -65,7 +65,7 @@ Each iteration starts the pool, dispatches all 16,000 packets (queues large enou
 | 4 | ~1.85 µs | ~540K pps | 0.49x | ~15% ✓ | ~151% **[OVERLOAD]** |
 | 8 | ~1.86 µs | ~538K pps | 0.49x | ~15% ✓ | ~151% **[OVERLOAD]** |
 
-**Key Insight**: the pcap is a single connection, and both directions of a connection go to the same worker, so one worker processes everything whatever the worker count; each packet also pays a clone, a queue hop and the pool start/stop. With many connections the pool helps: with the addresses rewritten so 5,000 connections share the load, 8 workers reach ~645K pps against ~451K pps sequential, ~1.4× (see [Many flows](README.md#many-flows)).
+**Key Insight**: the pcap is a single connection, and both directions of a connection go to the same worker, so one worker processes everything whatever the worker count; each packet also pays a clone, a queue hop and the pool start/stop. With many connections the pool helps: with the addresses rewritten so 5,000 connections share the load, 8 workers reach ~718K pps against ~557K pps sequential, ~1.3× (see [Many flows](README.md#many-flows)).
 
 ### Network Capacity
 
@@ -85,7 +85,7 @@ Each iteration starts the pool, dispatches all 16,000 packets (queues large enou
 1. **Fast parsing**: HTTP packet structure validation in ~6 nanoseconds
 2. **Flow processing**: Complete analysis in ~911 ns per packet (sequential, full analysis with matching)
 3. **Matching cost**: browser matching ~8%; server matching ~8%
-4. **Parallel**: ~540K pps with any worker count on this pcap (one connection, one worker); ~1.4× sequential with 8 workers and many connections
+4. **Parallel**: ~540K pps with any worker count on this pcap (one connection, one worker); ~1.3× sequential with 8 workers and many connections
 5. **10 Gbps capacity**: sequential projects to ~74% CPU
 
 ### Architectural Insights

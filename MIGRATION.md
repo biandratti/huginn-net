@@ -104,6 +104,20 @@ The parallel flow hash now puts both directions of a connection on the same work
 a request and its response could land on different workers and the response was not reported
 (about 3 in 4 connections with 4 workers). No API change.
 
+### `huginn-net-http`: flow tracking
+
+No API change; what gets reported changes in these cases:
+
+- A connection is tracked only from the client's SYN. A capture that starts mid-connection, or
+  sees only the server's side, reports nothing for that connection. Before, a SYN+ACK started a
+  flow with client and server swapped, and its data was never reported.
+- Each side buffers at most 32 KiB until its HTTP head is complete; past that, or when its first
+  bytes are not HTTP (TLS, for example), the side is given up. Before, such data was kept and
+  parsed again on every packet, so the cost grew with the square of the connection's packets.
+- Retransmitted segments are ignored instead of being reassembled twice.
+- FIN or RST from either side removes the flow, with or without payload. A request sent with the
+  SYN (TCP Fast Open) and a request whose sequence numbers wrap around are parsed.
+
 ### `huginn-net`: `stats()`
 
 `HuginnNet` gets `stats() -> HuginnNetStatsHandle`; its snapshot `HuginnNetStats` holds one

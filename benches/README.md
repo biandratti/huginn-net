@@ -67,11 +67,11 @@ The Criterion pcaps hold one or a few flows. To see what the pool does with real
 | Packets per second | Sequential | 1 worker | 2 workers | 4 workers | 8 workers |
 |---|---|---|---|---|---|
 | TLS (50k packets, 50k flows) | 71K | 66K | 117K | 172K | **296K** (4.2× sequential) |
-| HTTP (80k packets, 5k connections) | 451K | 409K | 522K | 619K | **645K** (1.4×) |
+| HTTP (80k packets, 5k connections) | 557K | 480K | 593K | 662K | **718K** (1.3×) |
 | TCP (86k packets, 2k host pairs) | **1.57M** | 0.97M | 1.10M | 1.19M | 0.99M |
 
 - **TLS** scales almost linearly: a ClientHello costs ~14 µs, so handing a packet to a worker is negligible next to it.
-- **HTTP** gains up to ~1.4× with 8 workers.
+- **HTTP** gains up to ~1.3× with 8 workers (median of 3 runs, measured after the HTTP flow-tracking fix, which made sequential faster).
 - **TCP** does not beat sequential: processing a TCP packet costs about as much as dispatching it (routing, copy into the queue, hand-off to another core), and one thread dispatches every packet, so that thread is the limit. On this machine, sequential is the better choice for TCP.
 
 ### Against the previous release (same machine, same conditions)
@@ -100,7 +100,7 @@ A separate run compared the analyzers end to end against the previous release (`
 ### Parallel Scaling Behavior
 
 - **TCP**: 1.07–1.14M pps with 2–8 workers, against 2.55M pps sequential. The pcap comes from few source IPs, so one worker does most of the work, and each packet also pays a copy and a queue hop. Even with many hosts the pool stays below sequential (see [Many flows](#many-flows)): TCP processing is as cheap as the dispatch itself.
-- **HTTP**: ~540K pps with any worker count: the pcap is one connection, so one worker processes everything. With many connections, 8 workers reach ~1.4× sequential.
+- **HTTP**: ~540K pps with any worker count: the pcap is one connection, so one worker processes everything. With many connections, 8 workers reach ~1.3× sequential.
 - **TLS**: 49–53K pps: the pcap is a single flow, so one worker processes everything. With many flows, 8 workers reach ~4.2× sequential; reassembly and JA4 dominate the cost, so the dispatch is negligible.
 
 ## Detailed Analysis Reports

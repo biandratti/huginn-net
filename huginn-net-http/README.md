@@ -257,7 +257,7 @@ worker. When a worker's queue (default 1000 packets) is full, the packet is drop
 rather than slowing capture down.
 
 **When it helps:** with many concurrent connections. In the benchmarks, 8 workers processed
-~1.4× the packets of sequential mode with 5,000 connections, and nothing more with a single
+~1.3× the packets of sequential mode with 5,000 connections, and nothing more with a single
 one ([benches](../benches/README.md#many-flows)).
 
 ### Statistics
