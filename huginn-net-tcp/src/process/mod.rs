@@ -1,9 +1,7 @@
 pub mod flow;
 #[cfg(feature = "syn-ack")]
 pub mod flow_state;
-pub mod parallel;
 pub mod processor;
-pub mod shutdown;
 
 use self::flow as tcp_process;
 use crate::error::HuginnNetTcpError;
@@ -27,9 +25,7 @@ use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 
-pub use parallel::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
 pub use processor::TcpProcessor;
-pub use shutdown::ShutdownConfig;
 
 /// Per-flow connection state used by uptime tracking and SYN+ACK fingerprinting.
 ///

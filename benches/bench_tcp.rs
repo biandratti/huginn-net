@@ -1,7 +1,9 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_db::{Database, SharedTcpSignatureMatcher, TcpSignatureMatcher};
 use huginn_net_tcp::matcher_api::TcpMatcher;
-use huginn_net_tcp::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
+use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
+use huginn_net_tcp::shared::stats::Counters;
+use huginn_net_tcp::{ConnectionTracker, TcpProcessor, process_ipv4_packet, process_ipv6_packet};
 use std::sync::Arc;
 
 fn shared_matcher(db: Arc<Database>) -> Arc<dyn TcpMatcher + Send + Sync> {
@@ -916,6 +918,28 @@ fn bench_tcp_processing_overhead(c: &mut Criterion) {
 }
 
 /// Benchmark TCP parallel processing with different worker counts
+/// Dispatches `packets` to a pool of `workers` (queue of 100 packets each; packets that do not
+/// fit are dropped), waits for the workers to finish their queues and drains the results.
+fn run_parallel(workers: usize, packets: &[Vec<u8>], matcher: &Arc<dyn TcpMatcher + Send + Sync>) {
+    let config = match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(100)) {
+        Ok(config) => config,
+        Err(e) => panic!("invalid parallel config: {e}"),
+    };
+    let counters = Counters::for_processor::<TcpProcessor>(Some(&config));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let make = || TcpProcessor::new(1000, Some(Arc::clone(matcher)), None);
+    let mut pool = match WorkerPool::new(&config, make, &tx, &counters) {
+        Ok(pool) => pool,
+        Err(e) => panic!("Failed to create worker pool: {e}"),
+    };
+    drop(tx);
+    for packet in packets {
+        pool.dispatch(packet.clone());
+    }
+    pool.finish(Duration::from_secs(3600));
+    while rx.recv().is_ok() {}
+}
+
 fn bench_tcp_parallel_processing(c: &mut Criterion) {
     let packets = match load_packets_repeated("../pcap/macos_tcp_flags.pcap", REPEAT_COUNT) {
         Ok(pkts) => pkts,
@@ -950,32 +974,7 @@ fn bench_tcp_parallel_processing(c: &mut Criterion) {
         let bench_name = format!("parallel_{num_workers}_workers");
         group.bench_function(&bench_name, |b| {
             b.iter(|| {
-                let (tx, rx) = std::sync::mpsc::channel();
-                let pool = match huginn_net_tcp::parallel::WorkerPool::new(
-                    num_workers,
-                    100,
-                    32,
-                    10,
-                    tx,
-                    Some(matcher.clone()),
-                    1000,
-                    None,
-                ) {
-                    Ok(p) => p,
-                    Err(e) => panic!("Failed to create worker pool: {e}"),
-                };
-
-                // Dispatch all packets
-                for packet in packets.iter() {
-                    let _ = pool.dispatch(packet.clone());
-                }
-
-                // Shutdown and collect results
-                pool.shutdown();
-                let mut _result_count: usize = 0;
-                while rx.recv().is_ok() {
-                    _result_count = _result_count.saturating_add(1);
-                }
+                run_parallel(num_workers, &packets, &matcher);
             })
         });
     }
@@ -985,75 +984,21 @@ fn bench_tcp_parallel_processing(c: &mut Criterion) {
     // Measure parallel processing times for reporting
     let parallel_2_workers_time = measure_average_time(
         || {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let pool = match huginn_net_tcp::parallel::WorkerPool::new(
-                2,
-                100,
-                32,
-                10,
-                tx,
-                Some(matcher.clone()),
-                1000,
-                None,
-            ) {
-                Ok(p) => p,
-                Err(e) => panic!("Failed to create worker pool: {e}"),
-            };
-            for packet in packets.iter() {
-                let _ = pool.dispatch(packet.clone());
-            }
-            pool.shutdown();
-            while rx.recv().is_ok() {}
+            run_parallel(2, &packets, &matcher);
         },
         3,
     );
 
     let parallel_4_workers_time = measure_average_time(
         || {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let pool = match huginn_net_tcp::parallel::WorkerPool::new(
-                4,
-                100,
-                32,
-                10,
-                tx,
-                Some(matcher.clone()),
-                1000,
-                None,
-            ) {
-                Ok(p) => p,
-                Err(e) => panic!("Failed to create worker pool: {e}"),
-            };
-            for packet in packets.iter() {
-                let _ = pool.dispatch(packet.clone());
-            }
-            pool.shutdown();
-            while rx.recv().is_ok() {}
+            run_parallel(4, &packets, &matcher);
         },
         3,
     );
 
     let parallel_8_workers_time = measure_average_time(
         || {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let pool = match huginn_net_tcp::parallel::WorkerPool::new(
-                8,
-                100,
-                32,
-                10,
-                tx,
-                Some(matcher.clone()),
-                1000,
-                None,
-            ) {
-                Ok(p) => p,
-                Err(e) => panic!("Failed to create worker pool: {e}"),
-            };
-            for packet in packets.iter() {
-                let _ = pool.dispatch(packet.clone());
-            }
-            pool.shutdown();
-            while rx.recv().is_ok() {}
+            run_parallel(8, &packets, &matcher);
         },
         3,
     );

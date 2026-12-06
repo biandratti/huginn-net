@@ -151,7 +151,9 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
                     HuginnNetTcpError::UnexpectedPackage(msg) => {
                         HuginnNetError::UnexpectedPackage(msg)
                     }
-                    HuginnNetTcpError::Misconfiguration(msg) => HuginnNetError::Parse(msg),
+                    e @ (HuginnNetTcpError::InvalidConfig(_) | HuginnNetTcpError::Io(_)) => {
+                        HuginnNetError::Parse(e.to_string())
+                    }
                 },
             )
         } else {
@@ -233,7 +235,9 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
                     HuginnNetTcpError::UnexpectedPackage(msg) => {
                         HuginnNetError::UnexpectedPackage(msg)
                     }
-                    HuginnNetTcpError::Misconfiguration(msg) => HuginnNetError::Parse(msg),
+                    e @ (HuginnNetTcpError::InvalidConfig(_) | HuginnNetTcpError::Io(_)) => {
+                        HuginnNetError::Parse(e.to_string())
+                    }
                 },
             )
         } else {

@@ -8,7 +8,8 @@ use clap::Parser;
 use huginn_net_db::{SharedTcpSignatureMatcher, TcpDatabase};
 use huginn_net_tcp::matcher_api::TcpMatcher;
 use huginn_net_tcp::{
-    FilterConfig, HuginnNetTcp, IpFilter, PortFilter, ShutdownConfig, TcpAnalysisResult,
+    FilterConfig, HuginnNetTcp, IpFilter, ParallelConfig, PortFilter, ShutdownConfig,
+    TcpAnalysisResult,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,8 +97,17 @@ fn main() {
         }
         Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
             info!("Using parallel mode with {workers} workers, queue_size={queue_size}");
+            let config = match ParallelConfig::new(*workers)
+                .and_then(|config| config.with_queue_size(*queue_size))
+            {
+                Ok(config) => config,
+                Err(e) => {
+                    error!("Invalid parallel configuration: {e}");
+                    return;
+                }
+            };
             let mut analyzer = HuginnNetTcp::new(1000)
-                .with_parallel(*workers, *queue_size, 32, 10)
+                .with_parallel(config)
                 .with_matcher(matcher.clone());
             if let Some(ref filter_cfg) = filter_config {
                 analyzer = analyzer.with_filter(filter_cfg.clone());
@@ -121,14 +131,7 @@ fn main() {
         shutdown_timeout: args.shutdown.shutdown_timeout(),
     });
 
-    if matches!(&args.command, Commands::Live { mode: LiveMode::Parallel { .. } }) {
-        if let Err(e) = analyzer.init_pool(sender.clone()) {
-            error!("Failed to initialize worker pool: {e}");
-            return;
-        }
-    }
-
-    let worker_pool_monitor = analyzer.worker_pool();
+    let stats = analyzer.stats();
 
     let cancel_signal = Arc::new(AtomicBool::new(false));
     let ctrl_c_signal = cancel_signal.clone();
@@ -143,17 +146,8 @@ fn main() {
         return;
     }
 
-    let analyzer_shared = Arc::new(std::sync::Mutex::new(analyzer));
-
     thread::spawn(move || {
         let result = {
-            let mut analyzer = match analyzer_shared.lock() {
-                Ok(a) => a,
-                Err(_) => {
-                    error!("Failed to lock analyzer");
-                    return;
-                }
-            };
             match &args.command {
                 Commands::Live { mode: LiveMode::Single { interface } } => {
                     info!("Starting live capture on interface: {interface}");
@@ -176,22 +170,19 @@ fn main() {
     });
 
     const LOG_STATS_EVERY: u64 = 1000;
-    let mut packet_count: u64 = 0;
+    let mut result_count: u64 = 0;
 
     // Ends once the analyzer has stopped, including the results produced while it drains.
     for output in receiver {
         print_tcp(&output);
 
-        if let Some(ref pool) = worker_pool_monitor {
-            packet_count = packet_count.saturating_add(1);
-
-            if packet_count % LOG_STATS_EVERY == 0 {
-                let stats = pool.stats();
-                info!("{stats}");
-            }
+        result_count = result_count.saturating_add(1);
+        if result_count % LOG_STATS_EVERY == 0 {
+            info!("{}", stats.snapshot());
         }
     }
 
+    info!("{}", stats.snapshot());
     info!("Analysis shutdown completed");
 }
 

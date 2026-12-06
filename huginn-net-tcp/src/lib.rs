@@ -74,7 +74,9 @@ pub use output::*;
 #[doc(hidden)]
 pub use process::TcpProcessor;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
-pub use process::{DispatchResult, PoolStats, ShutdownConfig, WorkerPool, WorkerStats};
+pub use shared::pool::{InvalidConfig, ParallelConfig};
+pub use shared::shutdown::ShutdownConfig;
+pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
 pub use tcp::observable::{ObservableTcp, TcpObservation};
 #[cfg(feature = "uptime")]
 pub use uptime::{
@@ -111,17 +113,17 @@ pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
 
-pub mod parallel {
-    pub use crate::process::parallel::*;
+/// The metric catalog: every metric [`AnalyzerStats::metrics`] can report, for metric backends
+/// that register their instruments up front.
+pub mod metrics {
+    pub use crate::shared::stats::{
+        CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
+        PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+    };
 }
 
 pub mod raw_filter {
     pub use crate::filter::raw::*;
-}
-
-#[doc(hidden)]
-pub mod shutdown {
-    pub use crate::process::shutdown::*;
 }
 
 pub mod syn_options {

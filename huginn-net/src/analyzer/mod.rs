@@ -44,7 +44,7 @@ pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
-use huginn_net_tcp::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
+use huginn_net_tcp::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
 use huginn_net_tcp::{FilterConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
 

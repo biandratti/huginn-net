@@ -14,6 +14,9 @@ pub enum HuginnNetTcpError {
     #[error("Invalid package: {0}")]
     UnexpectedPackage(String),
 
-    #[error("Misconfiguration: {0}")]
-    Misconfiguration(String),
+    #[error("Invalid parallel configuration: {0}")]
+    InvalidConfig(#[from] crate::shared::pool::InvalidConfig),
+
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
 }

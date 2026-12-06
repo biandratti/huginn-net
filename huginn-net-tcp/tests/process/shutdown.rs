@@ -1,7 +1,9 @@
-//! Old TCP worker pool shutdown. The lifecycle tests (`run_capture`, `ShutdownConfig`) moved to
-//! the shared tests (`tests/shared`); these go away with the old pool.
+//! Stopping a TCP worker pool: queued packets are processed up to the shutdown timeout, and
+//! every packet is accounted for.
 
-use huginn_net_tcp::parallel::WorkerPool;
+use huginn_net_tcp::TcpProcessor;
+use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
+use huginn_net_tcp::shared::stats::Counters;
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
 use std::sync::mpsc;
@@ -9,84 +11,87 @@ use std::time::Duration;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 
-/// The client SYN of `SOURCE_PCAP` (Ethernet + IPv4), sent from `src_ip`. The worker reports
-/// one result per valid packet, so the number of results is the number of packets processed.
-fn syn_packet(src_ip: [u8; 4]) -> Vec<u8> {
+/// `count` copies of the client SYN of `SOURCE_PCAP` (Ethernet + IPv4), each from its own
+/// source IP. Each one is a new flow, so each one is reported as a result.
+fn syn_packets(count: u64) -> Vec<Vec<u8>> {
     let file = File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
     let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read pcap: {e}"));
-    let mut packet = match reader.next_packet() {
+    let syn = match reader.next_packet() {
         Some(Ok(packet)) => packet.data().to_vec(),
         _ => panic!("{SOURCE_PCAP} has no first packet"),
     };
-    packet[26..30].copy_from_slice(&src_ip);
-    packet
+    (0..count)
+        .map(|i| {
+            let [_, _, hi, lo] = u32::try_from(i).unwrap_or(0).to_be_bytes();
+            let mut packet = syn.clone();
+            packet[26..30].copy_from_slice(&[192, 168, hi, lo]);
+            packet
+        })
+        .collect()
 }
 
-/// Every queued packet is processed before `shutdown_and_wait` returns.
-#[test]
-fn test_shutdown_and_wait_processes_every_queued_packet() {
-    const PACKETS: usize = 2_000;
-    let (tx, rx) = mpsc::channel();
-    let pool = WorkerPool::new(1, PACKETS, 16, 10, tx, None, 1000, None)
-        .unwrap_or_else(|e| panic!("failed to create pool: {e}"));
-
-    let packet = syn_packet([192, 168, 1, 1]);
-    for _ in 0..PACKETS {
-        pool.dispatch(packet.clone());
-    }
-    pool.shutdown_and_wait(Duration::from_secs(60));
-
-    let stats = pool.stats();
-    assert_eq!(stats.total_dropped, 0);
-    assert_eq!(stats.total_discarded, 0);
-    assert_eq!(rx.try_iter().count(), PACKETS);
+fn config(workers: usize, queue_size: usize) -> ParallelConfig {
+    ParallelConfig::new(workers)
+        .and_then(|c| c.with_queue_size(queue_size))
+        .unwrap_or_else(|e| panic!("invalid config: {e}"))
 }
 
-/// With a zero timeout the workers stop at once. Every dispatched packet is either
-/// processed or counted as discarded.
+/// Every queued packet is processed before `finish` returns.
 #[test]
-fn test_shutdown_and_wait_zero_timeout_accounts_for_every_packet() {
-    const PACKETS: usize = 2_000;
+fn test_finish_processes_every_queued_packet() {
+    const PACKETS: u64 = 2_000;
+    let config = config(1, 2_000);
+    let counters = Counters::for_processor::<TcpProcessor>(Some(&config));
     let (tx, rx) = mpsc::channel();
-    let pool = WorkerPool::new(2, PACKETS, 16, 10, tx, None, 1000, None)
-        .unwrap_or_else(|e| panic!("failed to create pool: {e}"));
+    let mut pool =
+        WorkerPool::new(&config, || TcpProcessor::new(10_000, None, None), &tx, &counters)
+            .unwrap_or_else(|e| panic!("pool failed: {e}"));
 
-    let base = syn_packet([192, 168, 0, 0]);
-    for i in 0..PACKETS {
-        // A different source IP per packet spreads them over both workers.
-        let [_, _, hi, lo] = u32::try_from(i).unwrap_or(0).to_be_bytes();
-        let mut packet = base.clone();
-        packet[28..30].copy_from_slice(&[hi, lo]);
+    for packet in syn_packets(PACKETS) {
         pool.dispatch(packet);
     }
-    pool.shutdown_and_wait(Duration::ZERO);
+    pool.finish(Duration::from_secs(60));
 
-    let stats = pool.stats();
-    let processed = u64::try_from(rx.try_iter().count()).unwrap_or(u64::MAX);
-    assert_eq!(stats.total_dropped, 0);
-    assert_eq!(processed.saturating_add(stats.total_discarded), stats.total_dispatched);
-    let per_worker = stats
-        .workers
-        .iter()
-        .fold(0u64, |total, w| total.saturating_add(w.discarded));
-    assert_eq!(per_worker, stats.total_discarded);
+    let stats = counters.snapshot();
+    let pool_stats = stats
+        .pool
+        .unwrap_or_else(|| panic!("parallel stats without pool"));
+    assert_eq!(
+        (pool_stats.dispatched, pool_stats.dropped, pool_stats.discarded),
+        (PACKETS, 0, 0)
+    );
+    assert_eq!(stats.processed, PACKETS);
+    assert_eq!(u64::try_from(rx.try_iter().count()).unwrap_or(0), PACKETS);
 }
 
-/// `shutdown` returns at once; the workers still finish their queue.
+/// With a zero timeout the workers stop at once; every dispatched packet is either processed
+/// or discarded, and only processed SYNs are reported.
 #[test]
-fn test_shutdown_drains_without_waiting() {
-    const PACKETS: usize = 500;
+fn test_zero_timeout_accounts_for_every_packet() {
+    const PACKETS: u64 = 2_000;
+    let config = config(2, 2_000);
+    let counters = Counters::for_processor::<TcpProcessor>(Some(&config));
     let (tx, rx) = mpsc::channel();
-    let pool = WorkerPool::new(1, PACKETS, 16, 10, tx, None, 1000, None)
-        .unwrap_or_else(|e| panic!("failed to create pool: {e}"));
+    let mut pool =
+        WorkerPool::new(&config, || TcpProcessor::new(10_000, None, None), &tx, &counters)
+            .unwrap_or_else(|e| panic!("pool failed: {e}"));
 
-    let packet = syn_packet([192, 168, 1, 1]);
-    for _ in 0..PACKETS {
-        pool.dispatch(packet.clone());
+    for packet in syn_packets(PACKETS) {
+        pool.dispatch(packet);
     }
-    pool.shutdown();
-    drop(pool);
+    pool.finish(Duration::ZERO);
 
-    // The channel closes once the worker has stopped.
-    assert_eq!(rx.iter().count(), PACKETS);
+    let stats = counters.snapshot();
+    let pool_stats = stats
+        .pool
+        .unwrap_or_else(|| panic!("parallel stats without pool"));
+    assert_eq!(pool_stats.dropped, 0);
+    assert_eq!(stats.processed.saturating_add(pool_stats.discarded), PACKETS);
+    let syn = stats
+        .results
+        .iter()
+        .find(|r| r.kind == "syn")
+        .map_or(0, |r| r.count);
+    assert_eq!(syn, stats.processed);
+    assert_eq!(u64::try_from(rx.try_iter().count()).unwrap_or(0), stats.processed);
 }
