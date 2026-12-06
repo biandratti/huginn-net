@@ -1,0 +1,91 @@
+//! A protocol-free processor for the shared tests.
+//!
+//! A test packet is `[route, code]`: `route` selects the worker, `code` what processing it
+//! produces.
+
+use crate::lib::shared::pool::{Outcome, Processor};
+use crate::lib::shared::shutdown::Next;
+use std::num::NonZeroUsize;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Processed, nothing to report.
+pub(crate) const NOTHING: u8 = 0;
+/// Rejected by the filter.
+pub(crate) const FILTERED: u8 = 1;
+/// Processing fails.
+pub(crate) const ERROR: u8 = 2;
+/// One result of kind `a`.
+pub(crate) const RESULT_A: u8 = 3;
+/// One result carrying kinds `a` and `b`.
+pub(crate) const RESULT_AB: u8 = 4;
+/// Blocks the worker until the test opens the gate, then reports nothing.
+pub(crate) const GATE: u8 = 5;
+
+pub(crate) struct TestProcessor {
+    gate: Option<mpsc::Receiver<()>>,
+}
+
+impl TestProcessor {
+    pub(crate) fn new() -> Self {
+        Self { gate: None }
+    }
+
+    /// A `make` closure whose first processor (worker 0) waits on `gate` for every `GATE`
+    /// packet. The gate opens when its sender sends or is dropped.
+    pub(crate) fn gated(gate: mpsc::Receiver<()>) -> impl FnMut() -> Self {
+        let mut gate = Some(gate);
+        move || Self { gate: gate.take() }
+    }
+}
+
+impl Processor for TestProcessor {
+    type Output = Vec<usize>;
+    type Error = String;
+    const PROTOCOL: &'static str = "test";
+    const RESULT_KINDS: &'static [&'static str] = &["a", "b"];
+
+    fn process(&mut self, packet: &[u8]) -> Result<Outcome<Vec<usize>>, String> {
+        match packet.get(1).copied() {
+            Some(NOTHING) => Ok(Outcome::Nothing),
+            Some(FILTERED) => Ok(Outcome::Filtered),
+            Some(RESULT_A) => Ok(Outcome::Result(vec![0])),
+            Some(RESULT_AB) => Ok(Outcome::Result(vec![0, 1])),
+            Some(GATE) => {
+                if let Some(gate) = &self.gate {
+                    let _ = gate.recv();
+                }
+                Ok(Outcome::Nothing)
+            }
+            _ => Err("bad test packet".to_string()),
+        }
+    }
+
+    fn kinds(output: &Vec<usize>, mut kind: impl FnMut(usize)) {
+        output.iter().for_each(|&index| kind(index));
+    }
+
+    fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
+        packet.first().map_or(0, |&route| usize::from(route))
+    }
+}
+
+pub(crate) fn packet(route: u8, code: u8) -> Vec<u8> {
+    vec![route, code]
+}
+
+/// A source that returns `packets`, then end of input.
+pub(crate) fn source(packets: Vec<Vec<u8>>) -> impl FnMut() -> Next<String> {
+    let mut packets = packets.into_iter();
+    move || packets.next().map_or(Next::End, Next::Packet)
+}
+
+/// Waits until `done` holds; panics after five seconds.
+pub(crate) fn wait_until(mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(5), "condition not reached in time");
+        thread::sleep(Duration::from_millis(1));
+    }
+}

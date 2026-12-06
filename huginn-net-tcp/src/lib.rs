@@ -58,6 +58,8 @@ pub mod mtu;
 pub mod output;
 pub mod parser;
 pub mod process;
+#[doc(hidden)]
+pub mod shared;
 pub mod tcp;
 #[cfg(feature = "uptime")]
 pub mod uptime;
