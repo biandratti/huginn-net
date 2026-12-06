@@ -1,10 +1,9 @@
 #![allow(dead_code, unreachable_pub)]
 
-use std::fmt::Display;
-use std::io::{IsTerminal, Write};
+mod status;
+
+use std::io::{self, IsTerminal};
 use std::net::IpAddr;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use clap::Subcommand;
@@ -12,6 +11,9 @@ use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
+
+use status::{STATS_TARGET, StderrAboveStatus, print_above};
+pub use status::{Sample, Snapshot, StatsMonitor};
 
 #[derive(clap::Args, Debug)]
 pub struct FilterOptions {
@@ -48,7 +50,9 @@ impl ShutdownOptions {
 /// How often the analyzer statistics are logged.
 #[derive(clap::Args, Debug)]
 pub struct StatsOptions {
-    /// Seconds between two statistics logs while the analyzer runs (0: only at the end)
+    /// Seconds between two statistics logs while the analyzer runs (0: only at the end). On a
+    /// terminal the statistics are shown below the results, updated every second, and these
+    /// logs go to the log file only
     #[arg(long = "stats-interval", value_name = "SECS", default_value_t = 10)]
     pub stats_interval: u64,
 }
@@ -56,44 +60,6 @@ pub struct StatsOptions {
 impl StatsOptions {
     pub fn interval(&self) -> Option<Duration> {
         (self.stats_interval > 0).then(|| Duration::from_secs(self.stats_interval))
-    }
-}
-
-/// Logs the analyzer statistics from its own thread: every `interval` while the analyzer runs
-/// (live capture can go long without a result, so this does not wait for results), and once
-/// more, final and exact, on [`StatsMonitor::finish`].
-pub struct StatsMonitor {
-    stop: mpsc::Sender<()>,
-    thread: JoinHandle<()>,
-}
-
-impl StatsMonitor {
-    pub fn start<S, F>(interval: Option<Duration>, snapshot: F) -> Self
-    where
-        S: Display,
-        F: Fn() -> S + Send + 'static,
-    {
-        let (stop, stopped) = mpsc::channel::<()>();
-        let thread = thread::spawn(move || {
-            if let Some(interval) = interval {
-                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(interval) {
-                    tracing::info!("{}", snapshot());
-                }
-            } else {
-                let _ = stopped.recv();
-            }
-            tracing::info!("{}", snapshot());
-        });
-        Self { stop, thread }
-    }
-
-    /// Stops the periodic logs and logs the final statistics. Call it once the analyzer has
-    /// returned.
-    pub fn finish(self) {
-        drop(self.stop);
-        if self.thread.join().is_err() {
-            tracing::error!("statistics thread panicked");
-        }
     }
 }
 
@@ -136,7 +102,9 @@ pub fn initialize_logging(log_file: Option<String>) {
             .with_max_level(tracing::Level::INFO)
     };
 
-    let writer = std::io::stderr
+    // The periodic statistics shown in the status block go to the log file only.
+    let stderr = (|| StderrAboveStatus).with_filter(|meta| meta.target() != STATS_TARGET);
+    let writer = stderr
         .with_max_level(tracing::Level::INFO)
         .and(file_appender);
     let result = tracing::subscriber::set_global_default(
@@ -182,7 +150,7 @@ impl Kind {
         }
     }
 
-    fn label(&self) -> &str {
+    fn label(&self) -> &'static str {
         match self {
             Self::Syn => "SYN",
             Self::SynAck => "SYNACK",
@@ -372,13 +340,13 @@ impl Event {
             line.push_str("  ");
             line.push_str(&paint(note, "2"));
         }
-        let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(stdout, "{line}");
+        line.push('\n');
+        print_above(&mut io::stdout(), &line);
     }
 }
 
 fn paint(text: &str, code: &str) -> String {
-    if std::io::stdout().is_terminal() {
+    if io::stdout().is_terminal() {
         format!("\x1b[{code}m{text}\x1b[0m")
     } else {
         text.to_string()

@@ -137,8 +137,22 @@ fn main() {
     });
 
     let stats = analyzer.stats();
-    let stats_monitor =
-        support::StatsMonitor::start(args.stats.interval(), move || stats.snapshot());
+    let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {
+        // The statistics as text for the logs, and as metrics (the telemetry bridge) for
+        // the table.
+        let snapshot = stats.snapshot();
+        let samples = snapshot
+            .metrics()
+            .map(|m| support::Sample {
+                protocol: m.protocol,
+                name: m.name,
+                worker: m.worker,
+                result: m.result,
+                value: m.value,
+            })
+            .collect();
+        support::Snapshot { text: snapshot.to_string(), samples }
+    });
 
     let cancel_signal = Arc::new(AtomicBool::new(false));
     let ctrl_c_signal = cancel_signal.clone();

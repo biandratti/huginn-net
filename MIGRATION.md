@@ -2,21 +2,19 @@
 
 ---
 
-## Unreleased
+## v2.2.x → v3.0.0
 
 **Crates:** [`huginn-net-tcp`](huginn-net-tcp), [`huginn-net-http`](huginn-net-http),
 [`huginn-net-tls`](huginn-net-tls), [`huginn-net`](huginn-net).
 
-The three protocol crates now share one worker pool, one statistics model and one shutdown
-lifecycle. Most code changes in three places: `with_parallel`, `init_pool` and `stats()`.
+First what to change in your code, then what reports differently without a code change.
 
-### Parallel mode: `ParallelConfig`, no `init_pool`
+### Parallel mode
 
 ```rust
 // before
 let mut analyzer = HuginnNetTcp::new(1000).with_parallel(4, 1000, 32, 10);
 analyzer.init_pool(sender.clone())?;
-let pool = analyzer.worker_pool();
 analyzer.analyze_pcap(path, sender, None)?;
 
 // after
@@ -24,17 +22,15 @@ let mut analyzer = HuginnNetTcp::new(1000).with_parallel(ParallelConfig::new(4)?
 analyzer.analyze_pcap(path, sender, None)?;
 ```
 
-- `with_parallel(workers, queue_size, batch_size, timeout_ms)` becomes
-  `with_parallel(ParallelConfig)`. `ParallelConfig::new(workers)` and `.with_queue_size(n)`
-  (default 1000) return `InvalidConfig` for zero. `batch_size` and `timeout_ms` are gone: a
-  worker blocks on its queue and processes packets as they come.
-- `init_pool` and `worker_pool()` are removed. Each `analyze_network` / `analyze_pcap` call starts
-  its workers and stops them before returning; the analyzer can run again afterwards.
+- `ParallelConfig::new(workers)` and `.with_queue_size(n)` (default 1000) return
+  `InvalidConfig` for zero. `batch_size` and `timeout_ms` are gone.
+- Remove `init_pool` and `worker_pool()`: each `analyze_*` call starts and stops its workers,
+  and the analyzer can run again.
 - `WorkerPool`, `DispatchResult` and the `parallel` module are no longer public.
 
 Same in `HuginnNetHttp` and `HuginnNetTls`.
 
-### Statistics: `stats()` returns a handle
+### Statistics
 
 ```rust
 // before: parallel mode only
@@ -43,166 +39,63 @@ let stats: Option<PoolStats> = analyzer.stats();
 // after: both modes; take the handle before the run, read it from any thread
 let stats = analyzer.stats();
 analyzer.analyze_pcap(path, sender, None)?;
-let snapshot: AnalyzerStats = stats.snapshot(); // snapshot.pool: Option<PoolStats>
-println!("{snapshot}");
+let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.pool
 ```
 
-`AnalyzerStats` has `packets`, `processed`, `filtered`, `errors`, `results` (per result kind)
-and, in parallel mode, `pool`. Once a run has ended,
-`packets == processed + dropped + discarded`. Changes in `PoolStats` / `WorkerStats`:
-
-| Before | Now |
+| Before | After |
 |---|---|
-| `PoolStats::total_dispatched` / `total_dropped` | `dispatched` / `dropped`, packets queued / not queued (HTTP and TLS used to count dropped packets in `total_dispatched`) |
-| (none) | `PoolStats::discarded`: still queued when the shutdown timeout expired |
+| `PoolStats::total_dispatched` / `total_dropped` | `dispatched` / `dropped` |
 | `WorkerStats::queue_size` | `queued` |
-| `WorkerStats::dropped` (HTTP: also processing failures) | `dropped`: only packets not queued; failures are `errors` |
-| (none) | `WorkerStats::{dispatched, discarded, processed, filtered, errors, results}` |
+| `WorkerStats::dropped` (HTTP: also processing failures) | `dropped`: queue full only; failures are `errors` |
 
-The structs are `#[non_exhaustive]`: read them, do not build them. The counters are cumulative
-over the analyzer's lifetime. `with_parallel` starts them over (call `stats()` after it).
-
-New for telemetry: `AnalyzerStats::metrics()` and the `metrics` module (`CATALOG`, one
-`Descriptor` per metric). See the crate READMEs, section "Statistics".
-
-### Only results with content are sent
-
-`HuginnNetTcp`, `HuginnNetHttp` and `HuginnNet` sent one result per packet, mostly empty. They
-now send a result only when it carries something (TLS already did). Code that counted results
-to count packets should use `stats()`; `is_empty()` checks on received results are no longer
-needed.
-
-### Shutdown: queued packets are processed
-
-Before, `analyze_pcap` in parallel mode dispatched the file, then stopped the workers at once,
-and most of the queued packets were never processed. Now every `analyze_*` call goes through
-RUNNING, DRAINING, FINISHING, STOPPED (diagram in the crate READMEs, section "Stopping"):
-
-- New `with_shutdown(ShutdownConfig { drain_delay, shutdown_timeout })` on every analyzer.
-  `drain_delay` (default 0) keeps capturing after the cancel signal; `shutdown_timeout`
-  (default 5 s) bounds how long workers may spend on queued packets. What is left is counted as
-  `discarded`.
-- `analyze_*` returns once the workers are done, so `stats()` is final when it returns.
-- Live capture uses a 100 ms read timeout, so the cancel signal is noticed even when no traffic
-  arrives. Before, capture stopped only on the next packet.
-
-To drop queued packets as before, use `ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() }`.
+- Call `stats()` after `with_parallel`, which starts the counters over.
+- The structs are `#[non_exhaustive]`: read them, do not build them.
+- `HuginnNet::stats()` returns one `AnalyzerStats` per enabled protocol.
+- For telemetry: `AnalyzerStats::metrics()` (crate READMEs, section "Statistics").
 
 ### Errors
 
 `Misconfiguration` is removed from `HuginnNetTcpError`, `HuginnNetHttpError` and
-`HuginnNetTlsError`. New variants: `InvalidConfig(InvalidConfig)` (a zero in `ParallelConfig`,
-also via `?` thanks to `From`) and `Io(std::io::Error)` (a worker thread could not be started).
-Match arms on `Misconfiguration` must go; an exhaustive `match` needs the two new arms.
+`HuginnNetTlsError`. New variants: `InvalidConfig(InvalidConfig)` and `Io(std::io::Error)`; an
+exhaustive `match` needs both arms.
 
-A packet that is not TCP (UDP, ICMP, ...) is no longer a processing error: it counts as
-processed and produces nothing.
+### Result channel
 
-### `huginn-net-http`: request and response on the same worker
+Only results with content are sent. `HuginnNetTcp`, `HuginnNetHttp` and `HuginnNet` used to send
+one result per packet, mostly empty: drop the `is_empty()` checks, and count packets with
+`stats()`.
 
-The parallel flow hash now puts both directions of a connection on the same worker. Before,
-a request and its response could land on different workers and the response was not reported
-(about 3 in 4 connections with 4 workers). No API change.
+### Shutdown
 
-### Routing: both directions of a connection on the same worker
+In parallel mode, `analyze_*` now processes the packets already queued before it returns, for at
+most `shutdown_timeout` (default 5 s); the rest is counted as `discarded`. Set it with
+`with_shutdown(ShutdownConfig { drain_delay, shutdown_timeout })`. To drop queued packets as
+before: `ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() }`.
 
-TCP, HTTP and TLS now route parallel-mode packets with one function: the hash of the packet's TCP
-connection, its two endpoints in a fixed order, so both directions reach the same worker. A
-packet without a TCP connection goes to worker 0, which processes it like any other (not TCP:
-nothing to report; an unreadable header: an error). No more guessing for such packets (HTTP
-hashed them by source IP or by their bytes).
+### Lower-level API
 
-- TCP routed by source IP, so a SYN and its SYN+ACK usually reached different workers. The
-  SYN+ACK then lacked the client's MSS, and a window that is a multiple of it was reported as a
-  plain number (`7000`) instead of `mss*7`, which can change the OS match.
-- TLS hashed each direction separately, so the server's FIN or RST did not reach the worker
-  tracking the client's ClientHello flow.
-- HTTP already kept both directions together (see above); only its fallbacks change.
+Only if you call these directly:
 
-`packet_hash::hash_source_ip(packet) -> usize` (TCP) and `packet_hash::hash_flow(packet,
-workers)` (HTTP: `usize`, TLS: `Option<usize>`) are replaced by
-`packet_hash::hash_connection(packet) -> Option<usize>` in the three crates: a hash, not a
-worker index (take it modulo the number of workers); `None` when the packet has no TCP
-connection.
+| Before | After |
+|---|---|
+| `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet) -> Option<usize>`: a hash, take it modulo the workers |
+| `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TtlCache<FlowKey, TlsFlow>` |
+| `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | one more argument after the HTTP processors: `&mut TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>` |
 
-### `huginn-net-http`: flow tracking
+### What reports differently (no code change)
 
-No API change; what gets reported changes in these cases:
-
-- A connection is tracked only from the client's SYN. A capture that starts mid-connection, or
-  sees only the server's side, reports nothing for that connection. Before, a SYN+ACK started a
-  flow with client and server swapped, and its data was never reported.
-- Each side buffers at most 32 KiB until its HTTP head is complete; past that, or when its first
-  bytes are not HTTP (TLS, for example), the side is given up. Before, such data was kept and
-  parsed again on every packet, so the cost grew with the square of the connection's packets.
-- Retransmitted segments are ignored instead of being reassembled twice.
-- A FIN closes the side that sent it: a client that half-closes after its request still gets
-  its response reported. The flow is removed once both sides are done, or on a RST from either
-  side. A request sent with the SYN (TCP Fast Open) and a request whose sequence numbers wrap
-  around are parsed.
-
-### `huginn-net-tls`: ClientHello reassembly
-
-`process_ipv4_packet` / `process_ipv6_packet` take `&mut TtlCache<FlowKey, TlsFlow>` instead of
-`TtlCache<FlowKey, TlsClientHelloReader>`. `TlsFlow` is opaque: create the cache and pass it.
-
-```rust
-// before
-let mut flows: TtlCache<FlowKey, TlsClientHelloReader> = TtlCache::new(10_000);
-// after
-let mut flows: TtlCache<FlowKey, TlsFlow> = TtlCache::new(10_000);
-```
-
-What gets reported changes in these cases:
-
-- Only the client's ClientHello is tracked, from the client's SYN, or from the first segment of
-  the ClientHello when the SYN was not seen. Before, a ServerHello also started a flow, and every
-  later byte the server sent was buffered until the flow expired (20 s).
-- Segments are placed by sequence number: a ClientHello split across segments that arrive out
-  of order, retransmitted or across a sequence-number wrap is read. A connection whose first
-  bytes are not a ClientHello is given up at once, and at most one record (16,389 bytes) is
-  buffered.
-- A ClientHello is read once per connection: its flow stays, without data, until FIN or RST
-  from either side or until it expires, so a retransmitted copy is not reported again. A
-  connection that is given up is removed at once.
-
-`TlsClientHelloReader` stays for callers that feed it in-order bytes; it now discards a buffer
-that does not start with a handshake record instead of keeping it.
-
-### Every run starts with empty flow state
-
-Each `analyze_network` / `analyze_pcap` call starts with no tracked flows, in every crate and in
-`HuginnNet`, sequential or parallel. Before, `HuginnNetHttp`, `HuginnNetTls` and `HuginnNet` kept
-their flows from one call to the next (`HuginnNetTcp` already started clean). A connection
-split across two calls is now seen as two halves: with rotated capture files, an HTTP request
-whose SYN is in one file and its data in the next is not reported, and neither is a ClientHello
-split across two files. Feed
-such files through one call (one `analyze_network`, or one pcap) to keep the connection
-together. `HuginnNet::analyze_tcp` keeps its state from one packet to the next, until the next
-`analyze_*` run.
-
-### `huginn-net`: `stats()`
-
-`HuginnNet` gets `stats() -> HuginnNetStatsHandle`; its snapshot `HuginnNetStats` holds one
-`AnalyzerStats` per enabled protocol (`tcp`, `http`, `tls`; `None` when disabled in
-`AnalysisConfig`), with `metrics()` and `Display`. `FingerprintResult` implements `Default`.
-New re-exports: `AnalyzerStats`, `Metric`, `ResultCount`, `metrics`.
-
-### `huginn-net`: TLS through the TLS flow tracking
-
-`HuginnNet` read a ClientHello only when it fit in one packet, and read a retransmitted one
-again. It now uses `huginn-net-tls`'s flow tracking, so a ClientHello split across segments
-(current browsers send one larger than a segment, with a post-quantum key share) is reassembled
-and fingerprinted, once per connection. `max_connections` also bounds the TLS flows.
-
-`ObservablePackage::extract` and `process::process_ipv4` / `process_ipv6` take a
-`&mut TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>` after the HTTP processors.
-
-### Example CLIs
-
-- `cli-tls`: `-b/--batch-size` and `-t/--timeout-ms` are removed.
-- All CLIs: `--stats-interval <SECS>` (default 10) logs the statistics while running;
-  `--drain-delay` and (parallel CLIs) `--shutdown-timeout` set the `ShutdownConfig`.
+- **Parallel routing:** both directions of a connection reach the same worker. TCP SYN+ACK
+  signatures get the client's MSS (`mss*7` instead of `7000`), which can change the OS match,
+  and HTTP responses are no longer lost.
+- **HTTP:** a connection is tracked from the client's SYN only, so a capture that starts
+  mid-connection reports nothing for it. Each side buffers at most 32 KiB, retransmissions are
+  ignored, and a client that half-closes still gets its response reported.
+- **TLS:** a ClientHello split across segments (current browsers send one) is reassembled, also
+  out of order, and reported once per connection. Also in `HuginnNet`.
+- **Each `analyze_*` call starts with empty flow state:** a connection split across two calls
+  (for example rotated capture files) is not reported. Feed them through one call.
+- **A packet that is not TCP** is no longer an error: it counts as processed.
+- **Live capture** notices the cancel signal within 100 ms, even without traffic.
 
 ---
 
