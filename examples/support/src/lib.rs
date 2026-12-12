@@ -1,11 +1,13 @@
 mod status;
 
+use std::fs::{self, OpenOptions};
 use std::io::{self, IsTerminal};
 use std::net::IpAddr;
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
-use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
@@ -90,20 +92,26 @@ pub enum LiveMode {
     },
 }
 
+/// Logs to stderr and appends to `log_file` (`default.log` when not given), creating its folder.
 pub fn initialize_logging(log_file: Option<String>) {
-    let file_appender = if let Some(log_file) = log_file {
-        RollingFileAppender::new(Rotation::NEVER, ".", log_file)
-            .with_max_level(tracing::Level::INFO)
-    } else {
-        RollingFileAppender::new(Rotation::NEVER, ".", "default.log")
-            .with_max_level(tracing::Level::INFO)
+    let path = Path::new(log_file.as_deref().unwrap_or("default.log"));
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        if let Err(e) = fs::create_dir_all(dir) {
+            eprintln!("Failed to create log folder {}: {e}", dir.display());
+            std::process::exit(1);
+        }
+    }
+    let file = match OpenOptions::new().create(true).append(true).open(path) {
+        Ok(file) => Arc::new(file).with_max_level(tracing::Level::INFO),
+        Err(e) => {
+            eprintln!("Failed to open log file {}: {e}", path.display());
+            std::process::exit(1);
+        }
     };
 
     // Periodic statistics go to the log file only; the status block shows them.
     let stderr = (|| StderrAboveStatus).with_filter(|meta| meta.target() != STATS_TARGET);
-    let writer = stderr
-        .with_max_level(tracing::Level::INFO)
-        .and(file_appender);
+    let writer = stderr.with_max_level(tracing::Level::INFO).and(file);
     let result = tracing::subscriber::set_global_default(
         fmt()
             .with_env_filter(EnvFilter::from_default_env())

@@ -14,37 +14,52 @@ fn linux_syn_options() -> Vec<u8> {
     ]
 }
 
-/// A SYN with no IP options, no quirks and no payload.
-fn build_obs(
+/// Everything a test SYN observation is built from.
+struct ObsInput<'a> {
     version: IpVersion,
     ip_hdr_len: u16,
     raw_ttl: u8,
     window: u16,
-    options: &[u8],
-) -> TcpObservation {
-    let parsed = parse_options_raw(options);
-    let ittl = huginn_net_tcp::ttl::calculate_ttl(raw_ttl);
-    let tot_hdr = ip_hdr_len
+    olen: u8,
+    options: &'a [u8],
+    quirks: QuirkSet,
+    pclass: PayloadSize,
+}
+
+fn build_obs(input: ObsInput<'_>) -> TcpObservation {
+    let parsed = parse_options_raw(input.options);
+    let ittl = huginn_net_tcp::ttl::calculate_ttl(input.raw_ttl);
+    let tot_hdr = input
+        .ip_hdr_len
         .saturating_add(20)
-        .saturating_add(u16::try_from(options.len()).unwrap_or(0));
+        .saturating_add(u16::try_from(input.options.len()).unwrap_or(0));
     TcpObservation {
-        version,
+        version: input.version,
         ittl,
-        olen: 0,
+        olen: input.olen,
         mss: parsed.mss,
-        wsize: window,
+        wsize: input.window,
         tot_hdr,
         wscale: parsed.wscale,
         olayout: parsed.olayout,
-        quirks: QuirkSet::EMPTY,
-        pclass: PayloadSize::Zero,
+        quirks: input.quirks,
+        pclass: input.pclass,
         peer_mss: None,
         tos: 0,
     }
 }
 
 fn ipv4_obs(raw_ttl: u8, window: u16, options: &[u8]) -> TcpObservation {
-    build_obs(IpVersion::V4, 20, raw_ttl, window, options)
+    build_obs(ObsInput {
+        version: IpVersion::V4,
+        ip_hdr_len: 20,
+        raw_ttl,
+        window,
+        olen: 0,
+        options,
+        quirks: QuirkSet::EMPTY,
+        pclass: PayloadSize::Zero,
+    })
 }
 
 #[test]
@@ -177,7 +192,16 @@ fn test_ipv4_fields_set_correctly() {
 fn test_ipv6_observation() {
     // IPv6: ip_hdr_len=40, hop_limit=128
     let buf: &[u8] = &[2, 4, 0x05, 0xb4, 1, 3, 3, 6]; // MSS=1460, NOP, WS=6
-    let obs = build_obs(IpVersion::V6, 40, 128, 65535, buf);
+    let obs = build_obs(ObsInput {
+        version: IpVersion::V6,
+        ip_hdr_len: 40,
+        raw_ttl: 128,
+        window: 65535,
+        olen: 0,
+        options: buf,
+        quirks: QuirkSet::EMPTY,
+        pclass: PayloadSize::Zero,
+    });
     assert_eq!(obs.version, IpVersion::V6);
     assert_eq!(obs.mss, Some(1460));
     assert_eq!(obs.wscale, Some(6));
