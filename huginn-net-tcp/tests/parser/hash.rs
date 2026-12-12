@@ -1,6 +1,4 @@
-//! Routing of `TcpPacketProcessor` in parallel mode: by connection (`packet_hash::hash_connection`, tested
-//! with the shared code), both directions to the same worker; a packet without a TCP connection
-//! goes to worker 0.
+//! `TcpPacketProcessor` routing. `hash_connection` itself is tested with the shared code.
 
 use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::packet_hash::hash_connection;

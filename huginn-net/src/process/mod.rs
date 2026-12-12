@@ -25,9 +25,9 @@ use ttl_cache::TtlCache;
 
 /// Where processing a packet stopped, for the statistics.
 ///
-/// - `NotTcp`: not an IP packet, or not TCP: nothing for any protocol, not an error.
-/// - `Packet`: the IP or TCP header could not be read: an error for every protocol.
-/// - `Tcp`, `Http`, `Tls`: that protocol's processing failed.
+/// - `NotTcp`: not IP or not TCP. Not an error.
+/// - `Packet`: unreadable IP or TCP header. An error for every protocol.
+/// - `Tcp`, `Http`, `Tls`: that protocol failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
     NotTcp,
@@ -37,7 +37,7 @@ pub(crate) enum Stage {
     Tls,
 }
 
-/// A processing error and the stage it happened at.
+/// A processing error and its stage.
 pub(crate) type StageError = (Stage, HuginnNetError);
 
 #[derive(Clone)]
@@ -86,7 +86,7 @@ impl ObservablePackage {
         .map_err(|(_, error)| error)
     }
 
-    /// [`Self::extract`], with the stage an error happened at.
+    /// [`Self::extract`], with the failed stage.
     pub(crate) fn extract_staged(
         packet: &[u8],
         connection_tracker: &mut ConnectionTracker,
@@ -340,7 +340,6 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
     }
 }
 
-/// The TLS result of a packet, from the TLS crate's flow tracking.
 fn tls_package(output: Option<huginn_net_tls::TlsClientOutput>) -> ObservableTlsPackage {
     ObservableTlsPackage { tls_client: output.map(|output| output.sig) }
 }

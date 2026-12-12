@@ -138,8 +138,7 @@ fn main() {
 
     let stats = analyzer.stats();
     let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {
-        // The statistics as text for the logs, and as metrics (the telemetry bridge) for
-        // the table.
+        // Text for the logs, metrics for the table.
         let snapshot = stats.snapshot();
         let samples = snapshot
             .metrics()
@@ -158,7 +157,7 @@ fn main() {
     let ctrl_c_signal = cancel_signal.clone();
     let thread_cancel_signal = cancel_signal;
 
-    // Ctrl-C sets the cancel signal; the analyzer drains and stops the pool.
+    // The analyzer drains and stops the pool on cancel.
     if let Err(e) = ctrlc::set_handler(move || {
         info!("Received signal, initiating graceful shutdown...");
         ctrl_c_signal.store(true, Ordering::Relaxed);
@@ -190,7 +189,7 @@ fn main() {
         }
     });
 
-    // Ends once the analyzer has stopped, including the results produced while it drains.
+    // Ends when the analyzer stops, after draining.
     for output in receiver {
         print_tcp(&output);
     }

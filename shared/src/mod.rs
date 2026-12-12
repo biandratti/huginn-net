@@ -1,12 +1,7 @@
 //! Code shared by the protocol crates.
 //!
-//! This folder lives once at the repository root (`shared/`) and is linked into each protocol
-//! crate as `src/shared` with a symlink. `cargo package` stores the linked files as regular
-//! files, so every published crate carries its own copy and nothing extra is published.
-//!
-//! Every protocol crate compiles these files, so they may only use `std`, `crossbeam-channel`
-//! and `tracing`, and they reach the rest of the crate only through the [`pool::Processor`]
-//! trait.
+//! Symlinked into each crate as `src/shared`; `cargo package` copies the files. Only `std`,
+//! `crossbeam-channel` and `tracing` may be used here. Crates plug in via [`pool::Processor`].
 
 pub mod pool;
 pub mod reassembly;

@@ -1,5 +1,4 @@
-//! `StreamHead`: in-order and out-of-order reassembly, retransmissions, overlaps, the limit and
-//! the sequence-number wrap.
+//! `StreamHead` tests.
 
 use crate::lib::shared::reassembly::{Head, StreamHead};
 
@@ -78,7 +77,7 @@ fn test_more_than_the_limit_without_a_parse_closes_the_direction() {
 fn test_held_segments_count_toward_the_limit() {
     let mut stream = StreamHead::new();
     stream.begin(99);
-    // Past a gap at the start, each at its own position: never read, but held.
+    // Held past a gap at the start, never read.
     for i in 1..=8u32 {
         let sequence = 100u32.wrapping_add(i.wrapping_mul(7));
         assert_eq!(stream.feed(sequence, &[b'G'; 9], LIMIT, reader(1)), None);

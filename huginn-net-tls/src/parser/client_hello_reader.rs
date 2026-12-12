@@ -67,7 +67,7 @@ impl TlsClientHelloReader {
         let needed = record_len.saturating_add(5);
 
         if content_type != 0x16 {
-            // Not a handshake record: drop it rather than keep every later byte.
+            // Reset so non-TLS bytes do not pile up.
             debug!("Not a TLS handshake record (0x{:02x}), discarding the buffer", content_type);
             self.reset();
             return Ok(None);

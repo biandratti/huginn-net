@@ -10,8 +10,7 @@ fn results(stats: &[ResultCount]) -> Vec<(&'static str, u64)> {
     stats.iter().map(|r| (r.kind, r.count)).collect()
 }
 
-/// Two workers with known values. Worker 1 reads as processed > dispatched, which a snapshot
-/// taken during a run can see.
+/// Two workers with known values. Worker 1 has processed > dispatched, as seen mid-run.
 fn parallel_counters() -> Arc<Counters> {
     let counters = Counters::new("test", &["a"], NonZeroUsize::new(2));
     let Some(w0) = counters.worker(0) else {
@@ -42,8 +41,7 @@ fn test_counter_add_incr_get() {
     assert_eq!(counter.get(), u64::MAX, "a counter saturates instead of wrapping");
 }
 
-/// The capture thread and the worker write different blocks; each block must own its cache
-/// lines (128 bytes covers adjacent-line prefetch).
+/// Each counter block owns its cache lines (128 bytes covers adjacent-line prefetch).
 #[test]
 fn test_counter_blocks_are_cache_line_aligned() {
     assert!(align_of::<DispatchSide>() >= 128);

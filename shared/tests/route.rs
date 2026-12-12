@@ -1,5 +1,4 @@
-//! `hash_connection`: both directions of a TCP connection hash the same; a packet without a
-//! readable TCP connection has no hash.
+//! `hash_connection` tests.
 
 use crate::lib::shared::route::hash_connection;
 
@@ -70,8 +69,7 @@ fn test_raw_ip_packet_hashes_like_the_ethernet_one() {
 
 #[test]
 fn test_null_datalink_packet_hashes_like_the_ethernet_one() {
-    // NULL datalink (macOS loopback and utun): a 4-byte header, then the IP packet, as
-    // `parse_packet` reads it.
+    // NULL datalink (macOS loopback and utun): 4-byte header, then IP.
     for framed in [ipv4(CLIENT, SERVER), ipv6((1, 50000), (2, 443))] {
         let mut null = vec![0x1e, 0x00, 0x00, 0x00];
         null.extend_from_slice(&framed[14..]);

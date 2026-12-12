@@ -1,5 +1,4 @@
-//! The TCP side of the shared packet processing: one [`TcpPacketProcessor`] per sequential run or per
-//! worker.
+//! TCP packet processor: one per sequential run or per worker.
 
 use super::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
 use crate::analyzer::SharedTcpMatcher;
@@ -14,11 +13,9 @@ use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use std::num::NonZeroUsize;
 
-/// Processes TCP packets: raw filter, parsing, connection tracking and matching.
+/// Filters, parses, tracks and matches TCP packets.
 ///
-/// Each processor owns its connection tracker, so a worker keeps the state of the flows routed
-/// to it. Packets are routed by connection, so both directions of a handshake reach the same
-/// processor.
+/// Owns its connection tracker, so each worker keeps the state of its own flows.
 pub struct TcpPacketProcessor {
     tracker: ConnectionTracker,
     matcher: Option<SharedTcpMatcher>,
@@ -26,8 +23,7 @@ pub struct TcpPacketProcessor {
 }
 
 impl TcpPacketProcessor {
-    /// A processor tracking at most `max_connections` flows, matching with `matcher` and
-    /// skipping packets `filter` rejects.
+    /// Creates a processor tracking at most `max_connections` flows.
     pub fn new(
         max_connections: usize,
         matcher: Option<SharedTcpMatcher>,
@@ -61,7 +57,7 @@ impl Processor for TcpPacketProcessor {
         }
         let matcher = self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
         let result = match parse_packet(packet) {
-            // Not TCP: nothing for this analyzer, not a processing error.
+            // Not TCP: nothing to report, not an error.
             IpPacket::Ipv4(ipv4)
                 if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
             {
@@ -93,7 +89,7 @@ impl Processor for TcpPacketProcessor {
         allow(unused_variables, unused_mut)
     )]
     fn kinds(output: &TcpAnalysisResult, mut kind: impl FnMut(usize)) {
-        // Index of the next kind in `RESULT_KINDS`; each check below moves to the next one.
+        // Index into `RESULT_KINDS`, advanced by each check below.
         let mut index = 0usize;
         let mut next = |count: usize| {
             for _ in 0..count {
@@ -115,8 +111,7 @@ impl Processor for TcpPacketProcessor {
     }
 
     fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
-        // A packet without a TCP connection goes to worker 0, which processes it like any other:
-        // not TCP is nothing to report, an unreadable header is an error.
+        // Packets without a TCP connection go to worker 0.
         hash_connection(packet).unwrap_or(0)
     }
 }

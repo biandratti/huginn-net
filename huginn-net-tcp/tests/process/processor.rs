@@ -21,7 +21,7 @@ fn pcap_packets() -> Vec<Vec<u8>> {
     packets
 }
 
-/// The client SYN, the first packet of `SOURCE_PCAP` (Ethernet + IPv4, port 80).
+/// First packet of `SOURCE_PCAP`: the client SYN.
 fn syn_packet() -> Vec<u8> {
     match pcap_packets().into_iter().next() {
         Some(packet) => packet,
@@ -85,7 +85,6 @@ fn test_non_ip_packet_is_nothing() {
     assert!(matches!(processor.process(&arp), Ok(Outcome::Nothing)));
 }
 
-/// A packet that is not TCP has nothing for this analyzer; it is not a processing error.
 #[test]
 fn test_non_tcp_packet_is_nothing() {
     let mut udp = vec![0u8; 42];
@@ -97,8 +96,7 @@ fn test_non_tcp_packet_is_nothing() {
     assert!(matches!(processor.process(&udp), Ok(Outcome::Nothing)));
 }
 
-/// Packets that carry no fingerprint report `Nothing`; whatever is a result carries at least
-/// one kind.
+/// Every result carries at least one kind.
 #[test]
 fn test_only_fingerprints_are_results() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
@@ -119,7 +117,6 @@ fn test_only_fingerprints_are_results() {
     assert!(results < packets.len(), "every packet reported a result");
 }
 
-/// The analyzer sends only results that carry a fingerprint.
 #[test]
 fn test_sequential_analyzer_sends_no_empty_results() {
     let (sender, receiver) = mpsc::channel();

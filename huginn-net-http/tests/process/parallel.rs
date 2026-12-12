@@ -1,5 +1,4 @@
-//! HTTP routing through the worker pool: both directions of a connection reach the same
-//! worker.
+//! HTTP routing through the worker pool.
 
 use huginn_net_http::HttpPacketProcessor;
 use huginn_net_http::shared::pool::{ParallelConfig, Processor, WorkerPool};
@@ -57,7 +56,6 @@ fn test_connections_spread_over_workers() {
     assert!(busy > 1, "64 connections reached only {busy} worker(s)");
 }
 
-/// Once `finish` returns, every dispatched packet has been processed by its worker.
 #[test]
 fn test_every_dispatched_packet_is_processed() {
     let config = ParallelConfig::new(WORKERS.get())

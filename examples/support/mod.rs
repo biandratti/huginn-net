@@ -24,15 +24,15 @@ pub struct FilterOptions {
     pub ip: Option<String>,
 }
 
-/// How the analyzer stops after Ctrl-C (or at the end of a pcap).
+/// How the analyzer stops after Ctrl-C or at the end of a pcap.
 #[derive(clap::Args, Debug)]
 pub struct ShutdownOptions {
-    /// Seconds to keep capturing after Ctrl-C, so connections in progress can complete
+    /// Seconds to keep capturing after Ctrl-C
     #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
     pub drain_delay: u64,
 
-    /// Seconds parallel workers may spend on packets already queued once capture has stopped;
-    /// what is left is reported as discarded (0 stops at once)
+    /// Seconds for parallel workers to finish queued packets after capture stops; the rest
+    /// are discarded
     #[arg(long = "shutdown-timeout", value_name = "SECS", default_value_t = 5)]
     pub shutdown_timeout: u64,
 }
@@ -47,12 +47,11 @@ impl ShutdownOptions {
     }
 }
 
-/// How often the analyzer statistics are logged.
+/// Statistics logging.
 #[derive(clap::Args, Debug)]
 pub struct StatsOptions {
-    /// Seconds between two statistics logs while the analyzer runs (0: only at the end). On a
-    /// terminal the statistics are shown below the results, updated every second, and these
-    /// logs go to the log file only
+    /// Seconds between statistics logs (0: only at the end). On a terminal they go to the log
+    /// file only
     #[arg(long = "stats-interval", value_name = "SECS", default_value_t = 10)]
     pub stats_interval: u64,
 }
@@ -102,7 +101,7 @@ pub fn initialize_logging(log_file: Option<String>) {
             .with_max_level(tracing::Level::INFO)
     };
 
-    // The periodic statistics shown in the status block go to the log file only.
+    // Periodic statistics go to the log file only; the status block shows them.
     let stderr = (|| StderrAboveStatus).with_filter(|meta| meta.target() != STATS_TARGET);
     let writer = stderr
         .with_max_level(tracing::Level::INFO)

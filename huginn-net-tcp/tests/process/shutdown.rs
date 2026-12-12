@@ -1,5 +1,4 @@
-//! Stopping a TCP worker pool: queued packets are processed up to the shutdown timeout, and
-//! every packet is accounted for.
+//! Stopping a worker pool.
 
 use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
@@ -11,8 +10,7 @@ use std::time::Duration;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 
-/// `count` copies of the client SYN of `SOURCE_PCAP` (Ethernet + IPv4), each from its own
-/// source IP. Each one is a new flow, so each one is reported as a result.
+/// `count` copies of the client SYN, each from its own source IP (a new flow each).
 fn syn_packets(count: u64) -> Vec<Vec<u8>> {
     let file = File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
     let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read pcap: {e}"));
@@ -36,7 +34,6 @@ fn config(workers: usize, queue_size: usize) -> ParallelConfig {
         .unwrap_or_else(|e| panic!("invalid config: {e}"))
 }
 
-/// Every queued packet is processed before `finish` returns.
 #[test]
 fn test_finish_processes_every_queued_packet() {
     const PACKETS: u64 = 2_000;
@@ -64,8 +61,7 @@ fn test_finish_processes_every_queued_packet() {
     assert_eq!(u64::try_from(rx.try_iter().count()).unwrap_or(0), PACKETS);
 }
 
-/// With a zero timeout the workers stop at once; every dispatched packet is either processed
-/// or discarded, and only processed SYNs are reported.
+/// Each packet is processed or discarded; only processed SYNs are reported.
 #[test]
 fn test_zero_timeout_accounts_for_every_packet() {
     const PACKETS: u64 = 2_000;

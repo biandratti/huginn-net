@@ -226,15 +226,11 @@ impl ObservableHttpPackage {
     }
 }
 
-/// Most payload bytes buffered per direction while waiting for a complete HTTP request or
-/// response head. A direction that passes it without parsing is given up: this bounds the memory
-/// of a flow and the reassembly work done for it (an HTTP head is rarely larger).
+/// Max bytes buffered per direction before giving up on an HTTP head.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 #[doc(hidden)]
 pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
 
-/// What the head of one side reads as: rejected when `is_not_http`, parsed when `parse` succeeds,
-/// else incomplete.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 fn read_head<T>(
     data: &[u8],
@@ -247,20 +243,17 @@ fn read_head<T>(
     parse(data).map_or(Head::Incomplete, Head::Parsed)
 }
 
-/// Does `data`, long enough to tell, not start an HTTP request?
 #[cfg(feature = "p0f-request")]
 fn is_not_http_request(data: &[u8]) -> bool {
     data.len() >= MIN_HTTP_PAYLOAD_LEN && !looks_like_http_request(data)
 }
 
-/// Does `data`, long enough to tell, not start an HTTP response?
 #[cfg(feature = "p0f-response")]
 fn is_not_http_response(data: &[u8]) -> bool {
     data.len() >= 9 && !looks_like_http_response(data)
 }
 
-/// A TCP connection tracked for HTTP, from its client's SYN until both enabled sides are done,
-/// the connection closes, or its entry expires.
+/// A TCP connection tracked for HTTP, from the client's SYN.
 #[cfg_attr(
     not(any(feature = "p0f-request", feature = "p0f-response")),
     allow(dead_code)
@@ -298,8 +291,7 @@ impl TcpFlow {
         }
     }
 
-    /// The side that sent a FIN sends no more data, so it is done, parsed or not. The other side
-    /// may still send: a client that half-closes after its request still gets the response.
+    /// A FIN ends only the sender's side; the other side may still send.
     fn close(&mut self, from_client: bool) {
         #[cfg(feature = "p0f-request")]
         if from_client {
@@ -356,7 +348,7 @@ pub fn process_http_ipv6(
     }
 }
 
-/// How long a flow is tracked without completing.
+/// How long an incomplete flow is tracked.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 const FLOW_TTL: Duration = Duration::from_secs(60);
 
@@ -385,9 +377,8 @@ fn process_tcp_packet(
         let flags = tcp.get_flags();
         let mut observable_http_package = ObservableHttpPackage::empty();
 
-        // A flow starts only at the client's SYN (not a SYN+ACK), so client and server are
-        // never swapped; a new SYN on the same ports starts the flow over. Its payload, if any
-        // (TCP Fast Open), is processed below like any client data.
+        // Only a client SYN starts a flow, so client and server are never swapped.
+        // A new SYN on the same ports starts it over.
         let client_key: FlowKey = (src_ip, dst_ip, src_port, dst_port);
         let syn = flags & TcpFlags::SYN != 0;
         if syn && flags & TcpFlags::ACK == 0 {
@@ -415,7 +406,7 @@ fn process_tcp_packet(
 
         let payload = tcp.payload();
         if !payload.is_empty() {
-            // The SYN flag takes one sequence number: data on a SYN (TCP Fast Open) starts after.
+            // SYN consumes one sequence number (TCP Fast Open data starts after it).
             let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
             if from_client {
                 #[cfg(feature = "p0f-request")]

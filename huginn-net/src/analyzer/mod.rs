@@ -71,9 +71,8 @@ impl Default for AnalysisConfig {
 /// A multi-protocol passive fingerprinting analyzer: TCP (p0f-style), HTTP, and TLS (JA4).
 ///
 /// Combines all three protocols in a single sequential pass over each packet,
-/// producing a unified [`FingerprintResult`] for every packet that carries at
-/// least one fingerprint (packets with nothing to report send nothing). For
-/// single-protocol high-throughput use cases, prefer the individual crates
+/// sending a unified [`FingerprintResult`] for each packet with at least one
+/// fingerprint. For single-protocol high-throughput use cases, prefer the individual crates
 /// (`huginn-net-tcp`, `huginn-net-http`, `huginn-net-tls`) which support
 /// parallel worker pools.
 ///
@@ -116,7 +115,7 @@ impl Default for AnalysisConfig {
 /// # }
 /// ```
 ///
-/// **With statistics, one block per enabled protocol:**
+/// **With statistics:**
 ///
 /// ```no_run
 /// # #[cfg(feature = "db")] {
@@ -125,7 +124,7 @@ impl Default for AnalysisConfig {
 ///
 /// let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
 /// let mut analyzer = HuginnNet::new(None, 1000, Some(config)).unwrap();
-/// let stats = analyzer.stats(); // readable from any thread, during and after the run
+/// let stats = analyzer.stats(); // readable from any thread
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_pcap("capture.pcap", tx, None).unwrap();
 /// println!("{}", stats.snapshot()); // one line per protocol
@@ -269,23 +268,20 @@ impl<'a> HuginnNet<'a> {
         self
     }
 
-    /// Configure how analysis stops (builder pattern). After the cancel signal, capture and
-    /// processing continue for `drain_delay`. `shutdown_timeout` does not apply: this
-    /// analyzer is sequential and has no queue. See [`ShutdownConfig`].
+    /// Set how analysis stops. Only `drain_delay` applies; `shutdown_timeout` is ignored
+    /// (sequential, no queue). See [`ShutdownConfig`].
     pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
         self.shutdown_config = config;
         self
     }
 
-    /// Handle on the analyzer's statistics, one block per enabled protocol. Cheap to clone,
-    /// readable from any thread before, during and after a run. The counters are cumulative
-    /// over every `analyze_network` / `analyze_pcap` call. See [`crate::stats`].
+    /// Statistics handle, one block per enabled protocol. Counters are cumulative across runs.
+    /// See [`crate::stats`].
     pub fn stats(&self) -> HuginnNetStatsHandle {
         self.counters.handle()
     }
 
-    /// Empties the flow state, so that every `analyze_network` / `analyze_pcap` run starts
-    /// clean, as in the protocol crates.
+    /// Each run starts with empty flow state, as in the protocol crates.
     fn clear_flows(&mut self) {
         let (connection_tracker_size, http_flows_size, tls_flows_size) =
             cache_sizes(&self.config, self.max_connections);
@@ -298,9 +294,6 @@ impl<'a> HuginnNet<'a> {
         }
     }
 
-    /// Runs one analysis over `packet_fn` with empty flow state: counts every packet, sends
-    /// every result with content, and returns once the capture has ended or the drain delay
-    /// has passed.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -365,7 +358,7 @@ impl<'a> HuginnNet<'a> {
 
         debug!("Using network interface: {}", interface.name);
 
-        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        // Read timeout so the cancel signal is seen on an idle link.
         let config = Config {
             promiscuous: true,
             read_timeout: Some(CAPTURE_POLL_INTERVAL),
@@ -434,8 +427,8 @@ impl<'a> HuginnNet<'a> {
         )
     }
 
-    /// Analyzes one packet and returns everything it carries. On an error, or for a packet that
-    /// is not TCP, the result is empty. Not counted in [`Self::stats`].
+    /// Analyzes one packet. Empty on error or for non-TCP packets. Not counted in
+    /// [`Self::stats`].
     ///
     /// # Parameters
     /// - `packet`: the raw frame (Ethernet, raw IP, ...).
@@ -446,7 +439,7 @@ impl<'a> HuginnNet<'a> {
         })
     }
 
-    /// Analyzes one packet; an error says which stage failed, for the statistics.
+    /// Analyzes one packet. The error carries the failed stage, for the statistics.
     fn fingerprint(&mut self, packet: &[u8]) -> Result<FingerprintResult, StageError> {
         let observable_package = ObservablePackage::extract_staged(
             packet,

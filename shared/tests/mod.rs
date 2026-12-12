@@ -1,8 +1,6 @@
 //! Tests of the shared code (`shared/src`).
 //!
-//! This folder lives once at the repository root and is linked into each protocol crate as
-//! `tests/shared/cases`. The crate's own `tests/shared/main.rs` names the crate under test as
-//! `lib`, so these files reach the shared code as `crate::lib::shared`.
+//! Symlinked into each crate as `tests/shared/cases`; the crate under test is `crate::lib`.
 
 mod config;
 mod pool;

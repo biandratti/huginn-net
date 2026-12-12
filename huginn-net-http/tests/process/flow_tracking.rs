@@ -1,7 +1,4 @@
-//! HTTP flow tracking: a flow starts at the client's SYN only, each side is parsed once, a side
-//! that is not HTTP or grows past `MAX_BUFFERED_BYTES` is given up, retransmissions are ignored,
-//! a FIN closes only the side that sent it, and the flow is removed once both sides are done
-//! or on a RST from either side.
+//! HTTP flow tracking and reassembly.
 
 use huginn_net_http::http_process::{
     FlowKey, HttpProcessors, MAX_BUFFERED_BYTES, ObservableHttpPackage, TcpFlow, process_http_ipv4,
@@ -22,7 +19,6 @@ const REQUEST: &[u8] =
 const RESPONSE: &[u8] =
     b"HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n";
 
-/// Which way a packet goes.
 #[derive(Clone, Copy)]
 enum Dir {
     ToServer,
@@ -101,7 +97,7 @@ fn test_full_exchange_parses_both_sides_and_removes_the_flow() {
     assert!(request.http_request.is_some());
     assert!(request.http_response.is_none());
 
-    // The response completes the flow; it is removed although the server sent it.
+    // Removed on the server's packet, though keyed by the client.
     let response = flows.feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE);
     assert!(response.http_response.is_some());
     assert_eq!(flows.tracked(), 0);
@@ -114,7 +110,7 @@ fn test_split_request_is_reassembled_in_sequence_order() {
     let (head, tail) = REQUEST.split_at(20);
     let tail_seq = 1001u32.saturating_add(u32::try_from(head.len()).unwrap_or(0));
 
-    // Out of order: the tail first.
+    // Tail first.
     assert!(
         flows
             .feed(Dir::ToServer, tail_seq, PSH_ACK, tail)
@@ -136,8 +132,7 @@ fn test_retransmitted_segment_is_ignored() {
     let (head, tail) = REQUEST.split_at(20);
     let tail_seq = 1001u32.saturating_add(u32::try_from(head.len()).unwrap_or(0));
 
-    // Retransmitted until its copies alone would pass the buffer limit: they must not count
-    // (nor be reassembled twice), so the request still parses.
+    // Enough copies to pass the buffer limit if they were counted.
     let copies = MAX_BUFFERED_BYTES
         .saturating_div(head.len())
         .saturating_add(2);
@@ -161,8 +156,7 @@ fn test_retransmitted_segment_is_ignored() {
 #[test]
 fn test_no_flow_without_the_client_syn() {
     let mut flows = Flows::new();
-    // Only the server side is visible (capture started late, asymmetric routing): the SYN+ACK
-    // must not start a flow with client and server swapped.
+    // Server side only (late capture, asymmetric routing): no swapped flow.
     flows.feed(Dir::ToClient, 5000, TcpFlags::SYN | TcpFlags::ACK, &[]);
     assert_eq!(flows.tracked(), 0);
     for i in 0..100u32 {
@@ -177,7 +171,7 @@ fn test_no_flow_without_the_client_syn() {
 fn test_side_that_is_not_http_is_given_up_and_the_flow_removed() {
     let mut flows = Flows::new();
     flows.handshake();
-    // A TLS record on both sides: each side is given up on its first segment.
+    // TLS on both sides: each side is given up on its first segment.
     let tls = [0x16u8, 0x03, 0x01, 0x00, 0x40, 0x01, 0x00, 0x00, 0x3c, 0x03];
     assert!(
         flows
@@ -199,7 +193,7 @@ fn test_side_that_is_not_http_is_given_up_and_the_flow_removed() {
 fn test_side_past_the_buffer_limit_is_given_up() {
     let mut flows = Flows::new();
     flows.handshake();
-    // A request head that never ends: many header lines, no blank line.
+    // A request head with no end.
     let line =
         b"X-Filler: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n";
     let mut seq = 1001u32;
@@ -217,7 +211,7 @@ fn test_side_past_the_buffer_limit_is_given_up() {
         seq = seq.saturating_add(u32::try_from(line.len()).unwrap_or(0));
         sent = sent.saturating_add(line.len());
     }
-    // The head ends now, but the side was given up at the limit.
+    // Too late: the side was given up at the limit.
     assert!(
         flows
             .feed(Dir::ToServer, seq, PSH_ACK, b"\r\n")
@@ -239,7 +233,7 @@ fn test_client_half_close_still_gets_the_response() {
     let mut flows = Flows::new();
     flows.handshake();
     flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
-    // The client closes its side before the server answers (`nc -N`, `shutdown(SHUT_WR)`).
+    // Client half-close before the response (`shutdown(SHUT_WR)`).
     let request_end = 1001u32.wrapping_add(u32::try_from(REQUEST.len()).unwrap_or(u32::MAX));
     flows.feed(Dir::ToServer, request_end, TcpFlags::FIN | TcpFlags::ACK, &[]);
     assert_eq!(flows.tracked(), 1);
@@ -297,7 +291,7 @@ fn test_new_syn_on_the_same_ports_starts_the_flow_over() {
             .http_request
             .is_some()
     );
-    // Port reuse: a new connection with the same 4-tuple is parsed again.
+    // Port reuse.
     flows.handshake();
     assert!(
         flows
@@ -310,7 +304,7 @@ fn test_new_syn_on_the_same_ports_starts_the_flow_over() {
 #[test]
 fn test_request_in_the_syn_is_parsed() {
     let mut flows = Flows::new();
-    // TCP Fast Open: the request rides on the SYN.
+    // TCP Fast Open.
     let out = flows.feed(Dir::ToServer, 1000, TcpFlags::SYN, REQUEST);
     assert!(out.http_request.is_some());
 }
@@ -326,7 +320,7 @@ fn test_request_across_the_sequence_wrap_is_reassembled() {
     let tail_seq = head_seq.wrapping_add(u32::try_from(head.len()).unwrap_or(0));
     assert!(tail_seq < head_seq, "the tail must start after the wrap");
 
-    // The tail (low sequence number, after the wrap) first.
+    // Tail (after the wrap) first.
     assert!(
         flows
             .feed(Dir::ToServer, tail_seq, PSH_ACK, tail)

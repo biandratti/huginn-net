@@ -1,5 +1,4 @@
-//! The HTTP side of the shared packet processing: one [`HttpPacketProcessor`] per sequential
-//! run or per worker.
+//! HTTP implementation of the shared packet `Processor`.
 
 use super::flow::{FlowKey, HttpProcessors, TcpFlow};
 use super::{SharedHttpMatcher, SharedObservedOsSource, process_ipv4_packet, process_ipv6_packet};
@@ -18,9 +17,7 @@ use ttl_cache::TtlCache;
 
 /// Processes HTTP packets: raw filter, parsing, flow reassembly and matching.
 ///
-/// Each processor owns its flow cache, so a worker keeps the state of the flows routed to it.
-/// Packets are routed by flow (both directions of a connection hash the same), so a request
-/// and its response reach the same processor.
+/// Owns its flow cache: one per sequential run or per worker.
 pub struct HttpPacketProcessor {
     flows: TtlCache<FlowKey, TcpFlow>,
     processors: HttpProcessors,
@@ -30,8 +27,7 @@ pub struct HttpPacketProcessor {
 }
 
 impl HttpPacketProcessor {
-    /// A processor tracking at most `max_connections` flows, matching with `matcher`, checking
-    /// the user agent against `os_source` and skipping packets `filter` rejects.
+    /// Creates a processor tracking at most `max_connections` flows.
     pub fn new(
         max_connections: usize,
         matcher: Option<SharedHttpMatcher>,
@@ -52,7 +48,7 @@ impl Processor for HttpPacketProcessor {
     type Output = HttpAnalysisResult;
     type Error = HuginnNetHttpError;
     const PROTOCOL: &'static str = "http";
-    // Same order as the checks in `kinds`.
+    // Same order as in `kinds`.
     const RESULT_KINDS: &'static [&'static str] = &[
         #[cfg(feature = "p0f-request")]
         "request",
@@ -75,7 +71,7 @@ impl Processor for HttpPacketProcessor {
             .as_deref()
             .map(|s| s as &dyn ObservedOsSource);
         let result = match parse_packet(packet) {
-            // Not TCP: nothing for this analyzer, not a processing error.
+            // Not TCP: not an error.
             IpPacket::Ipv4(ipv4)
                 if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
             {
@@ -104,7 +100,7 @@ impl Processor for HttpPacketProcessor {
         allow(unused_variables, unused_mut)
     )]
     fn kinds(output: &HttpAnalysisResult, mut kind: impl FnMut(usize)) {
-        // Index of the next kind in `RESULT_KINDS`; each check below moves to the next one.
+        // Index into `RESULT_KINDS`.
         let mut index = 0usize;
         let mut next = |present: bool| {
             if present {
@@ -119,8 +115,7 @@ impl Processor for HttpPacketProcessor {
     }
 
     fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
-        // A packet without a TCP connection goes to worker 0, which processes it like any other:
-        // not TCP is nothing to report, an unreadable header is an error.
+        // No TCP connection: worker 0.
         hash_connection(packet).unwrap_or(0)
     }
 }

@@ -172,7 +172,7 @@ fn test_deadline_discards_queued_packets() {
     for _ in 0..5 {
         pool.dispatch(packet(0, RESULT_A));
     }
-    // The deadline passes while the worker is blocked; once released it discards the rest.
+    // Deadline passes while the worker is blocked; it then discards the rest.
     let opener = thread::spawn(move || {
         thread::sleep(Duration::from_millis(20));
         drop(open);
@@ -190,7 +190,7 @@ fn test_deadline_discards_queued_packets() {
     assert_eq!(counts(&stats.results), vec![("a", 0), ("b", 0)]);
 }
 
-/// With a zero timeout every packet is still accounted for, whatever the workers reached.
+/// With a zero timeout every packet is still accounted for.
 #[test]
 fn test_zero_timeout_accounts_for_every_packet() {
     let packets: Vec<Vec<u8>> = (0..2000u32)
@@ -217,7 +217,7 @@ fn test_zero_timeout_accounts_for_every_packet() {
     assert_eq!(counts(&stats.results), vec![("a", sent), ("b", 0)]);
 }
 
-/// Once the result receiver is gone nothing more can be reported: an endless capture stops.
+/// An endless capture stops once the result receiver is gone.
 #[test]
 fn test_parallel_run_stops_when_receiver_gone() {
     let config = parallel(2, 10);

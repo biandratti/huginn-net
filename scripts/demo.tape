@@ -1,12 +1,8 @@
-# GIF shows only the live command. Curl and the PCAP replay start hidden,
-# so the recording does not need a capture device or root: the typed command
-# runs `cli` on the bundled pcaps, streamed at live-capture pace, so the
-# statistics table updates while events print. All the pcaps are little-endian
-# classic pcap, so one stream is the first file's 24-byte header followed by every
-# file without its own; `split --filter` (GNU coreutils) paces it 512 bytes at a time.
-# The reader blocks on a record cut between chunks, so chunks need not align.
-# Run from the repository root after the build below: every feature of `full` but
-# tcp-uptime, which the demo leaves out.
+# The GIF shows only the live command. Hidden, it replays the bundled pcaps
+# through `cli pcap` at a slow pace, so no capture device or root is needed.
+# Pcaps are concatenated by keeping only the first 24-byte header; GNU
+# `split --filter` sends them 512 bytes at a time.
+# Build without tcp-uptime, then record from the repo root:
 #   cargo build --release --example cli -p huginn-net --features db,tcp-syn,tcp-syn-ack,tcp-mtu,http-p0f-request,http-p0f-response,tls-stable-v1
 #   vhs scripts/demo.tape
 

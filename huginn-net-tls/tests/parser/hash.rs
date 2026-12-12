@@ -1,13 +1,11 @@
-//! Routing of `TlsPacketProcessor` in parallel mode: by connection (`packet_hash::hash_connection`, tested
-//! with the shared code), both directions to the same worker; a packet without a TCP connection
-//! goes to worker 0.
+//! `TlsPacketProcessor` routing. `hash_connection` itself is tested with the shared code.
 
 use huginn_net_tls::TlsPacketProcessor;
 use huginn_net_tls::packet_hash::hash_connection;
 use huginn_net_tls::shared::pool::Processor;
 use std::num::NonZeroUsize;
 
-/// Ethernet + IPv4 + TCP (ports only matter).
+/// Ethernet + IPv4 + TCP header, ports only.
 fn ipv4(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {
     let mut packet = vec![0u8; 54];
     packet[12] = 0x08;

@@ -2,23 +2,23 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum HuginnNetHttpError {
-    /// An error occurred while parsing packet data.
+    /// Packet parsing failed.
     #[error("Parse error: {0}")]
     Parse(String),
 
-    /// An unsupported protocol was encountered.
+    /// Unsupported protocol.
     #[error("Unsupported protocol: {0}")]
     UnsupportedProtocol(String),
 
-    /// No HTTP/2 SETTINGS frame was found in the captured frames.
+    /// No HTTP/2 SETTINGS frame in the captured frames.
     #[error("No SETTINGS frame found in captured frames")]
     NoSettingsFrame,
 
-    /// An HTTP/2 HEADERS frame has malformed pseudo-headers.
+    /// Malformed pseudo-headers in an HTTP/2 HEADERS frame.
     #[error("Malformed pseudo-headers in HEADERS frame: {0}")]
     MalformedPseudoHeaders(String),
 
-    /// The parallel configuration is invalid.
+    /// Invalid parallel configuration.
     #[error("Invalid parallel configuration: {0}")]
     InvalidConfig(#[from] crate::shared::pool::InvalidConfig),
 

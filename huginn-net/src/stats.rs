@@ -1,14 +1,11 @@
-//! Analyzer statistics: one block per protocol.
+//! Analyzer statistics, one block per protocol.
 //!
-//! [`HuginnNet`](crate::HuginnNet) analyzes every packet for TCP, HTTP and TLS in one pass and
-//! counts each protocol on its own, as if it were that protocol's analyzer: a packet is
-//! `processed` once per enabled protocol, a result counts under the protocol that produced it.
-//! Each block is an [`AnalyzerStats`] (`pool` is always `None`: the analyzer is sequential), and
-//! [`HuginnNetStats::metrics`] reports the blocks of every enabled protocol, told apart by their
-//! `protocol` attribute.
+//! Each enabled protocol is counted as its own crate's analyzer would count it: every packet is
+//! `processed` once per protocol, and each result counts under its protocol. Blocks are
+//! [`AnalyzerStats`] with `pool` always `None` (sequential).
 //!
-//! The counters are the ones of the protocol crates (see [`huginn_net_tcp::metrics`] for the
-//! metric catalog): monotonic, cumulative over every `analyze_*` call, read without locking.
+//! Same counters as the protocol crates (catalog in [`huginn_net_tcp::metrics`]): monotonic and
+//! cumulative across `analyze_*` calls.
 
 use crate::analyzer::AnalysisConfig;
 use crate::output::FingerprintResult;
@@ -18,13 +15,12 @@ use huginn_net_tcp::{AnalyzerStats, Metric, StatsHandle};
 use std::fmt;
 use std::sync::Arc;
 
-/// Statistics of a [`HuginnNet`](crate::HuginnNet) analyzer, one block per protocol; `None` for
+/// Statistics of a [`HuginnNet`](crate::HuginnNet) analyzer, one block per protocol. `None` for
 /// a protocol disabled in [`AnalysisConfig`].
 ///
-/// Per block, once a run has ended, `packets == processed`. A packet the IP or TCP header of
-/// which cannot be read is an error for every enabled protocol; a packet that is not TCP is
-/// processed and produces nothing. One protocol failing on a packet stops the analysis of that
-/// packet (HTTP runs first, then TCP, then TLS).
+/// An unreadable IP or TCP header is an error for every protocol. A non-TCP packet is processed
+/// and produces nothing. A failing protocol stops the packet for the ones after it (order:
+/// HTTP, TCP, TLS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HuginnNetStats {
@@ -37,13 +33,12 @@ pub struct HuginnNetStats {
 }
 
 impl HuginnNetStats {
-    /// The blocks of the enabled protocols, in the order TCP, HTTP, TLS.
+    /// Blocks of the enabled protocols: TCP, HTTP, TLS.
     pub fn protocols(&self) -> impl Iterator<Item = &AnalyzerStats> {
         self.tcp.iter().chain(&self.http).chain(&self.tls)
     }
 
-    /// Every value of the metric catalog for every enabled protocol (attribute `protocol`).
-    /// See [`AnalyzerStats::metrics`].
+    /// Metrics of every enabled protocol. See [`AnalyzerStats::metrics`].
     pub fn metrics(&self) -> impl Iterator<Item = Metric> + '_ {
         self.protocols().flat_map(AnalyzerStats::metrics)
     }
@@ -59,8 +54,7 @@ impl fmt::Display for HuginnNetStats {
     }
 }
 
-/// Read access to a [`HuginnNet`](crate::HuginnNet) analyzer's statistics, from any thread.
-/// Cheap to clone.
+/// Read access to a [`HuginnNet`](crate::HuginnNet) analyzer's statistics. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct HuginnNetStatsHandle {
     tcp: Option<StatsHandle>,
@@ -69,8 +63,8 @@ pub struct HuginnNetStatsHandle {
 }
 
 impl HuginnNetStatsHandle {
-    /// Current values. During a run the counters are read one by one, so the blocks can be
-    /// slightly off from each other; once `analyze_*` has returned the snapshot is exact.
+    /// Current values. Exact once `analyze_*` has returned; during a run blocks may be
+    /// slightly out of sync.
     pub fn snapshot(&self) -> HuginnNetStats {
         HuginnNetStats {
             tcp: self.tcp.as_ref().map(StatsHandle::snapshot),
@@ -80,7 +74,7 @@ impl HuginnNetStatsHandle {
     }
 }
 
-// Protocol labels and result kinds of the protocol crates, so the blocks match theirs.
+// Labels and result kinds taken from the protocol crates.
 use huginn_net_http::shared::pool::Processor as _;
 use huginn_net_tcp::shared::pool::Processor as _;
 use huginn_net_tls::shared::pool::Processor as _;
@@ -98,7 +92,7 @@ const TLS: (&str, &[&str]) = (
     huginn_net_tls::TlsPacketProcessor::RESULT_KINDS,
 );
 
-/// The counters of every enabled protocol. Written only by the thread running `analyze_*`.
+/// Written only by the thread running `analyze_*`.
 #[derive(Debug)]
 pub(crate) struct ProtocolCounters {
     tcp: Option<Arc<Counters>>,
@@ -130,17 +124,14 @@ impl ProtocolCounters {
         }
     }
 
-    /// A packet read from the capture.
     pub(crate) fn processed(&self) {
         self.each(|work| work.processed.incr());
     }
 
-    /// A packet rejected by the raw filter.
     pub(crate) fn filtered(&self) {
         self.each(|work| work.filtered.incr());
     }
 
-    /// A packet whose analysis stopped at `stage`.
     pub(crate) fn failed(&self, stage: Stage) {
         match stage {
             Stage::NotTcp => {}
@@ -151,7 +142,7 @@ impl ProtocolCounters {
         }
     }
 
-    /// The kinds `result` carries, each under its protocol.
+    /// Counts each kind in `result` under its protocol.
     pub(crate) fn results(&self, result: &FingerprintResult) {
         #[cfg(feature = "tcp-syn")]
         if result.tcp_syn.is_some() {
@@ -191,14 +182,13 @@ impl ProtocolCounters {
     }
 }
 
-/// Calls `f` with the counters of the single (sequential) block, if the protocol is enabled.
+/// Calls `f` on the single sequential block, if the protocol is enabled.
 fn with_work(counters: &Option<Arc<Counters>>, f: impl Fn(&WorkSide)) {
     if let Some(worker) = counters.as_deref().and_then(|c| c.worker(0)) {
         f(&worker.work);
     }
 }
 
-/// Counts one result of `kind`, looked up in the result kinds of `protocol`.
 fn count_result(counters: &Option<Arc<Counters>>, protocol: (&str, &[&str]), kind: &str) {
     let (_, kinds) = protocol;
     if let Some(index) = kinds.iter().position(|k| *k == kind) {

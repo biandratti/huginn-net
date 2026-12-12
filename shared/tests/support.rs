@@ -1,7 +1,6 @@
 //! A protocol-free processor for the shared tests.
 //!
-//! A test packet is `[route, code]`: `route` selects the worker, `code` what processing it
-//! produces.
+//! A test packet is `[route, code]`: the worker index and what processing produces.
 
 use crate::lib::shared::pool::{Outcome, Processor};
 use crate::lib::shared::shutdown::Next;
@@ -32,8 +31,7 @@ impl TestProcessor {
         Self { gate: None }
     }
 
-    /// A `make` closure whose first processor (worker 0) waits on `gate` for every `GATE`
-    /// packet. The gate opens when its sender sends or is dropped.
+    /// A `make` closure whose first processor (worker 0) blocks on `gate` for each `GATE` packet.
     pub(crate) fn gated(gate: mpsc::Receiver<()>) -> impl FnMut() -> Self {
         let mut gate = Some(gate);
         move || Self { gate: gate.take() }

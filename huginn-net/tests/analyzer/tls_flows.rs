@@ -1,5 +1,4 @@
-//! TLS in the unified analyzer: a ClientHello split across segments (as a post-quantum key share
-//! makes it in current browsers) is reassembled and fingerprinted, also out of order.
+//! TLS ClientHello split across segments (e.g. post-quantum key shares), in and out of order.
 
 use huginn_net::{AnalysisConfig, Database, HuginnNet};
 use pnet::packet::ip::IpNextHeaderProtocols;
@@ -14,14 +13,13 @@ const SERVER_PORT: u16 = 443;
 const PSH_ACK: u8 = TcpFlags::PSH | TcpFlags::ACK;
 const SNI: &str = "example.com";
 
-/// Which way a packet goes.
 #[derive(Clone, Copy)]
 enum Dir {
     ToServer,
     ToClient,
 }
 
-/// An IPv4 + TCP packet (no link layer).
+/// IPv4 + TCP, no link layer.
 fn packet(dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
     let (src, dst, sport, dport) = match dir {
         Dir::ToServer => (CLIENT, SERVER, CLIENT_PORT, SERVER_PORT),
@@ -60,8 +58,7 @@ fn u16_len(len: usize) -> [u8; 2] {
         .to_be_bytes()
 }
 
-/// A TLS 1.2 record holding a ClientHello with an SNI and `padding` bytes of padding extension,
-/// so it can be made longer than one segment.
+/// TLS 1.2 ClientHello with an SNI and `padding` bytes of padding, to span several segments.
 fn client_hello(padding: usize) -> Vec<u8> {
     let mut extensions = Vec::new();
     let host = SNI.as_bytes();
@@ -106,8 +103,8 @@ fn analyzer(db: &Database) -> HuginnNet<'_> {
         .unwrap_or_else(|e| panic!("construct HuginnNet: {e}"))
 }
 
-/// Feeds the handshake, then `segments` (sequence offset from the client's first data byte,
-/// bytes) in the given order, and returns the SNI of every ClientHello read.
+/// Feeds the handshake, then `segments` as (offset from the first client data byte, bytes).
+/// Returns the SNI of every ClientHello read.
 fn read_snis(segments: &[(usize, &[u8])]) -> Vec<String> {
     let db = Database::load_default().unwrap_or_else(|e| panic!("load p0f database: {e}"));
     let mut analyzer = analyzer(&db);

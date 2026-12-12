@@ -1,5 +1,4 @@
-//! Stopping a TLS worker pool: queued packets are processed up to the shutdown timeout, and
-//! every packet is accounted for.
+//! Stopping a TLS worker pool.
 
 use huginn_net_tls::TlsPacketProcessor;
 use huginn_net_tls::shared::pool::{ParallelConfig, WorkerPool};
@@ -49,7 +48,7 @@ fn hellos(counters: &Counters) -> u64 {
         .map_or(0, |r| r.count)
 }
 
-/// Every queued packet is processed before `finish` returns: the ClientHello is reported.
+/// Queued packets are processed before `finish` returns.
 #[test]
 fn test_finish_processes_every_queued_packet() {
     let (sent, counters) = run(Duration::from_secs(60));
@@ -62,8 +61,7 @@ fn test_finish_processes_every_queued_packet() {
     assert_eq!((hellos(&counters), sent), (1, 1));
 }
 
-/// With a zero timeout every dispatched packet is either processed or discarded, and the
-/// ClientHello count matches what was sent.
+/// Zero timeout: every dispatched packet is processed or discarded.
 #[test]
 fn test_zero_timeout_accounts_for_every_packet() {
     let (sent, counters) = run(Duration::ZERO);

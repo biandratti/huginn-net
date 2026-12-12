@@ -19,7 +19,7 @@ use tracing::debug;
 /// Extracts HTTP/1.x and HTTP/2 observable signals and optionally matches them
 /// against a signature database for browser and web-server identification.
 ///
-/// Only packets that complete a request or a response produce a result on the channel.
+/// A result is sent only for packets that complete a request or a response.
 ///
 /// # Examples
 ///
@@ -52,8 +52,7 @@ use tracing::debug;
 ///     .unwrap();
 /// ```
 ///
-/// **Parallel, with statistics:** both directions of a connection go to the same worker, so
-/// HTTP reassembly state stays per worker.
+/// **Parallel, with statistics:**
 ///
 /// ```no_run
 /// use huginn_net_http::{HuginnNetHttp, ParallelConfig};
@@ -61,7 +60,7 @@ use tracing::debug;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut analyzer = HuginnNetHttp::new(1000).with_parallel(ParallelConfig::new(2)?);
-/// let stats = analyzer.stats(); // readable from any thread, during and after the run
+/// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_pcap("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
@@ -82,8 +81,7 @@ impl HuginnNetHttp {
     /// Creates a new instance of `HuginnNetHttp` in sequential mode.
     ///
     /// # Parameters
-    /// - `max_connections`: Maximum number of HTTP flows to track (per worker in parallel
-    ///   mode)
+    /// - `max_connections`: Maximum number of HTTP flows to track (per worker in parallel mode)
     pub fn new(max_connections: usize) -> Self {
         Self {
             matcher: None,
@@ -96,9 +94,7 @@ impl HuginnNetHttp {
         }
     }
 
-    /// Configure how analysis stops (builder pattern): how long to keep capturing after the
-    /// cancel signal, and how long parallel workers may take to finish the packets already
-    /// queued. See [`ShutdownConfig`].
+    /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
     pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
         self.shutdown_config = config;
         self
@@ -106,11 +102,8 @@ impl HuginnNetHttp {
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Each `analyze_*` call starts `config.workers()` worker threads, dispatches every packet
-    /// to one of them by flow (both directions of a connection reach the same worker, which
-    /// keeps its reassembly state), and stops them before returning.
-    ///
-    /// The statistics start over with the new mode: call [`Self::stats`] after this.
+    /// Packets are routed to workers by connection. Resets the statistics, so call
+    /// [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
         self.counters = Counters::for_processor::<HttpPacketProcessor>(Some(&config));
@@ -143,15 +136,12 @@ impl HuginnNetHttp {
         self
     }
 
-    /// Handle on the analyzer's statistics. Cheap to clone, readable from any thread before,
-    /// during and after a run. The counters are cumulative over every `analyze_*` call.
+    /// Handle on the analyzer's statistics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Runs one analysis over `packet_fn`, in sequential mode or with a fresh worker pool, and
-    /// returns once every accepted packet is processed or the shutdown timeout has cut the
-    /// rest.
+    /// Runs one analysis, sequentially or with a fresh worker pool.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -200,7 +190,7 @@ impl HuginnNetHttp {
 
         debug!("Using network interface: {}", interface.name);
 
-        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        // Wake up on idle links to check the cancel signal.
         let config = Config {
             promiscuous: true,
             read_timeout: Some(CAPTURE_POLL_INTERVAL),

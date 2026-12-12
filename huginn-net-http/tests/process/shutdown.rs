@@ -1,5 +1,4 @@
-//! Stopping an HTTP worker pool: queued packets are processed up to the shutdown timeout, and
-//! every packet is accounted for.
+//! Stopping an HTTP worker pool.
 
 use huginn_net_http::HttpPacketProcessor;
 use huginn_net_http::shared::pool::{ParallelConfig, WorkerPool};
@@ -50,8 +49,6 @@ fn kind(counters: &Counters, kind: &str) -> u64 {
         .map_or(0, |r| r.count)
 }
 
-/// Every queued packet is processed before `finish` returns: the request and the response of
-/// the connection are both reported.
 #[test]
 fn test_finish_processes_every_queued_packet() {
     let (sent, counters) = run(Duration::from_secs(60));
@@ -65,8 +62,7 @@ fn test_finish_processes_every_queued_packet() {
     assert_eq!(sent, 2);
 }
 
-/// With a zero timeout every dispatched packet is either processed or discarded, and only
-/// what was processed can be reported.
+/// Each packet is processed or discarded; only processed ones can be reported.
 #[test]
 fn test_zero_timeout_accounts_for_every_packet() {
     let (sent, counters) = run(Duration::ZERO);

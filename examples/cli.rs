@@ -33,7 +33,7 @@ struct Args {
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
 
-    /// Seconds to keep capturing after Ctrl-C, so connections in progress can complete
+    /// Seconds to keep capturing after Ctrl-C
     #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
     drain_delay: u64,
 }
@@ -132,7 +132,7 @@ fn main() {
         analyzer = analyzer.with_filter(filter_cfg);
     }
 
-    // The unified analyzer is sequential, so only the drain delay applies.
+    // Sequential: only the drain delay applies.
     analyzer = analyzer.with_shutdown(ShutdownConfig {
         drain_delay: Duration::from_secs(args.drain_delay),
         ..ShutdownConfig::default()
@@ -140,8 +140,7 @@ fn main() {
 
     let stats = analyzer.stats();
     let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {
-        // The statistics as text for the logs, and as metrics (the telemetry bridge) for
-        // the table.
+        // Text for the logs, metrics for the table.
         let snapshot = stats.snapshot();
         let samples = snapshot
             .metrics()
@@ -175,7 +174,7 @@ fn main() {
             }
         });
 
-        // Ends once the analyzer has stopped, including the results produced while it drains.
+        // Ends when the analyzer stops, after draining.
         for output in receiver {
             print_human(&output);
         }

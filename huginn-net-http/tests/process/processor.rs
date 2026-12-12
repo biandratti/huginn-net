@@ -39,8 +39,6 @@ fn test_result_kinds_with_every_feature() {
     assert_eq!(HttpPacketProcessor::RESULT_KINDS, &["request", "response"]);
 }
 
-/// Only the packets that complete a request or a response are results, and each result
-/// carries its kind.
 #[test]
 fn test_only_requests_and_responses_are_results() {
     let mut processor = processor();
@@ -75,7 +73,7 @@ fn test_non_ip_packet_is_nothing() {
     assert!(matches!(processor().process(&arp), Ok(Outcome::Nothing)));
 }
 
-/// A packet that is not TCP has nothing for this analyzer; it is not a processing error.
+/// Not an error.
 #[test]
 fn test_non_tcp_packet_is_nothing() {
     let mut udp = vec![0u8; 42];

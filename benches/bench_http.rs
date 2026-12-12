@@ -1003,9 +1003,8 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
     }
 }
 
-/// Dispatches `packets` to a pool of `workers` and waits until every one is processed. Each
-/// queue holds the whole set, so nothing is dropped and the time covers all the work (a small
-/// queue would drop packets and inflate the throughput).
+/// Runs `packets` through a pool of `workers` until all are processed. Queues hold the whole
+/// set so nothing is dropped.
 fn run_parallel(workers: usize, packets: &[Vec<u8>], matcher: &Arc<dyn HttpMatcher + Send + Sync>) {
     let config =
         match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {

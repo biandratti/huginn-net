@@ -45,10 +45,9 @@
 //!
 //! ## Statistics
 //!
-//! [`HuginnNet::stats`] returns a [`HuginnNetStatsHandle`]; its snapshot, [`HuginnNetStats`],
-//! holds one [`AnalyzerStats`] per enabled protocol (`tcp`, `http`, `tls`), counted as each
-//! protocol crate counts. [`HuginnNetStats::metrics`] reports all of them for a telemetry
-//! backend; [`metrics::CATALOG`] lists the metrics. See the [`stats`] module.
+//! [`HuginnNet::stats`] returns a [`HuginnNetStatsHandle`]. A snapshot, [`HuginnNetStats`],
+//! holds one [`AnalyzerStats`] per enabled protocol. [`HuginnNetStats::metrics`] exports them;
+//! [`metrics::CATALOG`] lists the metrics. See [`stats`].
 
 // ---------------------------------------------------------------------------
 // Domain modules (canonical locations)

@@ -1,7 +1,4 @@
-//! TLS flow tracking: only the client's ClientHello is reassembled, from the client's SYN (or
-//! from the first segment of the ClientHello when the SYN was not seen), in sequence order,
-//! ignoring retransmissions, and read once; anything else is given up and removed, and a flow is
-//! removed when the connection closes.
+//! TLS flow tracking and ClientHello reassembly.
 
 use huginn_net_tls::{FlowKey, TlsClientOutput, TlsFlow, process_ipv4_packet};
 use pnet::packet::ip::IpNextHeaderProtocols;
@@ -19,7 +16,7 @@ const SERVER_ISN: u32 = 5000;
 const PSH_ACK: u8 = TcpFlags::PSH | TcpFlags::ACK;
 const SNI: &str = "example.com";
 
-/// Which way a packet goes.
+/// Packet direction.
 #[derive(Clone, Copy)]
 enum Dir {
     ToServer,
@@ -65,8 +62,7 @@ fn u16_len(len: usize) -> [u8; 2] {
         .to_be_bytes()
 }
 
-/// A TLS 1.2 record holding a ClientHello with an SNI and `padding` bytes of padding extension,
-/// so it can be made longer than one segment.
+/// TLS 1.2 ClientHello record with an SNI and `padding` bytes of padding extension.
 fn client_hello(padding: usize) -> Vec<u8> {
     let mut extensions = Vec::new();
     let host = SNI.as_bytes();
@@ -101,7 +97,7 @@ fn client_hello(padding: usize) -> Vec<u8> {
     record
 }
 
-/// A ServerHello record, as the server sends it.
+/// A ServerHello record.
 fn server_hello() -> Vec<u8> {
     let mut body = vec![0x03, 0x03];
     body.extend_from_slice(&[0u8; 32]);
@@ -168,7 +164,7 @@ fn test_client_hello_is_read_once_until_the_connection_closes() {
     let hello = client_hello(0);
     let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &hello);
     assert_eq!(sni(out), SNI);
-    // A retransmitted copy is not read again.
+    // Retransmission.
     assert!(
         flows
             .feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &hello)
@@ -214,8 +210,7 @@ fn test_retransmitted_segment_is_ignored() {
 #[test]
 fn test_server_data_is_never_buffered() {
     let mut flows = Flows::new();
-    // Capture started after the handshake: the server's ServerHello and the data after it must
-    // not start a flow (it is not a ClientHello).
+    // Capture started after the handshake: server data must not start a flow.
     let mut seq = SERVER_ISN.wrapping_add(1);
     let hello = server_hello();
     assert!(flows.feed(Dir::ToClient, seq, PSH_ACK, &hello).is_none());
@@ -231,7 +226,7 @@ fn test_server_data_is_never_buffered() {
 #[test]
 fn test_client_hello_without_the_syn_is_read() {
     let mut flows = Flows::new();
-    // Capture started after the SYN: the ClientHello's first segment starts the flow.
+    // Capture started after the SYN.
     let hello = client_hello(1800);
     let (head, tail) = hello.split_at(1460);
     let head_seq = 77_000u32;
@@ -239,7 +234,7 @@ fn test_client_hello_without_the_syn_is_read() {
     assert_eq!(flows.tracked(), 1);
     let out = flows.feed(Dir::ToServer, offset(head_seq, head.len()), PSH_ACK, tail);
     assert_eq!(sni(out), SNI);
-    // Retransmitted after the read: not read again.
+    // Retransmission after the read.
     assert!(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head).is_none());
 }
 
@@ -260,7 +255,7 @@ fn test_connection_that_is_not_tls_is_given_up() {
 fn test_record_longer_than_a_client_hello_can_be_is_given_up() {
     let mut flows = Flows::new();
     flows.handshake();
-    // A handshake record declaring 2^14 + 1 bytes, more than a plaintext record may hold.
+    // Record length 2^14 + 1, over the plaintext limit.
     let header = [0x16u8, 0x03, 0x01, 0x40, 0x01, 0x01, 0x00, 0x40, 0x00];
     assert!(
         flows
@@ -301,7 +296,7 @@ fn test_new_syn_on_the_same_ports_is_read_again() {
 #[test]
 fn test_client_hello_in_the_syn_is_read() {
     let mut flows = Flows::new();
-    // TCP Fast Open: the ClientHello rides on the SYN.
+    // TCP Fast Open: ClientHello on the SYN.
     let out = flows.feed(Dir::ToServer, CLIENT_ISN, TcpFlags::SYN, &client_hello(0));
     assert_eq!(sni(out), SNI);
 }

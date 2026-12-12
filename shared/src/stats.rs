@@ -1,42 +1,35 @@
 //! Analyzer statistics.
 //!
-//! The analyzer counts what happens to every packet with plain atomic counters. Any thread can
-//! take a [`StatsHandle`] and call [`StatsHandle::snapshot`] at any time: nothing is pushed
-//! anywhere and no telemetry library is involved. An application that exports metrics
-//! (OpenTelemetry, Prometheus, ...) reads [`AnalyzerStats::metrics`] when its backend collects;
-//! [`CATALOG`] lists every metric up front, for backends that register instruments first.
+//! Plain atomic counters, read on demand with [`StatsHandle::snapshot`]. Exporters read
+//! [`AnalyzerStats::metrics`]; [`CATALOG`] lists every metric up front.
 //!
-//! Every stored value is a monotonic counter: it only grows, over the lifetime of the analyzer,
-//! across every `analyze_*` call. Totals and gauges (queue depth) are derived when the snapshot
-//! is taken.
-//!
-//! Counters are read one by one. During a run a snapshot can be slightly off between counters,
-//! so derived values saturate at zero; once `analyze_*` has returned the snapshot is exact.
+//! Stored values are monotonic over the analyzer's lifetime. Totals and queue depth are derived
+//! at snapshot time. Counters are read one at a time, so a snapshot taken during a run can be
+//! slightly inconsistent; derived values saturate at zero.
 
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Most result kinds a crate can declare. Kinds past this limit are not counted.
+/// Max result kinds per crate; extra kinds are not counted.
 pub const MAX_RESULT_KINDS: usize = 8;
 
-/// A monotonic counter written by a single thread.
+/// A monotonic counter with a single writer.
 ///
-/// Each counter has exactly one writer (the capture thread or one worker), so an increment is a
-/// plain load and store instead of a locked read-modify-write. Any thread can read it.
+/// One writer means an increment can be a plain load and store, not an atomic read-modify-write.
 #[derive(Debug, Default)]
 pub struct Counter(AtomicU64);
 
 impl Counter {
-    /// Adds `n`. Only the counter's single writer may call this.
+    /// Adds `n`. Single writer only.
     #[inline]
     pub fn add(&self, n: u64) {
         let value = self.0.load(Ordering::Relaxed).saturating_add(n);
         self.0.store(value, Ordering::Relaxed);
     }
 
-    /// Adds one. Only the counter's single writer may call this.
+    /// Adds one. Single writer only.
     #[inline]
     pub fn incr(&self) {
         self.add(1);
@@ -49,19 +42,18 @@ impl Counter {
     }
 }
 
-/// Counters of one worker written by the capture thread. Aligned to its own cache lines, so the
-/// capture thread and the worker never write the same line.
+/// Per-worker counters written by the capture thread. Cache-line aligned to avoid false sharing.
 #[derive(Debug, Default)]
 #[repr(align(128))]
 pub struct DispatchSide {
     /// Packets queued to the worker.
     pub dispatched: Counter,
-    /// Packets not queued because the worker's queue was full (or the worker had stopped).
+    /// Packets not queued because the queue was full or the worker stopped.
     pub dropped: Counter,
 }
 
-/// Counters of one worker written by that worker (by the capture thread in sequential mode).
-/// Aligned to its own cache lines.
+/// Per-worker counters written by the worker (the capture thread in sequential mode).
+/// Cache-line aligned.
 #[derive(Debug, Default)]
 #[repr(align(128))]
 pub struct WorkSide {
@@ -71,9 +63,9 @@ pub struct WorkSide {
     pub filtered: Counter,
     /// Processed packets whose processing failed.
     pub errors: Counter,
-    /// Packets still queued when the shutdown timeout expired, never processed.
+    /// Packets left unprocessed at the shutdown deadline.
     pub discarded: Counter,
-    /// Results sent, one counter per result kind of the crate.
+    /// Results sent, one counter per result kind.
     pub results: [Counter; MAX_RESULT_KINDS],
 }
 
@@ -86,8 +78,7 @@ pub struct WorkerCounters {
     pub work: WorkSide,
 }
 
-/// All counters of one analyzer: one [`WorkerCounters`] per worker in parallel mode, a single
-/// one in sequential mode.
+/// All counters of one analyzer: one [`WorkerCounters`] per worker, or one in sequential mode.
 #[derive(Debug)]
 pub struct Counters {
     protocol: &'static str,
@@ -97,8 +88,7 @@ pub struct Counters {
 }
 
 impl Counters {
-    /// Counters for an analyzer of `protocol` that produces results of `result_kinds`.
-    /// `workers` is the number of parallel workers, or `None` for sequential mode.
+    /// Counters for `protocol` with `result_kinds`. `workers` is `None` in sequential mode.
     pub fn new(
         protocol: &'static str,
         result_kinds: &'static [&'static str],
@@ -123,7 +113,7 @@ impl Counters {
         self.parallel
     }
 
-    /// Number of counter blocks: the number of workers, or 1 in sequential mode.
+    /// Number of counter blocks (workers, or 1 in sequential mode).
     pub fn worker_count(&self) -> usize {
         self.workers.len()
     }
@@ -218,8 +208,7 @@ impl StatsHandle {
         Self(counters)
     }
 
-    /// Current values. During a run the counters are read one by one, so derived values can be
-    /// slightly off (they saturate at zero); once `analyze_*` has returned the snapshot is exact.
+    /// Reads the current values. Exact once `analyze_*` has returned.
     pub fn snapshot(&self) -> AnalyzerStats {
         self.0.snapshot()
     }
@@ -231,8 +220,7 @@ impl StatsHandle {
 pub struct AnalyzerStats {
     /// `tcp`, `http` or `tls`.
     pub protocol: &'static str,
-    /// Packets read from the capture. Once a run has ended, `packets == processed + dropped +
-    /// discarded` (the last two only in parallel mode).
+    /// Packets read. After a run, equals `processed + dropped + discarded`.
     pub packets: u64,
     /// Packets that went through processing.
     pub processed: u64,
@@ -250,15 +238,14 @@ pub struct AnalyzerStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ResultCount {
-    /// Result kind (TCP: `syn`, `syn_ack`, `mtu`, `uptime`; HTTP: `request`, `response`; TLS:
-    /// `client_hello`).
+    /// Result kind, such as `syn` or `client_hello`.
     pub kind: &'static str,
     /// Results of that kind.
     pub count: u64,
 }
 
-/// Statistics of the parallel-mode worker pool. Each total is the sum over `workers`; once a run
-/// has ended, `dispatched == processed + discarded`.
+/// Worker pool statistics. Totals sum over `workers`; after a run,
+/// `dispatched == processed + discarded`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PoolStats {
@@ -266,13 +253,13 @@ pub struct PoolStats {
     pub dispatched: u64,
     /// Packets not queued because a queue was full.
     pub dropped: u64,
-    /// Packets still queued when the shutdown timeout expired, never processed.
+    /// Packets left unprocessed at the shutdown deadline.
     pub discarded: u64,
-    /// The statistics of each worker.
+    /// Per-worker statistics.
     pub workers: Vec<WorkerStats>,
 }
 
-/// Statistics of one worker of the parallel-mode pool.
+/// Statistics of one pool worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WorkerStats {
@@ -284,26 +271,25 @@ pub struct WorkerStats {
     pub dispatched: u64,
     /// Packets not queued because its queue was full.
     pub dropped: u64,
-    /// Packets still in its queue when the shutdown timeout expired, never processed.
+    /// Packets left unprocessed at the shutdown deadline.
     pub discarded: u64,
     /// Packets this worker processed.
     pub processed: u64,
-    /// Packets this worker processed that the raw filter rejected.
+    /// Processed packets rejected by the raw filter.
     pub filtered: u64,
-    /// Packets this worker failed to process.
+    /// Packets whose processing failed.
     pub errors: u64,
-    /// Results this worker sent, per result kind.
+    /// Results sent, per result kind.
     pub results: Vec<ResultCount>,
 }
 
-/// Description of one metric of the [`CATALOG`].
+/// One metric of the [`CATALOG`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Descriptor {
-    /// Stable metric name, OpenTelemetry style (`huginn_net.packets.processed`); a Prometheus
-    /// exporter turns it into `huginn_net_packets_processed_total`.
+    /// Stable OpenTelemetry-style name, such as `huginn_net.packets.processed`.
     pub name: &'static str,
-    /// One line for the backend.
+    /// One-line description.
     pub description: &'static str,
     /// UCUM-style unit (`{packet}`, `{result}`).
     pub unit: &'static str,
@@ -365,10 +351,7 @@ pub const CATALOG: &[Descriptor] = &[
     RESULTS,
 ];
 
-/// One value of the metric catalog, as reported by [`AnalyzerStats::metrics`].
-///
-/// Every field is a std type, so one bridge function in the application can export the metrics
-/// of every protocol crate.
+/// One value from [`AnalyzerStats::metrics`]. Only std types, so one exporter fits every crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Metric {
@@ -382,18 +365,17 @@ pub struct Metric {
     pub monotonic: bool,
     /// Attribute: `tcp`, `http` or `tls`.
     pub protocol: &'static str,
-    /// Attribute: the worker index in parallel mode, `None` in sequential mode.
+    /// Attribute: worker index, `None` in sequential mode.
     pub worker: Option<usize>,
-    /// Attribute: the result kind, only for `huginn_net.results`.
+    /// Attribute: result kind, only for `huginn_net.results`.
     pub result: Option<&'static str>,
-    /// The counter or gauge value.
+    /// Counter or gauge value.
     pub value: u64,
 }
 
 impl AnalyzerStats {
-    /// Every value of the metric catalog. In parallel mode one value per worker (attribute
-    /// `worker`); in sequential mode the analyzer totals. Pool-level totals are not reported:
-    /// backends sum them.
+    /// Every catalog value: per worker in parallel mode, analyzer totals in sequential mode.
+    /// Pool totals are left to the backend.
     pub fn metrics(&self) -> impl Iterator<Item = Metric> {
         let protocol = self.protocol;
         let mut metrics = Vec::new();

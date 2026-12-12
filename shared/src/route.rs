@@ -1,22 +1,14 @@
-//! Worker routing for parallel mode: every packet of a TCP connection, in both directions, goes
-//! to the same worker.
+//! Worker routing for parallel mode: both directions of a TCP connection go to one worker.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// Hashes the TCP connection of a packet for worker assignment.
+/// Hashes the TCP connection of a packet, the same in both directions.
 ///
-/// The two endpoints (IP address and port) are hashed in a canonical order, so both directions
-/// of a connection get the same hash and reach the same worker, which keeps the connection's
-/// state: the SYN's MSS for the SYN+ACK (TCP), the request for its response (HTTP), the
-/// connection's close for its ClientHello flow (TLS).
-///
-/// Returns `None` when the packet has no TCP connection to read: no IPv4 or IPv6 header, not
-/// TCP, or its ports cut off.
+/// Returns `None` if the packet is not IPv4/IPv6 TCP or is cut off before the ports.
 #[inline]
 pub fn hash_connection(packet: &[u8]) -> Option<usize> {
-    // The link layers `parse_packet` reads, in its order: Ethernet with an IPv4 (0x0800) or IPv6
-    // (0x86DD) ethertype, raw IP, NULL datalink (a 4-byte header starting 0x1e 0x00).
+    // Same link layers as `parse_packet`: Ethernet, NULL datalink (0x1e 0x00), raw IP.
     let ethernet = packet.len() > 14
         && ((packet[12] == 0x08 && packet[13] == 0x00)
             || (packet[12] == 0x86 && packet[13] == 0xDD));

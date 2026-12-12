@@ -129,8 +129,7 @@ fn main() {
     }
     let stats = analyzer.stats();
     let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {
-        // The statistics as text for the logs, and as metrics (the telemetry bridge) for
-        // the table.
+        // Text for the logs, metrics for the table.
         let snapshot = stats.snapshot();
         let samples = snapshot
             .metrics()
@@ -162,7 +161,7 @@ fn main() {
         }
     });
 
-    // Ends once the analyzer has stopped, including the results produced while it drains.
+    // Ends when the analyzer stops, after draining.
     for output in receiver {
         print_http(&output);
     }

@@ -1,4 +1,4 @@
-//! TLS routing through the worker pool: every segment of a flow reaches the same worker.
+//! TLS routing through the worker pool.
 
 use huginn_net_tls::TlsPacketProcessor;
 use huginn_net_tls::shared::pool::{ParallelConfig, Processor, WorkerPool};
@@ -53,7 +53,6 @@ fn test_flows_spread_over_workers() {
     assert!(busy > 1, "64 flows reached only {busy} worker(s)");
 }
 
-/// A packet with no readable flow is queued on worker 0, not dropped.
 #[test]
 fn test_packet_without_flow_goes_to_worker_zero() {
     assert_eq!(route(&[0u8; 10]), 0);

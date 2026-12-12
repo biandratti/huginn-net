@@ -47,7 +47,7 @@ use tracing::debug;
 /// HuginnNetTls::new(10000).analyze_network("eth0", tx, None).unwrap();
 /// ```
 ///
-/// **Parallel, with statistics:** every segment of a flow goes to the same worker.
+/// **Parallel, with statistics:**
 ///
 /// ```no_run
 /// use huginn_net_tls::{HuginnNetTls, ParallelConfig};
@@ -55,7 +55,7 @@ use tracing::debug;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut analyzer = HuginnNetTls::new(10000).with_parallel(ParallelConfig::new(4)?);
-/// let stats = analyzer.stats(); // readable from any thread, during and after the run
+/// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_network("eth0", tx, None)?;
 /// println!("{}", stats.snapshot());
@@ -87,9 +87,7 @@ impl HuginnNetTls {
         }
     }
 
-    /// Configure how analysis stops (builder pattern): how long to keep capturing after the
-    /// cancel signal, and how long parallel workers may take to finish the packets already
-    /// queued. See [`ShutdownConfig`].
+    /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
     pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
         self.shutdown_config = config;
         self
@@ -97,11 +95,10 @@ impl HuginnNetTls {
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Each `analyze_*` call starts `config.workers()` worker threads, dispatches every packet
-    /// to one of them by flow (every segment of a ClientHello reaches the same worker, which
-    /// reassembles it), and stops them before returning.
+    /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
+    /// by connection.
     ///
-    /// The statistics start over with the new mode: call [`Self::stats`] after this.
+    /// Resets the statistics: call [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
         self.counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
@@ -127,15 +124,12 @@ impl HuginnNetTls {
         self
     }
 
-    /// Handle on the analyzer's statistics. Cheap to clone, readable from any thread before,
-    /// during and after a run. The counters are cumulative over every `analyze_*` call.
+    /// Handle on the analyzer's statistics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Runs one analysis over `packet_fn`, in sequential mode or with a fresh worker pool, and
-    /// returns once every accepted packet is processed or the shutdown timeout has cut the
-    /// rest.
+    /// Runs one analysis over `packet_fn`, sequential or with a fresh worker pool.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -186,7 +180,7 @@ impl HuginnNetTls {
 
         debug!("Using network interface: {}", interface.name);
 
-        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        // Timeout so the cancel signal is seen on an idle interface.
         let config = Config {
             promiscuous: true,
             read_timeout: Some(CAPTURE_POLL_INTERVAL),

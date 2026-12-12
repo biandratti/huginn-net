@@ -326,9 +326,8 @@ fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Vec<u8>>, Box<dyn Error
     Ok(packets)
 }
 
-/// Load packets from PCAP and repeat them for stable benchmarks. Each repetition gets its own
-/// client port, so it is a new connection: the same packets on the same ports would be
-/// retransmissions of one connection, whose ClientHello the analyzer reads only once.
+/// Load packets from PCAP and repeat them for stable benchmarks. Each repetition uses its own
+/// client port, otherwise it is a retransmission and its ClientHello is read only once.
 fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
     let packets = load_packets_from_pcap(pcap_path)?;
     let Some(client_port) = packets
@@ -348,7 +347,7 @@ fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>,
     Ok(repeated)
 }
 
-/// Where the TCP header of a frame starts.
+/// Offset of the TCP header in a frame.
 fn tcp_offset(packet: &[u8]) -> Option<usize> {
     let (ip, header_len) = match huginn_net_tls::packet_parser::parse_packet(packet) {
         huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {
@@ -362,7 +361,6 @@ fn tcp_offset(packet: &[u8]) -> Option<usize> {
         .checked_add(header_len)
 }
 
-/// The source and destination ports of a frame.
 fn tcp_ports(packet: &[u8]) -> Option<(u16, u16)> {
     let at = tcp_offset(packet)?;
     let ports = packet.get(at..at.checked_add(4)?)?;
@@ -372,7 +370,7 @@ fn tcp_ports(packet: &[u8]) -> Option<(u16, u16)> {
     ))
 }
 
-/// A copy of the frame with the TCP port `from` (source or destination) replaced by `to`.
+/// Copy of the frame with TCP port `from` (either side) replaced by `to`.
 fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
     let mut out = packet.to_vec();
     if let Some(at) = tcp_offset(packet) {
@@ -917,9 +915,8 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     }
 }
 
-/// Dispatches `packets` to a pool of `workers` and waits until every one is processed. Each
-/// queue holds the whole set, so nothing is dropped and the time covers all the work (a small
-/// queue would drop packets and inflate the throughput).
+/// Runs `packets` through a pool of `workers` until all are processed. Queues hold the whole
+/// set so nothing is dropped.
 fn run_parallel(workers: usize, packets: &[Vec<u8>]) {
     let config =
         match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {

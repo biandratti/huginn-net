@@ -22,7 +22,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// `HuginnNetTcp` handles TCP packet analysis for OS fingerprinting,
 /// MTU detection, and uptime calculation using p0f-style methodologies.
 ///
-/// Only packets that carry a fingerprint produce a result on the channel.
+/// Only packets with a fingerprint produce a result.
 ///
 /// # Examples
 ///
@@ -55,7 +55,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///     .unwrap();
 /// ```
 ///
-/// **Parallel, with statistics:** both directions of a connection always go to the same worker.
+/// **Parallel, with statistics:**
 ///
 /// ```no_run
 /// use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
@@ -63,7 +63,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let mut analyzer = HuginnNetTcp::new(1000).with_parallel(ParallelConfig::new(4)?);
-/// let stats = analyzer.stats(); // readable from any thread, during and after the run
+/// let stats = analyzer.stats(); // readable from any thread
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_pcap("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
@@ -105,9 +105,7 @@ impl HuginnNetTcp {
         }
     }
 
-    /// Configure how analysis stops (builder pattern): how long to keep capturing after the
-    /// cancel signal, and how long parallel workers may take to finish the packets already
-    /// queued. See [`ShutdownConfig`].
+    /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
     pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
         self.shutdown_config = config;
         self
@@ -115,11 +113,10 @@ impl HuginnNetTcp {
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Each `analyze_*` call starts `config.workers()` worker threads, dispatches every packet
-    /// to one of them by connection (both directions of a connection reach the same worker,
-    /// which keeps its flow state), and stops them before returning.
+    /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
+    /// by connection.
     ///
-    /// The statistics start over with the new mode: call [`Self::stats`] after this.
+    /// Resets the statistics: take [`Self::stats`] after this call.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
         self.counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
@@ -128,8 +125,7 @@ impl HuginnNetTcp {
 
     /// Plug in a TCP fingerprint matcher (builder pattern).
     ///
-    /// The matcher is shared between this analyzer and its workers; pass an
-    /// `Arc<dyn TcpMatcher + Send + Sync>` (alias [`SharedTcpMatcher`]).
+    /// The matcher is shared with the workers. See [`SharedTcpMatcher`].
     pub fn with_matcher(mut self, matcher: SharedTcpMatcher) -> Self {
         self.matcher = Some(matcher);
         self
@@ -141,15 +137,12 @@ impl HuginnNetTcp {
         self
     }
 
-    /// Handle on the analyzer's statistics. Cheap to clone, readable from any thread before,
-    /// during and after a run. The counters are cumulative over every `analyze_*` call.
+    /// Statistics handle, readable from any thread. Cumulative over `analyze_*` calls.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Runs one analysis over `packet_fn`, in sequential mode or with a fresh worker pool, and
-    /// returns once every accepted packet is processed or the shutdown timeout has cut the
-    /// rest.
+    /// Runs one analysis, sequential or with a fresh worker pool.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -197,7 +190,7 @@ impl HuginnNetTcp {
 
         debug!("Using network interface: {}", interface.name);
 
-        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        // Wake up periodically to check the cancel signal.
         let config = Config {
             promiscuous: true,
             read_timeout: Some(CAPTURE_POLL_INTERVAL),

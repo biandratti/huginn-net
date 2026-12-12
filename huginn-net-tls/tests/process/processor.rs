@@ -30,7 +30,6 @@ fn test_result_kinds() {
     assert_eq!(TlsPacketProcessor::RESULT_KINDS, &["client_hello"]);
 }
 
-/// Only the packet that completes the ClientHello is a result.
 #[test]
 fn test_only_the_client_hello_is_a_result() {
     let mut processor = processor(None);
@@ -68,7 +67,6 @@ fn test_non_ip_packet_is_nothing() {
     assert!(matches!(processor(None).process(&arp), Ok(Outcome::Nothing)));
 }
 
-/// A packet that is not TCP has nothing for this analyzer; it is not a processing error.
 #[test]
 fn test_non_tcp_packet_is_nothing() {
     let mut udp = vec![0u8; 42];

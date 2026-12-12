@@ -2,23 +2,23 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum HuginnNetTcpError {
-    /// An error occurred while parsing packet data.
+    /// Packet parsing failed.
     #[error("Parse error: {0}")]
     Parse(String),
 
-    /// An unsupported protocol was encountered.
+    /// Unsupported protocol.
     #[error("Unsupported protocol: {0}")]
     UnsupportedProtocol(String),
 
-    /// The TCP flags are an invalid combination.
+    /// Invalid combination of TCP flags.
     #[error("Invalid TCP flags: {0}")]
     InvalidTcpFlags(u8),
 
-    /// The packet is not what the processing step expected.
+    /// Unexpected packet.
     #[error("Invalid package: {0}")]
     UnexpectedPackage(String),
 
-    /// The parallel configuration is invalid.
+    /// Invalid parallel configuration.
     #[error("Invalid parallel configuration: {0}")]
     InvalidConfig(#[from] crate::shared::pool::InvalidConfig),
 

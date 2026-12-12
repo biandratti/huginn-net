@@ -57,7 +57,7 @@ fn test_run_capture_stops_when_handler_refuses() {
     assert_eq!(handled, 3);
 }
 
-/// With no traffic, a live source only returns `Idle`. Cancel must still stop the capture.
+/// Cancel stops a capture that only sees `Idle`.
 #[test]
 fn test_run_capture_sees_cancel_without_traffic() {
     let cancel = Arc::new(AtomicBool::new(false));

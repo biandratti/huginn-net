@@ -1,5 +1,4 @@
-//! Statistics while the analyzer runs: a table kept at the bottom of the terminal, below the
-//! results, or log lines when stdout is not a terminal.
+//! Live statistics: a table pinned below the results on a terminal, log lines otherwise.
 
 use std::collections::HashMap;
 use std::io::{self, IsTerminal, Write};
@@ -10,26 +9,24 @@ use std::time::{Duration, Instant};
 
 use super::{Kind, paint};
 
-/// Target of the periodic statistics logs while the table is shown: they go to the log file
-/// only, since the table already shows the statistics on the terminal.
+/// Log target of the periodic statistics while the table is shown. Sent to the log file only.
 pub const STATS_TARGET: &str = concat!(module_path!(), "::stats");
 
 /// How often the table is redrawn.
 const REFRESH: Duration = Duration::from_secs(1);
 
-/// Width of the table's title rule (cut to the terminal's width).
+/// Width of the title rule.
 const RULE_WIDTH: usize = 110;
 
-/// The block kept at the bottom of the terminal, below the results. Results, log lines and the
-/// block are written under this lock, so they never interleave. Empty: no block on screen.
+/// Lines of the block pinned at the bottom of the terminal. Everything printed takes this lock
+/// so output never interleaves. Empty: no block.
 static BLOCK: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn block() -> MutexGuard<'static, Vec<String>> {
     BLOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Erases the block. The cursor sits at the end of its last line: back to its first line, then
-/// clear to the end of the screen.
+/// Erases the block. Expects the cursor at the end of its last line.
 fn erase(lines: &[String], out: &mut impl Write) {
     if lines.is_empty() {
         return;
@@ -42,8 +39,7 @@ fn erase(lines: &[String], out: &mut impl Write) {
     let _ = write!(out, "\x1b[J");
 }
 
-/// Draws the block with line wrapping off, so each line takes one row and a narrow terminal
-/// cuts it instead of breaking the block. The cursor stays at the end of its last line.
+/// Draws the block with line wrapping off, so each line takes exactly one row.
 fn draw(lines: &[String], out: &mut impl Write) {
     if lines.is_empty() {
         return;
@@ -73,7 +69,7 @@ pub fn print_above(out: &mut impl Write, text: &str) {
     let _ = stdout.flush();
 }
 
-/// Stderr for the log lines: each one is written above the block.
+/// Stderr writer that keeps log lines above the block.
 pub struct StderrAboveStatus;
 
 impl Write for StderrAboveStatus {
@@ -87,8 +83,7 @@ impl Write for StderrAboveStatus {
     }
 }
 
-/// One value of the analyzer's metrics, as `metrics()` reports it. Each crate has its own
-/// `Metric` type, so the CLIs copy its fields here.
+/// One metric value. Each crate has its own `Metric` type, so the CLIs copy into this.
 pub struct Sample {
     pub protocol: &'static str,
     pub name: &'static str,
@@ -97,20 +92,17 @@ pub struct Sample {
     pub value: u64,
 }
 
-/// What the monitor reads at each tick: the statistics as text, for the logs, and as metrics,
-/// for the table.
+/// Statistics as text for the logs and as metrics for the table.
 pub struct Snapshot {
     pub text: String,
     pub samples: Vec<Sample>,
 }
 
-/// Shows the analyzer statistics from its own thread while the analyzer runs (live capture can
-/// go long without a result, so this does not wait for results), and logs them once more,
-/// final and exact, on [`StatsMonitor::finish`].
+/// Shows statistics from its own thread while the analyzer runs, and logs the final ones on
+/// [`StatsMonitor::finish`].
 ///
-/// When stdout is a terminal, the statistics stay in a table below the results, redrawn every
-/// second, and the logs every `interval` go to the log file only. Otherwise they are logged
-/// every `interval`.
+/// On a terminal: a table redrawn every second, logs every `interval` to the log file only.
+/// Otherwise: logs every `interval`.
 pub struct StatsMonitor {
     stop: mpsc::Sender<()>,
     thread: JoinHandle<()>,
@@ -139,8 +131,7 @@ impl StatsMonitor {
         Self { stop, thread }
     }
 
-    /// Stops the periodic statistics and logs the final ones. Call it once the analyzer has
-    /// returned.
+    /// Stops and logs the final statistics. Call after the analyzer returns.
     pub fn finish(self) {
         drop(self.stop);
         if self.thread.join().is_err() {
@@ -149,8 +140,7 @@ impl StatsMonitor {
     }
 }
 
-/// Redraws the table every [`REFRESH`] until `stopped`, and logs the statistics to the log file
-/// every `interval`.
+/// Redraws the table every [`REFRESH`] until `stopped`; logs every `interval`.
 fn show_table<F>(interval: Option<Duration>, stopped: &mpsc::Receiver<()>, snapshot: &F)
 where
     F: Fn() -> Snapshot,
@@ -167,7 +157,7 @@ where
     }
 }
 
-/// Counters of one row: a protocol (all its workers) or one worker.
+/// One row: a protocol total or one worker.
 #[derive(Default)]
 struct Counts {
     processed: u64,
@@ -203,21 +193,21 @@ impl Counts {
     }
 }
 
-/// One protocol: its totals and, in parallel mode, each worker.
+/// A protocol's totals and, in parallel mode, its workers.
 struct Protocol {
     name: &'static str,
     total: Counts,
     workers: Vec<(usize, Counts)>,
 }
 
-/// The statistics table. Keeps the previous counts to show the rate between two redraws.
+/// Keeps the previous counts to compute rates.
 struct Table {
     started: Instant,
     last: Instant,
     previous: HashMap<(&'static str, Option<usize>), u64>,
 }
 
-/// Column widths, shared by the header and the rows.
+/// Column widths.
 const NAME: usize = 6;
 const PROCESSED: usize = 11;
 const RATE: usize = 9;
@@ -280,7 +270,7 @@ impl Table {
         lines
     }
 
-    /// Packets per second processed since the previous redraw, for one row.
+    /// Packets per second since the previous redraw.
     fn rate(
         &mut self,
         protocol: &'static str,
@@ -302,7 +292,7 @@ impl Table {
     }
 }
 
-/// Groups the samples by protocol (in the order they come) and, in parallel mode, by worker.
+/// Groups samples by protocol, then by worker.
 fn group(samples: &[Sample]) -> Vec<Protocol> {
     let mut protocols: Vec<Protocol> = Vec::new();
     for sample in samples {
@@ -335,7 +325,7 @@ fn group(samples: &[Sample]) -> Vec<Protocol> {
     protocols
 }
 
-/// One table row after its name: counters right-aligned under their headers.
+/// One table row after its name.
 fn row(name: &str, counts: &Counts, rate: &str, parallel: bool) -> String {
     let mut line = format!(
         "{name}{}{rate:>RATE$}{}{}",
@@ -352,19 +342,19 @@ fn row(name: &str, counts: &Counts, rate: &str, parallel: bool) -> String {
     line
 }
 
-/// A counter that is bad news when it is not zero: bold red, dim at zero.
+/// Bold red when non-zero, dim at zero.
 fn alarm(value: u64, width: usize) -> String {
     let text = format!("{:>width$}", thousands(value));
     paint(&text, if value > 0 { "1;31" } else { "2" })
 }
 
-/// A counter shown plainly, dim at zero.
+/// Dim at zero.
 fn quiet(value: u64, width: usize) -> String {
     let text = format!("{:>width$}", thousands(value));
     if value > 0 { text } else { paint(&text, "2") }
 }
 
-/// Results per kind, each label in the color of its rows above.
+/// Results per kind, colored like their result rows.
 fn results(results: &[(&'static str, u64)]) -> String {
     results
         .iter()
@@ -385,7 +375,7 @@ fn protocol_style(protocol: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// Label and color of a result kind: those of the result rows it counts.
+/// Label and color of a result kind, matching its result rows.
 fn result_style(kind: &str) -> (&'static str, &'static str) {
     let kind = match kind {
         "syn" => Kind::Syn,

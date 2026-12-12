@@ -1,9 +1,7 @@
 //! Parallel mode must report the same results as sequential mode.
 //!
-//! The input is `pcap/http-simple-get.pcap` (one HTTP/1.1 GET and its response) repeated as
-//! many connections,
-//! each with its own client port, so the workers still have packets queued when
-//! `analyze_pcap` reaches the end of the file.
+//! Input: `pcap/http-simple-get.pcap` repeated with a new client port each time, so the workers
+//! still have a backlog at the end of the file.
 
 use huginn_net_http::{
     AnalyzerStats, HttpAnalysisResult, HuginnNetHttp, ParallelConfig, ShutdownConfig,
@@ -17,12 +15,10 @@ use std::time::Duration;
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 const CONNECTIONS: u16 = 500;
 const MAX_CONNECTIONS: usize = 10_000;
-/// Large enough for every packet of the synthetic capture, so `dispatch` never drops one
-/// and any missing result comes from the workers.
+/// Large enough that `dispatch` never drops.
 const QUEUE_SIZE: usize = 100_000;
 
-/// Writes `SOURCE_PCAP` repeated `CONNECTIONS` times, each copy with its own client port, and
-/// returns its path. The client port is the source port of the first packet (the SYN).
+/// Writes `SOURCE_PCAP` repeated `CONNECTIONS` times, each with its own client port.
 fn synthetic_pcap(name: &str) -> PathBuf {
     let source =
         File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open {SOURCE_PCAP}: {e}"));
@@ -76,8 +72,7 @@ fn tcp_ports(packet: &[u8]) -> [u16; 2] {
     ]
 }
 
-/// `packet` with port `from` replaced by `to` in whichever direction it appears. Checksums are
-/// not updated; the analyzer does not check them.
+/// Replaces port `from` with `to` in either direction. Checksums are not updated.
 fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
     let mut packet = packet.to_vec();
     let tcp = tcp_offset(&packet);
@@ -107,7 +102,6 @@ fn analyze_sequential(path: &Path) -> Vec<HttpAnalysisResult> {
     receiver.try_iter().collect()
 }
 
-/// Every packet read is accounted for once `analyze_pcap` has returned.
 fn assert_accounted(stats: &AnalyzerStats) {
     let pool = stats
         .pool
@@ -118,7 +112,6 @@ fn assert_accounted(stats: &AnalyzerStats) {
     assert!(pool.workers.iter().all(|w| w.queued == 0), "packets still queued: {stats}");
 }
 
-/// Runs the analyzer in parallel mode. Returns the results and the final statistics.
 fn analyze_parallel(
     path: &Path,
     workers: usize,
@@ -136,7 +129,7 @@ fn analyze_parallel(
         .analyze_pcap(&path, sender, None)
         .unwrap_or_else(|e| panic!("parallel analysis failed: {e}"));
 
-    // analyze_pcap returns once the workers have stopped, so the stats are final.
+    // Workers have stopped, so the stats are final.
     let stats = analyzer.stats().snapshot();
     assert_accounted(&stats);
     assert_eq!(
@@ -164,22 +157,19 @@ fn assert_same_as_sequential(name: &str, workers: usize) {
     );
 }
 
-/// One worker: the flow hash plays no part, so this checks only that every packet still
-/// queued at the end of the pcap is processed.
+/// One worker: only checks that the queue is drained at the end of the pcap.
 #[test]
 fn test_parallel_one_worker_drains_queue_at_end_of_pcap() {
     assert_same_as_sequential("drain", 1);
 }
 
-/// Several workers: request and response of each connection must also reach the same worker.
+/// Several workers: request and response must reach the same worker.
 #[test]
 fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
 }
 
-/// With a zero shutdown timeout, `analyze_pcap` stops at the end of the file without
-/// finishing the queue; what was not processed is reported as discarded, and the result
-/// counters match what was sent.
+/// Unprocessed packets are reported as discarded; result counters match what was sent.
 #[test]
 fn test_parallel_zero_shutdown_timeout_reports_discarded() {
     let path = synthetic_pcap("timeout");

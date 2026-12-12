@@ -1,8 +1,7 @@
-//! Parallel mode must report the same results as sequential mode.
+//! Parallel mode reports the same results as sequential mode.
 //!
-//! The input is `pcap/sigalg-grease.pcap` (one TLS connection) repeated as many connections,
-//! each with its own client port, so the workers still have packets queued when
-//! `analyze_pcap` reaches the end of the file.
+//! Input: `pcap/sigalg-grease.pcap` repeated with a distinct client port per copy, so packets
+//! are still queued at end of file.
 
 use huginn_net_tls::{
     AnalyzerStats, HuginnNetTls, ParallelConfig, ShutdownConfig, TlsClientOutput,
@@ -16,12 +15,10 @@ use std::time::Duration;
 const SOURCE_PCAP: &str = "../pcap/sigalg-grease.pcap";
 const CONNECTIONS: u16 = 500;
 const MAX_CONNECTIONS: usize = 10_000;
-/// Large enough for every packet of the synthetic capture, so `dispatch` never drops one
-/// and any missing result comes from the workers.
+/// Large enough that dispatch never drops a packet.
 const QUEUE_SIZE: usize = 100_000;
 
-/// Writes `SOURCE_PCAP` repeated `CONNECTIONS` times, each copy with its own client port, and
-/// returns its path. The client port is the source port of the first packet (the SYN).
+/// Writes `SOURCE_PCAP` repeated `CONNECTIONS` times, one client port per copy.
 fn synthetic_pcap(name: &str) -> PathBuf {
     let source =
         File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open {SOURCE_PCAP}: {e}"));
@@ -75,8 +72,7 @@ fn tcp_ports(packet: &[u8]) -> [u16; 2] {
     ]
 }
 
-/// `packet` with port `from` replaced by `to` in whichever direction it appears. Checksums are
-/// not updated; the analyzer does not check them.
+/// Replaces port `from` with `to` in either direction. Checksums are left stale.
 fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
     let mut packet = packet.to_vec();
     let tcp = tcp_offset(&packet);
@@ -89,7 +85,7 @@ fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
     packet
 }
 
-/// Client ports of the ClientHellos reported, sorted.
+/// Sorted client ports of the results.
 fn client_ports(results: &[TlsClientOutput]) -> Vec<u16> {
     let mut ports: Vec<u16> = results.iter().map(|r| r.source.port).collect();
     ports.sort_unstable();
@@ -106,7 +102,7 @@ fn analyze_sequential(path: &Path) -> Vec<TlsClientOutput> {
     receiver.try_iter().collect()
 }
 
-/// Every packet read is accounted for once `analyze_pcap` has returned.
+/// Every packet read is accounted for.
 fn assert_accounted(stats: &AnalyzerStats) {
     let pool = stats
         .pool
@@ -117,7 +113,6 @@ fn assert_accounted(stats: &AnalyzerStats) {
     assert!(pool.workers.iter().all(|w| w.queued == 0), "packets still queued: {stats}");
 }
 
-/// Runs the analyzer in parallel mode. Returns the results and the final statistics.
 fn analyze_parallel(
     path: &Path,
     workers: usize,
@@ -135,7 +130,7 @@ fn analyze_parallel(
         .analyze_pcap(&path, sender, None)
         .unwrap_or_else(|e| panic!("parallel analysis failed: {e}"));
 
-    // analyze_pcap returns once the workers have stopped, so the stats are final.
+    // Workers have stopped: stats are final.
     let stats = analyzer.stats().snapshot();
     assert_accounted(&stats);
     assert_eq!(
@@ -160,7 +155,7 @@ fn assert_same_as_sequential(name: &str, workers: usize) {
     assert_eq!(client_ports(&results), sequential, "parallel with {workers} workers");
 }
 
-/// One worker: every packet still queued at the end of the pcap must be processed.
+/// Packets still queued at end of file are processed.
 #[test]
 fn test_parallel_one_worker_drains_queue_at_end_of_pcap() {
     assert_same_as_sequential("drain", 1);
@@ -171,9 +166,7 @@ fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
 }
 
-/// With a zero shutdown timeout, `analyze_pcap` stops at the end of the file without
-/// finishing the queue; what was not processed is reported as discarded, and the result
-/// counters match what was sent.
+/// Unprocessed packets are counted as discarded, and result counters match what was sent.
 #[test]
 fn test_parallel_zero_shutdown_timeout_reports_discarded() {
     let path = synthetic_pcap("timeout");

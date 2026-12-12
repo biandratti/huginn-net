@@ -1,5 +1,4 @@
-//! The TLS side of the shared packet processing: one [`TlsPacketProcessor`] per sequential run
-//! or per worker.
+//! TLS implementation of the shared `Processor`.
 
 use super::{FlowKey, TlsFlow, process_ipv4_packet, process_ipv6_packet};
 use crate::error::HuginnNetTlsError;
@@ -14,10 +13,9 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use ttl_cache::TtlCache;
 
-/// Processes TLS packets: raw filter, parsing, ClientHello reassembly and JA4.
+/// Processes TLS packets: filter, parse, reassemble the ClientHello, compute JA4.
 ///
-/// Each processor owns its flow cache, so a worker keeps the state of the flows routed to it.
-/// Packets are routed by flow, so every segment of a ClientHello reaches the same processor.
+/// Owns its flow cache: one per sequential run or per worker.
 pub struct TlsPacketProcessor {
     flows: TtlCache<FlowKey, TlsFlow>,
     filter: Option<FilterConfig>,
@@ -25,8 +23,7 @@ pub struct TlsPacketProcessor {
 }
 
 impl TlsPacketProcessor {
-    /// A processor tracking at most `max_connections` flows, skipping packets `filter` rejects
-    /// and dropping `s1_excluded_extensions` from `JA4_s1` (with `stable-v1`).
+    /// Creates a processor tracking at most `max_connections` flows.
     pub fn new(
         max_connections: usize,
         filter: Option<FilterConfig>,
@@ -50,7 +47,7 @@ impl Processor for TlsPacketProcessor {
         }
         let excluded = self.s1_excluded_extensions.as_ref();
         let output = match parse_packet(packet) {
-            // Not TCP: nothing for this analyzer, not a processing error.
+            // Not TCP: not an error.
             IpPacket::Ipv4(ipv4)
                 if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
             {
@@ -71,8 +68,7 @@ impl Processor for TlsPacketProcessor {
     }
 
     fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
-        // A packet without a TCP connection goes to worker 0, which processes it like any other:
-        // not TCP is nothing to report, an unreadable header is an error.
+        // No TCP connection: worker 0.
         hash_connection(packet).unwrap_or(0)
     }
 }

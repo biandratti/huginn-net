@@ -56,14 +56,12 @@
 //!
 //! ## Parallel mode and statistics
 //!
-//! [`HuginnNetHttp::with_parallel`] takes a [`ParallelConfig`] (workers, queue size per worker);
-//! packets are routed to workers by flow (both directions of a connection on one worker).
-//! [`HuginnNetHttp::stats`] returns a [`StatsHandle`] whose [`StatsHandle::snapshot`] gives an
-//! [`AnalyzerStats`] in either mode: packets processed, filtered and failed, results per kind,
-//! and in parallel mode the pool ([`PoolStats`]: dispatched, dropped, discarded, per worker).
-//! [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] feed an application's telemetry backend
-//! without a dependency here.
-//! [`ShutdownConfig`] sets how a run stops (see [`HuginnNetHttp::with_shutdown`]).
+//! - [`HuginnNetHttp::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers
+//!   by connection.
+//! - [`HuginnNetHttp::stats`] returns a [`StatsHandle`]. [`StatsHandle::snapshot`] gives an
+//!   [`AnalyzerStats`], with [`PoolStats`] in parallel mode.
+//! - [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] are for exporting to a telemetry backend.
+//! - [`HuginnNetHttp::with_shutdown`] takes a [`ShutdownConfig`].
 
 // ---------------------------------------------------------------------------
 // Domain modules (canonical locations)
@@ -185,8 +183,7 @@ pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
 
-/// The metric catalog: every metric [`AnalyzerStats::metrics`] can report, for metric backends
-/// that register their instruments up front.
+/// Every metric [`AnalyzerStats::metrics`] can report.
 pub mod metrics {
     pub use crate::shared::stats::{
         CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,

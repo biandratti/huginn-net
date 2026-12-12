@@ -1,5 +1,4 @@
-//! A SYN+ACK is fingerprinted the same in sequential and parallel mode: its window can be a
-//! multiple of the MSS the client sent in its SYN, so the SYN+ACK's worker must have seen it.
+//! The SYN+ACK window can be in units of the client MSS, so the SYN must reach the same worker.
 
 use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::shared::pool::{Outcome, ParallelConfig, Processor, WorkerPool};
@@ -13,13 +12,12 @@ const CLIENT_PORT: u16 = 50000;
 const SERVER_PORT: u16 = 80;
 const SYN: u8 = 0x02;
 const SYN_ACK: u8 = 0x12;
-/// The client's MSS, and a SYN+ACK window that is 7 times it and a multiple of nothing else the
-/// window can be expressed in (the server's MSS 1460, 1500, ...).
+/// The SYN+ACK window is 7 * CLIENT_MSS and no multiple of SERVER_MSS or 1500.
 const CLIENT_MSS: u16 = 1000;
 const SERVER_MSS: u16 = 1460;
 const WINDOW: u16 = 7000;
 
-/// Ethernet + IPv4 + TCP with an MSS option (IPv4 header at 14, TCP header at 34, 24 bytes).
+/// Ethernet + IPv4 + TCP with an MSS option.
 fn frame(src: ([u8; 4], u16), dst: ([u8; 4], u16), flags: u8, window: u16, mss: u16) -> Vec<u8> {
     let mut f = vec![0u8; 58];
     f[12] = 0x08; // EtherType IPv4
@@ -87,7 +85,7 @@ fn parallel(packets: &[Vec<u8>], workers: usize) -> String {
 #[test]
 fn test_syn_ack_window_uses_the_client_mss_in_both_modes() {
     let workers = NonZeroUsize::new(4).unwrap_or(NonZeroUsize::MIN);
-    // A client whose SYN goes to another worker than the server's SYN+ACK, if routing splits them.
+    // A client that a per-direction route would split, if any.
     let client = (1..=255u8)
         .map(|last| [10, 0, 1, last])
         .find(|&c| {

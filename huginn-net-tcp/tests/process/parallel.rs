@@ -1,4 +1,4 @@
-//! TCP routing through the worker pool: packets of one connection always reach the same worker.
+//! Routing through the worker pool.
 
 use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::packet_hash::hash_connection;
@@ -75,7 +75,6 @@ fn test_connections_spread_over_workers() {
     assert!(busy > 1, "64 connections reached only {busy} worker(s)");
 }
 
-/// Once `finish` returns, every dispatched packet has been processed by its worker.
 #[test]
 fn test_every_dispatched_packet_is_processed() {
     let (mut pool, counters) = pool(3);

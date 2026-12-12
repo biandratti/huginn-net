@@ -27,12 +27,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use ttl_cache::TtlCache;
 
-/// Shared, thread-safe HTTP matcher used by [`crate::HuginnNetHttp`] and its workers. The
-/// reference implementation is provided by `huginn-net-db` (`SharedHttpSignatureMatcher`).
+/// Thread-safe HTTP matcher, e.g. `huginn_net_db::SharedHttpSignatureMatcher`.
 pub type SharedHttpMatcher = Arc<dyn HttpMatcher + Send + Sync>;
 
-/// Shared, thread-safe observed-OS source used by [`crate::HuginnNetHttp`] and its workers.
-/// Mirrors [`SharedHttpMatcher`].
+/// Thread-safe observed-OS source.
 pub type SharedObservedOsSource = Arc<dyn ObservedOsSource + Send + Sync>;
 
 pub struct ObservablePackage {

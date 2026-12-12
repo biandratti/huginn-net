@@ -1,9 +1,6 @@
-//! Packet processing shared by sequential and parallel mode.
+//! Packet processing for sequential and parallel mode.
 //!
-//! Each protocol crate implements [`Processor`] once: how to process one packet, which result
-//! kinds it produces and which worker a packet belongs to. Everything else lives here and is the
-//! same for every crate: counting, sending results, the worker pool and the run itself
-//! ([`run`]).
+//! Each protocol crate implements [`Processor`]; counting, the worker pool and [`run`] are shared.
 
 use super::shutdown::{Next, ShutdownConfig, run_capture};
 use super::stats::{Counters, WorkSide};
@@ -23,13 +20,10 @@ const DEFAULT_QUEUE_SIZE: NonZeroUsize = match NonZeroUsize::new(1000) {
     None => NonZeroUsize::MIN,
 };
 
-/// Worker-pool settings for parallel mode. Built with [`ParallelConfig::new`], so a config with
-/// zero workers or a zero queue cannot exist.
+/// Worker-pool settings for parallel mode.
 ///
-/// - `workers`: worker threads. Each one owns its own flow state; packets of one flow always go
-///   to the same worker.
-/// - `queue_size`: packets each worker can hold; when its queue is full, new packets are
-///   dropped. Default: 1000.
+/// - `workers`: worker threads. Packets of one flow always go to the same worker.
+/// - `queue_size`: packets per worker queue; packets are dropped when it is full. Default: 1000.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParallelConfig {
     workers: NonZeroUsize,
@@ -37,13 +31,13 @@ pub struct ParallelConfig {
 }
 
 impl ParallelConfig {
-    /// `workers` threads with the default queue size (1000). Fails if `workers` is zero.
+    /// Creates a config with `workers` threads and the default queue size. Fails if zero.
     pub fn new(workers: usize) -> Result<Self, InvalidConfig> {
         let workers = NonZeroUsize::new(workers).ok_or(InvalidConfig::ZeroWorkers)?;
         Ok(Self { workers, queue_size: DEFAULT_QUEUE_SIZE })
     }
 
-    /// The same config with `queue_size` packets per worker. Fails if `queue_size` is zero.
+    /// Sets the per-worker queue size. Fails if zero.
     pub fn with_queue_size(self, queue_size: usize) -> Result<Self, InvalidConfig> {
         let queue_size = NonZeroUsize::new(queue_size).ok_or(InvalidConfig::ZeroQueueSize)?;
         Ok(Self { queue_size, ..self })
@@ -66,7 +60,7 @@ impl ParallelConfig {
 pub enum InvalidConfig {
     /// `workers` was zero.
     ZeroWorkers,
-    /// `queue_size` was zero (every packet would be dropped).
+    /// `queue_size` was zero.
     ZeroQueueSize,
 }
 
@@ -88,43 +82,40 @@ pub enum Outcome<T> {
     Filtered,
     /// Processed, nothing to report.
     Nothing,
-    /// A result, sent to the result channel.
+    /// A result to send.
     Result(T),
 }
 
-/// The protocol-specific part of an analyzer. Each protocol crate implements it once; the
-/// sequential path and every worker use the same implementation.
+/// Protocol-specific packet processing, used in sequential mode and by every worker.
 pub trait Processor: Send + 'static {
     /// Result sent to the result channel.
     type Output: Send + 'static;
-    /// Processing error. Counted and logged at debug level; processing continues.
+    /// Processing error. Counted and logged; processing continues.
     type Error: fmt::Display;
-    /// Protocol label for statistics and metrics (`tcp`, `http`, `tls`).
+    /// Protocol label (`tcp`, `http`, `tls`).
     const PROTOCOL: &'static str;
-    /// Result kinds, in a fixed order: the `results` counters.
+    /// Result kind names, indexed like the `results` counters.
     const RESULT_KINDS: &'static [&'static str];
 
     /// Processes one packet.
     fn process(&mut self, packet: &[u8]) -> Result<Outcome<Self::Output>, Self::Error>;
 
-    /// Calls `kind` with the index in [`Self::RESULT_KINDS`] of every kind `output` carries
-    /// (one result can carry several, such as a SYN and an MTU).
+    /// Calls `kind` with the [`Self::RESULT_KINDS`] index of each kind in `output`.
     fn kinds(output: &Self::Output, kind: impl FnMut(usize));
 
-    /// The worker, below `workers`, that must see `packet`. Packets of one flow must always go to
-    /// the same worker.
+    /// Worker for `packet`, taken modulo `workers`. Must be the same for every packet of a flow.
     fn route(packet: &[u8], workers: NonZeroUsize) -> usize;
 }
 
 impl Counters {
-    /// Counters for `P`, in parallel mode with `parallel` or in sequential mode with `None`.
+    /// Counters for `P`; `parallel` is `None` in sequential mode.
     pub fn for_processor<P: Processor>(parallel: Option<&ParallelConfig>) -> Arc<Self> {
         Self::new(P::PROTOCOL, P::RESULT_KINDS, parallel.map(|config| config.workers))
     }
 }
 
-/// Processes one packet with `processor`, counts what happened on `counters` and sends the
-/// result, if there is one. Returns `false` once the result receiver is gone.
+/// Processes one packet, updates `counters` and sends the result. Returns `false` once the
+/// result receiver is gone.
 pub fn process_one<P: Processor>(
     processor: &mut P,
     packet: &[u8],
@@ -156,10 +147,8 @@ pub fn process_one<P: Processor>(
 
 /// Worker pool for one parallel run.
 ///
-/// [`WorkerPool::dispatch`] takes `&mut self`, so only the owner dispatches and the dispatch
-/// counters have a single writer. [`WorkerPool::finish`] consumes the pool, so a pool runs once.
-/// Dropping a pool without `finish` closes the queues; the workers then process what is left and
-/// exit on their own.
+/// `dispatch` takes `&mut self` so the dispatch counters have a single writer. Dropping the pool
+/// without [`WorkerPool::finish`] closes the queues; workers drain them and exit.
 pub struct WorkerPool<P: Processor> {
     senders: Vec<Sender<Vec<u8>>>,
     handles: Vec<JoinHandle<()>>,
@@ -171,9 +160,8 @@ pub struct WorkerPool<P: Processor> {
 
 /// Stop state shared by a pool and its workers.
 ///
-/// - `deadline`: set by [`WorkerPool::finish`]; past it, workers discard what is left.
-/// - `receiver_gone`: set by a worker once the result receiver is gone; nothing more can be
-///   reported, so dispatch refuses new packets and capture stops.
+/// - `deadline`: set by [`WorkerPool::finish`]; past it, workers discard the rest.
+/// - `receiver_gone`: the result receiver is gone; dispatch refuses packets.
 #[derive(Debug, Default)]
 struct Stop {
     deadline: OnceLock<Instant>,
@@ -181,13 +169,12 @@ struct Stop {
 }
 
 impl<P: Processor> WorkerPool<P> {
-    /// Starts `config.workers()` workers, each with its own processor from `make`. Results go to
-    /// `results`. `counters` must come from [`Counters::for_processor`] with the same config.
+    /// Starts the workers, each with a processor from `make`. `counters` must come from
+    /// [`Counters::for_processor`] with the same config.
     ///
     /// # Errors
     ///
-    /// `InvalidInput` if `counters` were not built for this config, or the error of a worker
-    /// thread that could not be started.
+    /// `InvalidInput` if `counters` do not match `config`, or the thread spawn error.
     pub fn new(
         config: &ParallelConfig,
         mut make: impl FnMut() -> P,
@@ -229,9 +216,8 @@ impl<P: Processor> WorkerPool<P> {
         })
     }
 
-    /// Queues `packet` on the worker [`Processor::route`] selects, or counts it as dropped if
-    /// that worker's queue is full. Returns `false` once the result receiver is gone: nothing
-    /// more can be reported, so the caller should stop capturing.
+    /// Queues `packet` on its worker, or counts it as dropped if the queue is full. Returns
+    /// `false` once the result receiver is gone.
     pub fn dispatch(&mut self, packet: Vec<u8>) -> bool {
         let id = P::route(&packet, self.workers)
             .checked_rem(self.workers.get())
@@ -249,9 +235,8 @@ impl<P: Processor> WorkerPool<P> {
         !receiver_gone
     }
 
-    /// Closes the queues and waits for the workers. They process the packets already queued, for
-    /// at most `timeout`; packets still queued at the deadline are counted as discarded. With a
-    /// zero timeout the workers stop after the packet they are processing.
+    /// Closes the queues and joins the workers. Packets still queued after `timeout` are
+    /// discarded; a zero timeout stops after the current packet.
     pub fn finish(self, timeout: Duration) {
         let Self { senders, handles, stop, .. } = self;
         if let Some(at) = Instant::now().checked_add(timeout) {
@@ -281,7 +266,7 @@ impl<P: Processor> Worker<P> {
             return;
         };
         let counters = &counters.work;
-        // Ends once the queue is closed (the pool finished or was dropped) and empty.
+        // Ends when the queue is closed and empty.
         while let Ok(packet) = self.packets.recv() {
             if self
                 .stop
@@ -303,8 +288,7 @@ impl<P: Processor> Worker<P> {
         }
     }
 
-    /// Counts every packet still queued, and every packet queued until the pool closes the
-    /// queue, as discarded.
+    /// Counts the remaining packets as discarded until the queue closes.
     fn discard_rest(&self, counters: &WorkSide) {
         for _ in self.packets.iter() {
             counters.discarded.incr();
@@ -312,15 +296,12 @@ impl<P: Processor> Worker<P> {
     }
 }
 
-/// Runs one analysis: reads packets from `source` until it ends or until `drain_delay` after
-/// `cancel` is set, processes them in sequential mode (`parallel` is `None`) or in a worker
-/// pool, and returns once every accepted packet is processed or the shutdown timeout has cut the
-/// rest. Processors come from `make` (one per worker in parallel mode).
+/// Runs one analysis: reads `source` until it ends or `drain_delay` after `cancel`, processing
+/// inline (`parallel` is `None`) or in a worker pool. Processors come from `make`.
 ///
 /// # Errors
 ///
-/// `InvalidInput` if `counters` do not match the mode, or the error of a worker thread that
-/// could not be started.
+/// `InvalidInput` if `counters` do not match the mode, or the thread spawn error.
 pub fn run<P: Processor, E: fmt::Display>(
     source: impl FnMut() -> Next<E>,
     cancel: Option<&AtomicBool>,

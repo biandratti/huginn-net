@@ -1,34 +1,28 @@
-//! Reassembly of the first bytes of one direction of a TCP connection, enough to read a protocol
-//! head (an HTTP request or response head, a TLS ClientHello) from segments that may arrive out of
-//! order, retransmitted or overlapping.
+//! Reassembles the start of one TCP direction, enough to parse an HTTP head or a TLS
+//! ClientHello.
 
-/// What a reader makes of the bytes reassembled so far, always the start of the direction.
+/// Result of reading the reassembled head.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Head<T> {
     /// Not enough bytes yet.
     Incomplete,
     /// The head is complete.
     Parsed(T),
-    /// The bytes cannot start the expected head: the direction is given up.
+    /// Not the expected protocol; the direction is given up.
     Rejected,
 }
 
-/// A segment that arrived before the bytes in front of it.
+/// A segment held past a gap.
 struct Pending {
-    /// Offset of its first byte from the start of the direction.
+    /// Offset from the start of the direction.
     position: u32,
     data: Vec<u8>,
 }
 
-/// The first bytes of one direction of a TCP connection, reassembled until a reader parses or
-/// rejects them, or until more than a limit of bytes is held.
-///
-/// Each byte is copied once: in-order bytes are appended to the reassembled head, a segment past
-/// a gap waits until the gap is filled. Bytes already held (retransmissions, overlaps) are
-/// skipped, and the reader runs only when the head grows.
+/// The first bytes of one TCP direction, buffered until a reader parses or rejects them or a
+/// byte limit is exceeded. The reader runs only when the head grows.
 pub struct StreamHead {
-    /// Sequence number of the first byte of the direction: its SYN's sequence number plus one, or
-    /// the sequence number of the first segment fed when no SYN was seen.
+    /// Sequence number of the first byte: SYN + 1, or the first segment fed if no SYN was seen.
     start: Option<u32>,
     /// Contiguous bytes from the start.
     head: Vec<u8>,
@@ -36,12 +30,12 @@ pub struct StreamHead {
     pending: Vec<Pending>,
     /// Bytes held in `pending`.
     pending_bytes: usize,
-    /// Parsed, rejected or over the limit: later segments are ignored.
+    /// Parsed, rejected or over the limit.
     done: bool,
 }
 
 impl StreamHead {
-    /// An empty direction whose start is not known yet.
+    /// Creates an empty head with no known start.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -53,9 +47,7 @@ impl StreamHead {
         }
     }
 
-    /// Records the direction's SYN (or SYN+ACK) sequence number, if nothing was fed yet. Positions
-    /// are offsets from it, which keeps the order right across a sequence-number wrap and places
-    /// segments that arrive before the first one.
+    /// Sets the start from the SYN (or SYN+ACK) sequence number, unless data was already fed.
     pub fn begin(&mut self, syn_sequence: u32) {
         if self.head.is_empty() && self.pending.is_empty() {
             self.start = Some(syn_sequence.wrapping_add(1));
@@ -68,12 +60,12 @@ impl StreamHead {
         self.done
     }
 
-    /// Adds the segment at `sequence` and, when the head grew, runs `read` on it.
+    /// Adds the segment at `sequence` and runs `read` if the head grew. Returns the parsed value
+    /// once.
     ///
-    /// Returns the parsed value once. The direction is done once `read` parses or rejects the
-    /// head, or once more than `limit` bytes are held without a parse. A segment starting at or
-    /// past `limit` bytes from the start (or before the start) is ignored. Without a SYN, the first
-    /// segment fed is taken as the start.
+    /// Done once `read` parses or rejects, or more than `limit` bytes are held. Segments starting
+    /// before the start or `limit` bytes past it are ignored. Without a SYN, the first segment fed
+    /// sets the start.
     pub fn feed<T>(
         &mut self,
         sequence: u32,
@@ -133,8 +125,8 @@ impl StreamHead {
         }
     }
 
-    /// Appends the part of `data` (at `offset`, not past the head's end) beyond the head's end.
-    /// Returns whether the head grew.
+    /// Appends the part of `data` (at `offset`, within the head) past the head's end. Returns
+    /// whether the head grew.
     fn append(&mut self, offset: usize, data: &[u8]) -> bool {
         let held = self.head.len().saturating_sub(offset);
         match data.get(held..) {

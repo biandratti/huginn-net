@@ -1,5 +1,4 @@
-//! Analyzer statistics: every packet accounted for in both modes, cumulative over runs,
-//! readable from another thread.
+//! Analyzer statistics.
 
 use huginn_net_http::{
     AnalyzerStats, HttpAnalysisResult, HuginnNetHttp, HuginnNetHttpError, InvalidConfig,
@@ -70,8 +69,7 @@ fn test_parallel_stats_account_for_every_packet() {
     assert_results_match(&stats, &results);
 }
 
-/// Counters are cumulative: a second `analyze_pcap` on the same analyzer adds to them, in both
-/// modes (in parallel mode each call starts a fresh pool).
+/// In both modes, even though each parallel run starts a fresh pool.
 #[test]
 fn test_counters_accumulate_over_runs() {
     for mut analyzer in
@@ -87,8 +85,7 @@ fn test_counters_accumulate_over_runs() {
     }
 }
 
-/// A handle taken before the run reads the live counters from another thread; they never go
-/// backwards and end at the final values.
+/// A handle taken before the run sees monotonic counters that end at the final values.
 #[test]
 fn test_stats_readable_from_another_thread() {
     let mut analyzer = HuginnNetHttp::new(1000).with_parallel(parallel(2));

@@ -1,5 +1,4 @@
-//! Analyzer statistics: one block per enabled protocol, every packet accounted for, results
-//! counted as sent, only results with content sent.
+//! Analyzer statistics.
 
 use huginn_net::output::FingerprintResult;
 use huginn_net::{
@@ -84,7 +83,6 @@ fn sent(results: &[FingerprintResult], has: fn(&FingerprintResult) -> bool) -> u
     u64::try_from(results.iter().filter(|r| has(r)).count()).unwrap_or(u64::MAX)
 }
 
-/// The result counters match what was sent on the channel.
 fn assert_results_match(stats: &HuginnNetStats, results: &[FingerprintResult]) {
     let tcp = block(&stats.tcp, "tcp");
     assert_eq!(kind(tcp, "syn"), sent(results, |r| r.tcp_syn.is_some()));
@@ -178,10 +176,10 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
     let Some((timestamp, first)) = packets.first().cloned() else {
         panic!("{PCAP} is empty");
     };
-    // Same frame as UDP: IPv4 protocol byte (Ethernet 14 + offset 9).
+    // IPv4 protocol byte (Ethernet 14 + offset 9) set to UDP.
     let mut udp = first.clone();
     udp[23] = 17;
-    // Ethernet + IPv4 header, TCP header cut short.
+    // TCP header cut short.
     let mut broken = first;
     broken.truncate(14 + 20 + 8);
     packets = vec![(timestamp, udp), (timestamp, broken)];
