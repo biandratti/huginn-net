@@ -64,7 +64,8 @@ fn test_packet_without_flow_goes_to_worker_zero() {
     let mut pool =
         WorkerPool::new(&config, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
     pool.dispatch(vec![0u8; 10]);
-    pool.finish(Duration::from_secs(60));
+    pool.finish(Duration::from_secs(60))
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let workers = counters
         .snapshot()

@@ -197,6 +197,20 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
     }
 }
 
+/// A result the receiver never gets is not counted.
+#[test]
+fn test_results_without_a_receiver_are_not_counted() {
+    let mut analyzer = analyzer(AnalysisConfig::default());
+    let (sender, receiver) = mpsc::channel();
+    drop(receiver);
+    analyzer
+        .analyze_pcap(PCAP, sender, None)
+        .unwrap_or_else(|e| panic!("analysis failed: {e}"));
+    for block in analyzer.stats().snapshot().protocols() {
+        assert!(block.results.iter().all(|r| r.count == 0), "{block}");
+    }
+}
+
 #[test]
 fn test_metrics_carry_every_enabled_protocol() {
     let mut analyzer = analyzer(AnalysisConfig::default());

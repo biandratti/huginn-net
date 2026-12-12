@@ -78,7 +78,8 @@ fn parallel(packets: &[Vec<u8>], workers: usize) -> String {
     for packet in packets {
         pool.dispatch(packet.clone());
     }
-    pool.finish(Duration::from_secs(60));
+    pool.finish(Duration::from_secs(60))
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
     syn_ack_signature(rx.try_iter().collect::<Vec<_>>())
 }
 

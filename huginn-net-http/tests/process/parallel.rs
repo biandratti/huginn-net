@@ -69,7 +69,8 @@ fn test_every_dispatched_packet_is_processed() {
     for port in 40_000..40_100u16 {
         pool.dispatch(tcp_packet(([10, 0, 0, 1], port), ([10, 0, 0, 2], 80)));
     }
-    pool.finish(Duration::from_secs(60));
+    pool.finish(Duration::from_secs(60))
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     assert_eq!((stats.packets, stats.processed), (100, 100));

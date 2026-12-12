@@ -934,7 +934,8 @@ fn run_parallel(workers: usize, packets: &[Vec<u8>]) {
     for packet in packets {
         pool.dispatch(packet.clone());
     }
-    pool.finish(Duration::from_secs(3600));
+    pool.finish(Duration::from_secs(3600))
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
     while rx.recv().is_ok() {}
     if let Some(pool) = counters.snapshot().pool {
         assert_eq!(pool.dropped, 0, "parallel bench dropped packets");

@@ -10,7 +10,7 @@
 use crate::analyzer::AnalysisConfig;
 use crate::output::FingerprintResult;
 use crate::process::Stage;
-use huginn_net_tcp::shared::stats::{Counters, WorkSide};
+use huginn_net_tcp::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
 use huginn_net_tcp::{AnalyzerStats, Metric, StatsHandle};
 use std::fmt;
 use std::sync::Arc;
@@ -142,37 +142,11 @@ impl ProtocolCounters {
         }
     }
 
-    /// Counts each kind in `result` under its protocol.
-    pub(crate) fn results(&self, result: &FingerprintResult) {
-        #[cfg(feature = "tcp-syn")]
-        if result.tcp_syn.is_some() {
-            count_result(&self.tcp, TCP, "syn");
-        }
-        #[cfg(feature = "tcp-syn-ack")]
-        if result.tcp_syn_ack.is_some() {
-            count_result(&self.tcp, TCP, "syn_ack");
-        }
-        #[cfg(feature = "tcp-mtu")]
-        if result.tcp_mtu.is_some() {
-            count_result(&self.tcp, TCP, "mtu");
-        }
-        #[cfg(feature = "tcp-uptime")]
-        for uptime in [&result.tcp_client_uptime, &result.tcp_server_uptime] {
-            if uptime.is_some() {
-                count_result(&self.tcp, TCP, "uptime");
-            }
-        }
-        #[cfg(feature = "http-p0f-request")]
-        if result.http_request.is_some() {
-            count_result(&self.http, HTTP, "request");
-        }
-        #[cfg(feature = "http-p0f-response")]
-        if result.http_response.is_some() {
-            count_result(&self.http, HTTP, "response");
-        }
-        if result.tls_client.is_some() {
-            count_result(&self.tls, TLS, "client_hello");
-        }
+    /// Counts `kinds` under their protocols. Call once the result is sent.
+    pub(crate) fn results(&self, kinds: &ResultKinds) {
+        add_results(&self.tcp, &kinds.tcp);
+        add_results(&self.http, &kinds.http);
+        add_results(&self.tls, &kinds.tls);
     }
 
     fn each(&self, f: impl Fn(&WorkSide)) {
@@ -189,13 +163,67 @@ fn with_work(counters: &Option<Arc<Counters>>, f: impl Fn(&WorkSide)) {
     }
 }
 
-fn count_result(counters: &Option<Arc<Counters>>, protocol: (&str, &[&str]), kind: &str) {
-    let (_, kinds) = protocol;
-    if let Some(index) = kinds.iter().position(|k| *k == kind) {
-        with_work(counters, |work| {
-            if let Some(count) = work.results.get(index) {
-                count.incr();
+/// The kinds one result carries, per protocol, indexed like that protocol's `results`.
+#[derive(Default)]
+pub(crate) struct ResultKinds {
+    tcp: [u64; MAX_RESULT_KINDS],
+    http: [u64; MAX_RESULT_KINDS],
+    tls: [u64; MAX_RESULT_KINDS],
+}
+
+impl ResultKinds {
+    pub(crate) fn of(result: &FingerprintResult) -> Self {
+        let mut kinds = Self::default();
+        #[cfg(feature = "tcp-syn")]
+        if result.tcp_syn.is_some() {
+            note(&mut kinds.tcp, TCP, "syn");
+        }
+        #[cfg(feature = "tcp-syn-ack")]
+        if result.tcp_syn_ack.is_some() {
+            note(&mut kinds.tcp, TCP, "syn_ack");
+        }
+        #[cfg(feature = "tcp-mtu")]
+        if result.tcp_mtu.is_some() {
+            note(&mut kinds.tcp, TCP, "mtu");
+        }
+        #[cfg(feature = "tcp-uptime")]
+        for uptime in [&result.tcp_client_uptime, &result.tcp_server_uptime] {
+            if uptime.is_some() {
+                note(&mut kinds.tcp, TCP, "uptime");
             }
-        });
+        }
+        #[cfg(feature = "http-p0f-request")]
+        if result.http_request.is_some() {
+            note(&mut kinds.http, HTTP, "request");
+        }
+        #[cfg(feature = "http-p0f-response")]
+        if result.http_response.is_some() {
+            note(&mut kinds.http, HTTP, "response");
+        }
+        if result.tls_client.is_some() {
+            note(&mut kinds.tls, TLS, "client_hello");
+        }
+        kinds
     }
+}
+
+fn note(counts: &mut [u64; MAX_RESULT_KINDS], protocol: (&str, &[&str]), kind: &str) {
+    let (_, kinds) = protocol;
+    if let Some(n) = kinds
+        .iter()
+        .position(|k| *k == kind)
+        .and_then(|i| counts.get_mut(i))
+    {
+        *n = n.saturating_add(1);
+    }
+}
+
+fn add_results(counters: &Option<Arc<Counters>>, counts: &[u64; MAX_RESULT_KINDS]) {
+    with_work(counters, |work| {
+        for (count, &n) in work.results.iter().zip(counts) {
+            if n > 0 {
+                count.add(n);
+            }
+        }
+    });
 }

@@ -158,10 +158,12 @@ impl HuginnNetTls {
         Ok(())
     }
 
-    /// Captures and analyzes packets on the specified network interface.
+    /// Analyzes TLS packets from a live network interface.
     ///
     /// # Errors
-    /// - If the network interface cannot be found or a channel cannot be created.
+    ///
+    /// If the interface is not found or the capture channel cannot be created, or a worker
+    /// panicked in parallel mode.
     pub fn analyze_network(
         &mut self,
         interface_name: &str,
@@ -208,12 +210,12 @@ impl HuginnNetTls {
         )
     }
 
-    /// Analyzes packets from a PCAP file.
+    /// Analyzes TLS packets from a PCAP file.
     ///
     /// # Errors
     ///
-    /// If the file cannot be opened, or a packet cannot be read (for example a truncated file).
-    /// Packets read before the error are still processed.
+    /// If the file cannot be opened, a packet cannot be read (for example a truncated file), or
+    /// a worker panicked in parallel mode. Packets read before the error are still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,

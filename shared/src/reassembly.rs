@@ -12,11 +12,17 @@ pub enum Head<T> {
     Rejected,
 }
 
-/// A segment held past a gap.
+/// Bytes held past a gap.
 struct Pending {
     /// Offset from the start of the direction.
-    position: u32,
+    offset: usize,
     data: Vec<u8>,
+}
+
+impl Pending {
+    fn end(&self) -> usize {
+        self.offset.saturating_add(self.data.len())
+    }
 }
 
 /// The first bytes of one TCP direction, buffered until a reader parses or rejects them or a
@@ -26,7 +32,7 @@ pub struct StreamHead {
     start: Option<u32>,
     /// Contiguous bytes from the start.
     head: Vec<u8>,
-    /// Segments past a gap, ordered by position, one per position.
+    /// Bytes past a gap, ordered by offset. Never overlapping or touching.
     pending: Vec<Pending>,
     /// Bytes held in `pending`.
     pending_bytes: usize,
@@ -86,7 +92,7 @@ impl StreamHead {
         }
 
         if offset > self.head.len() {
-            self.hold(position, payload);
+            self.hold(offset, payload);
             if self.head.len().saturating_add(self.pending_bytes) > limit {
                 self.close();
             }
@@ -95,16 +101,14 @@ impl StreamHead {
         if !self.append(offset, payload) {
             return None;
         }
-        while let Some(next) = self.pending.first() {
-            let Ok(next_offset) = usize::try_from(next.position) else {
-                break;
-            };
-            if next_offset > self.head.len() {
-                break;
-            }
+        while self
+            .pending
+            .first()
+            .is_some_and(|next| next.offset <= self.head.len())
+        {
             let next = self.pending.remove(0);
             self.pending_bytes = self.pending_bytes.saturating_sub(next.data.len());
-            self.append(next_offset, &next.data);
+            self.append(next.offset, &next.data);
         }
 
         match read(&self.head) {
@@ -138,15 +142,35 @@ impl StreamHead {
         }
     }
 
-    /// Keeps a segment past a gap, unless one is already held at its position.
-    fn hold(&mut self, position: u32, data: &[u8]) {
-        let at = self.pending.partition_point(|p| p.position < position);
-        if self.pending.get(at).is_some_and(|p| p.position == position) {
+    /// Keeps a segment past a gap, merged with the held bytes it overlaps or touches. Bytes
+    /// already held win.
+    fn hold(&mut self, offset: usize, data: &[u8]) {
+        let end = offset.saturating_add(data.len());
+        let first = self.pending.partition_point(|p| p.end() < offset);
+        let last = self.pending.partition_point(|p| p.offset <= end);
+        let Some(merged) = self.pending.get(first..last) else {
             return;
+        };
+        let start = merged.first().map_or(offset, |p| p.offset.min(offset));
+        let stop = merged.last().map_or(end, |p| p.end().max(end));
+
+        let mut bytes = vec![0; stop.saturating_sub(start)];
+        for (at, held) in std::iter::once((offset, data))
+            .chain(merged.iter().map(|p| (p.offset, p.data.as_slice())))
+        {
+            let from = at.saturating_sub(start);
+            if let Some(target) = bytes.get_mut(from..from.saturating_add(held.len())) {
+                target.copy_from_slice(held);
+            }
         }
+
+        let removed: usize = merged.iter().map(|p| p.data.len()).sum();
+        self.pending_bytes = self
+            .pending_bytes
+            .saturating_sub(removed)
+            .saturating_add(bytes.len());
         self.pending
-            .insert(at, Pending { position, data: data.to_vec() });
-        self.pending_bytes = self.pending_bytes.saturating_add(data.len());
+            .splice(first..last, std::iter::once(Pending { offset: start, data: bytes }));
     }
 
     /// Marks the direction done and frees its buffers.

@@ -3,7 +3,7 @@
 //! Each protocol crate implements [`Processor`]; counting, the worker pool and [`run`] are shared.
 
 use super::shutdown::{Next, ShutdownConfig, run_capture};
-use super::stats::{Counters, WorkSide};
+use super::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::fmt;
 use std::io;
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use tracing::{debug, error};
+use tracing::debug;
 
 const DEFAULT_QUEUE_SIZE: NonZeroUsize = match NonZeroUsize::new(1000) {
     Some(size) => size,
@@ -125,12 +125,22 @@ pub fn process_one<P: Processor>(
     counters.processed.incr();
     match processor.process(packet) {
         Ok(Outcome::Result(output)) => {
+            // Counted once sent: `send` takes the output.
+            let mut kinds = [0u64; MAX_RESULT_KINDS];
             P::kinds(&output, |kind| {
-                if let Some(count) = counters.results.get(kind) {
-                    count.incr();
+                if let Some(n) = kinds.get_mut(kind) {
+                    *n = n.saturating_add(1);
                 }
             });
-            results.send(output).is_ok()
+            if results.send(output).is_err() {
+                return false;
+            }
+            for (count, n) in counters.results.iter().zip(kinds) {
+                if n > 0 {
+                    count.add(n);
+                }
+            }
+            true
         }
         Ok(Outcome::Nothing) => true,
         Ok(Outcome::Filtered) => {
@@ -237,17 +247,25 @@ impl<P: Processor> WorkerPool<P> {
 
     /// Closes the queues and joins the workers. Packets still queued after `timeout` are
     /// discarded; a zero timeout stops after the current packet.
-    pub fn finish(self, timeout: Duration) {
+    ///
+    /// # Errors
+    ///
+    /// If a worker panicked. The packets left in its queue are counted as discarded.
+    pub fn finish(self, timeout: Duration) -> io::Result<()> {
         let Self { senders, handles, stop, .. } = self;
         if let Some(at) = Instant::now().checked_add(timeout) {
             let _ = stop.deadline.set(at);
         }
         drop(senders);
-        for handle in handles {
-            if handle.join().is_err() {
-                error!("{} worker panicked", P::PROTOCOL);
-            }
+        let panicked = handles
+            .into_iter()
+            .map(JoinHandle::join)
+            .filter(Result::is_err)
+            .count();
+        if panicked > 0 {
+            return Err(io::Error::other(format!("{panicked} {} worker(s) panicked", P::PROTOCOL)));
         }
+        Ok(())
     }
 }
 
@@ -266,6 +284,7 @@ impl<P: Processor> Worker<P> {
             return;
         };
         let counters = &counters.work;
+        let _on_panic = DiscardOnPanic { packets: &self.packets, counters };
         // Ends when the queue is closed and empty.
         while let Ok(packet) = self.packets.recv() {
             if self
@@ -276,22 +295,37 @@ impl<P: Processor> Worker<P> {
             {
                 debug!("{} worker {} stopping at the shutdown deadline", P::PROTOCOL, self.id);
                 counters.discarded.incr();
-                self.discard_rest(counters);
+                discard_rest(&self.packets, counters);
                 return;
             }
             if !process_one(&mut self.processor, &packet, &self.results, counters) {
                 debug!("{} worker {}: result receiver gone", P::PROTOCOL, self.id);
                 self.stop.receiver_gone.store(true, Ordering::Relaxed);
-                self.discard_rest(counters);
+                discard_rest(&self.packets, counters);
                 return;
             }
         }
     }
+}
 
-    /// Counts the remaining packets as discarded until the queue closes.
-    fn discard_rest(&self, counters: &WorkSide) {
-        for _ in self.packets.iter() {
-            counters.discarded.incr();
+/// Counts the remaining packets as discarded until the queue closes.
+fn discard_rest(packets: &Receiver<Vec<u8>>, counters: &WorkSide) {
+    for _ in packets.iter() {
+        counters.discarded.incr();
+    }
+}
+
+/// If the processor panics, keeps the worker's packets accounted for: the rest of its queue,
+/// and what is dispatched to it until the pool finishes, is counted as discarded.
+struct DiscardOnPanic<'a> {
+    packets: &'a Receiver<Vec<u8>>,
+    counters: &'a WorkSide,
+}
+
+impl Drop for DiscardOnPanic<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            discard_rest(self.packets, self.counters);
         }
     }
 }
@@ -301,8 +335,8 @@ impl<P: Processor> Worker<P> {
 ///
 /// # Errors
 ///
-/// `InvalidInput` if `counters` do not match the mode, the thread spawn error, or the error of
-/// `Next::Fatal`, returned after the workers finish their queues.
+/// `InvalidInput` if `counters` do not match the mode, the thread spawn error, a worker panic,
+/// or the error of `Next::Fatal`, returned after the workers finish their queues.
 pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
     source: impl FnMut() -> Next<E>,
     cancel: Option<&AtomicBool>,
@@ -317,7 +351,7 @@ pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
             let mut pool = WorkerPool::new(config, make, results, counters)?;
             let read =
                 run_capture(source, cancel, shutdown.drain_delay, |packet| pool.dispatch(packet));
-            pool.finish(shutdown.shutdown_timeout);
+            pool.finish(shutdown.shutdown_timeout)?;
             read
         }
         None => {

@@ -22,6 +22,8 @@ pub(crate) const RESULT_A: u8 = 3;
 pub(crate) const RESULT_AB: u8 = 4;
 /// Blocks the worker until the test opens the gate, then reports nothing.
 pub(crate) const GATE: u8 = 5;
+/// The processor panics, as a bug in a parser would.
+pub(crate) const PANIC: u8 = 6;
 
 pub(crate) struct TestProcessor {
     gate: Option<mpsc::Receiver<()>>,
@@ -57,6 +59,7 @@ impl Processor for TestProcessor {
                 }
                 Ok(Outcome::Nothing)
             }
+            Some(PANIC) => panic!("test processor panic"),
             _ => Err("bad test packet".to_string()),
         }
     }

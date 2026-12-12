@@ -77,10 +77,11 @@ fn test_more_than_the_limit_without_a_parse_closes_the_direction() {
 fn test_held_segments_count_toward_the_limit() {
     let mut stream = StreamHead::new();
     stream.begin(99);
-    // Held past a gap at the start, never read.
-    for i in 1..=8u32 {
-        let sequence = 100u32.wrapping_add(i.wrapping_mul(7));
-        assert_eq!(stream.feed(sequence, &[b'G'; 9], LIMIT, reader(1)), None);
+    // Held past a gap at the start, never read: 4 x 17 bytes at offsets 1, 20, 39, 58.
+    for i in 0..4u32 {
+        let sequence = 101u32.wrapping_add(i.wrapping_mul(19));
+        assert!(!stream.is_done());
+        assert_eq!(stream.feed(sequence, &[b'G'; 17], LIMIT, reader(1)), None);
     }
     assert!(stream.is_done());
 }
@@ -121,4 +122,37 @@ fn test_a_new_syn_before_any_data_moves_the_start() {
     stream.begin(99);
     stream.begin(499);
     assert_eq!(stream.feed(500, b"GET /abc", LIMIT, reader(8)), Some(b"GET /abc".to_vec()));
+}
+
+/// A retransmission that is longer than the segment held at its position adds its extra bytes.
+#[test]
+fn test_a_longer_segment_at_a_held_position_is_kept() {
+    let mut stream = StreamHead::new();
+    stream.begin(99);
+    assert_eq!(stream.feed(104, b"/a", LIMIT, reader(10)), None);
+    assert_eq!(stream.feed(104, b"/abc!!", LIMIT, reader(10)), None);
+    assert_eq!(stream.feed(100, b"GET ", LIMIT, reader(10)), Some(b"GET /abc!!".to_vec()));
+}
+
+#[test]
+fn test_overlapping_held_segments_count_once_toward_the_limit() {
+    let mut stream = StreamHead::new();
+    stream.begin(99);
+    assert_eq!(stream.feed(104, &[b'x'; 40], LIMIT, reader(45)), None);
+    assert_eq!(stream.feed(105, &[b'x'; 40], LIMIT, reader(45)), None);
+    assert!(!stream.is_done());
+    let mut expected = b"GET ".to_vec();
+    expected.extend([b'x'; 41]);
+    assert_eq!(stream.feed(100, b"GET ", LIMIT, reader(45)), Some(expected));
+}
+
+/// A segment that bridges two held segments joins them; bytes seen first win.
+#[test]
+fn test_held_segments_merge_and_keep_the_first_bytes() {
+    let mut stream = StreamHead::new();
+    stream.begin(99);
+    assert_eq!(stream.feed(104, b"/a", LIMIT, reader(10)), None);
+    assert_eq!(stream.feed(108, b"!!", LIMIT, reader(10)), None);
+    assert_eq!(stream.feed(105, b"XbcX", LIMIT, reader(10)), None);
+    assert_eq!(stream.feed(100, b"GET ", LIMIT, reader(10)), Some(b"GET /abc!!".to_vec()));
 }

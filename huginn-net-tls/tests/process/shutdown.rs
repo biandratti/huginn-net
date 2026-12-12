@@ -35,7 +35,8 @@ fn run(timeout: Duration) -> (u64, Arc<Counters>) {
     for packet in pcap_packets() {
         pool.dispatch(packet);
     }
-    pool.finish(timeout);
+    pool.finish(timeout)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
     (u64::try_from(rx.try_iter().count()).unwrap_or(u64::MAX), counters)
 }
 

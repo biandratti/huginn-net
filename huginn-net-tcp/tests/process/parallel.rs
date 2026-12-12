@@ -51,7 +51,8 @@ fn test_one_connection_goes_to_one_worker() {
     for _ in 0..256 {
         pool.dispatch(packet.clone());
     }
-    pool.finish(LONG);
+    pool.finish(LONG)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     for w in workers(&counters) {
         let received = w.dispatched.saturating_add(w.dropped);
@@ -66,7 +67,8 @@ fn test_connections_spread_over_workers() {
     for last in 1..=64u8 {
         pool.dispatch(ipv4_packet([10, 0, 0, last]));
     }
-    pool.finish(LONG);
+    pool.finish(LONG)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let busy = workers(&counters)
         .iter()
@@ -81,7 +83,8 @@ fn test_every_dispatched_packet_is_processed() {
     for last in 1..=30u8 {
         pool.dispatch(ipv4_packet([10, 0, 1, last]));
     }
-    pool.finish(LONG);
+    pool.finish(LONG)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     assert_eq!(stats.packets, 30);

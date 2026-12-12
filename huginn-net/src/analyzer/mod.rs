@@ -11,7 +11,7 @@ use matchers::cache_sizes;
 use crate::error::HuginnNetError;
 use crate::output::FingerprintResult;
 use crate::process::{ObservablePackage, StageError};
-use crate::stats::{HuginnNetStatsHandle, ProtocolCounters};
+use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultKinds};
 use huginn_net_http::http_process::{FlowKey, HttpProcessors, TcpFlow};
 #[cfg(feature = "http-p0f-request")]
 use huginn_net_http::output::HttpRequestOutput;
@@ -316,8 +316,13 @@ impl<'a> HuginnNet<'a> {
             match self.fingerprint(&packet) {
                 Ok(result) if result.is_empty() => true,
                 Ok(result) => {
-                    self.counters.results(&result);
-                    sender.send(result).is_ok()
+                    // Counted once sent: `send` takes the result.
+                    let kinds = ResultKinds::of(&result);
+                    let sent = sender.send(result).is_ok();
+                    if sent {
+                        self.counters.results(&kinds);
+                    }
+                    sent
                 }
                 Err((stage, error)) => {
                     self.counters.failed(stage);

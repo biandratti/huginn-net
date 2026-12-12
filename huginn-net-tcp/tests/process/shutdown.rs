@@ -47,7 +47,8 @@ fn test_finish_processes_every_queued_packet() {
     for packet in syn_packets(PACKETS) {
         pool.dispatch(packet);
     }
-    pool.finish(Duration::from_secs(60));
+    pool.finish(Duration::from_secs(60))
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     let pool_stats = stats
@@ -75,7 +76,8 @@ fn test_zero_timeout_accounts_for_every_packet() {
     for packet in syn_packets(PACKETS) {
         pool.dispatch(packet);
     }
-    pool.finish(Duration::ZERO);
+    pool.finish(Duration::ZERO)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     let pool_stats = stats

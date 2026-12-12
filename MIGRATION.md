@@ -7,8 +7,6 @@
 **Crates:** [`huginn-net-tcp`](huginn-net-tcp), [`huginn-net-http`](huginn-net-http),
 [`huginn-net-tls`](huginn-net-tls), [`huginn-net`](huginn-net).
 
-First what to change in your code, then what reports differently without a code change.
-
 ### Parallel mode
 
 ```rust
@@ -24,8 +22,7 @@ analyzer.analyze_pcap(path, sender, None)?;
 
 - `ParallelConfig::new(workers)` and `.with_queue_size(n)` (default 1000) return
   `InvalidConfig` for zero. `batch_size` and `timeout_ms` are gone.
-- Remove `init_pool` and `worker_pool()`: each `analyze_*` call starts and stops its workers,
-  and the analyzer can run again.
+- Remove `init_pool` and `worker_pool()`: each `analyze_*` call starts and stops its workers.
 - `WorkerPool`, `DispatchResult` and the `parallel` module are no longer public.
 
 Same in `HuginnNetHttp` and `HuginnNetTls`.
@@ -51,7 +48,6 @@ let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.p
 - Call `stats()` after `with_parallel`, which starts the counters over.
 - The structs are `#[non_exhaustive]`: read them, do not build them.
 - `HuginnNet::stats()` returns one `AnalyzerStats` per enabled protocol.
-- For telemetry: `AnalyzerStats::metrics()` (crate READMEs, section "Statistics").
 
 ### Errors
 
@@ -65,12 +61,16 @@ Only results with content are sent. `HuginnNetTcp`, `HuginnNetHttp` and `HuginnN
 one result per packet, mostly empty: drop the `is_empty()` checks, and count packets with
 `stats()`.
 
+### One capture per call
+
+Each `analyze_*` call starts with empty flow state. A connection split across two calls (for
+example rotated capture files) is not reported: feed them through one call.
+
 ### Shutdown
 
-In parallel mode, `analyze_*` now processes the packets already queued before it returns, for at
-most `shutdown_timeout` (default 5 s); the rest is counted as `discarded`. Set it with
-`with_shutdown(ShutdownConfig { drain_delay, shutdown_timeout })`. To drop queued packets as
-before: `ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() }`.
+In parallel mode, `analyze_*` now processes the queued packets before it returns, for at most
+`shutdown_timeout` (default 5 s). To drop them as before:
+`with_shutdown(ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() })`.
 
 ### Lower-level API
 
@@ -81,24 +81,6 @@ Only if you call these directly:
 | `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet) -> Option<usize>`: a hash, take it modulo the workers |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TtlCache<FlowKey, TlsFlow>` |
 | `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | one more argument after the HTTP processors: `&mut TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>` |
-
-### What reports differently (no code change)
-
-- **Parallel routing:** both directions of a connection reach the same worker. TCP SYN+ACK
-  signatures get the client's MSS (`mss*7` instead of `7000`), which can change the OS match,
-  and HTTP responses are no longer lost.
-- **HTTP:** a connection is tracked from the client's SYN only, so a capture that starts
-  mid-connection reports nothing for it. Each side buffers at most 32 KiB, retransmissions are
-  ignored, and a client that half-closes still gets its response reported.
-- **TLS:** a ClientHello split across segments (current browsers send one) is reassembled, also
-  out of order, and reported once per connection. Also in `HuginnNet`.
-- **Each `analyze_*` call starts with empty flow state:** a connection split across two calls
-  (for example rotated capture files) is not reported. Feed them through one call.
-- **A packet that is not TCP** is no longer an error: it counts as processed.
-- **Live capture** notices the cancel signal within 100 ms, even without traffic.
-- **A pcap packet that cannot be read** (for example a truncated file) ends `analyze_pcap` with an
-  error, after the packets read before it are processed. Before, the error was logged in an
-  endless loop.
 
 ---
 

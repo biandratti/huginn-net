@@ -1,5 +1,6 @@
 use super::support::{
-    ERROR, FILTERED, GATE, NOTHING, RESULT_A, RESULT_AB, TestProcessor, packet, source, wait_until,
+    ERROR, FILTERED, GATE, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet, source,
+    wait_until,
 };
 use crate::lib::shared::pool::{ParallelConfig, WorkerPool, run};
 use crate::lib::shared::shutdown::{Next, ShutdownConfig};
@@ -118,7 +119,8 @@ fn test_route_past_last_worker_wraps() {
     let mut pool = WorkerPool::new(&config, TestProcessor::new, &tx, &counters)
         .unwrap_or_else(|e| panic!("pool failed: {e}"));
     assert!(pool.dispatch(packet(3, NOTHING)));
-    pool.finish(LONG);
+    pool.finish(LONG)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let workers = counters
         .snapshot()
@@ -146,7 +148,8 @@ fn test_full_queue_drops() {
         pool.dispatch(packet(0, NOTHING));
     }
     drop(open);
-    pool.finish(LONG);
+    pool.finish(LONG)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     assert_accounted(&stats);
@@ -155,6 +158,55 @@ fn test_full_queue_drops() {
     };
     assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (3, 3, 0));
     assert_eq!(stats.processed, 3);
+}
+
+/// After a processor panic, the packets queued on that worker are still accounted for.
+#[test]
+fn test_worker_panic_accounts_for_its_queue() {
+    let config = parallel(1, 100);
+    let (tx, _rx) = mpsc::channel();
+    let (open, gate) = mpsc::channel::<()>();
+    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
+    let mut pool = WorkerPool::new(&config, TestProcessor::gated(gate), &tx, &counters)
+        .unwrap_or_else(|e| panic!("pool failed: {e}"));
+
+    pool.dispatch(packet(0, GATE));
+    wait_until(|| counters.snapshot().processed == 1);
+    pool.dispatch(packet(0, PANIC));
+    for _ in 0..5 {
+        pool.dispatch(packet(0, RESULT_A));
+    }
+    drop(open);
+    assert!(pool.finish(LONG).is_err(), "worker panic not reported");
+
+    let stats = counters.snapshot();
+    assert_accounted(&stats);
+    let Some(pool) = &stats.pool else {
+        panic!("parallel stats without pool")
+    };
+    assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (7, 0, 5));
+    assert_eq!(stats.processed, 2);
+}
+
+/// A worker panic makes the run fail instead of returning `Ok` with packets missing.
+#[test]
+fn test_parallel_run_reports_a_worker_panic() {
+    let config = parallel(2, 100);
+    let (tx, _rx) = mpsc::channel();
+    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
+    let packets = vec![packet(0, PANIC), packet(0, RESULT_A), packet(1, RESULT_A)];
+    let result = run(
+        source(packets),
+        None,
+        &shutdown(LONG),
+        Some(&config),
+        TestProcessor::new,
+        &tx,
+        &counters,
+    );
+
+    assert!(result.is_err(), "worker panic not reported");
+    assert_accounted(&counters.snapshot());
 }
 
 /// Packets still queued at the shutdown deadline are discarded, each one counted once.
@@ -177,7 +229,8 @@ fn test_deadline_discards_queued_packets() {
         thread::sleep(Duration::from_millis(20));
         drop(open);
     });
-    pool.finish(Duration::ZERO);
+    pool.finish(Duration::ZERO)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
     let _ = opener.join();
 
     let stats = counters.snapshot();
@@ -240,7 +293,9 @@ fn test_parallel_run_stops_when_receiver_gone() {
     )
     .unwrap_or_else(|e| panic!("run failed: {e}"));
 
-    assert_accounted(&counters.snapshot());
+    let stats = counters.snapshot();
+    assert_accounted(&stats);
+    assert_eq!(counts(&stats.results), vec![("a", 0), ("b", 0)], "undelivered results counted");
 }
 
 #[test]
@@ -252,7 +307,9 @@ fn test_sequential_run_stops_when_receiver_gone() {
     run(endless, None, &shutdown(LONG), None, TestProcessor::new, &tx, &counters)
         .unwrap_or_else(|e| panic!("run failed: {e}"));
 
-    assert_eq!(counters.snapshot().processed, 1);
+    let stats = counters.snapshot();
+    assert_eq!(stats.processed, 1);
+    assert_eq!(counts(&stats.results), vec![("a", 0), ("b", 0)], "undelivered result counted");
 }
 
 /// A fatal read error stops capture; packets read before it are still processed.
