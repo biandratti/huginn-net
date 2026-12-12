@@ -14,16 +14,13 @@ fn linux_syn_options() -> Vec<u8> {
     ]
 }
 
-#[allow(clippy::too_many_arguments)]
+/// A SYN with no IP options, no quirks and no payload.
 fn build_obs(
     version: IpVersion,
     ip_hdr_len: u16,
     raw_ttl: u8,
     window: u16,
-    olen: u8,
     options: &[u8],
-    quirks: QuirkSet,
-    pclass: PayloadSize,
 ) -> TcpObservation {
     let parsed = parse_options_raw(options);
     let ittl = huginn_net_tcp::ttl::calculate_ttl(raw_ttl);
@@ -33,30 +30,21 @@ fn build_obs(
     TcpObservation {
         version,
         ittl,
-        olen,
+        olen: 0,
         mss: parsed.mss,
         wsize: window,
         tot_hdr,
         wscale: parsed.wscale,
         olayout: parsed.olayout,
-        quirks,
-        pclass,
+        quirks: QuirkSet::EMPTY,
+        pclass: PayloadSize::Zero,
         peer_mss: None,
         tos: 0,
     }
 }
 
 fn ipv4_obs(raw_ttl: u8, window: u16, options: &[u8]) -> TcpObservation {
-    build_obs(
-        IpVersion::V4,
-        20,
-        raw_ttl,
-        window,
-        0,
-        options,
-        QuirkSet::EMPTY,
-        PayloadSize::Zero,
-    )
+    build_obs(IpVersion::V4, 20, raw_ttl, window, options)
 }
 
 #[test]
@@ -189,7 +177,7 @@ fn test_ipv4_fields_set_correctly() {
 fn test_ipv6_observation() {
     // IPv6: ip_hdr_len=40, hop_limit=128
     let buf: &[u8] = &[2, 4, 0x05, 0xb4, 1, 3, 3, 6]; // MSS=1460, NOP, WS=6
-    let obs = build_obs(IpVersion::V6, 40, 128, 65535, 0, buf, QuirkSet::EMPTY, PayloadSize::Zero);
+    let obs = build_obs(IpVersion::V6, 40, 128, 65535, buf);
     assert_eq!(obs.version, IpVersion::V6);
     assert_eq!(obs.mss, Some(1460));
     assert_eq!(obs.wscale, Some(6));

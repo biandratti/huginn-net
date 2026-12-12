@@ -53,6 +53,14 @@ impl StreamHead {
         }
     }
 
+    /// Creates an empty head for the direction whose SYN carried `syn_sequence`.
+    #[must_use]
+    pub const fn from_syn(syn_sequence: u32) -> Self {
+        let mut head = Self::new();
+        head.start = Some(syn_sequence.wrapping_add(1));
+        head
+    }
+
     /// Sets the start from the SYN (or SYN+ACK) sequence number, unless data was already fed.
     pub fn begin(&mut self, syn_sequence: u32) {
         if self.head.is_empty() && self.pending.is_empty() {

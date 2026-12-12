@@ -1,5 +1,3 @@
-#![allow(dead_code, unreachable_pub)]
-
 mod status;
 
 use std::io::{self, IsTerminal};

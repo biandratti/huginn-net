@@ -95,23 +95,21 @@ impl Processor for HttpPacketProcessor {
         })
     }
 
-    #[cfg_attr(
-        not(any(feature = "p0f-request", feature = "p0f-response")),
-        allow(unused_variables, unused_mut)
-    )]
     fn kinds(output: &HttpAnalysisResult, mut kind: impl FnMut(usize)) {
-        // Index into `RESULT_KINDS`.
-        let mut index = 0usize;
-        let mut next = |present: bool| {
+        #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+        let _ = output;
+        // One entry per `RESULT_KINDS` entry, in the same order.
+        let present = [
+            #[cfg(feature = "p0f-request")]
+            output.http_request.is_some(),
+            #[cfg(feature = "p0f-response")]
+            output.http_response.is_some(),
+        ];
+        for (index, present) in present.into_iter().enumerate() {
             if present {
                 kind(index);
             }
-            index = index.saturating_add(1);
-        };
-        #[cfg(feature = "p0f-request")]
-        next(output.http_request.is_some());
-        #[cfg(feature = "p0f-response")]
-        next(output.http_response.is_some());
+        }
     }
 
     fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {

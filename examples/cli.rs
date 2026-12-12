@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
-#[path = "support/mod.rs"]
-mod support;
+use huginn_net_examples_support as support;
 use support::{FilterOptions, StatsOptions, initialize_logging};
 
 use clap::{Parser, Subcommand};

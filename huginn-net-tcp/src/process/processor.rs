@@ -79,35 +79,31 @@ impl Processor for TcpPacketProcessor {
         })
     }
 
-    #[cfg_attr(
-        not(any(
+    fn kinds(output: &TcpAnalysisResult, mut kind: impl FnMut(usize)) {
+        #[cfg(not(any(
             feature = "syn",
             feature = "syn-ack",
             feature = "mtu",
             feature = "uptime"
-        )),
-        allow(unused_variables, unused_mut)
-    )]
-    fn kinds(output: &TcpAnalysisResult, mut kind: impl FnMut(usize)) {
-        // Index into `RESULT_KINDS`, advanced by each check below.
-        let mut index = 0usize;
-        let mut next = |count: usize| {
+        )))]
+        let _ = output;
+        // One count per `RESULT_KINDS` entry, in the same order.
+        let counts = [
+            #[cfg(feature = "syn")]
+            usize::from(output.syn.is_some()),
+            #[cfg(feature = "syn-ack")]
+            usize::from(output.syn_ack.is_some()),
+            #[cfg(feature = "mtu")]
+            usize::from(output.mtu.is_some()),
+            #[cfg(feature = "uptime")]
+            usize::from(output.client_uptime.is_some())
+                .saturating_add(usize::from(output.server_uptime.is_some())),
+        ];
+        for (index, count) in counts.into_iter().enumerate() {
             for _ in 0..count {
                 kind(index);
             }
-            index = index.saturating_add(1);
-        };
-        #[cfg(feature = "syn")]
-        next(usize::from(output.syn.is_some()));
-        #[cfg(feature = "syn-ack")]
-        next(usize::from(output.syn_ack.is_some()));
-        #[cfg(feature = "mtu")]
-        next(usize::from(output.mtu.is_some()));
-        #[cfg(feature = "uptime")]
-        next(
-            usize::from(output.client_uptime.is_some())
-                .saturating_add(usize::from(output.server_uptime.is_some())),
-        );
+        }
     }
 
     fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {

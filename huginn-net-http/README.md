@@ -265,64 +265,18 @@ connections, and nothing more with the single connection of the benchmark pcap
 ### Statistics
 
 ```rust
-let stats = analyzer.stats(); // cheap handle: clone it, read it from any thread
-// ... analyze_network / analyze_pcap runs on another thread ...
+let stats = analyzer.stats(); // clone it and read it from any thread
+// ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
 // http: packets=16 processed=16 filtered=0 errors=0 results[request=1 response=1]
 ```
 
-`stats().snapshot()` returns an `AnalyzerStats`, in sequential and parallel mode alike:
-
-- `packets`: read from the capture; once a run has ended,
-  `packets == processed + dropped + discarded`.
-- `processed`, `filtered` (rejected by the filter), `errors` (processing failed).
-- `results`: results sent on the channel, per kind: `request`, `response`. Only packets that carry
-  something produce a result.
-- `pool`: parallel mode only. `dispatched`, `dropped` (queue full), `discarded` (still queued
-  at the shutdown timeout), and the same per worker plus its current `queued` depth.
-
-The counters are monotonic, cumulative over every `analyze_*` call, and cost one plain store
-per event (no locks, no telemetry dependency). To export them (OpenTelemetry, Prometheus, ...),
-read `metrics()` when your backend collects. `metrics::CATALOG` lists every metric up front
-(name such as `huginn_net.packets.processed`, unit, counter or gauge), for backends that
-register instruments first:
-
-```rust
-for m in stats.snapshot().metrics() {
-    // m.name, m.unit, m.monotonic, m.value; attributes m.protocol ("http"),
-    // m.worker (parallel mode) and m.result (result kind, for huginn_net.results)
-}
-```
+The snapshot counts packets (`processed`, `filtered`, `errors`) and the results sent, per kind. In
+parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and `discarded` (left in
+the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
+`snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
 ### Stopping
-
-`analyze_network` and `analyze_pcap` go through this lifecycle, configured with `with_shutdown`:
-
-```text
-  RUNNING      capture and process packets
-     |
-     | cancel signal                               end of input (pcap)
-     v                                                    |
-  DRAINING     keep capturing and processing              |
-     |         for drain_delay                            |
-     |                                                    |
-     | drain_delay elapsed, or end of input               |
-     v                                                    |
-  FINISHING    capture stopped; workers finish the  <-----+
-     |         packets already in their queues
-     |
-     | queues empty, or shutdown_timeout elapsed
-     | (packets still queued are discarded)
-     v
-  STOPPED      analyze_network / analyze_pcap returns
-```
-
-- `drain_delay` (default: 0) keeps capturing after the cancel signal, so connections in progress
-  can complete. Zero skips DRAINING. Capture notices the cancel signal within 100 ms even when
-  no traffic arrives.
-- `shutdown_timeout` (default: 5 s) limits FINISHING in parallel mode. Packets still queued at
-  the deadline are not processed and are counted as `discarded` in the statistics. Sequential
-  mode has no queue, so FINISHING is immediate.
 
 ```rust
 use huginn_net_http::{HuginnNetHttp, ParallelConfig, ShutdownConfig};
@@ -336,7 +290,10 @@ let analyzer = HuginnNetHttp::new(1000)
     });
 ```
 
-A `shutdown_timeout` of zero stops at once and leaves queued packets unprocessed.
+- `drain_delay` (default 0): keeps capturing after the cancel signal, so open connections can
+  finish.
+- `shutdown_timeout` (default 5 s, parallel mode): time for the workers to process the packets
+  still queued. The rest count as `discarded`.
 
 ### Example Output
 

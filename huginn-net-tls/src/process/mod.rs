@@ -157,8 +157,7 @@ fn process_tcp_packet(
 
     // Start a flow on the client's SYN, or on a ClientHello if the SYN was missed.
     if syn && flags & TcpFlags::ACK == 0 {
-        let mut flow = TlsFlow::new();
-        flow.client.begin(tcp.get_sequence());
+        let flow = TlsFlow { client: StreamHead::from_syn(tcp.get_sequence()) };
         tcp_flows.insert(flow_key, flow, FLOW_TTL);
     } else if !payload.is_empty()
         && !tcp_flows.contains_key(&flow_key)

@@ -65,6 +65,36 @@ impl ObservableTCPPackage {
     }
 }
 
+/// What the IP header carries for TCP fingerprinting.
+pub struct IpHeader {
+    /// IP version.
+    pub version: IpVersion,
+    /// Initial TTL guessed from the observed TTL.
+    pub ittl: Ttl,
+    /// Type of service (IPv4 DSCP, IPv6 traffic class).
+    pub tos: u8,
+    /// IP options length.
+    pub olen: u8,
+    /// IPv4: the IHL field (32-bit words). IPv6: 40.
+    pub header_length: u8,
+    /// IP header length in bytes.
+    pub header_bytes: u16,
+    /// Source address.
+    pub source: IpAddr,
+    /// Destination address.
+    pub destination: IpAddr,
+}
+
+/// What the TCP options of a segment carry.
+pub struct TcpOptions {
+    /// Maximum segment size.
+    pub mss: Option<u16>,
+    /// Window scale.
+    pub wscale: Option<u8>,
+    /// Options in the order they appear.
+    pub layout: Vec<TcpOption>,
+}
+
 pub fn from_client(tcp_flags: u8) -> bool {
     use TcpFlags::{ACK, SYN};
     tcp_flags & SYN != 0 && tcp_flags & ACK == 0
@@ -155,31 +185,22 @@ pub fn process_tcp_ipv4(
         quirks.insert(Quirk::ZeroID);
     }
 
-    let source_ip: IpAddr = IpAddr::V4(packet.get_source());
-    let destination_ip = IpAddr::V4(packet.get_destination());
+    let header_length: u8 = packet.get_header_length();
+    let ip = IpHeader {
+        version,
+        ittl: ttl,
+        tos,
+        olen,
+        header_length,
+        // IHL counts 32-bit words.
+        header_bytes: u16::from(header_length).saturating_mul(4),
+        source: IpAddr::V4(packet.get_source()),
+        destination: IpAddr::V4(packet.get_destination()),
+    };
 
-    let tcp_payload = packet.payload(); // Get a reference to the payload without moving `packet`
-
-    let ip_package_header_length: u8 = packet.get_header_length();
-
-    TcpPacket::new(tcp_payload)
+    TcpPacket::new(packet.payload())
         .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
-        .and_then(|tcp_packet| {
-            visit_tcp(
-                connection_tracker,
-                &tcp_packet,
-                version,
-                ttl,
-                tos,
-                ip_package_header_length,
-                // IHL counts 32-bit words.
-                u16::from(ip_package_header_length).saturating_mul(4),
-                olen,
-                quirks,
-                source_ip,
-                destination_ip,
-            )
-        })
+        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks))
 }
 
 #[inline]
@@ -204,59 +225,45 @@ pub fn process_tcp_ipv6(
         quirks.insert(Quirk::Ecn);
     }
 
-    let source_ip: IpAddr = IpAddr::V6(packet.get_source());
-    let destination_ip = IpAddr::V6(packet.get_destination());
-
-    let ip_package_header_length: u8 = 40; //IPv6 header is always 40 bytes
+    // The IPv6 header is always 40 bytes.
+    let ip = IpHeader {
+        version,
+        ittl: ttl,
+        tos,
+        olen,
+        header_length: 40,
+        header_bytes: 40,
+        source: IpAddr::V6(packet.get_source()),
+        destination: IpAddr::V6(packet.get_destination()),
+    };
 
     TcpPacket::new(packet.payload())
         .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
-        .and_then(|tcp_packet| {
-            visit_tcp(
-                connection_tracker,
-                &tcp_packet,
-                version,
-                ttl,
-                tos,
-                ip_package_header_length,
-                u16::from(ip_package_header_length),
-                olen,
-                quirks,
-                source_ip,
-                destination_ip,
-            )
-        })
+        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks))
 }
 
 /// Builds the observation shared by SYN and SYN+ACK fingerprint paths.
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
-#[allow(clippy::too_many_arguments)]
 fn tcp_observation(
-    version: IpVersion,
-    ittl: Ttl,
-    tos: u8,
-    olen: u8,
-    mss: Option<u16>,
-    wsize: u16,
-    ip_header_bytes: u16,
+    ip: IpHeader,
     tcp: &TcpPacket<'_>,
-    wscale: Option<u8>,
-    olayout: Vec<TcpOption>,
+    options: TcpOptions,
     quirks: QuirkSet,
     peer_mss: Option<u16>,
 ) -> TcpObservation {
-    let tot_hdr =
-        ip_header_bytes.saturating_add(u16::from(tcp.get_data_offset()).saturating_mul(4));
+    let tot_hdr = ip
+        .header_bytes
+        .saturating_add(u16::from(tcp.get_data_offset()).saturating_mul(4));
 
     TcpObservation {
-        version,
-        ittl,
-        olen,
-        mss,
-        wsize,
+        version: ip.version,
+        ittl: ip.ittl,
+        olen: ip.olen,
+        mss: options.mss,
+        wsize: tcp.get_window(),
         tot_hdr,
-        wscale,
-        olayout,
+        wscale: options.wscale,
+        olayout: options.layout,
         quirks,
         pclass: if tcp.payload().is_empty() {
             PayloadSize::Zero
@@ -264,37 +271,29 @@ fn tcp_observation(
             PayloadSize::NonZero
         },
         peer_mss,
-        tos,
+        tos: ip.tos,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(
-    any(
-        not(feature = "mtu"),
-        not(feature = "uptime"),
-        not(any(feature = "syn", feature = "syn-ack")),
-    ),
-    allow(unused_variables)
-)]
-#[cfg_attr(
-    not(any(feature = "syn", feature = "syn-ack")),
-    allow(unused_assignments)
-)]
+/// Reads one TCP segment: its fingerprint, MTU and uptime, as the features allow.
 fn visit_tcp(
     connection_tracker: &mut ConnectionTracker,
     tcp: &TcpPacket<'_>,
-    version: IpVersion,
-    ittl: Ttl,
-    tos: u8,
-    ip_package_header_length: u8,
-    ip_header_bytes: u16,
-    olen: u8,
+    ip: IpHeader,
     mut quirks: QuirkSet,
-    source_ip: IpAddr,
-    destination_ip: IpAddr,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
     use TcpFlags::{ACK, CWR, ECE, FIN, PSH, RST, SYN, URG};
+    // Only `uptime` and `syn-ack` keep per-connection state.
+    #[cfg(not(any(feature = "uptime", feature = "syn-ack")))]
+    let _ = connection_tracker;
+    #[cfg(not(any(
+        feature = "syn",
+        feature = "syn-ack",
+        feature = "mtu",
+        feature = "uptime"
+    )))]
+    let _ = ip;
+
     let flags: u8 = tcp.get_flags();
     let from_client: bool = from_client(flags);
 
@@ -347,9 +346,7 @@ fn visit_tcp(
     }
 
     let mut buf = tcp.get_options_raw();
-    let mut mss = None;
-    let mut wscale = None;
-    let mut olayout: Vec<TcpOption> = Vec::with_capacity(8);
+    let mut options = TcpOptions { mss: None, wscale: None, layout: Vec::with_capacity(8) };
     #[cfg(feature = "uptime")]
     let mut client_uptime: Option<ObservableUptime> = None;
     #[cfg(feature = "uptime")]
@@ -362,7 +359,7 @@ fn visit_tcp(
 
         match opt.get_number() {
             EOL => {
-                olayout.push(TcpOption::Eol(buf.len() as u8));
+                options.layout.push(TcpOption::Eol(buf.len() as u8));
 
                 if buf.iter().any(|&b| b != 0) {
                     quirks.insert(Quirk::TrailinigNonZero);
@@ -371,20 +368,19 @@ fn visit_tcp(
                 break;
             }
             NOP => {
-                olayout.push(TcpOption::Nop);
+                options.layout.push(TcpOption::Nop);
             }
             MSS => {
-                olayout.push(TcpOption::Mss);
+                options.layout.push(TcpOption::Mss);
                 if data.len() >= 2 {
-                    let mss_value: u16 = u16::from_be_bytes([data[0], data[1]]);
-                    mss = Some(mss_value);
+                    options.mss = Some(u16::from_be_bytes([data[0], data[1]]));
                 }
             }
             WSCALE => {
-                olayout.push(TcpOption::Ws);
+                options.layout.push(TcpOption::Ws);
 
                 if !data.is_empty() {
-                    wscale = Some(data[0]);
+                    options.wscale = Some(data[0]);
 
                     if data[0] > 14 {
                         quirks.insert(Quirk::ExcessiveWindowScaling);
@@ -392,13 +388,13 @@ fn visit_tcp(
                 }
             }
             SACK_PERMITTED => {
-                olayout.push(TcpOption::Sok);
+                options.layout.push(TcpOption::Sok);
             }
             SACK => {
-                olayout.push(TcpOption::Sack);
+                options.layout.push(TcpOption::Sack);
             }
             TIMESTAMPS => {
-                olayout.push(TcpOption::TS);
+                options.layout.push(TcpOption::TS);
 
                 if data.len() >= 4 {
                     let ts_val_bytes: [u8; 4] = data[..4].try_into().map_err(|_| {
@@ -431,9 +427,9 @@ fn visit_tcp(
                     })?;
                     let ts_val: u32 = u32::from_be_bytes(ts_val_bytes);
                     let connection: Connection = Connection {
-                        src_ip: source_ip,
+                        src_ip: ip.source,
                         src_port: tcp.get_source(),
-                        dst_ip: destination_ip,
+                        dst_ip: ip.destination,
                         dst_port: tcp.get_destination(),
                     };
 
@@ -451,19 +447,15 @@ fn visit_tcp(
                 }
             }
             _ => {
-                olayout.push(TcpOption::Unknown(opt.get_number().0));
+                options.layout.push(TcpOption::Unknown(opt.get_number().0));
             }
         }
     }
 
     #[cfg(feature = "mtu")]
-    let mtu: Option<ObservableMtu> = match (mss, &version) {
-        (Some(mss_value), IpVersion::V4) => {
-            mtu::extract_from_ipv4(tcp, ip_package_header_length, mss_value)
-        }
-        (Some(mss_value), IpVersion::V6) => {
-            mtu::extract_from_ipv6(tcp, ip_package_header_length, mss_value)
-        }
+    let mtu: Option<ObservableMtu> = match (options.mss, ip.version) {
+        (Some(mss), IpVersion::V4) => mtu::extract_from_ipv4(tcp, ip.header_length, mss),
+        (Some(mss), IpVersion::V6) => mtu::extract_from_ipv6(tcp, ip.header_length, mss),
         _ => None,
     };
 
@@ -473,50 +465,29 @@ fn visit_tcp(
         // if the `syn` feature is off and no client OS signal is emitted.
         connection_tracker.flows.note_syn(
             crate::process::flow_state::FlowKey::from_syn(
-                source_ip,
+                ip.source,
                 tcp.get_source(),
-                destination_ip,
+                ip.destination,
                 tcp.get_destination(),
             ),
-            mss,
+            options.mss,
         );
     }
 
+    // (request, response): a SYN fills the first, a SYN+ACK the second.
     #[cfg(any(feature = "syn", feature = "syn-ack"))]
-    #[cfg_attr(
-        not(all(feature = "syn", feature = "syn-ack")),
-        allow(unused_variables)
-    )]
-    let (tcp_request, tcp_response): (Option<ObservableTcp>, Option<ObservableTcp>) =
+    let fingerprint: (Option<ObservableTcp>, Option<ObservableTcp>) =
         if !is_fingerprintable(tcp_type) {
             (None, None)
         } else if tcp_type == SYN {
             #[cfg(feature = "syn")]
             {
-                (
-                    Some(ObservableTcp {
-                        matching: tcp_observation(
-                            version,
-                            ittl,
-                            tos,
-                            olen,
-                            mss,
-                            tcp.get_window(),
-                            ip_header_bytes,
-                            tcp,
-                            wscale,
-                            olayout,
-                            quirks,
-                            None,
-                        ),
-                    }),
-                    None,
-                )
+                let matching = tcp_observation(ip, tcp, options, quirks, None);
+                (Some(ObservableTcp { matching }), None)
             }
+            // `syn-ack` only: the SYN was recorded above for peer MSS; nothing to emit.
             #[cfg(not(feature = "syn"))]
             {
-                // `syn-ack` only: the SYN was recorded above for peer MSS; nothing to emit.
-                drop((olayout, quirks, wscale));
                 (None, None)
             }
         } else {
@@ -525,32 +496,17 @@ fn visit_tcp(
                 use crate::process::flow_state::{FlowKey, SynAckDisposition};
 
                 let key = FlowKey::from_syn_ack(
-                    source_ip,
+                    ip.source,
                     tcp.get_source(),
-                    destination_ip,
+                    ip.destination,
                     tcp.get_destination(),
                 );
                 match connection_tracker.flows.begin_syn_ack(key) {
                     SynAckDisposition::Duplicate => (None, None),
-                    SynAckDisposition::First { peer_mss } => (
-                        None,
-                        Some(ObservableTcp {
-                            matching: tcp_observation(
-                                version,
-                                ittl,
-                                tos,
-                                olen,
-                                mss,
-                                tcp.get_window(),
-                                ip_header_bytes,
-                                tcp,
-                                wscale,
-                                olayout,
-                                quirks,
-                                peer_mss,
-                            ),
-                        }),
-                    ),
+                    SynAckDisposition::First { peer_mss } => {
+                        let matching = tcp_observation(ip, tcp, options, quirks, peer_mss);
+                        (None, Some(ObservableTcp { matching }))
+                    }
                 }
             }
             #[cfg(not(feature = "syn-ack"))]
@@ -561,9 +517,9 @@ fn visit_tcp(
 
     Ok(ObservableTCPPackage {
         #[cfg(feature = "syn")]
-        tcp_request,
+        tcp_request: fingerprint.0,
         #[cfg(feature = "syn-ack")]
-        tcp_response,
+        tcp_response: fingerprint.1,
         #[cfg(feature = "mtu")]
         mtu: if from_client { mtu } else { None },
         #[cfg(feature = "uptime")]

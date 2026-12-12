@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "examples/support",
     "huginn-net",
     "huginn-net-db",
     "huginn-net-http",
@@ -23,6 +24,7 @@ crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"
 hpack-patched = "0.3.0"
 huginn-net-db = { path = "huginn-net-db", version = "2.2.2" }
+huginn-net-examples-support = { path = "examples/support" }
 huginn-net-http = { path = "huginn-net-http", version = "2.2.2" }
 huginn-net-tcp = { path = "huginn-net-tcp", version = "2.2.2" }
 huginn-net-tls = { path = "huginn-net-tls", version = "2.2.2" }
@@ -50,6 +52,7 @@ unreachable_pub = "warn"
 [workspace.lints.clippy]
 wildcard_imports = "warn"
 unused_self = "warn"
+allow_attributes = "deny"
 string_slice = "deny"
 dbg_macro = "deny"
 expect_used = "deny"

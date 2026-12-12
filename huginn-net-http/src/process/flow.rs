@@ -254,10 +254,6 @@ fn is_not_http_response(data: &[u8]) -> bool {
 }
 
 /// A TCP connection tracked for HTTP, from the client's SYN.
-#[cfg_attr(
-    not(any(feature = "p0f-request", feature = "p0f-response")),
-    allow(dead_code)
-)]
 pub struct TcpFlow {
     #[cfg(feature = "p0f-request")]
     client: StreamHead,
@@ -267,15 +263,6 @@ pub struct TcpFlow {
 
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 impl TcpFlow {
-    const fn new() -> Self {
-        Self {
-            #[cfg(feature = "p0f-request")]
-            client: StreamHead::new(),
-            #[cfg(feature = "p0f-response")]
-            server: StreamHead::new(),
-        }
-    }
-
     fn is_done(&self) -> bool {
         #[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
         {
@@ -352,10 +339,19 @@ pub fn process_http_ipv6(
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 const FLOW_TTL: Duration = Duration::from_secs(60);
 
-#[cfg_attr(
-    not(any(feature = "p0f-request", feature = "p0f-response")),
-    allow(unused_variables)
-)]
+/// Without `p0f-request` or `p0f-response` there is no HTTP head to read.
+#[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+fn process_tcp_packet(
+    _: &mut TtlCache<FlowKey, TcpFlow>,
+    _: TcpPacket<'_>,
+    _: IpAddr,
+    _: IpAddr,
+    _: &HttpProcessors,
+) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
+    Ok(ObservableHttpPackage::empty())
+}
+
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 fn process_tcp_packet(
     http_flows: &mut TtlCache<FlowKey, TcpFlow>,
     tcp: TcpPacket<'_>,
@@ -363,83 +359,73 @@ fn process_tcp_packet(
     dst_ip: IpAddr,
     processors: &HttpProcessors,
 ) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
-    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
-    {
-        Ok(ObservableHttpPackage::empty())
+    use pnet::packet::tcp::TcpFlags;
+
+    let src_port: u16 = tcp.get_source();
+    let dst_port: u16 = tcp.get_destination();
+    let flags = tcp.get_flags();
+    let mut observable_http_package = ObservableHttpPackage::empty();
+
+    // Only a client SYN starts a flow, so client and server are never swapped.
+    // A new SYN on the same ports starts it over.
+    let client_key: FlowKey = (src_ip, dst_ip, src_port, dst_port);
+    let syn = flags & TcpFlags::SYN != 0;
+    if syn && flags & TcpFlags::ACK == 0 {
+        let flow = TcpFlow {
+            #[cfg(feature = "p0f-request")]
+            client: StreamHead::from_syn(tcp.get_sequence()),
+            #[cfg(feature = "p0f-response")]
+            server: StreamHead::new(),
+        };
+        http_flows.insert(client_key, flow, FLOW_TTL);
     }
 
-    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-    {
-        use pnet::packet::tcp::TcpFlags;
+    let from_client = http_flows.contains_key(&client_key);
+    let key: FlowKey = if from_client {
+        client_key
+    } else {
+        (dst_ip, src_ip, dst_port, src_port)
+    };
+    let Some(flow) = http_flows.get_mut(&key) else {
+        return Ok(observable_http_package);
+    };
 
-        let src_port: u16 = tcp.get_source();
-        let dst_port: u16 = tcp.get_destination();
-        let flags = tcp.get_flags();
-        let mut observable_http_package = ObservableHttpPackage::empty();
+    #[cfg(feature = "p0f-response")]
+    if syn && !from_client {
+        flow.server.begin(tcp.get_sequence());
+    }
 
-        // Only a client SYN starts a flow, so client and server are never swapped.
-        // A new SYN on the same ports starts it over.
-        let client_key: FlowKey = (src_ip, dst_ip, src_port, dst_port);
-        let syn = flags & TcpFlags::SYN != 0;
-        if syn && flags & TcpFlags::ACK == 0 {
-            #[cfg_attr(not(feature = "p0f-request"), allow(unused_mut))]
-            let mut flow = TcpFlow::new();
+    let payload = tcp.payload();
+    if !payload.is_empty() {
+        // SYN consumes one sequence number (TCP Fast Open data starts after it).
+        let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
+        if from_client {
             #[cfg(feature = "p0f-request")]
-            flow.client.begin(tcp.get_sequence());
-            http_flows.insert(client_key, flow, FLOW_TTL);
-        }
-
-        let from_client = http_flows.contains_key(&client_key);
-        let key: FlowKey = if from_client {
-            client_key
+            {
+                observable_http_package.http_request =
+                    flow.client
+                        .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                            read_head(data, is_not_http_request, |d| processors.parse_request(d))
+                        });
+            }
         } else {
-            (dst_ip, src_ip, dst_port, src_port)
-        };
-        let Some(flow) = http_flows.get_mut(&key) else {
-            return Ok(observable_http_package);
-        };
-
-        #[cfg(feature = "p0f-response")]
-        if syn && !from_client {
-            flow.server.begin(tcp.get_sequence());
-        }
-
-        let payload = tcp.payload();
-        if !payload.is_empty() {
-            // SYN consumes one sequence number (TCP Fast Open data starts after it).
-            let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
-            if from_client {
-                #[cfg(feature = "p0f-request")]
-                {
-                    observable_http_package.http_request =
-                        flow.client
-                            .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
-                                read_head(data, is_not_http_request, |d| {
-                                    processors.parse_request(d)
-                                })
-                            });
-                }
-            } else {
-                #[cfg(feature = "p0f-response")]
-                {
-                    observable_http_package.http_response =
-                        flow.server
-                            .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
-                                read_head(data, is_not_http_response, |d| {
-                                    processors.parse_response(d)
-                                })
-                            });
-                }
+            #[cfg(feature = "p0f-response")]
+            {
+                observable_http_package.http_response =
+                    flow.server
+                        .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                            read_head(data, is_not_http_response, |d| processors.parse_response(d))
+                        });
             }
         }
-
-        if flags & TcpFlags::FIN != 0 {
-            flow.close(from_client);
-        }
-        if flow.is_done() || flags & TcpFlags::RST != 0 {
-            http_flows.remove(&key);
-        }
-
-        Ok(observable_http_package)
     }
+
+    if flags & TcpFlags::FIN != 0 {
+        flow.close(from_client);
+    }
+    if flow.is_done() || flags & TcpFlags::RST != 0 {
+        http_flows.remove(&key);
+    }
+
+    Ok(observable_http_package)
 }

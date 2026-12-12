@@ -117,6 +117,13 @@ fn test_segments_across_the_sequence_wrap_are_ordered() {
 }
 
 #[test]
+fn test_from_syn_starts_after_the_syn() {
+    let mut stream = StreamHead::from_syn(99);
+    assert_eq!(stream.feed(104, b"/abc", LIMIT, reader(8)), None);
+    assert_eq!(stream.feed(100, b"GET ", LIMIT, reader(8)), Some(b"GET /abc".to_vec()));
+}
+
+#[test]
 fn test_a_new_syn_before_any_data_moves_the_start() {
     let mut stream = StreamHead::new();
     stream.begin(99);

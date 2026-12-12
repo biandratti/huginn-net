@@ -248,51 +248,22 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 ### Statistics
 
 ```rust
-let stats = analyzer.stats(); // cheap handle: clone it, read it from any thread
-// ... analyze_network / analyze_pcap runs on another thread ...
+let stats = analyzer.stats(); // clone it and read it from any thread
+// ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
 // tcp: packets=16 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
 // http: packets=16 processed=16 filtered=0 errors=0 results[request=1 response=1]
 // tls: packets=16 processed=16 filtered=0 errors=0 results[client_hello=0]
 ```
 
-`stats().snapshot()` returns a `HuginnNetStats` with one `AnalyzerStats` block per protocol
-(`tcp`, `http`, `tls`; `None` for a protocol disabled in `AnalysisConfig`), counted as that
-protocol's own crate counts:
-
-- every packet is `processed` once per enabled protocol; a packet rejected by the filter is
-  `filtered` for all of them;
-- `errors` go to the protocol that failed; a packet whose IP or TCP header cannot be read is an
-  error for all of them; a packet that is not TCP is no error and produces nothing;
-- `results` count what was sent on the channel, per kind. Only packets that carry at least one
-  fingerprint produce a `FingerprintResult`.
-
-The counters are monotonic and cumulative over every `analyze_*` call. `metrics()` reports the
-blocks of every enabled protocol (attribute `protocol`) for an OpenTelemetry or Prometheus
-bridge; see the protocol crates' READMEs and `huginn_net::metrics::CATALOG`.
+One block per enabled protocol, with the same counters as that protocol's crate. To export them,
+use `snapshot().metrics()`; `huginn_net::metrics::CATALOG` lists every metric.
 
 ### Stopping
 
-`analyze_network` and `analyze_pcap` go through this lifecycle, configured with
-`with_shutdown(ShutdownConfig { .. })`:
-
-```text
-  RUNNING      capture and process packets
-     |
-     | cancel signal                               end of input (pcap)
-     v                                                    |
-  DRAINING     keep capturing and processing              |
-     |         for drain_delay                            |
-     |                                                    |
-     | drain_delay elapsed, or end of input               |
-     v                                                    |
-  STOPPED      analyze_network / analyze_pcap returns <---+
-```
-
-`drain_delay` (default: 0) keeps capturing after the cancel signal, so connections in progress
-can complete. Zero skips DRAINING. Capture notices the cancel signal within 100 ms even when no
-traffic arrives. This analyzer is sequential, so `shutdown_timeout` does not apply; see the
-protocol crates for parallel mode and its FINISHING phase.
+`with_shutdown(ShutdownConfig { drain_delay, .. })`: `drain_delay` (default 0) keeps capturing
+after the cancel signal, so open connections can finish. This analyzer is sequential, so
+`shutdown_timeout` does not apply.
 
 > **Note:** This crate provides sequential (single-threaded) analysis for all protocols. For production high-throughput scenarios, use the protocol-specific crates (`huginn-net-tcp`, `huginn-net-http`, `huginn-net-tls`) with their optimized parallel processing modes.
 

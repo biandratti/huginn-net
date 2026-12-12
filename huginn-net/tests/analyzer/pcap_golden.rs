@@ -32,10 +32,6 @@ struct TcpAnalysisSnapshot {
     syn: Option<SynSnapshot>,
     syn_ack: Option<SynAckSnapshot>,
     mtu: Option<MtuSnapshot>,
-    #[allow(dead_code)]
-    client_uptime: Option<serde_json::Value>,
-    #[allow(dead_code)]
-    server_uptime: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize, Debug)]

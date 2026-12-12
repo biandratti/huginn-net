@@ -7,10 +7,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::{Kind, paint};
+use crate::{Kind, paint};
 
 /// Log target of the periodic statistics while the table is shown. Sent to the log file only.
-pub const STATS_TARGET: &str = concat!(module_path!(), "::stats");
+pub(crate) const STATS_TARGET: &str = concat!(module_path!(), "::stats");
 
 /// How often the table is redrawn.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -58,7 +58,7 @@ fn set_block(lines: Vec<String>) {
 }
 
 /// Writes output above the block.
-pub fn print_above(out: &mut impl Write, text: &str) {
+pub(crate) fn print_above(out: &mut impl Write, text: &str) {
     let block = block();
     let mut stdout = io::stdout().lock();
     erase(&block, &mut stdout);
@@ -70,7 +70,7 @@ pub fn print_above(out: &mut impl Write, text: &str) {
 }
 
 /// Stderr writer that keeps log lines above the block.
-pub struct StderrAboveStatus;
+pub(crate) struct StderrAboveStatus;
 
 impl Write for StderrAboveStatus {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -286,7 +286,6 @@ impl Table {
         if seconds <= 0.0 {
             return "-".to_string();
         }
-        #[allow(clippy::cast_precision_loss)]
         let per_second = delta as f64 / seconds;
         format!("{}/s", compact(per_second))
     }

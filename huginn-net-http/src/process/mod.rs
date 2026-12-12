@@ -7,6 +7,10 @@ pub use processor::HttpPacketProcessor;
 use self::flow as http_process;
 use crate::error::HuginnNetHttpError;
 use crate::http::ObservedOsSource;
+#[cfg(feature = "p0f-request")]
+use crate::http::observable::ObservableHttpRequest;
+#[cfg(feature = "p0f-response")]
+use crate::http::observable::ObservableHttpResponse;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::http::{MatchedSignatureNotes, build_params};
 #[cfg(feature = "p0f-request")]
@@ -109,10 +113,6 @@ fn create_observable_package_ipv6(
     Ok(ObservablePackage { source, destination, http_result })
 }
 
-#[cfg_attr(
-    not(any(feature = "p0f-request", feature = "p0f-response")),
-    allow(unused_mut)
-)]
 fn build_http_result(
     http_package: ObservableHttpPackage,
     source: IpPort,
@@ -125,100 +125,116 @@ fn build_http_result(
     #[cfg(all(feature = "p0f-response", not(feature = "p0f-request")))]
     let _ = os_source;
 
-    let mut http_result = HttpAnalysisResult::empty();
-
-    #[cfg(feature = "p0f-request")]
-    if let Some(http_request) = http_package.http_request {
-        let (browser_quality, notes, req_match) = match matcher {
-            Some(m) => match m.match_http_request(&http_request.matching) {
-                Some(req_match) => {
-                    let notes = MatchedSignatureNotes {
-                        dishonest: req_match.dishonest,
-                        generic: req_match.browser.kind == OsKind::Generic,
-                    };
-                    (
-                        BrowserQualityMatched {
-                            browser: Some(req_match.browser.clone()),
-                            quality: MatchQuality::Matched(req_match.rank.clone()),
-                        },
-                        Some(notes),
-                        Some(req_match),
-                    )
-                }
-                None => (
-                    BrowserQualityMatched { browser: None, quality: MatchQuality::NotMatched },
-                    None,
-                    None,
-                ),
-            },
-            None => (
-                BrowserQualityMatched { browser: None, quality: MatchQuality::Disabled },
-                None,
-                None,
-            ),
-        };
-
-        let owned_os = os_source.and_then(|s| s.observed_os(source.ip, source.port));
-        let observed = match (os_source, owned_os.as_ref()) {
-            (None, _) => ObservedOsInput::NoSource,
-            (Some(_), None) => ObservedOsInput::Missing,
-            (Some(_), Some(os)) => ObservedOsInput::Present(os),
-        };
-
-        let request_output = HttpRequestOutput {
-            source,
-            destination,
-            lang: http_request.lang.clone(),
-            params: build_params(&http_request.matching.expsw, notes),
-            browser_matched: browser_quality,
-            ua_os: check_ua_os_agreement(
-                http_request.user_agent.as_deref(),
-                req_match.as_ref(),
-                matcher,
-                observed,
-            ),
-            sig: http_request,
-        };
-        http_result.http_request = Some(request_output);
+    HttpAnalysisResult {
+        #[cfg(feature = "p0f-request")]
+        http_request: http_package.http_request.map(|http_request| {
+            request_output(http_request, source, destination, matcher, os_source)
+        }),
+        #[cfg(feature = "p0f-response")]
+        http_response: http_package
+            .http_response
+            .map(|http_response| response_output(http_response, source, destination, matcher)),
     }
+}
 
-    #[cfg(feature = "p0f-response")]
-    if let Some(http_response) = http_package.http_response {
-        let (web_server_quality, notes) = match matcher {
-            Some(m) => match m.match_http_response(&http_response.matching) {
-                Some(resp_match) => {
-                    let notes = MatchedSignatureNotes {
-                        dishonest: resp_match.dishonest,
-                        generic: resp_match.web_server.kind == OsKind::Generic,
-                    };
-                    (
-                        WebServerQualityMatched {
-                            web_server: Some(resp_match.web_server),
-                            quality: MatchQuality::Matched(resp_match.rank),
-                        },
-                        Some(notes),
-                    )
-                }
-                None => (
-                    WebServerQualityMatched { web_server: None, quality: MatchQuality::NotMatched },
-                    None,
-                ),
-            },
+#[cfg(feature = "p0f-request")]
+fn request_output(
+    http_request: ObservableHttpRequest,
+    source: IpPort,
+    destination: IpPort,
+    matcher: Option<&dyn HttpMatcher>,
+    os_source: Option<&dyn ObservedOsSource>,
+) -> HttpRequestOutput {
+    let (browser_quality, notes, req_match) = match matcher {
+        Some(m) => match m.match_http_request(&http_request.matching) {
+            Some(req_match) => {
+                let notes = MatchedSignatureNotes {
+                    dishonest: req_match.dishonest,
+                    generic: req_match.browser.kind == OsKind::Generic,
+                };
+                (
+                    BrowserQualityMatched {
+                        browser: Some(req_match.browser.clone()),
+                        quality: MatchQuality::Matched(req_match.rank.clone()),
+                    },
+                    Some(notes),
+                    Some(req_match),
+                )
+            }
             None => (
-                WebServerQualityMatched { web_server: None, quality: MatchQuality::Disabled },
+                BrowserQualityMatched { browser: None, quality: MatchQuality::NotMatched },
+                None,
                 None,
             ),
-        };
+        },
+        None => (
+            BrowserQualityMatched { browser: None, quality: MatchQuality::Disabled },
+            None,
+            None,
+        ),
+    };
 
-        let response_output = HttpResponseOutput {
-            source,
-            destination,
-            params: build_params(&http_response.matching.expsw, notes),
-            web_server_matched: web_server_quality,
-            sig: http_response,
-        };
-        http_result.http_response = Some(response_output);
+    let owned_os = os_source.and_then(|s| s.observed_os(source.ip, source.port));
+    let observed = match (os_source, owned_os.as_ref()) {
+        (None, _) => ObservedOsInput::NoSource,
+        (Some(_), None) => ObservedOsInput::Missing,
+        (Some(_), Some(os)) => ObservedOsInput::Present(os),
+    };
+
+    HttpRequestOutput {
+        source,
+        destination,
+        lang: http_request.lang.clone(),
+        params: build_params(&http_request.matching.expsw, notes),
+        browser_matched: browser_quality,
+        ua_os: check_ua_os_agreement(
+            http_request.user_agent.as_deref(),
+            req_match.as_ref(),
+            matcher,
+            observed,
+        ),
+        sig: http_request,
     }
+}
 
-    http_result
+#[cfg(feature = "p0f-response")]
+fn response_output(
+    http_response: ObservableHttpResponse,
+    source: IpPort,
+    destination: IpPort,
+    matcher: Option<&dyn HttpMatcher>,
+) -> HttpResponseOutput {
+    let (web_server_quality, notes) = match matcher {
+        Some(m) => match m.match_http_response(&http_response.matching) {
+            Some(resp_match) => {
+                let notes = MatchedSignatureNotes {
+                    dishonest: resp_match.dishonest,
+                    generic: resp_match.web_server.kind == OsKind::Generic,
+                };
+                (
+                    WebServerQualityMatched {
+                        web_server: Some(resp_match.web_server),
+                        quality: MatchQuality::Matched(resp_match.rank),
+                    },
+                    Some(notes),
+                )
+            }
+            None => (
+                WebServerQualityMatched { web_server: None, quality: MatchQuality::NotMatched },
+                None,
+            ),
+        },
+        None => (
+            WebServerQualityMatched { web_server: None, quality: MatchQuality::Disabled },
+            None,
+        ),
+    };
+
+    HttpResponseOutput {
+        source,
+        destination,
+        params: build_params(&http_response.matching.expsw, notes),
+        web_server_matched: web_server_quality,
+        sig: http_response,
+    }
 }

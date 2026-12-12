@@ -468,6 +468,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "huginn-net-db",
+ "huginn-net-examples-support",
  "huginn-net-http",
  "huginn-net-tcp",
  "huginn-net-tls",
@@ -477,8 +478,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 
@@ -497,6 +496,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "huginn-net-examples-support"
+version = "2.2.2"
+dependencies = [
+ "clap",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "huginn-net-http"
 version = "2.2.2"
 dependencies = [
@@ -506,6 +515,7 @@ dependencies = [
  "ctrlc",
  "hpack-patched",
  "huginn-net-db",
+ "huginn-net-examples-support",
  "lazy_static",
  "pcap-file",
  "pnet",
@@ -514,8 +524,6 @@ dependencies = [
  "sha2",
  "thiserror",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 
@@ -528,14 +536,13 @@ dependencies = [
  "crossbeam-channel",
  "ctrlc",
  "huginn-net-db",
+ "huginn-net-examples-support",
  "pcap-file",
  "pnet",
  "serde",
  "serde_json",
  "thiserror",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 
@@ -547,6 +554,7 @@ dependencies = [
  "criterion",
  "crossbeam-channel",
  "ctrlc",
+ "huginn-net-examples-support",
  "pcap-file",
  "pnet",
  "serde",
@@ -555,8 +563,6 @@ dependencies = [
  "thiserror",
  "tls-parser",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 

@@ -34,7 +34,7 @@
 //! | `json`    | No      | Enables [`serde::Serialize`] on [`TcpAnalysisResult`] and TCP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
 //! When a build disables every feature that would consume a packet's side
-//! (request or response), `visit_tcp` short-circuits before parsing TCP
+//! (request or response), packet processing short-circuits before parsing TCP
 //! options. SYN-only builds therefore pay zero per-packet cost for SYN+ACK
 //! traffic. SYN+ACK-only builds still parse SYNs far enough to record the
 //! client's MSS for the response's window divisors, but emit no client signal.

@@ -427,17 +427,6 @@ fn handle_http_tcp_tlc(
     destination: IpPort,
 ) -> Result<ObservablePackage, HuginnNetError> {
     match (http_response, tcp_response, tls_response) {
-        #[cfg_attr(
-            not(any(
-                feature = "tcp-syn",
-                feature = "tcp-syn-ack",
-                feature = "tcp-mtu",
-                feature = "tcp-uptime",
-                feature = "http-p0f-request",
-                feature = "http-p0f-response"
-            )),
-            allow(unused_variables)
-        )]
         (Ok(http_package), Ok(tcp_package), Ok(tls_package)) => {
             #[cfg(not(any(
                 feature = "tcp-syn",
