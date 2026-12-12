@@ -227,7 +227,7 @@ fn test_parallel_run_stops_when_receiver_gone() {
     let mut route = 0u8;
     let endless = move || {
         route ^= 1;
-        Next::<String>::Packet(packet(route, RESULT_A))
+        Next::<io::Error>::Packet(packet(route, RESULT_A))
     };
     run(
         endless,
@@ -248,11 +248,45 @@ fn test_sequential_run_stops_when_receiver_gone() {
     let (tx, rx) = mpsc::channel();
     drop(rx);
     let counters = Counters::for_processor::<TestProcessor>(None);
-    let endless = || Next::<String>::Packet(packet(0, RESULT_A));
+    let endless = || Next::<io::Error>::Packet(packet(0, RESULT_A));
     run(endless, None, &shutdown(LONG), None, TestProcessor::new, &tx, &counters)
         .unwrap_or_else(|e| panic!("run failed: {e}"));
 
     assert_eq!(counters.snapshot().processed, 1);
+}
+
+/// A fatal read error stops capture; packets read before it are still processed.
+#[test]
+fn test_fatal_read_error_ends_the_run_after_the_queues() {
+    for parallel_config in [None, Some(parallel(2, 1000))] {
+        let (tx, rx) = mpsc::channel();
+        let counters = Counters::for_processor::<TestProcessor>(parallel_config.as_ref());
+        let mut steps = vec![
+            Next::Packet(packet(0, RESULT_A)),
+            Next::Packet(packet(1, RESULT_A)),
+            Next::Fatal(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            Next::Packet(packet(0, RESULT_A)),
+        ]
+        .into_iter();
+        let result = run(
+            || steps.next().unwrap_or(Next::End),
+            None,
+            &shutdown(LONG),
+            parallel_config.as_ref(),
+            TestProcessor::new,
+            &tx,
+            &counters,
+        );
+
+        match result {
+            Err(e) => assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof),
+            Ok(()) => panic!("fatal read error not returned"),
+        }
+        let stats = counters.snapshot();
+        assert_accounted(&stats);
+        assert_eq!(stats.processed, 2);
+        assert_eq!(rx.try_iter().count(), 2);
+    }
 }
 
 /// Counters are cumulative over every run of an analyzer.

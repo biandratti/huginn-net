@@ -325,8 +325,7 @@ impl<'a> HuginnNet<'a> {
                     true
                 }
             }
-        });
-        Ok(())
+        })
     }
 
     /// Captures and analyzes packets on the specified network interface.
@@ -400,7 +399,8 @@ impl<'a> HuginnNet<'a> {
     /// - `cancel_signal`: Optional `Arc<AtomicBool>` to signal graceful shutdown.
     ///
     /// # Errors
-    /// - If the PCAP file cannot be opened or read.
+    /// - If the PCAP file cannot be opened, or a packet cannot be read (for example a truncated
+    ///   file). Packets read before the error are still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,
@@ -417,9 +417,9 @@ impl<'a> HuginnNet<'a> {
         self.process_with(
             move || match pcap_reader.next_packet() {
                 Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
-                Some(Err(e)) => Next::Error(HuginnNetError::MissConfiguration(format!(
-                    "Error reading PCAP packet: {e}"
-                ))),
+                Some(Err(e)) => {
+                    Next::Fatal(HuginnNetError::Parse(format!("Error reading PCAP packet: {e}")))
+                }
                 None => Next::End,
             },
             sender,

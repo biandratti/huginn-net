@@ -301,8 +301,9 @@ impl<P: Processor> Worker<P> {
 ///
 /// # Errors
 ///
-/// `InvalidInput` if `counters` do not match the mode, or the thread spawn error.
-pub fn run<P: Processor, E: fmt::Display>(
+/// `InvalidInput` if `counters` do not match the mode, the thread spawn error, or the error of
+/// `Next::Fatal`, returned after the workers finish their queues.
+pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
     source: impl FnMut() -> Next<E>,
     cancel: Option<&AtomicBool>,
     shutdown: &ShutdownConfig,
@@ -310,12 +311,14 @@ pub fn run<P: Processor, E: fmt::Display>(
     mut make: impl FnMut() -> P,
     results: &mpsc::Sender<P::Output>,
     counters: &Arc<Counters>,
-) -> io::Result<()> {
+) -> Result<(), E> {
     match parallel {
         Some(config) => {
             let mut pool = WorkerPool::new(config, make, results, counters)?;
-            run_capture(source, cancel, shutdown.drain_delay, |packet| pool.dispatch(packet));
+            let read =
+                run_capture(source, cancel, shutdown.drain_delay, |packet| pool.dispatch(packet));
             pool.finish(shutdown.shutdown_timeout);
+            read
         }
         None => {
             let counters = match counters.worker(0) {
@@ -324,14 +327,14 @@ pub fn run<P: Processor, E: fmt::Display>(
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
                         "the counters were built for parallel mode",
-                    ));
+                    )
+                    .into());
                 }
             };
             let mut processor = make();
             run_capture(source, cancel, shutdown.drain_delay, |packet| {
                 process_one(&mut processor, &packet, results, counters)
-            });
+            })
         }
     }
-    Ok(())
 }

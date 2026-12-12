@@ -4,6 +4,7 @@
 
 use crate::lib::shared::pool::{Outcome, Processor};
 use crate::lib::shared::shutdown::Next;
+use std::io;
 use std::num::NonZeroUsize;
 use std::sync::mpsc;
 use std::thread;
@@ -74,7 +75,7 @@ pub(crate) fn packet(route: u8, code: u8) -> Vec<u8> {
 }
 
 /// A source that returns `packets`, then end of input.
-pub(crate) fn source(packets: Vec<Vec<u8>>) -> impl FnMut() -> Next<String> {
+pub(crate) fn source(packets: Vec<Vec<u8>>) -> impl FnMut() -> Next<io::Error> {
     let mut packets = packets.into_iter();
     move || packets.next().map_or(Next::End, Next::Packet)
 }

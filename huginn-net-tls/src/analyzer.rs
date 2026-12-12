@@ -211,7 +211,9 @@ impl HuginnNetTls {
     /// Analyzes packets from a PCAP file.
     ///
     /// # Errors
-    /// - If the PCAP file cannot be opened or read.
+    ///
+    /// If the file cannot be opened, or a packet cannot be read (for example a truncated file).
+    /// Packets read before the error are still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,
@@ -227,7 +229,7 @@ impl HuginnNetTls {
             move || match pcap_reader.next_packet() {
                 Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
                 Some(Err(e)) => {
-                    Next::Error(HuginnNetTlsError::Parse(format!("Error reading PCAP packet: {e}")))
+                    Next::Fatal(HuginnNetTlsError::Parse(format!("Error reading PCAP packet: {e}")))
                 }
                 None => Next::End,
             },

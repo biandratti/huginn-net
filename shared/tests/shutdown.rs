@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 fn test_run_capture_stops_at_end_of_input() {
     let mut packets = vec![vec![1u8], vec![2u8], vec![3u8]].into_iter();
     let mut seen = Vec::new();
-    run_capture::<String>(
+    let read = run_capture::<String>(
         || packets.next().map_or(Next::End, Next::Packet),
         None,
         Duration::ZERO,
@@ -17,6 +17,7 @@ fn test_run_capture_stops_at_end_of_input() {
             true
         },
     );
+    assert_eq!(read, Ok(()));
     assert_eq!(seen, vec![vec![1u8], vec![2u8], vec![3u8]]);
 }
 
@@ -30,7 +31,7 @@ fn test_run_capture_continues_after_read_errors() {
     ]
     .into_iter();
     let mut seen = 0usize;
-    run_capture(
+    let read = run_capture(
         || steps.next().unwrap_or(Next::End),
         None,
         Duration::ZERO,
@@ -39,13 +40,14 @@ fn test_run_capture_continues_after_read_errors() {
             true
         },
     );
+    assert_eq!(read, Ok(()));
     assert_eq!(seen, 2);
 }
 
 #[test]
 fn test_run_capture_stops_when_handler_refuses() {
     let mut handled = 0usize;
-    run_capture::<String>(
+    let read = run_capture::<String>(
         || Next::Packet(vec![0u8]),
         None,
         Duration::ZERO,
@@ -54,6 +56,7 @@ fn test_run_capture_stops_when_handler_refuses() {
             handled < 3
         },
     );
+    assert_eq!(read, Ok(()));
     assert_eq!(handled, 3);
 }
 
@@ -68,7 +71,7 @@ fn test_run_capture_sees_cancel_without_traffic() {
     });
 
     let start = Instant::now();
-    run_capture::<String>(
+    let read = run_capture::<String>(
         || {
             thread::sleep(Duration::from_millis(1));
             Next::Idle
@@ -77,6 +80,7 @@ fn test_run_capture_sees_cancel_without_traffic() {
         Duration::ZERO,
         |_| true,
     );
+    assert_eq!(read, Ok(()));
     let _ = setter.join();
     assert!(start.elapsed() < Duration::from_secs(5), "capture did not stop on cancel");
 }
@@ -88,7 +92,7 @@ fn test_run_capture_keeps_capturing_for_drain_delay() {
     let drain_delay = Duration::from_millis(100);
     let mut handled = 0usize;
     let start = Instant::now();
-    run_capture::<String>(
+    let read = run_capture::<String>(
         || {
             thread::sleep(Duration::from_millis(5));
             Next::Packet(vec![0u8])
@@ -100,6 +104,7 @@ fn test_run_capture_keeps_capturing_for_drain_delay() {
             true
         },
     );
+    assert_eq!(read, Ok(()));
     let elapsed = start.elapsed();
     assert!(elapsed >= drain_delay, "stopped before the drain delay: {elapsed:?}");
     assert!(elapsed < Duration::from_secs(5), "did not stop after the drain delay");
@@ -110,7 +115,7 @@ fn test_run_capture_keeps_capturing_for_drain_delay() {
 fn test_run_capture_without_drain_delay_stops_at_once() {
     let cancel = AtomicBool::new(true);
     let mut handled = 0usize;
-    run_capture::<String>(
+    let read = run_capture::<String>(
         || Next::Packet(vec![0u8]),
         Some(&cancel),
         Duration::ZERO,
@@ -119,5 +124,28 @@ fn test_run_capture_without_drain_delay_stops_at_once() {
             true
         },
     );
+    assert_eq!(read, Ok(()));
     assert_eq!(handled, 0);
+}
+
+#[test]
+fn test_run_capture_stops_on_fatal_read_error() {
+    let mut steps = vec![
+        Next::Packet(vec![1u8]),
+        Next::Fatal("truncated".to_string()),
+        Next::Packet(vec![2u8]),
+    ]
+    .into_iter();
+    let mut seen = Vec::new();
+    let read = run_capture(
+        || steps.next().unwrap_or(Next::End),
+        None,
+        Duration::ZERO,
+        |packet| {
+            seen.push(packet);
+            true
+        },
+    );
+    assert_eq!(read, Err("truncated".to_string()));
+    assert_eq!(seen, vec![vec![1u8]]);
 }

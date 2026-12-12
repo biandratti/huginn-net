@@ -3,12 +3,12 @@
 //! ```text
 //!   RUNNING      capture and process packets
 //!      |
-//!      | cancel signal                               end of input (pcap)
+//!      | cancel signal                    end of input or read error (pcap)
 //!      v                                                    |
 //!   DRAINING     keep capturing and processing              |
 //!      |         for drain_delay                            |
 //!      |                                                    |
-//!      | drain_delay elapsed, or end of input               |
+//!      | drain_delay elapsed, end of input or read error    |
 //!      v                                                    |
 //!   FINISHING    capture stopped; workers finish the  <-----+
 //!      |         packets already in their queues
@@ -22,6 +22,7 @@
 //! - DRAINING is skipped when `drain_delay` is zero.
 //! - FINISHING is immediate in sequential mode (no queue).
 //! - Packets cut at the `shutdown_timeout` deadline are counted as `discarded`.
+//! - After a pcap read error, `analyze_pcap` returns that error once STOPPED.
 
 use std::fmt::Display;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,16 +58,22 @@ pub enum Next<E> {
     End,
     /// Read error; capture continues.
     Error(E),
+    /// Read error the source cannot recover from; capture stops.
+    Fatal(E),
 }
 
 /// Passes packets from `source` to `handle` until end of input, `handle` returns `false`, or
-/// `drain_delay` after `cancel`. Read errors are logged and skipped.
+/// `drain_delay` after `cancel`. `Next::Error` is logged and skipped.
+///
+/// # Errors
+///
+/// The error of `Next::Fatal`.
 pub fn run_capture<E: Display>(
     mut source: impl FnMut() -> Next<E>,
     cancel: Option<&AtomicBool>,
     drain_delay: Duration,
     mut handle: impl FnMut(Vec<u8>) -> bool,
-) {
+) -> Result<(), E> {
     // Set on cancel. Inner `None`: the delay overflowed, capture runs until end of input.
     let mut stop_at: Option<Option<Instant>> = None;
     loop {
@@ -77,19 +84,20 @@ pub fn run_capture<E: Display>(
         if let Some(Some(deadline)) = stop_at {
             if Instant::now() >= deadline {
                 debug!("Capture stopped");
-                return;
+                return Ok(());
             }
         }
         match source() {
             Next::Packet(packet) => {
                 if !handle(packet) {
                     error!("Receiver dropped, stopping packet processing");
-                    return;
+                    return Ok(());
                 }
             }
             Next::Idle => {}
-            Next::End => return,
+            Next::End => return Ok(()),
             Next::Error(e) => error!("Failed to read packet: {e}"),
+            Next::Fatal(e) => return Err(e),
         }
     }
 }

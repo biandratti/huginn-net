@@ -96,6 +96,9 @@ Only if you call these directly:
   (for example rotated capture files) is not reported. Feed them through one call.
 - **A packet that is not TCP** is no longer an error: it counts as processed.
 - **Live capture** notices the cancel signal within 100 ms, even without traffic.
+- **A pcap packet that cannot be read** (for example a truncated file) ends `analyze_pcap` with an
+  error, after the packets read before it are processed. Before, the error was logged in an
+  endless loop.
 
 ---
 
