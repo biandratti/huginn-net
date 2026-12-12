@@ -3,10 +3,18 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "saturday"
-      time: "09:00"
-    open-pull-requests-limit: 5
+      interval: "daily"
+    groups:
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # sha2 >= 0.11.1 requires rustc 1.88; MSRV is 1.85
+      - dependency-name: "sha2"
+        versions: [">=0.11.1"]
     assignees:
       - "biandratti"
     labels:
@@ -19,12 +27,19 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "saturday"
-      time: "09:00"
-    open-pull-requests-limit: 3
+      interval: "daily"
+    groups:
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
     assignees:
       - "biandratti"
     labels:
       - "dependencies"
       - "github-actions"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
