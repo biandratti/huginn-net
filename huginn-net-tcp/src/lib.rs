@@ -34,7 +34,7 @@
 //! | `json`    | No      | Enables [`serde::Serialize`] on [`TcpAnalysisResult`] and TCP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
 //! When a build disables every feature that would consume a packet's side
-//! (request or response), `visit_tcp` short-circuits before parsing TCP
+//! (request or response), packet processing short-circuits before parsing TCP
 //! options. SYN-only builds therefore pay zero per-packet cost for SYN+ACK
 //! traffic. SYN+ACK-only builds still parse SYNs far enough to record the
 //! client's MSS for the response's window divisors, but emit no client signal.
@@ -48,6 +48,17 @@
 //! # Cherry-pick only what you need (smallest possible build).
 //! huginn-net-tcp = { version = "2.0.0", features = ["syn"] }
 //! ```
+//!
+//! ## Parallel mode and statistics
+//!
+//! [`HuginnNetTcp::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers by
+//! connection.
+//!
+//! [`HuginnNetTcp::stats`] returns a [`StatsHandle`]. Its [`StatsHandle::snapshot`] is an
+//! [`AnalyzerStats`], with [`PoolStats`] in parallel mode. Use [`AnalyzerStats::metrics`] and
+//! [`metrics::CATALOG`] for telemetry export.
+//!
+//! [`HuginnNetTcp::with_shutdown`] takes a [`ShutdownConfig`].
 
 pub mod analyzer;
 pub mod error;
@@ -58,6 +69,8 @@ pub mod mtu;
 pub mod output;
 pub mod parser;
 pub mod process;
+#[doc(hidden)]
+pub mod shared;
 pub mod tcp;
 #[cfg(feature = "uptime")]
 pub mod uptime;
@@ -69,8 +82,12 @@ pub use filter::*;
 #[cfg(feature = "mtu")]
 pub use mtu::ObservableMtu;
 pub use output::*;
+#[doc(hidden)]
+pub use process::TcpPacketProcessor;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
-pub use process::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
+pub use shared::pool::{InvalidConfig, ParallelConfig};
+pub use shared::shutdown::ShutdownConfig;
+pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
 pub use tcp::observable::{ObservableTcp, TcpObservation};
 #[cfg(feature = "uptime")]
 pub use uptime::{
@@ -107,8 +124,12 @@ pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
 
-pub mod parallel {
-    pub use crate::process::parallel::*;
+/// Every metric [`AnalyzerStats::metrics`] can report, for backends that register them up front.
+pub mod metrics {
+    pub use crate::shared::stats::{
+        CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
+        PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+    };
 }
 
 pub mod raw_filter {

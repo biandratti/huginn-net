@@ -339,15 +339,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "deranged"
-version = "0.5.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
-dependencies = [
- "powerfmt",
-]
-
-[[package]]
 name = "derive-into-owned"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -468,6 +459,7 @@ dependencies = [
  "clap",
  "ctrlc",
  "huginn-net-db",
+ "huginn-net-examples-support",
  "huginn-net-http",
  "huginn-net-tcp",
  "huginn-net-tls",
@@ -477,8 +469,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 
@@ -497,6 +487,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "huginn-net-examples-support"
+version = "2.2.2"
+dependencies = [
+ "clap",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "huginn-net-http"
 version = "2.2.2"
 dependencies = [
@@ -506,6 +505,7 @@ dependencies = [
  "ctrlc",
  "hpack-patched",
  "huginn-net-db",
+ "huginn-net-examples-support",
  "lazy_static",
  "pcap-file",
  "pnet",
@@ -514,8 +514,6 @@ dependencies = [
  "sha2",
  "thiserror",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 
@@ -528,14 +526,13 @@ dependencies = [
  "crossbeam-channel",
  "ctrlc",
  "huginn-net-db",
+ "huginn-net-examples-support",
  "pcap-file",
  "pnet",
  "serde",
  "serde_json",
  "thiserror",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 
@@ -547,6 +544,7 @@ dependencies = [
  "criterion",
  "crossbeam-channel",
  "ctrlc",
+ "huginn-net-examples-support",
  "pcap-file",
  "pnet",
  "serde",
@@ -555,8 +553,6 @@ dependencies = [
  "thiserror",
  "tls-parser",
  "tracing",
- "tracing-appender",
- "tracing-subscriber",
  "ttl_cache",
 ]
 
@@ -741,12 +737,6 @@ checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "num-conv"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51d515d32fb182ee37cda2ccdcb92950d6a3c2893aa280e540671c2cd0f3b1d9"
 
 [[package]]
 name = "num-traits"
@@ -998,12 +988,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "powerfmt"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
-
-[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1212,12 +1196,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
-name = "symlink"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7973cce6668464ea31f176d85b13c7ab3bba2cb3b77a2ed26abd7801688010a"
-
-[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1277,37 +1255,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
 dependencies = [
  "cfg-if",
-]
-
-[[package]]
-name = "time"
-version = "0.3.45"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9e442fc33d7fdb45aa9bfeb312c095964abdf596f7567261062b2a7107aaabd"
-dependencies = [
- "deranged",
- "itoa",
- "num-conv",
- "powerfmt",
- "serde_core",
- "time-core",
- "time-macros",
-]
-
-[[package]]
-name = "time-core"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b36ee98fd31ec7426d599183e8fe26932a8dc1fb76ddb6214d05493377d34ca"
-
-[[package]]
-name = "time-macros"
-version = "0.2.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71e552d1249bf61ac2a52db88179fd0673def1e1ad8243a00d9ec9ed71fee3dd"
-dependencies = [
- "num-conv",
- "time-core",
 ]
 
 [[package]]
@@ -1373,19 +1320,6 @@ dependencies = [
  "pin-project-lite",
  "tracing-attributes",
  "tracing-core",
-]
-
-[[package]]
-name = "tracing-appender"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "050686193eb999b4bb3bc2acfa891a13da00f79734704c4b8b4ef1a10b368a3c"
-dependencies = [
- "crossbeam-channel",
- "symlink",
- "thiserror",
- "time",
- "tracing-subscriber",
 ]
 
 [[package]]

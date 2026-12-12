@@ -16,7 +16,7 @@ use huginn_net_tls::output::TlsClientOutput;
 ///
 /// This struct contains various optional outputs that can be derived
 /// from analyzing TCP, HTTP, and TLS packets.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct FingerprintResult {
     /// Information derived from TCP SYN packets.

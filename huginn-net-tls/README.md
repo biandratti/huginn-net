@@ -29,7 +29,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Official JA4 (TCP)** - FoxIO spec for TLS ClientHello on TCP
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 84.6K pps sequential, 608.8K pps parallel (8 cores) (fewer features enabled means higher throughput)
+- **High performance** - 86K pps full JA4 analysis, 89M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](../benches/README.md))
 - **Parallel processing** - Multi-threaded worker pool for production workloads
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TLS extensions, cipher suites, SNI, ALPN, and other observable signals for custom fingerprinting and analysis
@@ -119,14 +119,14 @@ fn main() -> Result<(), HuginnNetTlsError> {
     
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
     
-    // Live capture (use parallel mode for high throughput)
+    // Live capture (sequential here; see "Parallel mode" below)
     std::thread::spawn(move || {
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
         }
     });
     
-    // Or PCAP analysis (always use sequential mode)
+    // Or PCAP analysis (sequential or parallel)
     // std::thread::spawn(move || {
     //     if let Err(e) = analyzer.analyze_pcap("capture.pcap", sender, None) {
     //         eprintln!("Analysis error: {e}");
@@ -153,6 +153,61 @@ The library supports packet filtering to reduce processing overhead and focus on
 - **Subnet Filter**: Filter by CIDR subnets (supports IPv4 and IPv6)
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net-tls/latest/huginn_net_tls/filter/index.html) for complete details.
+
+### Parallel mode
+
+```rust
+use huginn_net_tls::{HuginnNetTls, ParallelConfig};
+
+let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
+let analyzer = HuginnNetTls::new(1000).with_parallel(config);
+```
+
+Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
+returning. Both directions of a connection always go to the same worker, which keeps the
+ClientHello reassembly state; `max_connections` applies per worker. When a worker's queue
+(default 1000 packets) is full, the packet is dropped and counted rather than slowing capture
+down.
+
+**When it helps:** with balanced traffic, many connections spread across the workers. In
+production, parallel mode was validated on such traffic and is the recommended mode for live
+capture. ClientHello processing is expensive, so the pool scales well: in the benchmarks, 8 workers processed ~3.0× the packets of sequential mode
+with 1,000 connections and ~3.5× with every packet its own flow, and nothing more with a single
+one
+([benches](../benches/README.md#many-flows)).
+
+### Statistics
+
+```rust
+let stats = analyzer.stats(); // clone it and read it from any thread
+// ... analyze_network / analyze_pcap runs ...
+println!("{}", stats.snapshot());
+// tls: packets=37 processed=37 filtered=0 errors=0 results[client_hello=1]
+```
+
+The snapshot counts packets (`processed`, `filtered`, `errors`) and the results sent, per kind. In
+parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and `discarded` (left in
+the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
+`snapshot().metrics()`; `metrics::CATALOG` lists every metric.
+
+### Stopping
+
+```rust
+use huginn_net_tls::{HuginnNetTls, ParallelConfig, ShutdownConfig};
+use std::time::Duration;
+
+let analyzer = HuginnNetTls::new(1000)
+    .with_parallel(ParallelConfig::new(4)?)
+    .with_shutdown(ShutdownConfig {
+        drain_delay: Duration::from_secs(2),
+        shutdown_timeout: Duration::from_secs(5),
+    });
+```
+
+- `drain_delay` (default 0): keeps capturing after the cancel signal, so open connections can
+  finish.
+- `shutdown_timeout` (default 5 s, parallel mode): time for the workers to process the packets
+  still queued. The rest count as `discarded`.
 
 ### Example Output
 

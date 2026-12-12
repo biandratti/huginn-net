@@ -165,6 +165,24 @@ jobs:
       - name: Check benchmarks
         run: cargo check --benches -p huginn-net --features full
 
+  package:
+    name: Package ${{ matrix.crate }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        crate: [huginn-net-tcp, huginn-net-http, huginn-net-tls]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      # src/shared is a symlink to ../../shared/src; catch packaging breakage before publish.
+      - name: Package ${{ matrix.crate }}
+        run: cargo package -p ${{ matrix.crate }}
+
   feature-matrix:
     name: Feature matrix
     runs-on: ubuntu-latest

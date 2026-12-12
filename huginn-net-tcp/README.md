@@ -24,7 +24,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Same accuracy as p0f** - Validated against extensive device testing
 - **Pure Rust implementation** - No system libraries required
-- **Exceptional performance** - 1.25M pps for full analysis, 166.7M pps detection (fewer features enabled means higher throughput)
+- **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TCP signatures, MTU values, uptime data, and other observable signals for custom fingerprinting and analysis
@@ -136,14 +136,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (sender, receiver) = mpsc::channel::<TcpAnalysisResult>();
 
-    // Live capture (use parallel mode for high throughput)
+    // Live capture (sequential here; see "Parallel mode" below)
     std::thread::spawn(move || {
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
         }
     });
 
-    // Or PCAP analysis (always use sequential mode)
+    // Or PCAP analysis (sequential or parallel)
     // std::thread::spawn(move || {
     //     if let Err(e) = analyzer.analyze_pcap("capture.pcap", sender, None) {
     //         eprintln!("Analysis error: {e}");
@@ -208,6 +208,59 @@ The library supports packet filtering to reduce processing overhead and focus on
 - **Subnet Filter**: Filter by CIDR subnets (supports IPv4 and IPv6)
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net-tcp/latest/huginn_net_tcp/filter/index.html) for complete details.
+
+### Parallel mode
+
+```rust
+use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
+
+let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
+let analyzer = HuginnNetTcp::new(1000).with_parallel(config);
+```
+
+Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
+returning. Both directions of a connection always go to the same worker, which keeps that
+connection's state (the SYN's MSS for the SYN+ACK, uptime samples); `max_connections` applies per worker. When a worker's queue (default 1000 packets) is
+full, the packet is dropped and counted rather than slowing capture down.
+
+**When it helps:** with balanced traffic, many connections spread across the workers. In
+production, parallel mode was validated on such traffic and is the recommended mode for live
+capture. The benchmarks measure the cost of each stage to compare changes; their pcap is one
+connection, so its parallel numbers show the dispatch cost, not the scaling
+([benches](../benches/README.md#parallel-mode)).
+
+### Statistics
+
+```rust
+let stats = analyzer.stats(); // clone it and read it from any thread
+// ... analyze_network / analyze_pcap runs ...
+println!("{}", stats.snapshot());
+// tcp: packets=43 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+```
+
+The snapshot counts packets (`processed`, `filtered`, `errors`) and the results sent, per kind. In
+parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and `discarded` (left in
+the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
+`snapshot().metrics()`; `metrics::CATALOG` lists every metric.
+
+### Stopping
+
+```rust
+use huginn_net_tcp::{HuginnNetTcp, ParallelConfig, ShutdownConfig};
+use std::time::Duration;
+
+let analyzer = HuginnNetTcp::new(1000)
+    .with_parallel(ParallelConfig::new(4)?)
+    .with_shutdown(ShutdownConfig {
+        drain_delay: Duration::from_secs(2),
+        shutdown_timeout: Duration::from_secs(5),
+    });
+```
+
+- `drain_delay` (default 0): keeps capturing after the cancel signal, so open connections can
+  finish.
+- `shutdown_timeout` (default 5 s, parallel mode): time for the workers to process the packets
+  still queued. The rest count as `discarded`.
 
 ### Example Output
 

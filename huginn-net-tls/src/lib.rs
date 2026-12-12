@@ -24,6 +24,15 @@
 //! # Core JA4 only, no stable variant.
 //! huginn-net-tls = "2.0.0"
 //! ```
+//!
+//! ## Parallel mode and statistics
+//!
+//! - [`HuginnNetTls::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers
+//!   by connection.
+//! - [`HuginnNetTls::stats`] returns a [`StatsHandle`]. [`StatsHandle::snapshot`] gives an
+//!   [`AnalyzerStats`], with [`PoolStats`] in parallel mode.
+//! - [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] are for telemetry exporters.
+//! - [`HuginnNetTls::with_shutdown`] takes a [`ShutdownConfig`].
 
 pub mod analyzer;
 pub mod error;
@@ -32,6 +41,8 @@ pub mod fingerprint;
 pub mod output;
 pub mod parser;
 pub mod process;
+#[doc(hidden)]
+pub mod shared;
 
 // Backward-compat module shims: re-export so old paths still compile
 // (types are the same objects, no mismatch)
@@ -53,11 +64,15 @@ pub mod packet_hash {
 pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
-pub mod parallel {
-    pub use crate::process::parallel::*;
-}
 pub mod raw_filter {
     pub use crate::filter::raw::*;
+}
+/// Every metric [`AnalyzerStats::metrics`] can report.
+pub mod metrics {
+    pub use crate::shared::stats::{
+        CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
+        PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+    };
 }
 
 // Re-exports: public API surface
@@ -67,8 +82,12 @@ pub use filter::*;
 pub use fingerprint::*;
 pub use output::*;
 pub use parser::TlsClientHelloReader;
-pub use process::parallel::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
+#[doc(hidden)]
+pub use process::TlsPacketProcessor;
 pub use process::tls::{
     parse_tls_client_hello, parse_tls_client_hello_ja4, process_tls_ipv4, process_tls_ipv6,
 };
-pub use process::{FlowKey, ObservablePackage, process_ipv4_packet, process_ipv6_packet};
+pub use process::{FlowKey, ObservablePackage, TlsFlow, process_ipv4_packet, process_ipv6_packet};
+pub use shared::pool::{InvalidConfig, ParallelConfig};
+pub use shared::shutdown::ShutdownConfig;
+pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};

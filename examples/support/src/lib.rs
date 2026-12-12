@@ -1,13 +1,19 @@
-#![allow(dead_code, unreachable_pub)]
+mod status;
 
-use std::io::{IsTerminal, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, IsTerminal};
 use std::net::IpAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
 use clap::Subcommand;
-use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
+
+use status::{STATS_TARGET, StderrAboveStatus, print_above};
+pub use status::{Sample, Snapshot, StatsMonitor};
 
 #[derive(clap::Args, Debug)]
 pub struct FilterOptions {
@@ -16,6 +22,44 @@ pub struct FilterOptions {
 
     #[arg(short = 'I', long = "ip")]
     pub ip: Option<String>,
+}
+
+/// How the analyzer stops after Ctrl-C or at the end of a pcap.
+#[derive(clap::Args, Debug)]
+pub struct ShutdownOptions {
+    /// Seconds to keep capturing after Ctrl-C
+    #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
+    pub drain_delay: u64,
+
+    /// Seconds for parallel workers to finish queued packets after capture stops; the rest
+    /// are discarded
+    #[arg(long = "shutdown-timeout", value_name = "SECS", default_value_t = 5)]
+    pub shutdown_timeout: u64,
+}
+
+impl ShutdownOptions {
+    pub fn drain_delay(&self) -> Duration {
+        Duration::from_secs(self.drain_delay)
+    }
+
+    pub fn shutdown_timeout(&self) -> Duration {
+        Duration::from_secs(self.shutdown_timeout)
+    }
+}
+
+/// Statistics logging.
+#[derive(clap::Args, Debug)]
+pub struct StatsOptions {
+    /// Seconds between statistics logs (0: only at the end). On a terminal they go to the log
+    /// file only
+    #[arg(long = "stats-interval", value_name = "SECS", default_value_t = 10)]
+    pub stats_interval: u64,
+}
+
+impl StatsOptions {
+    pub fn interval(&self) -> Option<Duration> {
+        (self.stats_interval > 0).then(|| Duration::from_secs(self.stats_interval))
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -48,18 +92,26 @@ pub enum LiveMode {
     },
 }
 
+/// Logs to stderr and appends to `log_file` (`default.log` when not given), creating its folder.
 pub fn initialize_logging(log_file: Option<String>) {
-    let file_appender = if let Some(log_file) = log_file {
-        RollingFileAppender::new(Rotation::NEVER, ".", log_file)
-            .with_max_level(tracing::Level::INFO)
-    } else {
-        RollingFileAppender::new(Rotation::NEVER, ".", "default.log")
-            .with_max_level(tracing::Level::INFO)
+    let path = Path::new(log_file.as_deref().unwrap_or("default.log"));
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        if let Err(e) = fs::create_dir_all(dir) {
+            eprintln!("Failed to create log folder {}: {e}", dir.display());
+            std::process::exit(1);
+        }
+    }
+    let file = match OpenOptions::new().create(true).append(true).open(path) {
+        Ok(file) => Arc::new(file).with_max_level(tracing::Level::INFO),
+        Err(e) => {
+            eprintln!("Failed to open log file {}: {e}", path.display());
+            std::process::exit(1);
+        }
     };
 
-    let writer = std::io::stderr
-        .with_max_level(tracing::Level::INFO)
-        .and(file_appender);
+    // Periodic statistics go to the log file only; the status block shows them.
+    let stderr = (|| StderrAboveStatus).with_filter(|meta| meta.target() != STATS_TARGET);
+    let writer = stderr.with_max_level(tracing::Level::INFO).and(file);
     let result = tracing::subscriber::set_global_default(
         fmt()
             .with_env_filter(EnvFilter::from_default_env())
@@ -103,7 +155,7 @@ impl Kind {
         }
     }
 
-    fn label(&self) -> &str {
+    fn label(&self) -> &'static str {
         match self {
             Self::Syn => "SYN",
             Self::SynAck => "SYNACK",
@@ -293,13 +345,13 @@ impl Event {
             line.push_str("  ");
             line.push_str(&paint(note, "2"));
         }
-        let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(stdout, "{line}");
+        line.push('\n');
+        print_above(&mut io::stdout(), &line);
     }
 }
 
 fn paint(text: &str, code: &str) -> String {
-    if std::io::stdout().is_terminal() {
+    if io::stdout().is_terminal() {
         format!("\x1b[{code}m{text}\x1b[0m")
     } else {
         text.to_string()

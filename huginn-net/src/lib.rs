@@ -42,6 +42,12 @@
 //! # Observation-only TCP SYN (no database, no matching).
 //! huginn-net = { version = "2.0.0", features = ["tcp-syn"] }
 //! ```
+//!
+//! ## Statistics
+//!
+//! [`HuginnNet::stats`] returns a [`HuginnNetStatsHandle`]. A snapshot, [`HuginnNetStats`],
+//! holds one [`AnalyzerStats`] per enabled protocol. [`HuginnNetStats::metrics`] exports them;
+//! [`metrics::CATALOG`] lists the metrics. See [`stats`].
 
 // ---------------------------------------------------------------------------
 // Domain modules (canonical locations)
@@ -52,6 +58,7 @@ pub mod matcher;
 pub mod output;
 pub mod parser;
 pub mod process;
+pub mod stats;
 
 // ---------------------------------------------------------------------------
 // Top-level re-exports
@@ -59,6 +66,7 @@ pub mod process;
 pub use analyzer::{AnalysisConfig, HuginnNet};
 pub use error::HuginnNetError;
 pub use output::FingerprintResult;
+pub use stats::{HuginnNetStats, HuginnNetStatsHandle};
 
 #[cfg(feature = "db")]
 pub use huginn_net_db::{Database, Label, db_matching_trait};
@@ -105,7 +113,10 @@ pub use huginn_net_tls::output::TlsClientOutput;
 pub use huginn_net_tcp::observable::ObservableTcp;
 
 pub use huginn_net_tcp;
-pub use huginn_net_tcp::{FilterConfig, IpFilter, PortFilter, SubnetFilter};
+pub use huginn_net_tcp::{
+    AnalyzerStats, FilterConfig, IpFilter, Metric, PortFilter, ResultCount, ShutdownConfig,
+    SubnetFilter, metrics,
+};
 
 pub use huginn_net_http;
 pub use huginn_net_http::{

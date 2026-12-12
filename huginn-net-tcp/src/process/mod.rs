@@ -1,9 +1,10 @@
 pub mod flow;
 #[cfg(feature = "syn-ack")]
 pub mod flow_state;
-pub mod parallel;
+pub mod processor;
 
 use self::flow as tcp_process;
+use self::flow::ObservableTCPPackage;
 use crate::error::HuginnNetTcpError;
 use crate::matcher_api::TcpMatcher;
 #[cfg(any(feature = "syn", feature = "syn-ack", feature = "mtu"))]
@@ -19,13 +20,15 @@ use crate::output::{IpPort, TcpAnalysisResult};
 use crate::output::{MTUOutput, MTUQualityMatched, MatchRank};
 #[cfg(feature = "uptime")]
 use crate::output::{UptimeOutput, UptimeRole};
+#[cfg(feature = "uptime")]
+use crate::uptime::ObservableUptime;
 use pnet::packet::Packet;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 
-pub use parallel::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
+pub use processor::TcpPacketProcessor;
 
 /// Per-flow connection state used by uptime tracking and SYN+ACK fingerprinting.
 ///
@@ -76,19 +79,6 @@ pub fn process_ipv4_packet(
     create_observable_package_ipv4(ipv4, connection_tracker, matcher).map(|pkg| pkg.tcp_result)
 }
 
-#[cfg_attr(
-    not(any(feature = "syn", feature = "syn-ack")),
-    allow(unused_variables)
-)]
-#[cfg_attr(
-    not(any(
-        feature = "syn",
-        feature = "syn-ack",
-        feature = "mtu",
-        feature = "uptime"
-    )),
-    allow(unused_mut)
-)]
 fn create_observable_package_ipv4(
     ipv4: &Ipv4Packet<'_>,
     connection_tracker: &mut ConnectionTracker,
@@ -102,92 +92,7 @@ fn create_observable_package_ipv4(
         IpPort { ip: IpAddr::V4(ipv4.get_destination()), port: tcp.get_destination() };
 
     let tcp_package = tcp_process::process_tcp_ipv4(ipv4, connection_tracker)?;
-
-    let mut tcp_result = TcpAnalysisResult {
-        #[cfg(feature = "syn")]
-        syn: None,
-        #[cfg(feature = "syn-ack")]
-        syn_ack: None,
-        #[cfg(feature = "mtu")]
-        mtu: None,
-        #[cfg(feature = "uptime")]
-        client_uptime: None,
-        #[cfg(feature = "uptime")]
-        server_uptime: None,
-    };
-
-    #[cfg(feature = "syn")]
-    if let Some(tcp_request) = tcp_package.tcp_request {
-        let os_quality = classify_tcp_match(matcher, &tcp_request.matching, |m| {
-            m.match_tcp_request(&tcp_request.matching)
-        });
-
-        let syn_output = SynTCPOutput {
-            source: IpPort::new(IpAddr::V4(ipv4.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V4(ipv4.get_destination()), tcp.get_destination()),
-            os_matched: os_quality,
-            sig: tcp_request,
-        };
-        tcp_result.syn = Some(syn_output);
-    }
-
-    #[cfg(feature = "syn-ack")]
-    if let Some(tcp_response) = tcp_package.tcp_response {
-        let os_quality = classify_tcp_match(matcher, &tcp_response.matching, |m| {
-            m.match_tcp_response(&tcp_response.matching)
-        });
-
-        let syn_ack_output = SynAckTCPOutput {
-            source: IpPort::new(IpAddr::V4(ipv4.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V4(ipv4.get_destination()), tcp.get_destination()),
-            os_matched: os_quality,
-            sig: tcp_response,
-        };
-        tcp_result.syn_ack = Some(syn_ack_output);
-    }
-
-    #[cfg(feature = "mtu")]
-    if let Some(mtu) = tcp_package.mtu {
-        let link_quality = classify_mtu_match(matcher, mtu.value);
-
-        let mtu_output = MTUOutput {
-            source: IpPort::new(IpAddr::V4(ipv4.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V4(ipv4.get_destination()), tcp.get_destination()),
-            link: link_quality,
-            mtu: mtu.value,
-        };
-        tcp_result.mtu = Some(mtu_output);
-    }
-
-    #[cfg(feature = "uptime")]
-    if let Some(uptime) = tcp_package.client_uptime {
-        let uptime_output = UptimeOutput {
-            source: IpPort::new(IpAddr::V4(ipv4.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V4(ipv4.get_destination()), tcp.get_destination()),
-            role: UptimeRole::Client,
-            days: uptime.days,
-            hours: uptime.hours,
-            min: uptime.min,
-            up_mod_days: uptime.up_mod_days,
-            freq: uptime.freq,
-        };
-        tcp_result.client_uptime = Some(uptime_output);
-    }
-
-    #[cfg(feature = "uptime")]
-    if let Some(uptime) = tcp_package.server_uptime {
-        let uptime_output = UptimeOutput {
-            source: IpPort::new(IpAddr::V4(ipv4.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V4(ipv4.get_destination()), tcp.get_destination()),
-            role: UptimeRole::Server,
-            days: uptime.days,
-            hours: uptime.hours,
-            min: uptime.min,
-            up_mod_days: uptime.up_mod_days,
-            freq: uptime.freq,
-        };
-        tcp_result.server_uptime = Some(uptime_output);
-    }
+    let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
 
     Ok(ObservablePackage { source, destination, tcp_result })
 }
@@ -202,19 +107,6 @@ pub fn process_ipv6_packet(
     create_observable_package_ipv6(ipv6, connection_tracker, matcher).map(|pkg| pkg.tcp_result)
 }
 
-#[cfg_attr(
-    not(any(feature = "syn", feature = "syn-ack")),
-    allow(unused_variables)
-)]
-#[cfg_attr(
-    not(any(
-        feature = "syn",
-        feature = "syn-ack",
-        feature = "mtu",
-        feature = "uptime"
-    )),
-    allow(unused_mut)
-)]
 fn create_observable_package_ipv6(
     ipv6: &Ipv6Packet<'_>,
     connection_tracker: &mut ConnectionTracker,
@@ -228,94 +120,83 @@ fn create_observable_package_ipv6(
         IpPort { ip: IpAddr::V6(ipv6.get_destination()), port: tcp.get_destination() };
 
     let tcp_package = tcp_process::process_tcp_ipv6(ipv6, connection_tracker)?;
-
-    let mut tcp_result = TcpAnalysisResult {
-        #[cfg(feature = "syn")]
-        syn: None,
-        #[cfg(feature = "syn-ack")]
-        syn_ack: None,
-        #[cfg(feature = "mtu")]
-        mtu: None,
-        #[cfg(feature = "uptime")]
-        client_uptime: None,
-        #[cfg(feature = "uptime")]
-        server_uptime: None,
-    };
-
-    #[cfg(feature = "syn")]
-    if let Some(tcp_request) = tcp_package.tcp_request {
-        let os_quality = classify_tcp_match(matcher, &tcp_request.matching, |m| {
-            m.match_tcp_request(&tcp_request.matching)
-        });
-
-        let syn_output = SynTCPOutput {
-            source: IpPort::new(IpAddr::V6(ipv6.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V6(ipv6.get_destination()), tcp.get_destination()),
-            os_matched: os_quality,
-            sig: tcp_request,
-        };
-        tcp_result.syn = Some(syn_output);
-    }
-
-    #[cfg(feature = "syn-ack")]
-    if let Some(tcp_response) = tcp_package.tcp_response {
-        let os_quality = classify_tcp_match(matcher, &tcp_response.matching, |m| {
-            m.match_tcp_response(&tcp_response.matching)
-        });
-
-        let syn_ack_output = SynAckTCPOutput {
-            source: IpPort::new(IpAddr::V6(ipv6.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V6(ipv6.get_destination()), tcp.get_destination()),
-            os_matched: os_quality,
-            sig: tcp_response,
-        };
-        tcp_result.syn_ack = Some(syn_ack_output);
-    }
-
-    #[cfg(feature = "mtu")]
-    if let Some(mtu) = tcp_package.mtu {
-        let link_quality = classify_mtu_match(matcher, mtu.value);
-
-        let mtu_output = MTUOutput {
-            source: IpPort::new(IpAddr::V6(ipv6.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V6(ipv6.get_destination()), tcp.get_destination()),
-            link: link_quality,
-            mtu: mtu.value,
-        };
-        tcp_result.mtu = Some(mtu_output);
-    }
-
-    #[cfg(feature = "uptime")]
-    if let Some(uptime) = tcp_package.client_uptime {
-        let uptime_output = UptimeOutput {
-            source: IpPort::new(IpAddr::V6(ipv6.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V6(ipv6.get_destination()), tcp.get_destination()),
-            role: UptimeRole::Client,
-            days: uptime.days,
-            hours: uptime.hours,
-            min: uptime.min,
-            up_mod_days: uptime.up_mod_days,
-            freq: uptime.freq,
-        };
-        tcp_result.client_uptime = Some(uptime_output);
-    }
-
-    #[cfg(feature = "uptime")]
-    if let Some(uptime) = tcp_package.server_uptime {
-        let uptime_output = UptimeOutput {
-            source: IpPort::new(IpAddr::V6(ipv6.get_source()), tcp.get_source()),
-            destination: IpPort::new(IpAddr::V6(ipv6.get_destination()), tcp.get_destination()),
-            role: UptimeRole::Server,
-            days: uptime.days,
-            hours: uptime.hours,
-            min: uptime.min,
-            up_mod_days: uptime.up_mod_days,
-            freq: uptime.freq,
-        };
-        tcp_result.server_uptime = Some(uptime_output);
-    }
+    let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
 
     Ok(ObservablePackage { source, destination, tcp_result })
+}
+
+/// Matches what one packet showed and builds its outputs.
+fn analysis_result(
+    package: ObservableTCPPackage,
+    source: &IpPort,
+    destination: &IpPort,
+    matcher: Option<&dyn TcpMatcher>,
+) -> TcpAnalysisResult {
+    // Builds without these features match or report nothing.
+    #[cfg(not(any(feature = "syn", feature = "syn-ack", feature = "mtu")))]
+    let _ = matcher;
+    #[cfg(not(any(
+        feature = "syn",
+        feature = "syn-ack",
+        feature = "mtu",
+        feature = "uptime"
+    )))]
+    let _ = (package, source, destination);
+
+    TcpAnalysisResult {
+        #[cfg(feature = "syn")]
+        syn: package.tcp_request.map(|sig| SynTCPOutput {
+            source: source.clone(),
+            destination: destination.clone(),
+            os_matched: classify_tcp_match(matcher, &sig.matching, |m| {
+                m.match_tcp_request(&sig.matching)
+            }),
+            sig,
+        }),
+        #[cfg(feature = "syn-ack")]
+        syn_ack: package.tcp_response.map(|sig| SynAckTCPOutput {
+            source: source.clone(),
+            destination: destination.clone(),
+            os_matched: classify_tcp_match(matcher, &sig.matching, |m| {
+                m.match_tcp_response(&sig.matching)
+            }),
+            sig,
+        }),
+        #[cfg(feature = "mtu")]
+        mtu: package.mtu.map(|mtu| MTUOutput {
+            source: source.clone(),
+            destination: destination.clone(),
+            link: classify_mtu_match(matcher, mtu.value),
+            mtu: mtu.value,
+        }),
+        #[cfg(feature = "uptime")]
+        client_uptime: package
+            .client_uptime
+            .map(|uptime| uptime_output(uptime, UptimeRole::Client, source, destination)),
+        #[cfg(feature = "uptime")]
+        server_uptime: package
+            .server_uptime
+            .map(|uptime| uptime_output(uptime, UptimeRole::Server, source, destination)),
+    }
+}
+
+#[cfg(feature = "uptime")]
+fn uptime_output(
+    uptime: ObservableUptime,
+    role: UptimeRole,
+    source: &IpPort,
+    destination: &IpPort,
+) -> UptimeOutput {
+    UptimeOutput {
+        source: source.clone(),
+        destination: destination.clone(),
+        role,
+        days: uptime.days,
+        hours: uptime.hours,
+        min: uptime.min,
+        up_mod_days: uptime.up_mod_days,
+        freq: uptime.freq,
+    }
 }
 
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
