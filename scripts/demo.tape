@@ -1,9 +1,13 @@
 # GIF shows only the live command. Curl and the PCAP replay start hidden,
 # so the recording does not need a capture device or root: the typed command
-# runs `cli` on the bundled pcaps, streamed through scripts/demo-replay.py at
-# live-capture pace, so the statistics table updates while events print.
-# Run from the repository root after:
-#   cargo build --release --example cli -p huginn-net --features full
+# runs `cli` on the bundled pcaps, streamed at live-capture pace, so the
+# statistics table updates while events print. All the pcaps are little-endian
+# classic pcap, so one stream is the first file's 24-byte header followed by every
+# file without its own; `split --filter` (GNU coreutils) paces it 512 bytes at a time.
+# The reader blocks on a record cut between chunks, so chunks need not align.
+# Run from the repository root after the build below: every feature of `full` but
+# tcp-uptime, which the demo leaves out.
+#   cargo build --release --example cli -p huginn-net --features db,tcp-syn,tcp-syn-ack,tcp-mtu,http-p0f-request,http-p0f-response,tls-stable-v1
 #   vhs scripts/demo.tape
 
 Output scripts/demo.gif
@@ -35,7 +39,7 @@ Type "sudo() {"
 Enter
 Type "  unset RUST_LOG RUST_BACKTRACE"
 Enter
-Type "  { python3 scripts/demo-replay.py pcap/sigalg-grease.pcap pcap/macos_tcp_flags.pcap pcap/tls12.pcap pcap/tls-alpn-h2.pcap pcap/ua-os-consistent-linux-syn-linux-ua.pcap pcap/http-simple-get.pcap; sleep 60; } | cli -l demo.log pcap -f /dev/stdin"
+Type "  { head -c 24 pcap/sigalg-grease.pcap; for f in pcap/sigalg-grease.pcap pcap/macos_tcp_flags.pcap pcap/tls12.pcap pcap/tls-alpn-h2.pcap pcap/ua-os-consistent-linux-syn-linux-ua.pcap pcap/http-simple-get.pcap; do tail -c +25 $f | split -b 512 --filter='cat; sleep 0.05'; sleep 0.9; done; sleep 60; } | cli -l demo.log pcap -f /dev/stdin"
 Enter
 Type "}"
 Enter
