@@ -1,9 +1,9 @@
 # GIF shows only the live command. Curl and the PCAP replay start hidden,
-# so the recording does not need a capture device or root.
+# so the recording does not need a capture device or root: the typed command
+# runs `cli` on the bundled pcaps, streamed through scripts/demo-replay.py at
+# live-capture pace, so the statistics table updates while events print.
 # Run from the repository root after:
-#   cargo build --release --example cli-tcp -p huginn-net-tcp --features full
-#   cargo build --release --example cli-http -p huginn-net-http --features full
-#   cargo build --release --example cli-tls -p huginn-net-tls --features full
+#   cargo build --release --example cli -p huginn-net --features full
 #   vhs scripts/demo.tape
 
 Output scripts/demo.gif
@@ -35,15 +35,7 @@ Type "sudo() {"
 Enter
 Type "  unset RUST_LOG RUST_BACKTRACE"
 Enter
-Type "  while :; do"
-Enter
-Type "    for f in macos_tcp_flags ua-os-consistent-linux-syn-linux-ua; do cli-tcp pcap -f pcap/$f.pcap; sleep 0.6; done"
-Enter
-Type "    cli-http pcap -f pcap/http-simple-get.pcap; sleep 0.6"
-Enter
-Type "    for f in tls12 tls-alpn-h2 sigalg-grease; do cli-tls pcap -f pcap/$f.pcap; sleep 0.6; done"
-Enter
-Type "  done"
+Type "  { python3 scripts/demo-replay.py pcap/sigalg-grease.pcap pcap/macos_tcp_flags.pcap pcap/tls12.pcap pcap/tls-alpn-h2.pcap pcap/ua-os-consistent-linux-syn-linux-ua.pcap pcap/http-simple-get.pcap; sleep 60; } | cli -l demo.log pcap -f /dev/stdin"
 Enter
 Type "}"
 Enter
