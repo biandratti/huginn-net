@@ -3,6 +3,8 @@ use crate::http::common::HttpProcessor;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 use crate::http1::process as http1_process;
 use crate::http2::process as http2_process;
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+use crate::shared::reassembly::{Head, StreamHead};
 use pnet::packet::Packet;
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::Ipv4Packet;
@@ -11,8 +13,6 @@ use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use std::time::Duration;
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-use tracing::debug;
 use ttl_cache::TtlCache;
 
 /// FlowKey: (Client IP, Server IP, Client Port, Server Port)
@@ -81,7 +81,7 @@ fn looks_like_http_response(data: &[u8]) -> bool {
 
 /// HTTP parser that automatically detects and processes different HTTP versions
 pub struct HttpProcessors {
-    parsers: Vec<Box<dyn HttpParser>>,
+    parsers: Vec<Box<dyn HttpParser + Send>>,
 }
 
 impl HttpProcessors {
@@ -226,83 +226,90 @@ impl ObservableHttpPackage {
     }
 }
 
+/// Most payload bytes buffered per direction while waiting for a complete HTTP request or
+/// response head. A direction that passes it without parsing is given up: this bounds the memory
+/// of a flow and the reassembly work done for it (an HTTP head is rarely larger).
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-#[derive(Clone)]
-struct TcpData {
-    sequence: u32,
-    data: Vec<u8>,
+#[doc(hidden)]
+pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
+
+/// What the head of one side reads as: rejected when `is_not_http`, parsed when `parse` succeeds,
+/// else incomplete.
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+fn read_head<T>(
+    data: &[u8],
+    is_not_http: fn(&[u8]) -> bool,
+    parse: impl FnOnce(&[u8]) -> Option<T>,
+) -> Head<T> {
+    if is_not_http(data) {
+        return Head::Rejected;
+    }
+    parse(data).map_or(Head::Incomplete, Head::Parsed)
 }
 
+/// Does `data`, long enough to tell, not start an HTTP request?
+#[cfg(feature = "p0f-request")]
+fn is_not_http_request(data: &[u8]) -> bool {
+    data.len() >= MIN_HTTP_PAYLOAD_LEN && !looks_like_http_request(data)
+}
+
+/// Does `data`, long enough to tell, not start an HTTP response?
+#[cfg(feature = "p0f-response")]
+fn is_not_http_response(data: &[u8]) -> bool {
+    data.len() >= 9 && !looks_like_http_response(data)
+}
+
+/// A TCP connection tracked for HTTP, from its client's SYN until both enabled sides are done,
+/// the connection closes, or its entry expires.
 #[cfg_attr(
     not(any(feature = "p0f-request", feature = "p0f-response")),
     allow(dead_code)
 )]
 pub struct TcpFlow {
-    client_ip: IpAddr,
-    server_ip: IpAddr,
-    client_port: u16,
-    server_port: u16,
     #[cfg(feature = "p0f-request")]
-    client_data: Vec<TcpData>,
+    client: StreamHead,
     #[cfg(feature = "p0f-response")]
-    server_data: Vec<TcpData>,
-    #[cfg(feature = "p0f-request")]
-    client_http_parsed: bool,
-    #[cfg(feature = "p0f-response")]
-    server_http_parsed: bool,
+    server: StreamHead,
 }
 
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 impl TcpFlow {
-    #[cfg_attr(not(feature = "p0f-request"), allow(unused_variables))]
-    fn init(
-        src_ip: IpAddr,
-        src_port: u16,
-        dst_ip: IpAddr,
-        dst_port: u16,
-        tcp_data: TcpData,
-    ) -> TcpFlow {
-        TcpFlow {
-            client_ip: src_ip,
-            server_ip: dst_ip,
-            client_port: src_port,
-            server_port: dst_port,
+    const fn new() -> Self {
+        Self {
             #[cfg(feature = "p0f-request")]
-            client_data: vec![tcp_data],
+            client: StreamHead::new(),
             #[cfg(feature = "p0f-response")]
-            server_data: Vec::new(),
-            #[cfg(feature = "p0f-request")]
-            client_http_parsed: false,
-            #[cfg(feature = "p0f-response")]
-            server_http_parsed: false,
+            server: StreamHead::new(),
         }
     }
 
-    fn is_fully_parsed(&self) -> bool {
+    fn is_done(&self) -> bool {
         #[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
         {
-            self.client_http_parsed && self.server_http_parsed
+            self.client.is_done() && self.server.is_done()
         }
         #[cfg(all(feature = "p0f-request", not(feature = "p0f-response")))]
         {
-            self.client_http_parsed
+            self.client.is_done()
         }
         #[cfg(all(not(feature = "p0f-request"), feature = "p0f-response"))]
         {
-            self.server_http_parsed
+            self.server.is_done()
         }
     }
-}
 
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-fn ordered_payload(data: &[TcpData]) -> Vec<u8> {
-    let mut sorted_data = data.to_vec();
-    sorted_data.sort_by_key(|tcp_data| tcp_data.sequence);
-    let mut full_data = Vec::new();
-    for tcp_data in sorted_data {
-        full_data.extend_from_slice(&tcp_data.data);
+    /// The side that sent a FIN sends no more data, so it is done, parsed or not. The other side
+    /// may still send: a client that half-closes after its request still gets the response.
+    fn close(&mut self, from_client: bool) {
+        #[cfg(feature = "p0f-request")]
+        if from_client {
+            self.client.close();
+        }
+        #[cfg(feature = "p0f-response")]
+        if !from_client {
+            self.server.close();
+        }
     }
-    full_data
 }
 
 #[inline]
@@ -349,6 +356,10 @@ pub fn process_http_ipv6(
     }
 }
 
+/// How long a flow is tracked without completing.
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+const FLOW_TTL: Duration = Duration::from_secs(60);
+
 #[cfg_attr(
     not(any(feature = "p0f-request", feature = "p0f-response")),
     allow(unused_variables)
@@ -367,132 +378,77 @@ fn process_tcp_packet(
 
     #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
     {
+        use pnet::packet::tcp::TcpFlags;
+
         let src_port: u16 = tcp.get_source();
         let dst_port: u16 = tcp.get_destination();
+        let flags = tcp.get_flags();
         let mut observable_http_package = ObservableHttpPackage::empty();
 
-        let flow_key: FlowKey = (src_ip, dst_ip, src_port, dst_port);
-        let (tcp_flow, is_client) = {
-            if let Some(flow) = http_flows.get_mut(&flow_key) {
-                (Some(flow), true)
-            } else {
-                let reversed_key: FlowKey = (dst_ip, src_ip, dst_port, src_port);
-                if let Some(flow) = http_flows.get_mut(&reversed_key) {
-                    (Some(flow), false)
-                } else {
-                    (None, false)
-                }
-            }
+        // A flow starts only at the client's SYN (not a SYN+ACK), so client and server are
+        // never swapped; a new SYN on the same ports starts the flow over. Its payload, if any
+        // (TCP Fast Open), is processed below like any client data.
+        let client_key: FlowKey = (src_ip, dst_ip, src_port, dst_port);
+        let syn = flags & TcpFlags::SYN != 0;
+        if syn && flags & TcpFlags::ACK == 0 {
+            #[cfg_attr(not(feature = "p0f-request"), allow(unused_mut))]
+            let mut flow = TcpFlow::new();
+            #[cfg(feature = "p0f-request")]
+            flow.client.begin(tcp.get_sequence());
+            http_flows.insert(client_key, flow, FLOW_TTL);
+        }
+
+        let from_client = http_flows.contains_key(&client_key);
+        let key: FlowKey = if from_client {
+            client_key
+        } else {
+            (dst_ip, src_ip, dst_port, src_port)
+        };
+        let Some(flow) = http_flows.get_mut(&key) else {
+            return Ok(observable_http_package);
         };
 
-        if let Some(flow) = tcp_flow {
-            if !tcp.payload().is_empty() {
-                let tcp_data =
-                    TcpData { sequence: tcp.get_sequence(), data: Vec::from(tcp.payload()) };
+        #[cfg(feature = "p0f-response")]
+        if syn && !from_client {
+            flow.server.begin(tcp.get_sequence());
+        }
 
-                if is_client && src_ip == flow.client_ip && src_port == flow.client_port {
-                    #[cfg(feature = "p0f-request")]
-                    {
-                        if !flow.client_http_parsed {
-                            flow.client_data.push(tcp_data);
-                            let full_data = ordered_payload(&flow.client_data);
-                            match parse_http_request(&full_data, processors) {
-                                Ok(Some(http_request_parsed)) => {
-                                    observable_http_package.http_request =
-                                        Some(http_request_parsed);
-                                    flow.client_http_parsed = true;
-                                }
-                                Ok(None) => {}
-                                Err(_e) => {}
-                            }
-                        } else {
-                            debug!("CLIENT: HTTP already parsed, discarding additional data");
-                        }
-                    }
-                    #[cfg(not(feature = "p0f-request"))]
-                    let _ = (&tcp_data, processors);
-                } else if src_ip == flow.server_ip && src_port == flow.server_port {
-                    #[cfg(feature = "p0f-response")]
-                    {
-                        // Only add data and parse if not already parsed.
-                        if !flow.server_http_parsed {
-                            flow.server_data.push(tcp_data);
-                            let full_data = ordered_payload(&flow.server_data);
-                            match parse_http_response(&full_data, processors) {
-                                Ok(Some(http_response_parsed)) => {
-                                    observable_http_package.http_response =
-                                        Some(http_response_parsed);
-                                    flow.server_http_parsed = true;
-                                }
-                                Ok(None) => {
-                                    debug!("SERVER: Data not complete yet, waiting for more");
-                                }
-                                Err(_e) => {}
-                            }
-                        } else {
-                            debug!("SERVER: HTTP already parsed, discarding additional data");
-                        }
-                    }
-                    #[cfg(not(feature = "p0f-response"))]
-                    let _ = (&tcp_data, processors);
-                }
-
-                if flow.is_fully_parsed() {
-                    debug!("All enabled HTTP sides parsed, removing flow from http_flows early");
-                    http_flows.remove(&flow_key);
-                    return Ok(observable_http_package);
-                }
-
-                // Clean up on connection close
-                if tcp.get_flags()
-                    & (pnet::packet::tcp::TcpFlags::FIN | pnet::packet::tcp::TcpFlags::RST)
-                    != 0
+        let payload = tcp.payload();
+        if !payload.is_empty() {
+            // The SYN flag takes one sequence number: data on a SYN (TCP Fast Open) starts after.
+            let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
+            if from_client {
+                #[cfg(feature = "p0f-request")]
                 {
-                    debug!("Connection closed or reset");
-                    http_flows.remove(&flow_key);
+                    observable_http_package.http_request =
+                        flow.client
+                            .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                                read_head(data, is_not_http_request, |d| {
+                                    processors.parse_request(d)
+                                })
+                            });
+                }
+            } else {
+                #[cfg(feature = "p0f-response")]
+                {
+                    observable_http_package.http_response =
+                        flow.server
+                            .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                                read_head(data, is_not_http_response, |d| {
+                                    processors.parse_response(d)
+                                })
+                            });
                 }
             }
-        } else if tcp.get_flags() & pnet::packet::tcp::TcpFlags::SYN != 0 {
-            let tcp_data: TcpData =
-                TcpData { sequence: tcp.get_sequence(), data: Vec::from(tcp.payload()) };
-            let flow: TcpFlow = TcpFlow::init(src_ip, src_port, dst_ip, dst_port, tcp_data);
-            http_flows.insert(flow_key, flow, Duration::new(60, 0));
+        }
+
+        if flags & TcpFlags::FIN != 0 {
+            flow.close(from_client);
+        }
+        if flow.is_done() || flags & TcpFlags::RST != 0 {
+            http_flows.remove(&key);
         }
 
         Ok(observable_http_package)
-    }
-}
-
-#[cfg(feature = "p0f-request")]
-fn parse_http_request(
-    data: &[u8],
-    processors: &HttpProcessors,
-) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
-    match processors.parse_request(data) {
-        Some(request) => {
-            debug!("Successfully parsed HTTP request using polymorphic parser");
-            Ok(Some(request))
-        }
-        None => {
-            debug!("No HTTP parser could handle request data");
-            Ok(None)
-        }
-    }
-}
-
-#[cfg(feature = "p0f-response")]
-fn parse_http_response(
-    data: &[u8],
-    processors: &HttpProcessors,
-) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
-    match processors.parse_response(data) {
-        Some(response) => {
-            debug!("Successfully parsed HTTP response using polymorphic parser");
-            Ok(Some(response))
-        }
-        None => {
-            debug!("No HTTP parser could handle response data");
-            Ok(None)
-        }
     }
 }

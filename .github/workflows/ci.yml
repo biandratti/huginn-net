@@ -165,6 +165,24 @@ jobs:
       - name: Check benchmarks
         run: cargo check --benches -p huginn-net --features full
 
+  package:
+    name: Package ${{ matrix.crate }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        crate: [huginn-net-tcp, huginn-net-http, huginn-net-tls]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust ${{ env.rust_stable }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.rust_stable }}
+      # The shared code is linked into each crate (src/shared -> ../../shared/src). Packaging
+      # stores the linked files in the .crate and builds it on its own, so a broken link or a
+      # file left out of the package fails here, not at publish time.
+      - name: Package ${{ matrix.crate }}
+        run: cargo package -p ${{ matrix.crate }}
+
   feature-matrix:
     name: Feature matrix
     runs-on: ubuntu-latest

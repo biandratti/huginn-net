@@ -1,27 +1,19 @@
 use crate::error::HuginnNetTcpError;
 use crate::filter::FilterConfig;
-use crate::filter::raw as raw_filter;
 use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
-use crate::parser::packet::{IpPacket, parse_packet};
-use crate::process::{
-    ConnectionTracker, PoolStats, WorkerPool, process_ipv4_packet, process_ipv6_packet,
-};
+use crate::process::TcpPacketProcessor;
+use crate::shared::pool::{self, ParallelConfig};
+use crate::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig};
+use crate::shared::stats::{Counters, StatsHandle};
 use pcap_file::pcap::PcapReader;
 use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
+use std::io::ErrorKind;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use tracing::{debug, error};
-
-#[derive(Debug, Clone, Copy)]
-struct ParallelConfig {
-    num_workers: usize,
-    queue_size: usize,
-    batch_size: usize,
-    timeout_ms: u64,
-}
+use tracing::debug;
 
 pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 
@@ -29,6 +21,8 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///
 /// `HuginnNetTcp` handles TCP packet analysis for OS fingerprinting,
 /// MTU detection, and uptime calculation using p0f-style methodologies.
+///
+/// Only packets that carry a fingerprint produce a result on the channel.
 ///
 /// # Examples
 ///
@@ -61,24 +55,28 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///     .unwrap();
 /// ```
 ///
-/// **Parallel: hash-based dispatch, same source IP always hits the same worker:**
+/// **Parallel, with statistics:** both directions of a connection always go to the same worker.
 ///
 /// ```no_run
-/// use huginn_net_tcp::HuginnNetTcp;
+/// use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
 /// use std::sync::mpsc;
 ///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let mut analyzer = HuginnNetTcp::new(1000).with_parallel(ParallelConfig::new(4)?);
+/// let stats = analyzer.stats(); // readable from any thread, during and after the run
 /// let (tx, rx) = mpsc::channel();
-/// let mut analyzer = HuginnNetTcp::new(1000).with_parallel(4, 100, 32, 10);
-/// // Results are delivered via the sender given to init_pool.
-/// analyzer.init_pool(tx.clone()).unwrap();
-/// analyzer.analyze_pcap("capture.pcap", tx, None).unwrap();
+/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
+/// println!("{}", stats.snapshot());
+/// # Ok(())
+/// # }
 /// ```
 pub struct HuginnNetTcp {
     matcher: Option<SharedTcpMatcher>,
     max_connections: usize,
-    parallel_config: Option<ParallelConfig>,
-    worker_pool: Option<Arc<WorkerPool>>,
+    parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
+    shutdown_config: ShutdownConfig,
+    counters: Arc<Counters>,
 }
 
 impl HuginnNetTcp {
@@ -92,7 +90,7 @@ impl HuginnNetTcp {
     ///
     /// # Parameters
     /// - `max_connections`: Maximum number of connections to track in the
-    ///   connection tracker.
+    ///   connection tracker (per worker in parallel mode).
     ///
     /// # Returns
     /// A new `HuginnNetTcp` instance ready for sequential TCP analysis.
@@ -100,39 +98,38 @@ impl HuginnNetTcp {
         Self {
             matcher: None,
             max_connections,
-            parallel_config: None,
-            worker_pool: None,
+            parallel: None,
             filter_config: None,
+            shutdown_config: ShutdownConfig::default(),
+            counters: Counters::for_processor::<TcpPacketProcessor>(None),
         }
+    }
+
+    /// Configure how analysis stops (builder pattern): how long to keep capturing after the
+    /// cancel signal, and how long parallel workers may take to finish the packets already
+    /// queued. See [`ShutdownConfig`].
+    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
+        self.shutdown_config = config;
+        self
     }
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Uses hash-based worker assignment to ensure packets from the same source IP
-    /// always go to the same worker, maintaining state consistency.
+    /// Each `analyze_*` call starts `config.workers()` worker threads, dispatches every packet
+    /// to one of them by connection (both directions of a connection reach the same worker,
+    /// which keeps its flow state), and stops them before returning.
     ///
-    /// # Parameters
-    /// - `num_workers`: Number of worker threads (recommended: 2-4 on 8-core systems)
-    /// - `queue_size`: Size of packet queue per worker (typical: 100-200)
-    /// - `batch_size`: Maximum packets to process in one batch (typical: 16-64, recommended: 32)
-    /// - `timeout_ms`: Worker receive timeout in milliseconds (typical: 5-50, recommended: 10)
-    pub fn with_parallel(
-        mut self,
-        num_workers: usize,
-        queue_size: usize,
-        batch_size: usize,
-        timeout_ms: u64,
-    ) -> Self {
-        self.parallel_config =
-            Some(ParallelConfig { num_workers, queue_size, batch_size, timeout_ms });
+    /// The statistics start over with the new mode: call [`Self::stats`] after this.
+    pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
+        self.parallel = Some(config);
+        self.counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
         self
     }
 
     /// Plug in a TCP fingerprint matcher (builder pattern).
     ///
-    /// The matcher is shared between this analyzer and any worker pool it
-    /// spawns; pass an `Arc<dyn TcpMatcher + Send + Sync>` (alias
-    /// [`SharedTcpMatcher`]).
+    /// The matcher is shared between this analyzer and its workers; pass an
+    /// `Arc<dyn TcpMatcher + Send + Sync>` (alias [`SharedTcpMatcher`]).
     pub fn with_matcher(mut self, matcher: SharedTcpMatcher) -> Self {
         self.matcher = Some(matcher);
         self
@@ -144,53 +141,15 @@ impl HuginnNetTcp {
         self
     }
 
-    /// Initializes the worker pool for parallel processing.
-    ///
-    /// Must be called before `analyze_network` or `analyze_pcap` when using parallel mode.
-    ///
-    /// # Parameters
-    /// - `sender`: Channel to send TCP analysis results
-    ///
-    /// # Errors
-    /// Returns error if called without parallel config or if worker pool creation fails.
-    pub fn init_pool(
-        &mut self,
-        sender: Sender<TcpAnalysisResult>,
-    ) -> Result<(), HuginnNetTcpError> {
-        let config = self
-            .parallel_config
-            .ok_or(HuginnNetTcpError::Misconfiguration(
-                "Parallel mode not configured. Use with_parallel() to enable parallel processing"
-                    .to_string(),
-            ))?;
-
-        let matcher_arc = self.matcher.as_ref().map(Arc::clone);
-
-        let worker_pool = WorkerPool::new(
-            config.num_workers,
-            config.queue_size,
-            config.batch_size,
-            config.timeout_ms,
-            sender,
-            matcher_arc,
-            self.max_connections,
-            self.filter_config.clone(),
-        )?;
-
-        self.worker_pool = Some(Arc::new(worker_pool));
-        Ok(())
+    /// Handle on the analyzer's statistics. Cheap to clone, readable from any thread before,
+    /// during and after a run. The counters are cumulative over every `analyze_*` call.
+    pub fn stats(&self) -> StatsHandle {
+        StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Returns a reference to the worker pool.
-    pub fn worker_pool(&self) -> Option<Arc<WorkerPool>> {
-        self.worker_pool.as_ref().map(Arc::clone)
-    }
-
-    /// Returns current pool statistics (parallel mode only).
-    pub fn stats(&self) -> Option<PoolStats> {
-        self.worker_pool.as_ref().map(|pool| pool.stats())
-    }
-
+    /// Runs one analysis over `packet_fn`, in sequential mode or with a fresh worker pool, and
+    /// returns once every accepted packet is processed or the shutdown timeout has cut the
+    /// rest.
     fn process_with<F>(
         &mut self,
         packet_fn: F,
@@ -198,89 +157,24 @@ impl HuginnNetTcp {
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError>
     where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetTcpError>>,
+        F: FnMut() -> Next<HuginnNetTcpError>,
     {
-        if self.parallel_config.is_some() {
-            self.process_parallel(packet_fn, sender, cancel_signal)
-        } else {
-            self.process_sequential(packet_fn, sender, cancel_signal)
-        }
-    }
-
-    fn process_sequential<F>(
-        &mut self,
-        mut packet_fn: F,
-        sender: Sender<TcpAnalysisResult>,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetTcpError>
-    where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetTcpError>>,
-    {
-        let mut connection_tracker = ConnectionTracker::new(self.max_connections);
-
-        while let Some(packet_result) = packet_fn() {
-            if let Some(ref cancel) = cancel_signal {
-                if cancel.load(Ordering::Relaxed) {
-                    debug!("Cancellation signal received, stopping packet processing");
-                    break;
-                }
-            }
-
-            match packet_result {
-                Ok(packet) => match self.process_packet(&packet, &mut connection_tracker) {
-                    Ok(result) => {
-                        if sender.send(result).is_err() {
-                            error!("Receiver dropped, stopping packet processing");
-                            break;
-                        }
-                    }
-                    Err(tcp_error) => {
-                        debug!("Error processing packet: {tcp_error}");
-                    }
-                },
-                Err(e) => {
-                    error!("Failed to read packet: {e}");
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn process_parallel<F>(
-        &mut self,
-        mut packet_fn: F,
-        _sender: Sender<TcpAnalysisResult>,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetTcpError>
-    where
-        F: FnMut() -> Option<Result<Vec<u8>, HuginnNetTcpError>>,
-    {
-        let worker_pool = self
-            .worker_pool
-            .as_ref()
-            .ok_or(HuginnNetTcpError::Misconfiguration(
-                "Worker pool not initialized. Call init_pool() before processing".to_string(),
-            ))?;
-
-        while let Some(packet_result) = packet_fn() {
-            if let Some(ref cancel) = cancel_signal {
-                if cancel.load(Ordering::Relaxed) {
-                    debug!("Cancellation signal received, stopping packet processing");
-                    break;
-                }
-            }
-
-            match packet_result {
-                Ok(packet) => {
-                    worker_pool.dispatch(packet);
-                }
-                Err(e) => {
-                    error!("Failed to read packet: {e}");
-                }
-            }
-        }
-
-        worker_pool.shutdown();
+        let processor = || {
+            TcpPacketProcessor::new(
+                self.max_connections,
+                self.matcher.as_ref().map(Arc::clone),
+                self.filter_config.clone(),
+            )
+        };
+        pool::run(
+            packet_fn,
+            cancel_signal.as_deref(),
+            &self.shutdown_config,
+            self.parallel.as_ref(),
+            processor,
+            &sender,
+            &self.counters,
+        )?;
         Ok(())
     }
 
@@ -303,7 +197,12 @@ impl HuginnNetTcp {
 
         debug!("Using network interface: {}", interface.name);
 
-        let config = Config { promiscuous: true, ..Config::default() };
+        // The read timeout lets the capture loop see the cancel signal when no traffic arrives.
+        let config = Config {
+            promiscuous: true,
+            read_timeout: Some(CAPTURE_POLL_INTERVAL),
+            ..Config::default()
+        };
 
         let (_tx, mut rx) = match datalink::channel(&interface, config) {
             Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
@@ -315,9 +214,10 @@ impl HuginnNetTcp {
 
         self.process_with(
             move || match rx.next() {
-                Ok(packet) => Some(Ok(packet.to_vec())),
+                Ok(packet) => Next::Packet(packet.to_vec()),
+                Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
                 Err(e) => {
-                    Some(Err(HuginnNetTcpError::Parse(format!("Error receiving packet: {e}"))))
+                    Next::Error(HuginnNetTcpError::Parse(format!("Error receiving packet: {e}")))
                 }
             },
             sender,
@@ -339,59 +239,14 @@ impl HuginnNetTcp {
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Some(Ok(packet.data().to_vec())),
+                Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
                 Some(Err(e)) => {
-                    Some(Err(HuginnNetTcpError::Parse(format!("Error reading PCAP packet: {e}"))))
+                    Next::Error(HuginnNetTcpError::Parse(format!("Error reading PCAP packet: {e}")))
                 }
-                None => None,
+                None => Next::End,
             },
             sender,
             cancel_signal,
         )
-    }
-
-    /// Processes a single packet and extracts TCP information if present.
-    fn process_packet(
-        &self,
-        packet: &[u8],
-        connection_tracker: &mut ConnectionTracker,
-    ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-        if let Some(ref filter) = self.filter_config {
-            if !raw_filter::apply(packet, filter) {
-                debug!("Filtered out packet before parsing");
-                return Ok(TcpAnalysisResult {
-                    #[cfg(feature = "syn")]
-                    syn: None,
-                    #[cfg(feature = "syn-ack")]
-                    syn_ack: None,
-                    #[cfg(feature = "mtu")]
-                    mtu: None,
-                    #[cfg(feature = "uptime")]
-                    client_uptime: None,
-                    #[cfg(feature = "uptime")]
-                    server_uptime: None,
-                });
-            }
-        }
-
-        let matcher_ref: Option<&dyn TcpMatcher> =
-            self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
-
-        match parse_packet(packet) {
-            IpPacket::Ipv4(ipv4) => process_ipv4_packet(&ipv4, connection_tracker, matcher_ref),
-            IpPacket::Ipv6(ipv6) => process_ipv6_packet(&ipv6, connection_tracker, matcher_ref),
-            IpPacket::None => Ok(TcpAnalysisResult {
-                #[cfg(feature = "syn")]
-                syn: None,
-                #[cfg(feature = "syn-ack")]
-                syn_ack: None,
-                #[cfg(feature = "mtu")]
-                mtu: None,
-                #[cfg(feature = "uptime")]
-                client_uptime: None,
-                #[cfg(feature = "uptime")]
-                server_uptime: None,
-            }),
-        }
     }
 }

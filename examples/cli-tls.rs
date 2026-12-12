@@ -2,10 +2,15 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::{FilterOptions, initialize_logging};
+use support::{
+    Commands, FilterOptions, LiveMode, ShutdownOptions, StatsOptions, initialize_logging,
+};
 
-use clap::{Parser, Subcommand};
-use huginn_net_tls::{FilterConfig, HuginnNetTls, IpFilter, PortFilter, TlsClientOutput};
+use clap::Parser;
+use huginn_net_tls::{
+    FilterConfig, HuginnNetTls, IpFilter, ParallelConfig, PortFilter, ShutdownConfig,
+    TlsClientOutput,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -22,44 +27,14 @@ struct Args {
     #[command(flatten)]
     filter: FilterOptions,
 
+    #[command(flatten)]
+    stats: StatsOptions,
+
+    #[command(flatten)]
+    shutdown: ShutdownOptions,
+
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
-}
-
-#[derive(Subcommand, Debug)]
-enum Commands {
-    Live {
-        #[command(subcommand)]
-        mode: LiveMode,
-    },
-    Pcap {
-        #[arg(short = 'f', long = "file")]
-        file: String,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-enum LiveMode {
-    Single {
-        #[arg(short = 'i', long)]
-        interface: String,
-    },
-    Parallel {
-        #[arg(short = 'i', long)]
-        interface: String,
-
-        #[arg(short = 'w', long = "workers")]
-        workers: usize,
-
-        #[arg(short = 'q', long = "queue-size", default_value = "100")]
-        queue_size: usize,
-
-        #[arg(short = 'b', long = "batch-size", default_value = "32")]
-        batch_size: usize,
-
-        #[arg(short = 't', long = "timeout-ms", default_value = "10")]
-        timeout_ms: u64,
-    },
 }
 
 fn build_filter(port: Option<u16>, ip: Option<String>) -> Option<FilterConfig> {
@@ -100,133 +75,84 @@ fn main() {
 
     info!("Starting TLS-only capture example");
 
-    let mut packet_count: u64 = 0;
-    const LOG_STATS_EVERY: u64 = 100;
-
     let (sender, receiver): (Sender<TlsClientOutput>, Receiver<TlsClientOutput>) = mpsc::channel();
 
     let cancel_signal = Arc::new(AtomicBool::new(false));
     let ctrl_c_signal = cancel_signal.clone();
-    let thread_cancel_signal = cancel_signal.clone();
+    let thread_cancel_signal = cancel_signal;
 
-    let mut analyzer = match &args.command {
-        Commands::Live { mode } => match mode {
-            LiveMode::Single { .. } => {
-                info!("Using sequential mode");
-                let mut analyzer = HuginnNetTls::new(10000);
-                if let Some(filter_config) = build_filter(args.filter.port, args.filter.ip.clone())
-                {
-                    analyzer = analyzer.with_filter(filter_config);
-                    info!("Packet filtering enabled");
+    let mut analyzer = HuginnNetTls::new(10000).with_shutdown(ShutdownConfig {
+        drain_delay: args.shutdown.drain_delay(),
+        shutdown_timeout: args.shutdown.shutdown_timeout(),
+    });
+    match &args.command {
+        Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
+            info!("Using parallel mode: workers={workers}, queue_size={queue_size}");
+            match ParallelConfig::new(*workers).and_then(|c| c.with_queue_size(*queue_size)) {
+                Ok(config) => analyzer = analyzer.with_parallel(config),
+                Err(e) => {
+                    error!("Invalid parallel configuration: {e}");
+                    return;
                 }
-                analyzer
             }
-            LiveMode::Parallel { workers, queue_size, batch_size, timeout_ms, .. } => {
-                info!(
-                    "Using parallel mode: workers={workers}, queue_size={queue_size}, batch_size={batch_size}, timeout_ms={timeout_ms}"
-                );
-                let mut analyzer = HuginnNetTls::new(10000).with_parallel(
-                    *workers,
-                    *queue_size,
-                    *batch_size,
-                    *timeout_ms,
-                );
-                if let Some(filter_config) = build_filter(args.filter.port, args.filter.ip.clone())
-                {
-                    analyzer = analyzer.with_filter(filter_config);
-                    info!("Packet filtering enabled");
-                }
-                analyzer
-            }
-        },
-        Commands::Pcap { .. } => {
-            info!("Using sequential mode for PCAP");
-            let mut analyzer = HuginnNetTls::new(10000);
-            if let Some(filter_config) = build_filter(args.filter.port, args.filter.ip.clone()) {
-                analyzer = analyzer.with_filter(filter_config);
-                info!("Packet filtering enabled");
-            }
-            analyzer
         }
-    };
-
-    if matches!(&args.command, Commands::Live { mode: LiveMode::Parallel { .. } }) {
-        if let Err(e) = analyzer.init_pool(sender.clone()) {
-            error!("Failed to initialize worker pool: {e}");
-            return;
+        Commands::Live { mode: LiveMode::Single { .. } } | Commands::Pcap { .. } => {
+            info!("Using sequential mode");
         }
     }
-
-    let worker_pool_monitor = analyzer.worker_pool();
-    let worker_pool_shutdown = worker_pool_monitor.clone();
+    if let Some(filter_config) = build_filter(args.filter.port, args.filter.ip.clone()) {
+        analyzer = analyzer.with_filter(filter_config);
+        info!("Packet filtering enabled");
+    }
+    let stats = analyzer.stats();
+    let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {
+        // The statistics as text for the logs, and as metrics (the telemetry bridge) for
+        // the table.
+        let snapshot = stats.snapshot();
+        let samples = snapshot
+            .metrics()
+            .map(|m| support::Sample {
+                protocol: m.protocol,
+                name: m.name,
+                worker: m.worker,
+                result: m.result,
+                value: m.value,
+            })
+            .collect();
+        support::Snapshot { text: snapshot.to_string(), samples }
+    });
 
     if let Err(e) = ctrlc::set_handler(move || {
         info!("Received signal, initiating graceful shutdown...");
         ctrl_c_signal.store(true, Ordering::Relaxed);
-
-        if let Some(ref pool) = worker_pool_shutdown {
-            pool.shutdown();
-        }
     }) {
         error!("Error setting signal handler: {e}");
         return;
     }
 
-    if let Commands::Pcap { file } = &args.command {
-        info!("Processing PCAP file: {}", file);
-        match analyzer.analyze_pcap(file, sender, None) {
-            Ok(_) => {
-                info!("PCAP analysis completed successfully");
+    thread::spawn(move || {
+        let result = match &args.command {
+            Commands::Live { mode: LiveMode::Single { interface } }
+            | Commands::Live { mode: LiveMode::Parallel { interface, .. } } => {
+                info!("Starting TLS live capture on interface: {interface}");
+                analyzer.analyze_network(interface, sender, Some(thread_cancel_signal))
             }
-            Err(e) => {
-                error!("PCAP analysis failed: {e}");
-                return;
+            Commands::Pcap { file } => {
+                info!("Processing PCAP file: {file}");
+                analyzer.analyze_pcap(file, sender, Some(thread_cancel_signal))
             }
-        }
-    } else if let Commands::Live { mode } = &args.command {
-        let analyzer_shared = Arc::new(std::sync::Mutex::new(analyzer));
-
-        let interface = match mode {
-            LiveMode::Single { interface, .. } => interface.clone(),
-            LiveMode::Parallel { interface, .. } => interface.clone(),
         };
+        if let Err(e) = result {
+            error!("TLS analysis failed: {e}");
+        }
+    });
 
-        thread::spawn(move || {
-            let result = {
-                let mut analyzer = match analyzer_shared.lock() {
-                    Ok(a) => a,
-                    Err(_) => {
-                        error!("Failed to lock analyzer");
-                        return;
-                    }
-                };
-                analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
-            };
-
-            if let Err(e) = result {
-                error!("TLS analysis failed: {e}");
-            }
-        });
-    }
-
+    // Ends once the analyzer has stopped, including the results produced while it drains.
     for output in receiver {
-        if cancel_signal.load(Ordering::Relaxed) {
-            info!("Shutdown signal received, stopping result processing");
-            break;
-        }
-
         print_tls(&output);
-
-        if let Some(ref pool) = worker_pool_monitor {
-            packet_count = packet_count.saturating_add(1);
-
-            if packet_count % LOG_STATS_EVERY == 0 {
-                let stats = pool.stats();
-                info!("{stats}");
-            }
-        }
     }
 
+    stats_monitor.finish();
     info!("Analysis shutdown completed");
 }
 

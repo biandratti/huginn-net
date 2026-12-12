@@ -22,7 +22,7 @@ This is the main orchestrator crate that combines all protocol analyzers into a 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - TCP: 1.25M pps, HTTP: 562.1K pps, TLS: 84.6K pps (measured with `full`; fewer features enabled means higher throughput)
+- **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Same accuracy as p0f** - Validated against extensive device testing
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
@@ -245,6 +245,55 @@ The library supports packet filtering to reduce processing overhead and focus on
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net/latest/huginn_net/filter/index.html) for complete details.
 
+### Statistics
+
+```rust
+let stats = analyzer.stats(); // cheap handle: clone it, read it from any thread
+// ... analyze_network / analyze_pcap runs on another thread ...
+println!("{}", stats.snapshot());
+// tcp: packets=16 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// http: packets=16 processed=16 filtered=0 errors=0 results[request=1 response=1]
+// tls: packets=16 processed=16 filtered=0 errors=0 results[client_hello=0]
+```
+
+`stats().snapshot()` returns a `HuginnNetStats` with one `AnalyzerStats` block per protocol
+(`tcp`, `http`, `tls`; `None` for a protocol disabled in `AnalysisConfig`), counted as that
+protocol's own crate counts:
+
+- every packet is `processed` once per enabled protocol; a packet rejected by the filter is
+  `filtered` for all of them;
+- `errors` go to the protocol that failed; a packet whose IP or TCP header cannot be read is an
+  error for all of them; a packet that is not TCP is no error and produces nothing;
+- `results` count what was sent on the channel, per kind. Only packets that carry at least one
+  fingerprint produce a `FingerprintResult`.
+
+The counters are monotonic and cumulative over every `analyze_*` call. `metrics()` reports the
+blocks of every enabled protocol (attribute `protocol`) for an OpenTelemetry or Prometheus
+bridge; see the protocol crates' READMEs and `huginn_net::metrics::CATALOG`.
+
+### Stopping
+
+`analyze_network` and `analyze_pcap` go through this lifecycle, configured with
+`with_shutdown(ShutdownConfig { .. })`:
+
+```text
+  RUNNING      capture and process packets
+     |
+     | cancel signal                               end of input (pcap)
+     v                                                    |
+  DRAINING     keep capturing and processing              |
+     |         for drain_delay                            |
+     |                                                    |
+     | drain_delay elapsed, or end of input               |
+     v                                                    |
+  STOPPED      analyze_network / analyze_pcap returns <---+
+```
+
+`drain_delay` (default: 0) keeps capturing after the cancel signal, so connections in progress
+can complete. Zero skips DRAINING. Capture notices the cancel signal within 100 ms even when no
+traffic arrives. This analyzer is sequential, so `shutdown_timeout` does not apply; see the
+protocol crates for parallel mode and its FINISHING phase.
+
 > **Note:** This crate provides sequential (single-threaded) analysis for all protocols. For production high-throughput scenarios, use the protocol-specific crates (`huginn-net-tcp`, `huginn-net-http`, `huginn-net-tls`) with their optimized parallel processing modes.
 
 ### Example Output
@@ -303,7 +352,7 @@ For production deployments or high-throughput scenarios, use the protocol-specif
 
 | Crate | Purpose | Parallel Support | Best For |
 |-------|---------|------------------|----------|
-| **[huginn-net-tcp](../huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Source IP hash routing | Live capture, connection tracking |
+| **[huginn-net-tcp](../huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Flow-based hash routing | Live capture, connection tracking |
 | **[huginn-net-http](../huginn-net-http/README.md)** | HTTP browser/server detection | Flow-based hash routing | Live capture, request/response matching |
 | **[huginn-net-tls](../huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
 

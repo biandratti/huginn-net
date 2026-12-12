@@ -84,7 +84,7 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-cap
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log -p 443 -I 192.168.1.100 live parallel -i <INTERFACE> -w 4
 
 # PCAP with filtering
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log pcap -f <PCAP_FILE>
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log -p 443 pcap -f <PCAP_FILE>
 ```
 
 #### TCP-Only Analysis
@@ -154,8 +154,57 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 pcap -f <PCAP_FILE>
 ```
 
+#### Stopping
+
+Ctrl-C stops the capture. Two flags, set before the subcommand, control how:
+
+- `--drain-delay <SECS>` (default 0): keep capturing and processing for this long after Ctrl-C, so connections in progress can complete. All CLIs.
+- `--shutdown-timeout <SECS>` (default 5): in parallel mode, how long workers may spend on packets already queued once capture has stopped (Ctrl-C plus drain delay, or end of a pcap). Packets still queued at the deadline are reported as discarded in the pool stats; 0 stops at once. `cli-tcp`, `cli-tls` and `cli-http` only; `cli` is sequential.
+
+```
+# Keep capturing 10 s after Ctrl-C, then give the workers up to 30 s to finish
+sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --drain-delay 10 --shutdown-timeout 30 live parallel -i <INTERFACE> -w 4
+```
+
+#### Statistics
+
+Every CLI reports the analyzer statistics while it runs, and once more, final, when it stops. They do not depend on results, so a quiet or filtered live capture still reports queue depth and drops.
+
+- **On a terminal**, the statistics stay in a table at the bottom, below the results, redrawn every second. Every `--stats-interval <SECS>` seconds (default 10; 0: only at the end) they are also written to the `-l` file.
+- **When stdout is not a terminal** (piped or redirected), nothing is drawn: the statistics are logged to stderr and the `-l` file every `--stats-interval` seconds.
+
+The table, built from `stats().snapshot().metrics()` (the same values a Prometheus or OpenTelemetry bridge would export), has one row per protocol and, in parallel mode, one row per worker:
+
+```
+── stats · 00:00:31 · parallel, 4 workers ──────────────────────────────────────────────
+        PROCESSED     RATE  FILTERED  ERRORS  DROPPED  DISCARDED  QUEUED   RESULTS
+TCP        48,000  16.0K/s         0       3       12          0       6   SYN 600  SYNACK 132  MTU 600  UPTIME 1,440
+  w0        4,800   1.6K/s         0       0        0          0       0
+  w1        9,600   3.2K/s         0       0        0          0       1
+  w2       14,400   4.8K/s         0       3        0          0       2
+  w3       19,200   6.4K/s         0       0       12          0       3
+```
+
+- `RATE` is packets processed per second since the previous redraw.
+- `ERRORS`, `DROPPED` and `DISCARDED` turn bold red above zero; `QUEUED` (packets waiting in the worker queues) turns yellow.
+- Each result kind has the color of its rows above.
+- `DROPPED`, `DISCARDED`, `QUEUED` and the worker rows appear in parallel mode only. In sequential mode there is no queue: each packet is processed as it is read, so those counters are always zero. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
+
+The log lines keep the text form:
+
+```
+tcp: packets=43 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+```
+
+In parallel mode the line goes on with the pool (`dispatched`, `dropped`, `discarded`) and one line per worker (`queued`, ...).
+
+```
+# Statistics below the results, and in tcp-capture.log every 5 s, during a parallel live capture
+sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --stats-interval 5 live parallel -i <INTERFACE> -w 4
+```
+
 #### Differences between examples:
-- **`capture`**: Full analysis (TCP fingerprinting, HTTP analysis, TLS JA4, database matching)
-- **`cli-tls`**: TLS-only analysis (JA4 fingerprinting, supports sequential and parallel modes with hash-based worker assignment)
-- **`cli-tcp`**: TCP-only analysis (OS fingerprinting, MTU detection, uptime estimation, requires database, supports sequential and parallel modes with hash-based worker assignment)
+- **`cli`**: Full analysis (TCP fingerprinting, HTTP analysis, TLS JA4, database matching), sequential only
+- **`cli-tls`**: TLS-only analysis (JA4 fingerprinting, supports sequential and parallel modes with flow-based routing)
+- **`cli-tcp`**: TCP-only analysis (OS fingerprinting, MTU detection, uptime estimation, requires database, supports sequential and parallel modes with routing by connection)
 - **`cli-http`**: HTTP-only analysis (browser fingerprinting, web server detection, language detection, requires database, supports sequential and parallel modes with flow-based routing)

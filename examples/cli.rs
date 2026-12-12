@@ -2,18 +2,19 @@
 
 #[path = "support/mod.rs"]
 mod support;
-use support::{FilterOptions, initialize_logging};
+use support::{FilterOptions, StatsOptions, initialize_logging};
 
 use clap::{Parser, Subcommand};
 #[cfg(feature = "db")]
 use huginn_net::Database;
 use huginn_net::output::FingerprintResult;
-use huginn_net::{FilterConfig, HuginnNet, IpFilter, PortFilter};
+use huginn_net::{FilterConfig, HuginnNet, IpFilter, PortFilter, ShutdownConfig};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 use tracing::{error, info};
 
 #[derive(Parser, Debug)]
@@ -25,9 +26,16 @@ struct Args {
     #[command(flatten)]
     filter: FilterOptions,
 
+    #[command(flatten)]
+    stats: StatsOptions,
+
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
+
+    /// Seconds to keep capturing after Ctrl-C, so connections in progress can complete
+    #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
+    drain_delay: u64,
 }
 
 #[derive(Subcommand, Debug)]
@@ -84,7 +92,7 @@ fn main() {
 
     let cancel_signal = Arc::new(AtomicBool::new(false));
     let ctrl_c_signal = cancel_signal.clone();
-    let thread_cancel_signal = cancel_signal.clone();
+    let thread_cancel_signal = cancel_signal;
 
     if let Err(e) = ctrlc::set_handler(move || {
         info!("Received signal, initiating graceful shutdown...");
@@ -105,51 +113,75 @@ fn main() {
     #[cfg(feature = "db")]
     tracing::debug!("Loaded p0f TCP+HTTP database successfully");
 
-    thread::spawn(move || {
-        let filter_config = build_filter(&args.filter);
+    let filter_config = build_filter(&args.filter);
 
-        #[cfg(feature = "db")]
-        let built = HuginnNet::new(Some(&db), 100, None);
-        #[cfg(not(feature = "db"))]
-        let built = HuginnNet::new_observable(100, None);
+    #[cfg(feature = "db")]
+    let built = HuginnNet::new(Some(&db), 100, None);
+    #[cfg(not(feature = "db"))]
+    let built = HuginnNet::new_observable(100, None);
 
-        let mut analyzer = match built {
-            Ok(analyzer) => analyzer,
-            Err(e) => {
-                error!("Failed to create HuginnNet analyzer: {e}");
-                return;
-            }
-        };
-
-        if let Some(ref filter_cfg) = filter_config {
-            analyzer = analyzer.with_filter(filter_cfg.clone());
+    let mut analyzer = match built {
+        Ok(analyzer) => analyzer,
+        Err(e) => {
+            error!("Failed to create HuginnNet analyzer: {e}");
+            return;
         }
+    };
 
-        let result = match args.command {
-            Commands::Live { interface } => {
-                info!("Starting live capture on interface: {interface}");
-                analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal.clone()))
-            }
-            Commands::Pcap { file } => {
-                info!("Analyzing PCAP file: {file}");
-                analyzer.analyze_pcap(&file, sender, Some(thread_cancel_signal))
-            }
-        };
+    if let Some(filter_cfg) = filter_config {
+        analyzer = analyzer.with_filter(filter_cfg);
+    }
 
-        if let Err(e) = result {
-            error!("Analysis failed: {e}");
+    // The unified analyzer is sequential, so only the drain delay applies.
+    analyzer = analyzer.with_shutdown(ShutdownConfig {
+        drain_delay: Duration::from_secs(args.drain_delay),
+        ..ShutdownConfig::default()
+    });
+
+    let stats = analyzer.stats();
+    let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {
+        // The statistics as text for the logs, and as metrics (the telemetry bridge) for
+        // the table.
+        let snapshot = stats.snapshot();
+        let samples = snapshot
+            .metrics()
+            .map(|m| support::Sample {
+                protocol: m.protocol,
+                name: m.name,
+                worker: m.worker,
+                result: m.result,
+                value: m.value,
+            })
+            .collect();
+        support::Snapshot { text: snapshot.to_string(), samples }
+    });
+
+    // A scoped thread, because the analyzer borrows the database.
+    thread::scope(|scope| {
+        scope.spawn(move || {
+            let result = match args.command {
+                Commands::Live { interface } => {
+                    info!("Starting live capture on interface: {interface}");
+                    analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
+                }
+                Commands::Pcap { file } => {
+                    info!("Analyzing PCAP file: {file}");
+                    analyzer.analyze_pcap(&file, sender, Some(thread_cancel_signal))
+                }
+            };
+
+            if let Err(e) = result {
+                error!("Analysis failed: {e}");
+            }
+        });
+
+        // Ends once the analyzer has stopped, including the results produced while it drains.
+        for output in receiver {
+            print_human(&output);
         }
     });
 
-    for output in receiver {
-        if cancel_signal.load(Ordering::Relaxed) {
-            info!("Shutdown signal received, stopping result processing");
-            break;
-        }
-
-        print_human(&output);
-    }
-
+    stats_monitor.finish();
     info!("Analysis shutdown completed");
 }
 

@@ -1,13 +1,19 @@
 #![allow(dead_code, unreachable_pub)]
 
-use std::io::{IsTerminal, Write};
+mod status;
+
+use std::io::{self, IsTerminal};
 use std::net::IpAddr;
+use std::time::Duration;
 
 use clap::Subcommand;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
+
+use status::{STATS_TARGET, StderrAboveStatus, print_above};
+pub use status::{Sample, Snapshot, StatsMonitor};
 
 #[derive(clap::Args, Debug)]
 pub struct FilterOptions {
@@ -16,6 +22,45 @@ pub struct FilterOptions {
 
     #[arg(short = 'I', long = "ip")]
     pub ip: Option<String>,
+}
+
+/// How the analyzer stops after Ctrl-C (or at the end of a pcap).
+#[derive(clap::Args, Debug)]
+pub struct ShutdownOptions {
+    /// Seconds to keep capturing after Ctrl-C, so connections in progress can complete
+    #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
+    pub drain_delay: u64,
+
+    /// Seconds parallel workers may spend on packets already queued once capture has stopped;
+    /// what is left is reported as discarded (0 stops at once)
+    #[arg(long = "shutdown-timeout", value_name = "SECS", default_value_t = 5)]
+    pub shutdown_timeout: u64,
+}
+
+impl ShutdownOptions {
+    pub fn drain_delay(&self) -> Duration {
+        Duration::from_secs(self.drain_delay)
+    }
+
+    pub fn shutdown_timeout(&self) -> Duration {
+        Duration::from_secs(self.shutdown_timeout)
+    }
+}
+
+/// How often the analyzer statistics are logged.
+#[derive(clap::Args, Debug)]
+pub struct StatsOptions {
+    /// Seconds between two statistics logs while the analyzer runs (0: only at the end). On a
+    /// terminal the statistics are shown below the results, updated every second, and these
+    /// logs go to the log file only
+    #[arg(long = "stats-interval", value_name = "SECS", default_value_t = 10)]
+    pub stats_interval: u64,
+}
+
+impl StatsOptions {
+    pub fn interval(&self) -> Option<Duration> {
+        (self.stats_interval > 0).then(|| Duration::from_secs(self.stats_interval))
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -57,7 +102,9 @@ pub fn initialize_logging(log_file: Option<String>) {
             .with_max_level(tracing::Level::INFO)
     };
 
-    let writer = std::io::stderr
+    // The periodic statistics shown in the status block go to the log file only.
+    let stderr = (|| StderrAboveStatus).with_filter(|meta| meta.target() != STATS_TARGET);
+    let writer = stderr
         .with_max_level(tracing::Level::INFO)
         .and(file_appender);
     let result = tracing::subscriber::set_global_default(
@@ -103,7 +150,7 @@ impl Kind {
         }
     }
 
-    fn label(&self) -> &str {
+    fn label(&self) -> &'static str {
         match self {
             Self::Syn => "SYN",
             Self::SynAck => "SYNACK",
@@ -293,13 +340,13 @@ impl Event {
             line.push_str("  ");
             line.push_str(&paint(note, "2"));
         }
-        let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(stdout, "{line}");
+        line.push('\n');
+        print_above(&mut io::stdout(), &line);
     }
 }
 
 fn paint(text: &str, code: &str) -> String {
-    if std::io::stdout().is_terminal() {
+    if io::stdout().is_terminal() {
         format!("\x1b[{code}m{text}\x1b[0m")
     } else {
         text.to_string()

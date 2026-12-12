@@ -48,6 +48,16 @@
 //! # Cherry-pick only what you need (smallest possible build).
 //! huginn-net-tcp = { version = "2.0.0", features = ["syn"] }
 //! ```
+//!
+//! ## Parallel mode and statistics
+//!
+//! [`HuginnNetTcp::with_parallel`] takes a [`ParallelConfig`] (workers, queue size per worker);
+//! packets are routed to workers by connection. [`HuginnNetTcp::stats`] returns a
+//! [`StatsHandle`] whose [`StatsHandle::snapshot`] gives an [`AnalyzerStats`] in either mode:
+//! packets processed, filtered and failed, results per kind, and in parallel mode the pool
+//! ([`PoolStats`]: dispatched, dropped, discarded, per worker). [`AnalyzerStats::metrics`] and
+//! [`metrics::CATALOG`] feed an application's telemetry backend without a dependency here.
+//! [`ShutdownConfig`] sets how a run stops (see [`HuginnNetTcp::with_shutdown`]).
 
 pub mod analyzer;
 pub mod error;
@@ -58,6 +68,8 @@ pub mod mtu;
 pub mod output;
 pub mod parser;
 pub mod process;
+#[doc(hidden)]
+pub mod shared;
 pub mod tcp;
 #[cfg(feature = "uptime")]
 pub mod uptime;
@@ -69,8 +81,12 @@ pub use filter::*;
 #[cfg(feature = "mtu")]
 pub use mtu::ObservableMtu;
 pub use output::*;
+#[doc(hidden)]
+pub use process::TcpPacketProcessor;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
-pub use process::{DispatchResult, PoolStats, WorkerPool, WorkerStats};
+pub use shared::pool::{InvalidConfig, ParallelConfig};
+pub use shared::shutdown::ShutdownConfig;
+pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
 pub use tcp::observable::{ObservableTcp, TcpObservation};
 #[cfg(feature = "uptime")]
 pub use uptime::{
@@ -107,8 +123,13 @@ pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
 
-pub mod parallel {
-    pub use crate::process::parallel::*;
+/// The metric catalog: every metric [`AnalyzerStats::metrics`] can report, for metric backends
+/// that register their instruments up front.
+pub mod metrics {
+    pub use crate::shared::stats::{
+        CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
+        PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+    };
 }
 
 pub mod raw_filter {

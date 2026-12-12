@@ -1,0 +1,322 @@
+//! TLS flow tracking: only the client's ClientHello is reassembled, from the client's SYN (or
+//! from the first segment of the ClientHello when the SYN was not seen), in sequence order,
+//! ignoring retransmissions, and read once; anything else is given up and removed, and a flow is
+//! removed when the connection closes.
+
+use huginn_net_tls::{FlowKey, TlsClientOutput, TlsFlow, process_ipv4_packet};
+use pnet::packet::ip::IpNextHeaderProtocols;
+use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
+use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
+use std::net::Ipv4Addr;
+use ttl_cache::TtlCache;
+
+const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
+const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
+const CLIENT_PORT: u16 = 50000;
+const SERVER_PORT: u16 = 443;
+const CLIENT_ISN: u32 = 1000;
+const SERVER_ISN: u32 = 5000;
+const PSH_ACK: u8 = TcpFlags::PSH | TcpFlags::ACK;
+const SNI: &str = "example.com";
+
+/// Which way a packet goes.
+#[derive(Clone, Copy)]
+enum Dir {
+    ToServer,
+    ToClient,
+}
+
+/// An IPv4 + TCP packet (no link layer).
+fn packet(dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+    let (src, dst, sport, dport) = match dir {
+        Dir::ToServer => (CLIENT, SERVER, CLIENT_PORT, SERVER_PORT),
+        Dir::ToClient => (SERVER, CLIENT, SERVER_PORT, CLIENT_PORT),
+    };
+    let total = 40usize.saturating_add(payload.len());
+    let mut buffer = vec![0u8; total];
+    {
+        let mut ip = MutableIpv4Packet::new(&mut buffer)
+            .unwrap_or_else(|| panic!("buffer too small for IPv4"));
+        ip.set_version(4);
+        ip.set_header_length(5);
+        ip.set_total_length(u16::try_from(total).unwrap_or_else(|e| panic!("too long: {e}")));
+        ip.set_ttl(64);
+        ip.set_next_level_protocol(IpNextHeaderProtocols::Tcp);
+        ip.set_source(src);
+        ip.set_destination(dst);
+    }
+    {
+        let mut tcp = MutableTcpPacket::new(&mut buffer[20..])
+            .unwrap_or_else(|| panic!("buffer too small for TCP"));
+        tcp.set_source(sport);
+        tcp.set_destination(dport);
+        tcp.set_sequence(seq);
+        tcp.set_data_offset(5);
+        tcp.set_flags(flags);
+        tcp.set_window(65535);
+        tcp.set_payload(payload);
+    }
+    buffer
+}
+
+fn u16_len(len: usize) -> [u8; 2] {
+    u16::try_from(len)
+        .unwrap_or_else(|e| panic!("too long: {e}"))
+        .to_be_bytes()
+}
+
+/// A TLS 1.2 record holding a ClientHello with an SNI and `padding` bytes of padding extension,
+/// so it can be made longer than one segment.
+fn client_hello(padding: usize) -> Vec<u8> {
+    let mut extensions = Vec::new();
+    let host = SNI.as_bytes();
+    extensions.extend_from_slice(&0x0000u16.to_be_bytes());
+    extensions.extend_from_slice(&u16_len(host.len().saturating_add(5)));
+    extensions.extend_from_slice(&u16_len(host.len().saturating_add(3)));
+    extensions.push(0x00);
+    extensions.extend_from_slice(&u16_len(host.len()));
+    extensions.extend_from_slice(host);
+    extensions.extend_from_slice(&0x0015u16.to_be_bytes());
+    extensions.extend_from_slice(&u16_len(padding));
+    extensions.resize(extensions.len().saturating_add(padding), 0);
+
+    let mut body = vec![0x03, 0x03];
+    body.extend_from_slice(&[0u8; 32]);
+    body.push(0x00);
+    body.extend_from_slice(&u16_len(4));
+    body.extend_from_slice(&0x1301u16.to_be_bytes());
+    body.extend_from_slice(&0xc02fu16.to_be_bytes());
+    body.extend_from_slice(&[0x01, 0x00]);
+    body.extend_from_slice(&u16_len(extensions.len()));
+    body.extend_from_slice(&extensions);
+
+    let body_len = u32::try_from(body.len()).unwrap_or_else(|e| panic!("too long: {e}"));
+    let mut handshake = vec![0x01];
+    handshake.extend_from_slice(&body_len.to_be_bytes()[1..]);
+    handshake.extend_from_slice(&body);
+
+    let mut record = vec![0x16, 0x03, 0x01];
+    record.extend_from_slice(&u16_len(handshake.len()));
+    record.extend_from_slice(&handshake);
+    record
+}
+
+/// A ServerHello record, as the server sends it.
+fn server_hello() -> Vec<u8> {
+    let mut body = vec![0x03, 0x03];
+    body.extend_from_slice(&[0u8; 32]);
+    body.push(0x00);
+    body.extend_from_slice(&0x1301u16.to_be_bytes());
+    body.push(0x00);
+    body.extend_from_slice(&u16_len(0));
+    let mut handshake = vec![0x02, 0x00];
+    handshake.extend_from_slice(&u16_len(body.len()));
+    handshake.extend_from_slice(&body);
+    let mut record = vec![0x16, 0x03, 0x03];
+    record.extend_from_slice(&u16_len(handshake.len()));
+    record.extend_from_slice(&handshake);
+    record
+}
+
+fn offset(seq: u32, len: usize) -> u32 {
+    seq.wrapping_add(u32::try_from(len).unwrap_or_else(|e| panic!("too long: {e}")))
+}
+
+struct Flows {
+    cache: TtlCache<FlowKey, TlsFlow>,
+}
+
+impl Flows {
+    fn new() -> Self {
+        Self { cache: TtlCache::new(100) }
+    }
+
+    fn feed(&mut self, dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> Option<TlsClientOutput> {
+        let bytes = packet(dir, seq, flags, payload);
+        let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        process_ipv4_packet(&ip, &mut self.cache, &[])
+            .unwrap_or_else(|e| panic!("processing failed: {e}"))
+    }
+
+    fn tracked(&mut self) -> usize {
+        self.cache.iter().count()
+    }
+
+    fn handshake(&mut self) {
+        self.handshake_from(CLIENT_ISN);
+    }
+
+    fn handshake_from(&mut self, client_isn: u32) {
+        self.feed(Dir::ToServer, client_isn, TcpFlags::SYN, &[]);
+        self.feed(Dir::ToClient, SERVER_ISN, TcpFlags::SYN | TcpFlags::ACK, &[]);
+    }
+}
+
+fn sni(output: Option<TlsClientOutput>) -> String {
+    output
+        .unwrap_or_else(|| panic!("ClientHello not read"))
+        .sig
+        .sni
+        .unwrap_or_else(|| panic!("no SNI"))
+}
+
+#[test]
+fn test_client_hello_is_read_once_until_the_connection_closes() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    assert_eq!(flows.tracked(), 1);
+    let hello = client_hello(0);
+    let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &hello);
+    assert_eq!(sni(out), SNI);
+    // A retransmitted copy is not read again.
+    assert!(
+        flows
+            .feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &hello)
+            .is_none()
+    );
+    assert_eq!(flows.tracked(), 1);
+    flows.feed(Dir::ToClient, 9000, TcpFlags::FIN | TcpFlags::ACK, &[]);
+    assert_eq!(flows.tracked(), 0);
+}
+
+#[test]
+fn test_split_client_hello_is_reassembled_in_sequence_order() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let hello = client_hello(1800);
+    let (head, tail) = hello.split_at(1460);
+    let head_seq = CLIENT_ISN.wrapping_add(1);
+
+    // Out of order: the tail first.
+    assert!(
+        flows
+            .feed(Dir::ToServer, offset(head_seq, head.len()), PSH_ACK, tail)
+            .is_none()
+    );
+    assert_eq!(sni(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head)), SNI);
+}
+
+#[test]
+fn test_retransmitted_segment_is_ignored() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let hello = client_hello(1800);
+    let (head, tail) = hello.split_at(1460);
+    let head_seq = CLIENT_ISN.wrapping_add(1);
+
+    for _ in 0..3 {
+        assert!(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head).is_none());
+    }
+    let out = flows.feed(Dir::ToServer, offset(head_seq, head.len()), PSH_ACK, tail);
+    assert_eq!(sni(out), SNI);
+}
+
+#[test]
+fn test_server_data_is_never_buffered() {
+    let mut flows = Flows::new();
+    // Capture started after the handshake: the server's ServerHello and the data after it must
+    // not start a flow (it is not a ClientHello).
+    let mut seq = SERVER_ISN.wrapping_add(1);
+    let hello = server_hello();
+    assert!(flows.feed(Dir::ToClient, seq, PSH_ACK, &hello).is_none());
+    seq = offset(seq, hello.len());
+    let data = [0x17u8, 0x03, 0x03, 0x05, 0xa0, 0, 0, 0, 0, 0];
+    for _ in 0..100 {
+        assert!(flows.feed(Dir::ToClient, seq, PSH_ACK, &data).is_none());
+        seq = offset(seq, data.len());
+    }
+    assert_eq!(flows.tracked(), 0);
+}
+
+#[test]
+fn test_client_hello_without_the_syn_is_read() {
+    let mut flows = Flows::new();
+    // Capture started after the SYN: the ClientHello's first segment starts the flow.
+    let hello = client_hello(1800);
+    let (head, tail) = hello.split_at(1460);
+    let head_seq = 77_000u32;
+    assert!(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head).is_none());
+    assert_eq!(flows.tracked(), 1);
+    let out = flows.feed(Dir::ToServer, offset(head_seq, head.len()), PSH_ACK, tail);
+    assert_eq!(sni(out), SNI);
+    // Retransmitted after the read: not read again.
+    assert!(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head).is_none());
+}
+
+#[test]
+fn test_connection_that_is_not_tls_is_given_up() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let request = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+    assert!(
+        flows
+            .feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, request)
+            .is_none()
+    );
+    assert_eq!(flows.tracked(), 0);
+}
+
+#[test]
+fn test_record_longer_than_a_client_hello_can_be_is_given_up() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    // A handshake record declaring 2^14 + 1 bytes, more than a plaintext record may hold.
+    let header = [0x16u8, 0x03, 0x01, 0x40, 0x01, 0x01, 0x00, 0x40, 0x00];
+    assert!(
+        flows
+            .feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &header)
+            .is_none()
+    );
+    assert_eq!(flows.tracked(), 0);
+}
+
+#[test]
+fn test_fin_or_rst_from_either_side_removes_the_flow() {
+    for (closer, flag) in [
+        (Dir::ToServer, TcpFlags::FIN),
+        (Dir::ToClient, TcpFlags::FIN),
+        (Dir::ToServer, TcpFlags::RST),
+        (Dir::ToClient, TcpFlags::RST),
+    ] {
+        let mut flows = Flows::new();
+        flows.handshake();
+        let hello = client_hello(1800);
+        flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &hello[..1460]);
+        assert_eq!(flows.tracked(), 1);
+        flows.feed(closer, 9000, flag | TcpFlags::ACK, &[]);
+        assert_eq!(flows.tracked(), 0);
+    }
+}
+
+#[test]
+fn test_new_syn_on_the_same_ports_is_read_again() {
+    let mut flows = Flows::new();
+    for _ in 0..2 {
+        flows.handshake();
+        let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
+        assert_eq!(sni(out), SNI);
+    }
+}
+
+#[test]
+fn test_client_hello_in_the_syn_is_read() {
+    let mut flows = Flows::new();
+    // TCP Fast Open: the ClientHello rides on the SYN.
+    let out = flows.feed(Dir::ToServer, CLIENT_ISN, TcpFlags::SYN, &client_hello(0));
+    assert_eq!(sni(out), SNI);
+}
+
+#[test]
+fn test_client_hello_across_the_sequence_wrap_is_reassembled() {
+    let mut flows = Flows::new();
+    let isn = u32::MAX.wrapping_sub(10);
+    flows.handshake_from(isn);
+    let hello = client_hello(1800);
+    let (head, tail) = hello.split_at(1460);
+    let head_seq = isn.wrapping_add(1);
+    let tail_seq = offset(head_seq, head.len());
+    assert!(tail_seq < head_seq, "the tail must start after the wrap");
+
+    assert!(flows.feed(Dir::ToServer, tail_seq, PSH_ACK, tail).is_none());
+    assert_eq!(sni(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head)), SNI);
+}

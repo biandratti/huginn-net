@@ -4,6 +4,8 @@ Performance analysis of `huginn-net-tcp` library for OS fingerprinting, MTU dete
 
 > **Numbers source**: Criterion.rs medians across 5 runs of `bench_tcp` (per-run throughput = run total ÷ 43,000 packets). The inline `measure_average_time` summary printed at the end of each run uses 3–10 iterations with no warmup and can diverge from Criterion; only Criterion output is authoritative.
 
+> **Measured in power-saver mode** (laptop `power-saver` profile, CPU around 1 GHz on average, 2026-12-06): absolute values are well below what the same code does in a performance profile or on a server; ratios between rows hold. See the [master README](README.md).
+
 ## Test Data
 
 PCAP dataset: `macos_tcp_flags.pcap` repeated 1000x for statistical stability.
@@ -22,12 +24,12 @@ PCAP dataset: `macos_tcp_flags.pcap` repeated 1000x for statistical stability.
 
 | Operation | Time/Packet | Throughput | Notes |
 |-----------|-------------|------------|-------|
-| Packet Parsing | ~8 ns | ~128M pps | Ethernet/IP/TCP header parsing |
-| Full TCP Analysis | ~305 ns | ~3.28M pps | Complete flow processing |
-| With OS Matching | ~273 ns | ~3.67M pps | p0f SYN/SYN-ACK database lookup |
-| Without OS Matching | ~298 ns | ~3.36M pps | Skip OS database |
-| With MTU Matching | ~309 ns | ~3.24M pps | MTU-to-link-type database lookup |
-| Without MTU Matching | ~291 ns | ~3.44M pps | Skip link-type lookup |
+| Packet Parsing | ~9 ns | ~115M pps | Ethernet/IP/TCP header parsing |
+| Full TCP Analysis | ~398 ns | ~2.51M pps | Complete flow processing |
+| With OS Matching | ~409 ns | ~2.45M pps | p0f SYN/SYN-ACK database lookup |
+| Without OS Matching | ~389 ns | ~2.57M pps | Skip OS database |
+| With MTU Matching | ~409 ns | ~2.45M pps | MTU-to-link-type database lookup |
+| Without MTU Matching | ~387 ns | ~2.58M pps | Skip link-type lookup |
 
 > Numbers are medians across 5 Criterion sessions. Per-run variance is typically ±5–10%; outlier runs are filtered out by taking the median.
 
@@ -35,55 +37,55 @@ PCAP dataset: `macos_tcp_flags.pcap` repeated 1000x for statistical stability.
 
 | Feature | Without | With | Overhead | Notes |
 |---------|---------|------|----------|-------|
-| OS Matching | ~298 ns (3.36M pps) | ~273 ns (3.67M pps) | ~−8% | p0f database lookup per SYN/SYN-ACK |
-| MTU/Link Matching | ~291 ns (3.44M pps) | ~309 ns (3.24M pps) | ~6% | MTU database scan |
+| OS Matching | ~389 ns (2.57M pps) | ~409 ns (2.45M pps) | ~5% | p0f database lookup per SYN/SYN-ACK |
+| MTU/Link Matching | ~387 ns (2.58M pps) | ~409 ns (2.45M pps) | ~6% | MTU database scan |
 
 ### Uptime Cache Size Impact
 
 | Cache Size | Time/Packet | Throughput | Notes |
 |------------|-------------|------------|-------|
-| Small (100) | ~303 ns | ~3.30M pps | Sufficient for this PCAP (0 uptime hits) |
-| Large (10K) | ~283 ns | ~3.53M pps | Better under real uptime tracking load |
+| Small (100) | ~391 ns | ~2.56M pps | Sufficient for this PCAP (0 uptime hits) |
+| Large (10K) | ~390 ns | ~2.56M pps | Better under real uptime tracking load |
 
 **Note**: This PCAP has 0 uptime calculations (no TCP timestamp options), so cache size differences are minimal here. Expect a larger gap in real traffic with uptime-bearing flows.
 
 ### Parallel Mode (Multi-Worker)
 
-| Workers | Time/Packet | Throughput | Speedup | 1 Gbps CPU | 10 Gbps CPU |
-|---------|-------------|------------|---------|------------|-------------|
-| 1 (seq) | ~305 ns | ~3.28M pps | 1.00x | ~2.5% ✓ | ~25% ✓ |
-| 2 | ~412 ns | ~2.43M pps | 0.74x | ~3.3% ✓ | ~33% ✓ |
-| 4 | ~410 ns | ~2.44M pps | 0.74x | ~3.3% ✓ | ~33% ✓ |
-| 8 | ~444 ns | ~2.25M pps | 0.69x | ~3.6% ✓ | ~36% ✓ |
+Each iteration starts the pool, dispatches all 43,000 packets (queues large enough that none is dropped), waits until every packet is processed and stops the pool.
 
-**Key Insight**: Parallel 2 and 4 workers achieve ~2.44M pps. Parallel benches include worker pool creation/dispatch/shutdown overhead per iteration; on this workload sequential full analysis remains higher (~3.28M pps).
+| Workers | Time/Packet | Throughput | vs Sequential | 1 Gbps CPU | 10 Gbps CPU |
+|---------|-------------|------------|---------|------------|-------------|
+| 1 (seq) | ~398 ns | ~2.51M pps | 1.00x | ~3.2% ✓ | ~32% ✓ |
+| 2 | ~902 ns | ~1.11M pps | 0.44x | ~7.3% ✓ | ~73% ✓ |
+| 4 | ~917 ns | ~1.09M pps | 0.43x | ~7.4% ✓ | ~74% ✓ |
+| 8 | ~924 ns | ~1.08M pps | 0.43x | ~7.5% ✓ | ~75% ✓ |
+
+**Key Insight**: packets are routed by connection, and this pcap is one connection, so one worker does all the work while each packet also pays a clone, a queue hop and the pool start/stop. On this workload sequential is faster, and it stays faster with many connections too: with the addresses rewritten so 2,000 host pairs share the load, 4 workers reach ~1.22M pps against ~1.59M pps sequential (see [Many flows](README.md#many-flows)). TCP processing costs about as much as dispatching a packet to a worker, and one thread dispatches every packet.
 
 ### Network Capacity
 
-> **Projections, not measurements** — CPU values below are `target_pps / measured_pps × 100`, not run under sustained packet load. Server-grade hardware typically performs 30–80% better; see the [master README](README.md) for methodology details.
+> **Projections, not measurements** — CPU values below are `target_pps / measured_pps × 100`, not run under sustained packet load; see the [master README](README.md) for methodology details.
 
 | Scenario | Sequential | 2 Workers | 4 Workers | 8 Workers |
 |----------|-----------|-----------|-----------|-----------|
-| 1 Gbps (81,274 pps) | ~2.5% ✓ | ~3.3% ✓ | ~3.3% ✓ | ~3.6% ✓ |
-| 10 Gbps (812,740 pps) | ~25% ✓ | ~33% ✓ | ~33% ✓ | ~36% ✓ |
+| 1 Gbps (81,274 pps) | ~3.2% ✓ | ~7.3% ✓ | ~7.4% ✓ | ~7.5% ✓ |
+| 10 Gbps (812,740 pps) | ~32% ✓ | ~73% ✓ | ~74% ✓ | ~75% ✓ |
 
-**TCP projects to handle 10 Gbps in all modes.** Sequential extrapolates to ~25% CPU; parallel projects to ~33–36%.
+**TCP projects to handle 10 Gbps in all modes, even in power-saver mode.**
 
 ## Key Findings
 
 ### Performance Characteristics
 
-1. **Sequential**: ~3.28M pps full analysis — 10 Gbps projects to ~25% CPU on a single core
-2. **OS matching overhead**: ~−8% vs without matching (within run-to-run noise)
+1. **Sequential**: ~2.51M pps full analysis; 10 Gbps projects to ~32% CPU on a single core
+2. **OS matching overhead**: ~5%
 3. **MTU matching overhead**: ~6%
-4. **Parallel scaling**: 2/4 workers ~2.44M pps; 8 workers ~2.25M pps
-5. **Capacity**: Sequential projects to ~25% CPU at 10 Gbps; parallel projects to ~33–36%
+4. **Parallel**: 1.08–1.11M pps with 2–8 workers on this pcap; below sequential even with many hosts, because dispatch costs as much as TCP processing
+5. **Capacity**: 10 Gbps projects in every mode
 
 ### Architectural Insights
 
-TCP processing uses hash-based worker assignment: the same TCP flow always routes to the same worker, required for stateful SYN/SYN-ACK correlation. Each worker maintains its own `TtlCache<ConnectionKey, …>` for connection state.
-
-Parallel throughput plateaus near ~2.44M pps (2–4 workers). The hash-based routing is essential for correctness but creates uneven load distribution at higher worker counts.
+The pool routes packets by connection, so both directions of a connection always reach the same worker, which keeps its state in its own `TtlCache` (the SYN's MSS for the SYN+ACK, uptime). `max_connections` applies per worker.
 
 ## Running Benchmarks
 
@@ -101,4 +103,4 @@ Use **Criterion output** for analysis, not the inline summary report (which uses
 
 ---
 
-*Hardware: x86_64, 14 CPUs. Absolute numbers are hardware-specific; ratios and overheads transfer across machines.*
+*Hardware: x86_64, 14 CPUs, `power-saver` profile. Absolute numbers are hardware-specific; ratios and overheads transfer across machines.*
