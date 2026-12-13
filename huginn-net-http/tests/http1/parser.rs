@@ -688,3 +688,86 @@ fn test_performance_metadata() {
     assert!(result.parsing_metadata.total_headers_length > 0);
     assert!(!result.parsing_metadata.has_malformed_headers);
 }
+
+#[test]
+fn test_binary_body_does_not_fail_the_head() {
+    let parser = Http1Parser::new();
+    let mut data =
+        Vec::from("POST /upload HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\n");
+    data.extend_from_slice(&[0xFF, 0xFE, 0x00, 0x80]);
+
+    let result = unwrap_parser_result(parser.parse_request(&data));
+    assert_eq!(result.method, "POST");
+    assert_eq!(result.content_length, Some(4));
+}
+
+#[test]
+fn test_mixed_line_endings_split_per_line() {
+    let parser = Http1Parser::new();
+    let data =
+        b"HTTP/1.1 200 OK\nServer: nginx\r\nContent-Type: text/html\nContent-Length: 12\r\n\r\n";
+
+    let result = unwrap_parser_result(parser.parse_response(data));
+    assert_eq!(result.reason_phrase, "OK");
+    assert_eq!(result.server.as_deref(), Some("nginx"));
+    assert_eq!(result.content_type.as_deref(), Some("text/html"));
+    assert_eq!(result.content_length, Some(12));
+    assert!(!result.parsing_metadata.has_malformed_headers);
+}
+
+#[test]
+fn test_invalid_header_line_is_skipped_and_positions_stay_contiguous() {
+    let parser = Http1Parser::new();
+    let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nBad Name: x\r\nAccept: */*\r\n\r\n";
+
+    let result = unwrap_parser_result(parser.parse_request(data));
+    let names: Vec<(&str, usize)> = result
+        .headers
+        .iter()
+        .map(|h| (h.name.as_str(), h.position))
+        .collect();
+    assert_eq!(names, vec![("Host", 0), ("Accept", 1)]);
+    assert!(result.parsing_metadata.has_malformed_headers);
+}
+
+#[test]
+fn test_control_bytes_in_header_reject_the_request() {
+    let parser = Http1Parser::new();
+
+    // RFC 9110 section 5.5: CR, LF and NUL are never valid inside a field value.
+    for data in [
+        &b"GET / HTTP/1.1\r\nUser-Agent: a\rb\r\n\r\n"[..],
+        &b"GET / HTTP/1.1\r\nUser-Agent: a\0b\r\n\r\n"[..],
+    ] {
+        assert!(
+            matches!(parser.parse_request(data), Err(Http1ParseError::MalformedHeader(_))),
+            "{data:?} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn test_every_cookie_header_is_parsed() {
+    let parser = Http1Parser::new();
+    let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nCookie: a=1\r\nCookie: b=2; c\r\n\r\n";
+
+    let result = unwrap_parser_result(parser.parse_request(data));
+    let cookies: Vec<(&str, Option<&str>, usize)> = result
+        .cookies
+        .iter()
+        .map(|c| (c.name.as_str(), c.value.as_deref(), c.position))
+        .collect();
+    assert_eq!(cookies, vec![("a", Some("1"), 0), ("b", Some("2"), 1), ("c", None, 2)]);
+}
+
+#[test]
+fn test_invalid_start_is_rejected_before_the_head_is_complete() {
+    let parser = Http1Parser::new();
+
+    assert!(
+        parser
+            .parse_request(b"GET / HTTP/2.0\r\nHost: exa")
+            .is_err()
+    );
+    assert_parser_none(parser.parse_request(b"GET / HTTP/1.1\r\nHost: exa"));
+}

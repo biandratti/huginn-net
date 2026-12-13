@@ -118,3 +118,12 @@ pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], Strin
     }
     Ok(fragment)
 }
+
+/// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).
+pub(crate) fn settings_pairs(payload: &[u8]) -> impl Iterator<Item = (u16, u32)> + '_ {
+    payload.chunks_exact(6).filter_map(|pair| {
+        let id = u16::from_be_bytes(pair.get(..2)?.try_into().ok()?);
+        let value = u32::from_be_bytes(pair.get(2..)?.try_into().ok()?);
+        Some((id, value))
+    })
+}

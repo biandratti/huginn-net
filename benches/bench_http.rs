@@ -42,6 +42,7 @@ criterion_group!(
     bench_http_protocol_analysis,
     bench_http_processing_overhead,
     bench_http_parallel_processing,
+    bench_http2_requests,
     generate_final_report
 );
 criterion_main!(http_benches);
@@ -847,6 +848,47 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
                 .push(("large_flow_cache".to_string(), large_cache_time));
         }
     }
+}
+
+/// Connections per HTTP/2 benchmark iteration.
+const HTTP2_REPEAT_COUNT: usize = 200;
+
+/// Full pipeline (no matcher) over the HTTP/2 requests of real clients: one connection per
+/// pcap repetition, so the time per iteration divided by `HTTP2_REPEAT_COUNT` is the cost of
+/// one connection, HPACK decoding included.
+fn bench_http2_requests(c: &mut Criterion) {
+    let clients = ["curl-8.5", "chrome-157", "chromium-156", "firefox-159"];
+    let mut group = c.benchmark_group("HTTP2_Requests");
+    for client in clients {
+        let path = format!("../pcap/http2-{client}.pcap");
+        let packets = match load_packets_repeated(&path, HTTP2_REPEAT_COUNT) {
+            Ok(pkts) => pkts,
+            Err(e) => {
+                eprintln!("Failed to load {path}: {e}");
+                continue;
+            }
+        };
+
+        let processors = HttpProcessors::new();
+        let mut flows = TtlCache::new(1000);
+        let requests = packets
+            .iter()
+            .filter_map(|p| process_http_packet(p, &mut flows, &processors, None))
+            .filter(|r| r.http_request.is_some())
+            .count();
+        println!("HTTP/2 {client}: {requests} requests in {} packets", packets.len());
+
+        group.bench_function(client, |b| {
+            b.iter(|| {
+                let processors = HttpProcessors::new();
+                let mut flows = TtlCache::new(1000);
+                for packet in packets.iter() {
+                    let _ = process_http_packet(packet, &mut flows, &processors, None);
+                }
+            })
+        });
+    }
+    group.finish();
 }
 
 /// Benchmark HTTP processing overhead analysis

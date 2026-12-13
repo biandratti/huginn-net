@@ -36,6 +36,28 @@ pub struct HttpCookie {
     pub position: usize,
 }
 
+/// Cookies from one or more `Cookie` header values, split on `;`, numbered across all values.
+/// A cookie without `=` is kept with `value: None`.
+pub(crate) fn parse_cookie_values<'v>(
+    values: impl IntoIterator<Item = &'v str>,
+) -> Vec<HttpCookie> {
+    values
+        .into_iter()
+        .flat_map(|value| value.split(';'))
+        .map(str::trim)
+        .filter(|cookie| !cookie.is_empty())
+        .enumerate()
+        .map(|(position, cookie)| match cookie.split_once('=') {
+            Some((name, value)) => HttpCookie {
+                name: name.trim().to_string(),
+                value: Some(value.trim().to_string()),
+                position,
+            },
+            None => HttpCookie { name: cookie.to_string(), value: None, position },
+        })
+        .collect()
+}
+
 /// Advanced parsing metadata for fingerprinting
 #[derive(Debug, Clone)]
 pub struct ParsingMetadata {

@@ -1,9 +1,8 @@
 use super::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
-use crate::http::common::HttpHeader;
-use crate::http2::frames::{Http2Frame, Http2FrameType};
+use crate::http2::frames::{Http2Frame, Http2FrameType, headers_fragment, settings_pairs};
 use crate::http2::parser::Http2Parser;
-use hpack_patched::Decoder;
+use loona_hpack::Decoder;
 
 /// Calculate the total number of bytes consumed by parsing the given frames
 ///
@@ -120,28 +119,9 @@ fn extract_settings_parameters(frames: &[Http2Frame]) -> Vec<SettingParameter> {
 
 #[doc(hidden)]
 pub fn parse_settings_payload(payload: &[u8]) -> Vec<SettingParameter> {
-    let mut settings = Vec::new();
-    let mut offset: usize = 0;
-
-    while offset.saturating_add(6) <= payload.len() {
-        if let (Some(&id_h), Some(&id_l), Some(&v0), Some(&v1), Some(&v2), Some(&v3)) = (
-            payload.get(offset),
-            payload.get(offset.saturating_add(1)),
-            payload.get(offset.saturating_add(2)),
-            payload.get(offset.saturating_add(3)),
-            payload.get(offset.saturating_add(4)),
-            payload.get(offset.saturating_add(5)),
-        ) {
-            let id = u16::from_be_bytes([id_h, id_l]);
-            let value = u32::from_be_bytes([v0, v1, v2, v3]);
-
-            settings.push(SettingParameter { id: SettingId::from(id), value });
-        }
-
-        offset = offset.saturating_add(6);
-    }
-
-    settings
+    settings_pairs(payload)
+        .map(|(id, value)| SettingParameter { id: SettingId::from(id), value })
+        .collect()
 }
 
 /// Extract WINDOW_UPDATE value
@@ -193,10 +173,6 @@ pub fn parse_priority_payload(stream_id: u32, payload: &[u8]) -> Option<Http2Pri
     Some(Http2Priority { stream_id, exclusive, depends_on, weight })
 }
 
-// RFC 7540 §6.2 HEADERS flags relevant for payload layout
-const FLAG_PADDED: u8 = 0x08;
-const FLAG_PRIORITY: u8 = 0x20;
-
 /// Extract pseudo-header order from HEADERS frame.
 ///
 /// Returns:
@@ -217,80 +193,20 @@ fn extract_pseudo_header_order(
         return Ok(Vec::new()); // no HEADERS frame yet, legitimate, not an error
     };
 
-    // RFC 7540 §6.2: strip optional leading fields before the HPACK block.
-    // The payload layout is:
-    //   [Pad Length (1B, if PADDED)]
-    //   [Exclusive(1b) + Stream Dependency(31b) + Weight(1B) = 5B, if PRIORITY]
-    //   <Header Block Fragment>
-    //   [Padding]
-    let mut hpack_payload = frame.payload.as_slice();
+    let block = headers_fragment(frame.flags, &frame.payload)
+        .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?;
 
-    if frame.flags & FLAG_PADDED != 0 {
-        let Some((&pad_len, rest)) = hpack_payload.split_first() else {
-            return Err(HuginnNetHttpError::MalformedPseudoHeaders(
-                "PADDED flag set but payload is empty".into(),
-            ));
-        };
-        let pad = pad_len as usize;
-        let end = rest.len().checked_sub(pad).ok_or_else(|| {
-            HuginnNetHttpError::MalformedPseudoHeaders(format!(
-                "pad length {pad} exceeds remaining payload of {} bytes",
-                rest.len()
-            ))
-        })?;
-        hpack_payload = &rest[..end];
-    }
-
-    if frame.flags & FLAG_PRIORITY != 0 {
-        if hpack_payload.len() < 5 {
-            return Err(HuginnNetHttpError::MalformedPseudoHeaders(format!(
-                "PRIORITY flag set but only {} bytes remain (need 5)",
-                hpack_payload.len()
-            )));
-        }
-        hpack_payload = &hpack_payload[5..];
-    }
-
-    decode_headers(hpack_payload)
-        .map(|headers| {
-            headers
-                .iter()
-                .filter(|h| h.name.starts_with(':'))
-                .map(|h| PseudoHeader::from(h.name.as_str()))
-                .collect()
+    let mut order = Vec::new();
+    Decoder::new()
+        .decode_with_cb(block, |name, value| {
+            if name.starts_with(b":") && std::str::from_utf8(&value).is_ok() {
+                if let Ok(name) = std::str::from_utf8(&name) {
+                    order.push(PseudoHeader::from(name));
+                }
+            }
         })
         .map_err(|e| {
             HuginnNetHttpError::MalformedPseudoHeaders(format!("HPACK decode error: {e:?}"))
-        })
-}
-
-/// Decode HPACK-encoded headers
-fn decode_headers(payload: &[u8]) -> Result<Vec<HttpHeader>, hpack_patched::decoder::DecoderError> {
-    let mut decoder = Decoder::new();
-    let mut headers = Vec::new();
-
-    match decoder.decode(payload) {
-        Ok(header_list) => {
-            for (position, (name, value)) in header_list.into_iter().enumerate() {
-                if let (Ok(name_str), Ok(value_str)) =
-                    (String::from_utf8(name), String::from_utf8(value))
-                {
-                    let source = if name_str.starts_with(':') {
-                        crate::http_common::HeaderSource::Http2PseudoHeader
-                    } else {
-                        crate::http_common::HeaderSource::Http2Header
-                    };
-
-                    headers.push(HttpHeader {
-                        name: name_str,
-                        value: Some(value_str),
-                        position,
-                        source,
-                    });
-                }
-            }
-            Ok(headers)
-        }
-        Err(e) => Err(e),
-    }
+        })?;
+    Ok(order)
 }

@@ -22,13 +22,13 @@ clap = { version = "4.6.10", features = ["derive"] }
 criterion = { version = "0.8.2", features = ["html_reports"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"
-hpack-patched = "0.3.0"
+httparse = "1.10.1"
 huginn-net-db = { path = "huginn-net-db", version = "2.2.2" }
 huginn-net-examples-support = { path = "examples/support" }
 huginn-net-http = { path = "huginn-net-http", version = "2.2.2" }
 huginn-net-tcp = { path = "huginn-net-tcp", version = "2.2.2" }
 huginn-net-tls = { path = "huginn-net-tls", version = "2.2.2" }
-lazy_static = "1.5.1"
+loona-hpack = "0.4.3"
 
 nom = "8.0.0"
 pcap-file = "3.0.0"

@@ -1,9 +1,12 @@
 use super::frames::{
     FLAG_END_HEADERS, HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, headers_fragment,
+    settings_pairs,
 };
 use crate::http;
-use crate::http::common::{HeaderSource, HttpCookie, HttpHeader, ParsingMetadata};
-use hpack_patched::Decoder;
+use crate::http::common::{
+    HeaderSource, HttpCookie, HttpHeader, ParsingMetadata, parse_cookie_values,
+};
+use loona_hpack::Decoder;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::time::Instant;
@@ -525,21 +528,15 @@ impl<'a> Http2Parser<'a> {
 
         for frame in frames {
             if frame.frame_type == Http2FrameType::Settings {
-                let payload = &frame.payload;
-                for chunk in payload.chunks_exact(6) {
-                    if chunk.len() == 6 {
-                        let id = u16::from_be_bytes([chunk[0], chunk[1]]);
-                        let value = u32::from_be_bytes([chunk[2], chunk[3], chunk[4], chunk[5]]);
-
-                        match id {
-                            1 => settings.header_table_size = Some(value),
-                            2 => settings.enable_push = Some(value != 0),
-                            3 => settings.max_concurrent_streams = Some(value),
-                            4 => settings.initial_window_size = Some(value),
-                            5 => settings.max_frame_size = Some(value),
-                            6 => settings.max_header_list_size = Some(value),
-                            _ => {}
-                        }
+                for (id, value) in settings_pairs(&frame.payload) {
+                    match id {
+                        1 => settings.header_table_size = Some(value),
+                        2 => settings.enable_push = Some(value != 0),
+                        3 => settings.max_concurrent_streams = Some(value),
+                        4 => settings.initial_window_size = Some(value),
+                        5 => settings.max_frame_size = Some(value),
+                        6 => settings.max_header_list_size = Some(value),
+                        _ => {}
                     }
                 }
             }
@@ -550,34 +547,7 @@ impl<'a> Http2Parser<'a> {
 
     /// HTTP/2 cookie parsing - handles multiple cookie headers according to RFC 7540
     pub fn parse_cookies_from_headers(&self, cookie_headers: &[&HttpHeader]) -> Vec<HttpCookie> {
-        let mut cookies = Vec::new();
-        let mut position = 0;
-
-        for header in cookie_headers {
-            if let Some(ref cookie_value) = header.value {
-                for cookie_str in cookie_value.split(';') {
-                    let cookie_str = cookie_str.trim();
-                    if cookie_str.is_empty() {
-                        continue;
-                    }
-
-                    if let Some((raw_name, raw_value)) = cookie_str.split_once('=') {
-                        let name = raw_name.trim().to_string();
-                        let value = Some(raw_value.trim().to_string());
-                        cookies.push(HttpCookie { name, value, position });
-                    } else {
-                        cookies.push(HttpCookie {
-                            name: cookie_str.to_string(),
-                            value: None,
-                            position,
-                        });
-                    }
-                    position = position.saturating_add(1);
-                }
-            }
-        }
-
-        cookies
+        parse_cookie_values(cookie_headers.iter().filter_map(|h| h.value.as_deref()))
     }
 }
 

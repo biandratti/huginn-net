@@ -57,28 +57,8 @@ impl HttpProcessor for Http1Processor {
             return false;
         }
 
-        // SPECIFIC: Valid HTTP/1.x methods only
-        let methods = [
-            "GET",
-            "POST",
-            "PUT",
-            "DELETE",
-            "HEAD",
-            "OPTIONS",
-            "PATCH",
-            "TRACE",
-            "CONNECT",
-            "PROPFIND",
-            "PROPPATCH",
-            "MKCOL",
-            "COPY",
-            "MOVE",
-            "LOCK",
-            "UNLOCK",
-        ];
-
         // SPECIFIC: Must be exact HTTP/1.0 or HTTP/1.1
-        methods.contains(&method)
+        http1_parser::is_valid_method(method)
             && (version == "HTTP/1.0" || version == "HTTP/1.1")
             && !uri.is_empty() // Must have URI
     }
