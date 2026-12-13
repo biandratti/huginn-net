@@ -85,10 +85,7 @@ pub mod shared;
 // Top-level re-exports
 // ---------------------------------------------------------------------------
 #[cfg(feature = "akamai")]
-pub use akamai::extractor::{
-    calculate_frames_bytes_consumed, extract_akamai_fingerprint,
-    extract_akamai_fingerprint_from_bytes,
-};
+pub use akamai::extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
 #[cfg(feature = "akamai")]
 pub use akamai::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 pub use analyzer::HuginnNetHttp;

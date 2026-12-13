@@ -93,6 +93,11 @@ Only if you call these directly:
 | `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed, nothing read it; with `strict_parsing` an invalid header line is still `MalformedHeader` |
 | `http::request_optional_headers()` and the other five header-list functions | constants: `http::REQUEST_OPTIONAL_HEADERS`, `RESPONSE_OPTIONAL_HEADERS`, `REQUEST_SKIP_VALUE_HEADERS`, `RESPONSE_SKIP_VALUE_HEADERS`, `REQUEST_COMMON_HEADERS`, `RESPONSE_COMMON_HEADERS` (also in `huginn_net_db::http`) |
 | `http::Version::parse(s)`, `s.parse::<Version>()`, `version.as_str()` | removed, nothing used them; match on the `Version` variants (`Display` still prints p0f's `0`/`1`/`2`/`3`/`*`) |
+| `parser.parse_frames(data)?`, `parse_frames_with_offset(data)?`, `parse_frames_skip_preface(data)?` on `Http2Parser` | `let (frames, consumed) = parser.parse_frames(data);`: one function, no `Result` (it never failed); skips the preface if present, and `consumed` includes it |
+| `akamai_extractor::calculate_frames_bytes_consumed(&frames)` | the `consumed` that `Http2Parser::parse_frames` returns |
+| `frame.length` on `Http2Frame` | `frame.payload.len()` |
+| `Http2Parser::parse_cookies_from_headers(&headers)` | the cookies come parsed in `Http2Request.cookies` |
+| `http2::Http2Stream` | removed from the public API (internal) |
 
 ---
 

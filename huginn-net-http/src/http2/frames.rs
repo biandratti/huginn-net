@@ -41,7 +41,6 @@ pub struct Http2Frame {
     pub stream_id: u32,
     pub flags: u8,
     pub payload: Vec<u8>,
-    pub length: u32,
 }
 
 impl Http2Frame {
@@ -62,14 +61,7 @@ impl Http2Frame {
     /// ```
     #[must_use]
     pub fn new(frame_type_byte: u8, flags: u8, stream_id: u32, payload: Vec<u8>) -> Self {
-        let length = payload.len() as u32;
-        Self {
-            frame_type: Http2FrameType::from(frame_type_byte),
-            stream_id,
-            flags,
-            payload,
-            length,
-        }
+        Self { frame_type: Http2FrameType::from(frame_type_byte), stream_id, flags, payload }
     }
 
     /// Returns the total size of the frame in bytes (header + payload)
@@ -89,7 +81,7 @@ impl Http2Frame {
     /// ```
     #[must_use]
     pub fn total_size(&self) -> usize {
-        9_usize.saturating_add(self.length as usize)
+        9_usize.saturating_add(self.payload.len())
     }
 }
 
@@ -141,11 +133,6 @@ pub(crate) fn header_blocks(frames: &[Http2Frame], stream_id: u32) -> Result<Vec
         open = frame.flags & FLAG_END_HEADERS == 0;
     }
     Ok(blocks)
-}
-
-/// Bytes the frames take on the wire, headers included.
-pub(crate) fn frames_len(frames: &[Http2Frame]) -> usize {
-    frames.iter().map(Http2Frame::total_size).sum()
 }
 
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).

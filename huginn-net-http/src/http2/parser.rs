@@ -1,5 +1,5 @@
 use super::frames::{
-    HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, frames_len, header_blocks, settings_pairs,
+    HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, settings_pairs,
 };
 use crate::http;
 use crate::http::common::{
@@ -18,8 +18,7 @@ pub struct Http2Settings {
 }
 
 #[derive(Debug, Clone)]
-pub struct Http2Stream {
-    pub stream_id: u32,
+pub(crate) struct Http2Stream {
     pub headers: Vec<HttpHeader>,
     pub method: Option<String>,
     pub path: Option<String>,
@@ -118,10 +117,10 @@ impl Http2Parser {
 
     /// Parse HTTP/2 request from binary data
     pub fn parse_request(&self, data: &[u8]) -> Result<Option<Http2Request>, Http2ParseError> {
-        let frame_data = data
-            .strip_prefix(HTTP2_CONNECTION_PREFACE)
-            .ok_or(Http2ParseError::InvalidPreface)?;
-        let frames = self.parse_frames(frame_data)?;
+        if !data.starts_with(HTTP2_CONNECTION_PREFACE) {
+            return Err(Http2ParseError::InvalidPreface);
+        }
+        let (frames, _) = self.parse_frames(data);
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
@@ -169,7 +168,7 @@ impl Http2Parser {
 
     /// Parse HTTP/2 response from binary data
     pub fn parse_response(&self, data: &[u8]) -> Result<Option<Http2Response>, Http2ParseError> {
-        let frames = self.parse_frames(data)?;
+        let (frames, _) = self.parse_frames(data);
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
@@ -190,92 +189,37 @@ impl Http2Parser {
         }))
     }
 
-    /// Parse HTTP/2 frames from raw data
+    /// Parses the complete frames at the start of `data`, after the connection preface if
+    /// `data` begins with it. Parsing stops at the first incomplete frame or at one larger than
+    /// `max_frame_size`.
     ///
-    /// Parses all frames from the given data, handling connection preface if present.
-    /// Returns a vector of parsed frames or an error if parsing fails.
-    pub fn parse_frames(&self, data: &[u8]) -> Result<Vec<Http2Frame>, Http2ParseError> {
-        let mut frames = Vec::new();
-        let mut remaining = data;
-        // Stops at the first incomplete or oversized frame.
-        while let Ok((rest, frame)) = self.parse_single_frame(remaining) {
-            frames.push(frame);
-            remaining = rest;
-        }
-        Ok(frames)
-    }
-
-    /// Parse HTTP/2 frames from raw data and return the number of bytes consumed
-    ///
-    /// This is a convenience method that returns both the parsed frames and the number of bytes
-    /// consumed from the input buffer. Useful for tracking parsing progress when processing
-    /// incremental data.
-    ///
-    /// # Parameters
-    /// - `data`: Raw HTTP/2 frame data (may include connection preface)
-    ///
-    /// # Returns
-    /// - `Ok((frames, bytes_consumed))` on success
-    /// - `Err(Http2ParseError)` on parsing failure
+    /// Returns the frames and the bytes they take, preface included: the offset where parsing
+    /// resumes when more data arrives.
     ///
     /// # Example
-    /// ```no_run
+    /// ```
     /// use huginn_net_http::http2_parser::Http2Parser;
     ///
     /// let parser = Http2Parser::new();
-    /// let data = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00";
-    /// match parser.parse_frames_with_offset(data) {
-    ///     Ok((frames, bytes_consumed)) => {
-    ///         println!("Parsed {} frames, consumed {} bytes", frames.len(), bytes_consumed);
-    ///     }
-    ///     Err(e) => eprintln!("Parsing error: {:?}", e),
-    /// }
+    /// let data = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00";
+    /// let (frames, consumed) = parser.parse_frames(data);
+    /// assert_eq!(frames.len(), 1); // the empty SETTINGS frame
+    /// assert_eq!(consumed, 24 + 9); // the trailing byte is the start of the next frame
     /// ```
-    pub fn parse_frames_with_offset(
-        &self,
-        data: &[u8],
-    ) -> Result<(Vec<Http2Frame>, usize), Http2ParseError> {
-        let frames = self.parse_frames(data)?;
-        let bytes_consumed = frames_len(&frames);
-        Ok((frames, bytes_consumed))
-    }
-
-    /// Parse HTTP/2 frames from raw data, automatically skipping the connection preface if present
-    ///
-    /// This is a convenience method that handles the HTTP/2 connection preface automatically,
-    /// making it easier to parse frames from raw connection data.
-    ///
-    /// # Parameters
-    /// - `data`: Raw HTTP/2 frame data (may include connection preface)
-    ///
-    /// # Returns
-    /// - `Ok((frames, bytes_consumed))` on success, where `bytes_consumed` includes the preface if present
-    /// - `Err(Http2ParseError)` on parsing failure
-    ///
-    /// # Example
-    /// ```no_run
-    /// use huginn_net_http::http2_parser::Http2Parser;
-    ///
-    /// let parser = Http2Parser::new();
-    /// let data = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00";
-    /// match parser.parse_frames_skip_preface(data) {
-    ///     Ok((frames, bytes_consumed)) => {
-    ///         println!("Parsed {} frames, consumed {} bytes (including preface)", frames.len(), bytes_consumed);
-    ///     }
-    ///     Err(e) => eprintln!("Parsing error: {:?}", e),
-    /// }
-    /// ```
-    pub fn parse_frames_skip_preface(
-        &self,
-        data: &[u8],
-    ) -> Result<(Vec<Http2Frame>, usize), Http2ParseError> {
-        let start = if data.starts_with(HTTP2_CONNECTION_PREFACE) {
+    pub fn parse_frames(&self, data: &[u8]) -> (Vec<Http2Frame>, usize) {
+        let preface_len = if data.starts_with(HTTP2_CONNECTION_PREFACE) {
             HTTP2_CONNECTION_PREFACE.len()
         } else {
             0
         };
-        let (frames, bytes_consumed) = self.parse_frames_with_offset(&data[start..])?;
-        Ok((frames, start.saturating_add(bytes_consumed)))
+        let mut frames = Vec::new();
+        let mut remaining = data.get(preface_len..).unwrap_or_default();
+        while let Ok((rest, frame)) = self.parse_single_frame(remaining) {
+            frames.push(frame);
+            remaining = rest;
+        }
+        let consumed = data.len().saturating_sub(remaining.len());
+        (frames, consumed)
     }
 
     fn parse_single_frame<'b>(
@@ -301,7 +245,6 @@ impl Http2Parser {
             stream_id: u32::from_be_bytes([*s0, *s1, *s2, *s3]) & 0x7FFF_FFFF,
             flags: *flags,
             payload: payload.to_vec(),
-            length,
         };
         Ok((rest, frame))
     }
@@ -338,7 +281,7 @@ impl Http2Parser {
             }
         }
 
-        Ok(Http2Stream { stream_id, headers, method, path, authority, scheme, status })
+        Ok(Http2Stream { headers, method, path, authority, scheme, status })
     }
 
     fn decode_block(
@@ -391,12 +334,6 @@ impl Http2Parser {
         }
 
         settings
-    }
-
-    /// HTTP/2 cookie parsing: a client may split cookies over several `cookie` headers
-    /// (RFC 9113 section 8.2.3)
-    pub fn parse_cookies_from_headers(&self, cookie_headers: &[&HttpHeader]) -> Vec<HttpCookie> {
-        parse_cookie_values(cookie_headers.iter().filter_map(|h| h.value.as_deref()))
     }
 }
 

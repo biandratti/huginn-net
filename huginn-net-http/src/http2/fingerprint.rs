@@ -58,7 +58,6 @@ impl Http2FingerprintExtractor {
     /// - `Ok(Some(AkamaiFingerprint))` if fingerprint was successfully extracted
     /// - `Ok(None)` if more data is needed, fingerprint already extracted, or no SETTINGS yet
     /// - `Err(MalformedPseudoHeaders)` if a HEADERS frame is present but its payload is corrupt
-    /// - `Err(Parse)` if the raw bytes could not be parsed as HTTP/2 frames
     ///
     /// # Example
     /// ```no_run
@@ -91,10 +90,7 @@ impl Http2FingerprintExtractor {
         let frame_data = &self.buffer[start_offset..];
 
         if frame_data.len() >= 9 {
-            let (frames, bytes_consumed) = self
-                .parser
-                .parse_frames_with_offset(frame_data)
-                .map_err(|e| HuginnNetHttpError::Parse(e.to_string()))?;
+            let (frames, bytes_consumed) = self.parser.parse_frames(frame_data);
 
             if !frames.is_empty() {
                 self.parsed_offset = start_offset.saturating_add(bytes_consumed);

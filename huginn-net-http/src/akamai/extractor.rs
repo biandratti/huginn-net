@@ -1,32 +1,8 @@
 use super::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
-use crate::http2::frames::{Http2Frame, Http2FrameType, frames_len, header_blocks, settings_pairs};
+use crate::http2::frames::{Http2Frame, Http2FrameType, header_blocks, settings_pairs};
 use crate::http2::parser::Http2Parser;
 use loona_hpack::Decoder;
-
-/// Calculate the total number of bytes consumed by parsing the given frames
-///
-/// This helper function calculates the total size of all frames (including headers),
-/// which is useful for tracking parsing progress when processing incremental data.
-///
-/// # Parameters
-/// - `frames`: Slice of HTTP/2 frames
-///
-/// # Returns
-/// The total number of bytes consumed (sum of `total_size()` for all frames)
-///
-/// # Example
-/// ```no_run
-/// use huginn_net_http::akamai_extractor::calculate_frames_bytes_consumed;
-/// # use huginn_net_http::http2_parser::Http2Frame;
-/// # let frames: Vec<Http2Frame> = vec![];
-/// let bytes_consumed = calculate_frames_bytes_consumed(&frames);
-/// println!("Consumed {} bytes", bytes_consumed);
-/// ```
-#[must_use]
-pub fn calculate_frames_bytes_consumed(frames: &[Http2Frame]) -> usize {
-    frames_len(frames)
-}
 
 /// Extract Akamai HTTP/2 fingerprint directly from raw bytes
 ///
@@ -41,7 +17,6 @@ pub fn calculate_frames_bytes_consumed(frames: &[Http2Frame]) -> usize {
 /// - `Ok(AkamaiFingerprint)` if enough frames are present and fingerprint can be extracted
 /// - `Err(NoSettingsFrame)` if no SETTINGS frame was found
 /// - `Err(MalformedPseudoHeaders)` if a HEADERS frame was present but its payload is corrupt
-/// - `Err(Parse)` if the raw bytes could not be parsed as HTTP/2 frames
 ///
 /// # Example
 /// ```no_run
@@ -56,10 +31,7 @@ pub fn calculate_frames_bytes_consumed(frames: &[Http2Frame]) -> usize {
 pub fn extract_akamai_fingerprint_from_bytes(
     data: &[u8],
 ) -> Result<AkamaiFingerprint, HuginnNetHttpError> {
-    let parser = Http2Parser::new();
-    let (frames, _) = parser
-        .parse_frames_skip_preface(data)
-        .map_err(|e| HuginnNetHttpError::Parse(e.to_string()))?;
+    let (frames, _) = Http2Parser::new().parse_frames(data);
     extract_akamai_fingerprint(&frames)
 }
 

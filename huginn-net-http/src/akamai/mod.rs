@@ -1,8 +1,5 @@
 pub mod extractor;
-pub use extractor::{
-    calculate_frames_bytes_consumed, extract_akamai_fingerprint,
-    extract_akamai_fingerprint_from_bytes,
-};
+pub use extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
 
 use sha2::{Digest, Sha256};
 use std::fmt;

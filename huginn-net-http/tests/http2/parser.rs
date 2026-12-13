@@ -49,6 +49,42 @@ fn create_http2_request_with_preface(frames: &[Vec<u8>]) -> Vec<u8> {
     data
 }
 
+/// A request whose HEADERS frame carries the pseudo-headers of `GET /` and then `fields`,
+/// HPACK-encoded.
+fn request_with_fields(fields: &[(&str, &str)]) -> Vec<u8> {
+    let pseudo = [(":method", "GET"), (":path", "/"), (":scheme", "https"), (":authority", "a")];
+    let block = loona_hpack::Encoder::new().encode(
+        pseudo
+            .iter()
+            .chain(fields)
+            .map(|(name, value)| (name.as_bytes(), value.as_bytes())),
+    );
+    let mut frame = create_http2_frame(0x01, 1, &block);
+    frame[4] = 0x05; // END_STREAM | END_HEADERS
+    create_http2_request_with_preface(&[frame])
+}
+
+fn request_cookies(fields: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+    match Http2Parser::new().parse_request(&request_with_fields(fields)) {
+        Ok(Some(request)) => request
+            .cookies
+            .into_iter()
+            .map(|c| (c.name, c.value))
+            .collect(),
+        other => panic!("{fields:?}: {other:?}"),
+    }
+}
+
+/// Expected cookies as `(name, value)`.
+type Cookies<'a> = &'a [(&'a str, Option<&'a str>)];
+
+fn pairs(expected: Cookies<'_>) -> Vec<(String, Option<String>)> {
+    expected
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.map(String::from)))
+        .collect()
+}
+
 #[test]
 fn test_http2_preface_detection() {
     let http2_data = HTTP2_CONNECTION_PREFACE;
@@ -361,127 +397,37 @@ fn test_settings_frame_parsing() {
 
 #[test]
 fn test_cookie_parsing_edge_cases() {
-    use huginn_net_http::http_common::HttpHeader;
-    let parser = Http2Parser::new();
-
-    let test_cases = vec![
-        ("", 0),
-        ("name=value", 1),
-        ("name=", 1),
-        ("name", 1),
-        ("name=value; other=test", 2),
-        ("  name  =  value  ", 1),
-        ("name=value;", 1),
-        (";name=value", 1),
-        ("name=value;;other=test", 2),
+    let cases: &[(&str, Cookies<'_>)] = &[
+        ("", &[]),
+        ("name=value", &[("name", Some("value"))]),
+        ("name=", &[("name", Some(""))]),
+        ("name", &[("name", None)]),
+        ("name=value; other=test", &[("name", Some("value")), ("other", Some("test"))]),
+        ("  name  =  value  ", &[("name", Some("value"))]),
+        ("name=value;", &[("name", Some("value"))]),
+        (";name=value", &[("name", Some("value"))]),
+        ("name=value;;other=test", &[("name", Some("value")), ("other", Some("test"))]),
     ];
-
-    for (cookie_str, expected_count) in test_cases {
-        let headers = [HttpHeader {
-            name: "cookie".to_string(),
-            value: if cookie_str.is_empty() {
-                None
-            } else {
-                Some(cookie_str.to_string())
-            },
-            position: 0,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        }];
-
-        let cookie_headers: Vec<&HttpHeader> = headers
-            .iter()
-            .filter(|h| h.name.to_lowercase() == "cookie")
-            .collect();
-        let cookies = parser.parse_cookies_from_headers(&cookie_headers);
-        assert_eq!(cookies.len(), expected_count, "Failed for case: '{cookie_str}'");
-
-        match cookie_str {
-            "" => {
-                assert!(cookies.is_empty());
-            }
-            "name=value" => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, Some("value".to_string()));
-            }
-            "name=" => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, Some("".to_string()));
-            }
-            "name" => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, None);
-            }
-            "name=value; other=test" => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, Some("value".to_string()));
-                assert_eq!(cookies[1].name, "other");
-                assert_eq!(cookies[1].value, Some("test".to_string()));
-            }
-            "  name  =  value  " => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, Some("value".to_string()));
-            }
-            "name=value;" => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, Some("value".to_string()));
-            }
-            ";name=value" => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, Some("value".to_string()));
-            }
-            "name=value;;other=test" => {
-                assert_eq!(cookies[0].name, "name");
-                assert_eq!(cookies[0].value, Some("value".to_string()));
-                assert_eq!(cookies[1].name, "other");
-                assert_eq!(cookies[1].value, Some("test".to_string()));
-            }
-            _ => {}
-        }
+    for (cookie, expected) in cases {
+        assert_eq!(request_cookies(&[("cookie", cookie)]), pairs(expected), "{cookie:?}");
     }
 }
 
 #[test]
 fn test_multiple_cookie_headers_http2() {
-    use huginn_net_http::http_common::HttpHeader;
-    let parser = Http2Parser::new();
-
     // HTTP/2 can split cookies over several cookie headers (RFC 9113 section 8.2.3)
-    let headers = [
-        HttpHeader {
-            name: "cookie".to_string(),
-            value: Some("session_id=abc123".to_string()),
-            position: 0,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: "cookie".to_string(),
-            value: Some("user_id=456".to_string()),
-            position: 1,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: "cookie".to_string(),
-            value: Some("theme=dark; lang=en".to_string()),
-            position: 2,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
+    let cookies = request_cookies(&[
+        ("cookie", "session_id=abc123"),
+        ("cookie", "user_id=456"),
+        ("cookie", "theme=dark; lang=en"),
+    ]);
+    let expected = [
+        ("session_id", Some("abc123")),
+        ("user_id", Some("456")),
+        ("theme", Some("dark")),
+        ("lang", Some("en")),
     ];
-
-    let cookie_headers: Vec<&HttpHeader> = headers
-        .iter()
-        .filter(|h| h.name.to_lowercase() == "cookie")
-        .collect();
-    let cookies = parser.parse_cookies_from_headers(&cookie_headers);
-
-    assert_eq!(cookies.len(), 4);
-    assert_eq!(cookies[0].name, "session_id");
-    assert_eq!(cookies[0].value, Some("abc123".to_string()));
-    assert_eq!(cookies[1].name, "user_id");
-    assert_eq!(cookies[1].value, Some("456".to_string()));
-    assert_eq!(cookies[2].name, "theme");
-    assert_eq!(cookies[2].value, Some("dark".to_string()));
-    assert_eq!(cookies[3].name, "lang");
-    assert_eq!(cookies[3].value, Some("en".to_string()));
+    assert_eq!(cookies, pairs(&expected));
 }
 
 #[test]
@@ -898,104 +844,25 @@ fn test_empty_payload_frames() {
 
 #[test]
 fn test_cookie_and_referer_excluded_from_headers_list_http2() {
-    use huginn_net_http::http_common::HttpHeader;
-    let parser = Http2Parser::new();
-
-    // Create HTTP/2 headers including cookie and referer
-    let headers = [
-        HttpHeader {
-            name: ":method".to_string(),
-            value: Some("GET".to_string()),
-            position: 0,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: ":path".to_string(),
-            value: Some("/page".to_string()),
-            position: 1,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: ":authority".to_string(),
-            value: Some("example.com".to_string()),
-            position: 2,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: "cookie".to_string(),
-            value: Some("session=abc123".to_string()),
-            position: 3,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: "referer".to_string(),
-            value: Some("https://google.com".to_string()),
-            position: 4,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: "user-agent".to_string(),
-            value: Some("test-browser".to_string()),
-            position: 5,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-        HttpHeader {
-            name: "accept".to_string(),
-            value: Some("text/html".to_string()),
-            position: 6,
-            source: huginn_net_http::http_common::HeaderSource::Http2Header,
-        },
-    ];
-
-    let cookie_headers: Vec<&HttpHeader> = headers
-        .iter()
-        .filter(|h| h.name.to_lowercase() == "cookie")
+    let data = request_with_fields(&[
+        ("cookie", "session=abc123"),
+        ("referer", "https://google.com"),
+        ("user-agent", "test-browser"),
+        ("accept", "text/html"),
+    ]);
+    let request = match Http2Parser::new().parse_request(&data) {
+        Ok(Some(request)) => request,
+        other => panic!("{other:?}"),
+    };
+    let cookies: Vec<_> = request
+        .cookies
+        .into_iter()
+        .map(|c| (c.name, c.value))
         .collect();
-    let cookies = parser.parse_cookies_from_headers(&cookie_headers);
-
-    assert_eq!(cookies.len(), 1);
-    assert_eq!(cookies[0].name, "session");
-    assert_eq!(cookies[0].value, Some("abc123".to_string()));
-
-    let mut filtered_headers = Vec::new();
-    let mut referer_found: Option<String> = None;
-
-    for header in headers {
-        let header_name_lower = header.name.to_lowercase();
-
-        if header_name_lower == "cookie" {
-            continue;
-        } else if header_name_lower == "referer" {
-            if let Some(ref value) = header.value {
-                referer_found = Some(value.clone());
-            }
-        } else {
-            filtered_headers.push(header);
-        }
-    }
-
-    assert_eq!(referer_found, Some("https://google.com".to_string()));
-
-    let header_names: Vec<String> = filtered_headers
-        .iter()
-        .map(|h| h.name.to_lowercase())
-        .collect();
-    assert!(
-        !header_names.contains(&"cookie".to_string()),
-        "Cookie header should not be in headers list"
-    );
-    assert!(
-        !header_names.contains(&"referer".to_string()),
-        "Referer header should not be in headers list"
-    );
-
-    assert!(header_names.contains(&":method".to_string()));
-    assert!(header_names.contains(&":path".to_string()));
-    assert!(header_names.contains(&":authority".to_string()));
-    assert!(header_names.contains(&"user-agent".to_string()));
-    assert!(header_names.contains(&"accept".to_string()));
-
-    assert_eq!(filtered_headers.len(), 5);
+    assert_eq!(cookies, pairs(&[("session", Some("abc123"))]));
+    assert_eq!(request.referer.as_deref(), Some("https://google.com"));
+    let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["user-agent", "accept"]);
 }
 
 // HEADERS flags (RFC 9113 section 6.2).
