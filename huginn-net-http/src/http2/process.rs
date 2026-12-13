@@ -58,10 +58,6 @@ impl HttpProcessor for Http2Processor {
         looks_like_http2_response(data)
     }
 
-    fn has_complete_data(&self, data: &[u8]) -> bool {
-        has_complete_data(data)
-    }
-
     fn process_request(
         &self,
         data: &[u8],
@@ -243,70 +239,14 @@ pub fn extract_traffic_classification(value: Option<&str>) -> String {
     value.unwrap_or("???").to_string()
 }
 
-/// Check if data looks like HTTP/2 response (frames without preface)
+/// Whether the data starts with something shaped like an HTTP/2 frame header (RFC 9113
+/// section 4.1): a length within the default `SETTINGS_MAX_FRAME_SIZE` of 16384 and a frame
+/// type defined by RFC 9113. Responses carry no preface, so this is the only cheap test.
 pub fn looks_like_http2_response(data: &[u8]) -> bool {
-    if data.len() < 9 {
-        return false;
-    }
-
-    // HTTP/2 frame format: 3 bytes length + 1 byte type + 1 byte flags + 4 bytes stream_id
-    let frame_length = u32::from_be_bytes([0, data[0], data[1], data[2]]);
-    let frame_type = data[3];
-
-    // Check if frame length is more than the default max frame size
-    if frame_length > 16384 {
-        return false;
-    }
-
-    // Check if frame type is valid HTTP/2 frame type
-    // Common response frame types: HEADERS(1), DATA(0), SETTINGS(4), WINDOW_UPDATE(8)
-    matches!(frame_type, 0..=10)
-}
-
-/// Check if HTTP/2 data has complete frames for parsing
-pub fn has_complete_data(data: &[u8]) -> bool {
-    // For requests: Must have at least the connection preface
-    if data.starts_with(crate::http2_parser::HTTP2_CONNECTION_PREFACE) {
-        let frame_data = &data[crate::http2_parser::HTTP2_CONNECTION_PREFACE.len()..];
-        return has_complete_frames(frame_data);
-    }
-
-    // For responses: No preface, check frames directly
-    has_complete_frames(data)
-}
-
-/// Check if we have complete HTTP/2 frames (at least HEADERS frame)
-fn has_complete_frames(data: &[u8]) -> bool {
-    let mut remaining = data;
-
-    while remaining.len() >= 9 {
-        // Parse frame header (9 bytes)
-        let length = u32::from_be_bytes([0, remaining[0], remaining[1], remaining[2]]);
-        let frame_type_byte = remaining[3];
-        let _flags = remaining[4];
-        let stream_id =
-            u32::from_be_bytes([remaining[5], remaining[6], remaining[7], remaining[8]])
-                & 0x7FFF_FFFF;
-
-        // Check if frame is complete
-        let frame_total_size = match usize::try_from(9_u32.saturating_add(length)) {
-            Ok(size) => size,
-            Err(_) => return false, // Frame too large
-        };
-
-        if remaining.len() < frame_total_size {
-            return false; // Incomplete frame
+    match data {
+        [l0, l1, l2, frame_type, _, _, _, _, _, ..] => {
+            u32::from_be_bytes([0, *l0, *l1, *l2]) <= 16384 && *frame_type <= 10
         }
-
-        // Check if this is a HEADERS frame (type 0x1) with a valid stream ID
-        if frame_type_byte == 0x1 && stream_id > 0 {
-            // We need at least one complete HEADERS frame
-            return true;
-        }
-
-        // Move to next frame
-        remaining = &remaining[frame_total_size..];
+        _ => false,
     }
-
-    false
 }

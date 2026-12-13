@@ -130,9 +130,6 @@ pub trait HttpProcessor {
     /// Check if this processor can handle the given response data
     fn can_process_response(&self, data: &[u8]) -> bool;
 
-    /// Check if the data appears to be complete for this protocol
-    fn has_complete_data(&self, data: &[u8]) -> bool;
-
     /// Process HTTP request data and return observable request
     fn process_request(
         &self,

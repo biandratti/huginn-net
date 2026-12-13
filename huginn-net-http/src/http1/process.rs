@@ -89,10 +89,6 @@ impl HttpProcessor for Http1Processor {
             && status_str.chars().all(|c| c.is_ascii_digit())
     }
 
-    fn has_complete_data(&self, data: &[u8]) -> bool {
-        has_complete_headers(data)
-    }
-
     fn process_request(
         &self,
         data: &[u8],
@@ -114,26 +110,6 @@ impl HttpProcessor for Http1Processor {
     fn name(&self) -> &'static str {
         "HTTP/1.x"
     }
-}
-
-/// Check if HTTP/1.x headers are complete (lightweight verification)
-pub fn has_complete_headers(data: &[u8]) -> bool {
-    // Fast byte-level check for \r\n\r\n
-    if data.len() < 4 {
-        return false;
-    }
-
-    // Look for the header separator pattern
-    for i in 0..data.len().saturating_sub(3) {
-        if data[i] == b'\r'
-            && data.get(i.saturating_add(1)) == Some(&b'\n')
-            && data.get(i.saturating_add(2)) == Some(&b'\r')
-            && data.get(i.saturating_add(3)) == Some(&b'\n')
-        {
-            return true;
-        }
-    }
-    false
 }
 
 fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> ObservableHttpRequest {
@@ -276,32 +252,4 @@ pub fn parse_http1_response(
 
 fn extract_traffic_classification(value: Option<&str>) -> String {
     value.unwrap_or("???").to_string()
-}
-
-/// Check if data looks like HTTP/1.x response
-pub fn looks_like_http1_response(data: &[u8]) -> bool {
-    if data.len() < 12 {
-        // Minimum for "HTTP/1.1 200"
-        return false;
-    }
-
-    // Must NOT look like HTTP/2 frames
-    if data.len() >= 9 && http2_process::looks_like_http2_response(data) {
-        return false;
-    }
-
-    let data_str = String::from_utf8_lossy(data);
-    let first_line = data_str.lines().next().unwrap_or("");
-
-    // Must be exact HTTP/1.x response line format.
-    let mut tokens = first_line.split_whitespace();
-    let (Some(version_str), Some(status_str)) = (tokens.next(), tokens.next()) else {
-        return false;
-    };
-
-    if version_str != "HTTP/1.0" && version_str != "HTTP/1.1" {
-        return false;
-    }
-
-    status_str.len() == 3 && status_str.chars().all(|c| c.is_ascii_digit())
 }

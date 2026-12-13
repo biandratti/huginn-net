@@ -3,7 +3,7 @@ use huginn_net_http::http_common::HttpProcessor;
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 use huginn_net_http::http2_process::{
     Http2Processor, convert_http2_request_to_observable, convert_http2_response_to_observable,
-    extract_traffic_classification, has_complete_data, looks_like_http2_response,
+    extract_traffic_classification, looks_like_http2_response,
 };
 use huginn_net_http::{http_common, http2_parser};
 
@@ -102,132 +102,6 @@ fn test_params_for_http2_dishonest() {
     assert!(!params.anonymous);
 }
 
-#[test]
-fn test_no_preface() {
-    let data = b"GET /path HTTP/1.1\r\n";
-    assert!(!has_complete_data(data));
-}
-
-#[test]
-fn test_preface_only() {
-    assert!(!has_complete_data(HTTP2_CONNECTION_PREFACE));
-}
-
-#[test]
-fn test_incomplete_frame() {
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-    // Add incomplete frame header (only 5 bytes instead of 9)
-    data.extend_from_slice(&[0x00, 0x00, 0x04, 0x01, 0x00]);
-    assert!(!has_complete_data(&data));
-}
-
-#[test]
-fn test_complete_settings_frame_no_headers() {
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-    // Add complete SETTINGS frame (type 0x4)
-    data.extend_from_slice(&[
-        0x00, 0x00, 0x00, // Length: 0
-        0x04, // Type: SETTINGS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x00, // Stream ID: 0
-    ]);
-    assert!(!has_complete_data(&data)); // No HEADERS frame
-}
-
-#[test]
-fn test_complete_headers_frame() {
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-    // Add complete HEADERS frame (type 0x1) with stream ID 1
-    data.extend_from_slice(&[
-        0x00, 0x00, 0x04, // Length: 4
-        0x01, // Type: HEADERS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x01, // Stream ID: 1
-        0x00, 0x00, 0x00, 0x00, // Payload (4 bytes)
-    ]);
-    assert!(has_complete_data(&data));
-}
-
-#[test]
-fn test_incomplete_headers_frame() {
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-    // Add incomplete HEADERS frame (missing payload)
-    data.extend_from_slice(&[
-        0x00, 0x00, 0x04, // Length: 4
-        0x01, // Type: HEADERS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x01, // Stream ID: 1
-        0x00, 0x00, // Only 2 bytes of 4-byte payload
-    ]);
-    assert!(!has_complete_data(&data));
-}
-
-#[test]
-fn test_headers_frame_stream_id_zero() {
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-    // Add HEADERS frame with stream ID 0 (invalid)
-    data.extend_from_slice(&[
-        0x00, 0x00, 0x00, // Length: 0
-        0x01, // Type: HEADERS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x00, // Stream ID: 0 (invalid)
-    ]);
-    assert!(!has_complete_data(&data)); // Stream ID 0 is invalid for HEADERS
-}
-
-#[test]
-fn test_multiple_frames_with_headers() {
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-
-    // Add SETTINGS frame first
-    data.extend_from_slice(&[
-        0x00, 0x00, 0x06, // Length: 6
-        0x04, // Type: SETTINGS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x00, // Stream ID: 0
-        0x00, 0x02, 0x00, 0x00, 0x00, 0x01, // Setting: ENABLE_PUSH = 1
-    ]);
-
-    // Add HEADERS frame
-    data.extend_from_slice(&[
-        0x00, 0x00, 0x04, // Length: 4
-        0x01, // Type: HEADERS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x01, // Stream ID: 1
-        0x00, 0x00, 0x00, 0x00, // Payload (4 bytes)
-    ]);
-
-    assert!(has_complete_data(&data)); // Should find the HEADERS frame
-}
-
-#[test]
-fn test_response_frame_detection() {
-    // Test response without preface (just frames)
-    let response_data = [
-        0x00, 0x00, 0x04, // Length: 4
-        0x01, // Type: HEADERS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x01, // Stream ID: 1
-        0x00, 0x00, 0x00, 0x00, // Payload (4 bytes)
-    ];
-
-    assert!(has_complete_data(&response_data));
-}
-
-#[test]
-fn test_frame_too_large() {
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-
-    // Add frame with extremely large length (will cause overflow)
-    data.extend_from_slice(&[
-        0xFF, 0xFF, 0xFF, // Length: 16777215 (max 24-bit)
-        0x01, // Type: HEADERS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x01, // Stream ID: 1
-    ]);
-
-    assert!(!has_complete_data(&data)); // Should reject oversized frame
-}
 #[test]
 fn test_can_process_request_detection() {
     let processor = Http2Processor::new();
@@ -383,31 +257,6 @@ fn test_extract_traffic_classification() {
 
     // Test with None
     assert_eq!(extract_traffic_classification(None), "???");
-}
-
-#[test]
-fn test_has_complete_data_edge_cases() {
-    let processor = Http2Processor::new();
-
-    // Empty data
-    assert!(!processor.has_complete_data(&[]));
-
-    // Only preface
-    assert!(!processor.has_complete_data(HTTP2_CONNECTION_PREFACE));
-
-    // Preface + incomplete frame header
-    let mut data = HTTP2_CONNECTION_PREFACE.to_vec();
-    data.extend_from_slice(&[0x00, 0x00, 0x04, 0x01]); // Only 4 bytes of 9-byte header
-    assert!(!processor.has_complete_data(&data));
-
-    // Response data (no preface) with valid frame
-    let response_frame = [
-        0x00, 0x00, 0x00, // Length: 0
-        0x01, // Type: HEADERS
-        0x00, // Flags: 0
-        0x00, 0x00, 0x00, 0x01, // Stream ID: 1
-    ];
-    assert!(processor.has_complete_data(&response_frame));
 }
 
 #[test]

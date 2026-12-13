@@ -33,11 +33,6 @@ use crate::http::common::HttpParser;
 #[cfg(feature = "p0f-request")]
 const HTTP_REQUEST_FIRST_BYTES: &[u8] = b"CDGHLMOPRTU";
 
-/// Maximum legal frame length for an HTTP/2 frame using the default `SETTINGS_MAX_FRAME_SIZE`
-/// (RFC 7540 §6.5.2). Used to discriminate HTTP/2 frames from random binary noise.
-#[cfg(feature = "p0f-response")]
-const HTTP2_MAX_FRAME_LEN: u32 = 16384;
-
 /// Minimum payload size we attempt to parse. Below this we treat the data as
 /// incomplete and wait for more TCP segments; avoids paying the trait-dispatch
 /// cost on fragments that obviously can't contain an HTTP request or response.
@@ -59,24 +54,11 @@ fn looks_like_http_request(data: &[u8]) -> bool {
 }
 
 /// Cheap pre-filter: does this payload plausibly start an HTTP response?
-/// - HTTP/1.x responses always start with the literal `"HTTP"` (then `/1.0` or `/1.1`).
-/// - HTTP/2 responses are sequences of frames with no magic prefix, so we accept any
-///   payload whose first 9 bytes look like a valid frame header (reasonable length and
-///   a known frame type byte). Same structural test used by
-///   `crate::http2::process::looks_like_http2_response`.
+/// HTTP/1.x responses start with `"HTTP"`; HTTP/2 responses have no magic prefix, so the first
+/// 9 bytes must look like a frame header.
 #[cfg(feature = "p0f-response")]
 fn looks_like_http_response(data: &[u8]) -> bool {
-    if data.starts_with(b"HTTP") {
-        return true;
-    }
-    if data.len() < 9 {
-        return false;
-    }
-    let frame_length = u32::from_be_bytes([0, data[0], data[1], data[2]]);
-    if frame_length > HTTP2_MAX_FRAME_LEN {
-        return false;
-    }
-    matches!(data[3], 0..=10)
+    data.starts_with(b"HTTP") || crate::http2::process::looks_like_http2_response(data)
 }
 
 /// HTTP parser that automatically detects and processes different HTTP versions
