@@ -115,12 +115,11 @@ impl std::error::Error for Http2ParseError {}
 /// Provides parsing capabilities for HTTP/2 requests and responses according to RFC 9113.
 /// Supports HPACK header compression and handles various frame types.
 ///
-/// Each `parse_request` / `parse_response` call takes the client (or server) bytes from the
-/// start of the connection and decodes them with a fresh HPACK state, so the parser keeps no
+/// Each `parse_request` / `parse_response` call uses a fresh HPACK state: the parser keeps no
 /// state between calls.
 pub struct Http2Parser<'a> {
     config: Http2Config,
-    /// Kept so the public type keeps its lifetime parameter.
+    /// Keeps the public lifetime parameter.
     _lifetime: PhantomData<&'a ()>,
 }
 
@@ -453,8 +452,8 @@ impl<'a> Http2Parser<'a> {
         let mut scheme = None;
         let mut status = None;
 
-        // One HPACK state for the connection; a header block is a HEADERS fragment plus any
-        // CONTINUATION fragments, complete at END_HEADERS (RFC 9113 section 4.3).
+        // A header block is a HEADERS fragment plus its CONTINUATION fragments, up to
+        // END_HEADERS (RFC 9113 section 4.3).
         let mut decoder = Decoder::new();
         let mut blocks: Vec<Vec<u8>> = Vec::new();
         let mut open = false;
@@ -474,8 +473,7 @@ impl<'a> Http2Parser<'a> {
             }
             open = frame.flags & FLAG_END_HEADERS == 0;
         }
-        // A block still open at the end is decoded as is: if it is really incomplete the
-        // decode fails and the caller waits for more data.
+        // A block without END_HEADERS is decoded as is; if incomplete, the decode fails.
         for block in &blocks {
             for header in Self::decode_block(&mut decoder, block)? {
                 match header.name.as_str() {

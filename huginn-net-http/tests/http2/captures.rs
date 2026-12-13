@@ -1,14 +1,13 @@
-//! Client HTTP/2 streams of real clients, read from `pcap/http2-*.pcap`, and hand-made
-//! connections for cases the captures don't show.
+//! Real HTTP/2 client streams from `pcap/http2-*.pcap`, and hand-made requests.
 //!
-//! The pcaps carry the client bytes of real curl, Chrome, Chromium and Firefox connections in
-//! a synthetic cleartext TCP connection (see `scripts/gen-http2-client-pcaps.py`).
+//! The HTTP/2 bytes are real (curl, Chrome, Chromium, Firefox, decrypted by a local TLS
+//! server); the cleartext TCP/IP framing around them is synthetic.
 
 use pcap_file::pcap::PcapReader;
 
 const SERVER_PORT: u16 = 80;
 
-/// Client to server TCP payload of the only connection in `pcap/<name>`, in capture order.
+/// Client to server TCP payload of `pcap/<name>`.
 pub(crate) fn client_stream(name: &str) -> Vec<u8> {
     let path = format!("../pcap/{name}");
     let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("open {path}: {e}"));
@@ -36,8 +35,7 @@ fn tcp_payload_to_server(frame: &[u8]) -> Option<&[u8]> {
     tcp.get(tcp_header_len..)
 }
 
-/// Client bytes of a connection: preface, empty SETTINGS and one HEADERS frame on stream 1
-/// (END_STREAM | END_HEADERS) carrying `block`.
+/// Preface, empty SETTINGS and one HEADERS frame on stream 1 carrying `block`.
 pub(crate) fn connection_with_headers(block: &[u8]) -> Vec<u8> {
     let mut bytes = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
     bytes.extend_from_slice(&[0, 0, 0, 0x04, 0, 0, 0, 0, 0]);
@@ -47,8 +45,7 @@ pub(crate) fn connection_with_headers(block: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// `:method GET`, `:path /`, `:scheme https` (static indexes 2, 4, 7) and `:authority localhost`
-/// as a literal without indexing, so it leaves the dynamic table empty.
+/// `GET /` to `localhost`, without touching the dynamic table.
 pub(crate) fn request_pseudo_headers() -> Vec<u8> {
     let mut block = vec![0x82, 0x84, 0x87, 0x01, 0x09];
     block.extend_from_slice(b"localhost");

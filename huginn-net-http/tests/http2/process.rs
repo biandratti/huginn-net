@@ -512,8 +512,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     use huginn_net_http::http2_parser::Http2Parser;
     use huginn_net_http::http2_process::parse_http2_request;
 
-    // Real curl request: user-agent is in the signature without its value. curl, not a
-    // browser, so this checks the header case alone (browser requests need the parser fix).
+    // user-agent is in the signature without its value.
     let curl = match parse_http2_request(&client_stream("http2-curl-8.5.pcap"), &Http2Parser::new())
     {
         Ok(Some(req)) => req.matching,
@@ -524,7 +523,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     };
     assert_eq!(ua.value, None);
 
-    // Hand-made request with cache-control, which must be optional like in HTTP/1.
+    // cache-control is optional, as in HTTP/1.
     let mut block = request_pseudo_headers();
     block.extend_from_slice(&[0x0f, 0x09, 0x08]); // cache-control (static index 24)
     block.extend_from_slice(b"no-cache");

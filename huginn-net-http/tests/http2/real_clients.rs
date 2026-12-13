@@ -49,8 +49,7 @@ fn p0f_parser_reads_real_browser_requests() {
 fn p0f_parser_does_not_share_hpack_state_between_connections() {
     let parser = Http2Parser::new();
 
-    // Connection A adds `x-secret: aaa` to its dynamic table (literal with incremental
-    // indexing, new name), so it becomes dynamic index 62 of connection A.
+    // Connection A inserts `x-secret: aaa` at dynamic index 62.
     let mut block_a = request_pseudo_headers();
     block_a.extend_from_slice(&[0x40, 0x08]);
     block_a.extend_from_slice(b"x-secret");
@@ -63,8 +62,7 @@ fn p0f_parser_does_not_share_hpack_state_between_connections() {
         other => panic!("connection A: {other:?}"),
     }
 
-    // Connection B references dynamic index 62 without inserting anything. Its own table is
-    // empty, so the block is invalid: it must not resolve to connection A's entry.
+    // Connection B references index 62 with an empty table: it must fail, not see A's entry.
     let mut block_b = request_pseudo_headers();
     block_b.push(0xbe);
     match parser.parse_request(&connection_with_headers(&block_b)) {

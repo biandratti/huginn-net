@@ -92,13 +92,13 @@ impl Http2Frame {
     }
 }
 
-/// HEADERS flag: the header block is complete in this frame (no CONTINUATION follows).
+/// HEADERS / CONTINUATION flag: last fragment of the header block.
 pub(crate) const FLAG_END_HEADERS: u8 = 0x04;
 const FLAG_PADDED: u8 = 0x08;
 const FLAG_PRIORITY: u8 = 0x20;
 
-/// The header block fragment of a HEADERS frame payload, without the optional Pad Length,
-/// priority fields and padding (RFC 9113 section 6.2).
+/// Header block fragment of a HEADERS payload, without padding and priority fields
+/// (RFC 9113 section 6.2).
 pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
     let mut fragment = payload;
     if flags & FLAG_PADDED != 0 {

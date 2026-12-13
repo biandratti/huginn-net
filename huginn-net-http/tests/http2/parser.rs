@@ -1011,9 +1011,7 @@ fn test_cookie_and_referer_excluded_from_headers_list_http2() {
     assert_eq!(filtered_headers.len(), 5);
 }
 
-// HEADERS layout (RFC 9113 section 6.2): optional Pad Length, optional priority fields, the
-// header block fragment, then padding. The block may continue in CONTINUATION frames until
-// END_HEADERS (section 6.10).
+// HEADERS flags (RFC 9113 section 6.2).
 const FLAG_END_STREAM: u8 = 0x01;
 const FLAG_END_HEADERS: u8 = 0x04;
 const FLAG_PADDED: u8 = 0x08;
@@ -1026,7 +1024,7 @@ fn frame_with_flags(frame_type: u8, flags: u8, stream_id: u32, payload: &[u8]) -
     frame
 }
 
-/// `:method GET`, `:path /`, `:scheme https`, `:authority localhost`, `user-agent: test`.
+/// `GET /` to `localhost` with `user-agent: test`.
 fn request_header_block() -> Vec<u8> {
     let mut block = vec![0x82, 0x84, 0x87, 0x01, 0x09];
     block.extend_from_slice(b"localhost");
@@ -1068,7 +1066,7 @@ fn test_headers_with_padded_flag_are_decoded() {
 
 #[test]
 fn test_headers_with_padded_and_priority_flags_are_decoded() {
-    // Pad Length comes first, then the priority fields.
+    // Pad Length, priority fields, block, padding.
     let mut payload = vec![2];
     payload.extend_from_slice(&PRIORITY_FIELDS);
     payload.extend_from_slice(&request_header_block());
@@ -1080,7 +1078,7 @@ fn test_headers_with_padded_and_priority_flags_are_decoded() {
 
 #[test]
 fn test_header_block_split_over_continuation_is_decoded_as_one_block() {
-    // Split inside the `localhost` string, so neither fragment decodes on its own.
+    // Split inside `localhost`: neither fragment decodes alone.
     let block = request_header_block();
     let (first, rest) = block.split_at(8);
     let headers = frame_with_flags(0x01, FLAG_END_STREAM, 1, first);
