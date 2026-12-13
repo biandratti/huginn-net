@@ -86,13 +86,13 @@ impl std::error::Error for Http1ParseError {}
 
 /// HTTP/1.x Protocol Parser
 ///
-/// Provides parsing capabilities for HTTP/1.0 and HTTP/1.1 requests and responses according to RFC 7230.
+/// Provides parsing capabilities for HTTP/1.0 and HTTP/1.1 requests and responses according to RFC 9112.
 /// Supports header parsing, cookie extraction, and various configuration options for security and performance.
 ///
 /// # Thread Safety
 ///
-/// **This parser is thread-safe.** Unlike the HTTP/2 parser, this parser does not maintain internal state
-/// and can be safely shared between threads or used concurrently.
+/// **This parser is thread-safe.** It keeps no state between calls and can be shared between
+/// threads.
 pub struct Http1Parser {
     config: Http1Config,
     wire: httparse::ParserConfig,

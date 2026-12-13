@@ -97,11 +97,27 @@ fn test_priority_weight_display() {
 }
 
 #[test]
+fn test_priority_max_weight_display() {
+    // The wire byte is the weight - 1: 255 is weight 256 (RFC 9113 section 6.3).
+    let priority = Http2Priority { stream_id: 1, exclusive: false, depends_on: 0, weight: 255 };
+    assert!(format!("{priority}").contains("weight=256"));
+    let fp = AkamaiFingerprint::new(vec![], 0, vec![priority], vec![]);
+    assert_eq!(fp.fingerprint, "|00|1:0:0:256|");
+}
+
+#[test]
 fn test_setting_id_conversion() {
     assert_eq!(SettingId::from(1), SettingId::HeaderTableSize);
     assert_eq!(SettingId::from(2), SettingId::EnablePush);
     assert_eq!(SettingId::from(9), SettingId::NoRfc7540Priorities);
     assert_eq!(SettingId::from(255), SettingId::Unknown(255));
+}
+
+#[test]
+fn test_setting_id_round_trip() {
+    for id in 0..=20 {
+        assert_eq!(SettingId::from(id).as_u16(), id);
+    }
 }
 
 #[test]

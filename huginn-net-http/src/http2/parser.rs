@@ -393,7 +393,8 @@ impl Http2Parser {
         settings
     }
 
-    /// HTTP/2 cookie parsing - handles multiple cookie headers according to RFC 7540
+    /// HTTP/2 cookie parsing: a client may split cookies over several `cookie` headers
+    /// (RFC 9113 section 8.2.3)
     pub fn parse_cookies_from_headers(&self, cookie_headers: &[&HttpHeader]) -> Vec<HttpCookie> {
         parse_cookie_values(cookie_headers.iter().filter_map(|h| h.value.as_deref()))
     }

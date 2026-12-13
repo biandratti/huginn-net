@@ -445,7 +445,7 @@ fn test_multiple_cookie_headers_http2() {
     use huginn_net_http::http_common::HttpHeader;
     let parser = Http2Parser::new();
 
-    // HTTP/2 can have multiple cookie headers according to RFC 7540
+    // HTTP/2 can split cookies over several cookie headers (RFC 9113 section 8.2.3)
     let headers = [
         HttpHeader {
             name: "cookie".to_string(),

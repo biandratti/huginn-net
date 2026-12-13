@@ -107,7 +107,7 @@ pub fn extract_akamai_fingerprint(
 
 /// Extract SETTINGS frame parameters
 ///
-/// SETTINGS frame format (RFC 7540):
+/// SETTINGS frame format (RFC 9113 section 6.5.1):
 /// Each setting is 6 bytes: [id:16][value:32]
 fn extract_settings_parameters(frames: &[Http2Frame]) -> Vec<SettingParameter> {
     frames
@@ -126,7 +126,7 @@ pub fn parse_settings_payload(payload: &[u8]) -> Vec<SettingParameter> {
 
 /// Extract WINDOW_UPDATE value
 ///
-/// WINDOW_UPDATE frame format (RFC 7540):
+/// WINDOW_UPDATE frame format (RFC 9113 section 6.9):
 /// [R:1][Window Size Increment:31]
 fn extract_window_update(frames: &[Http2Frame]) -> u32 {
     frames
@@ -147,8 +147,11 @@ pub fn parse_window_update_payload(payload: &[u8]) -> Option<u32> {
 
 /// Extract PRIORITY frames
 ///
-/// PRIORITY frame format (RFC 7540):
+/// PRIORITY frame format (RFC 9113 section 6.3):
 /// [E:1][Stream Dependency:31][Weight:8]
+///
+/// RFC 9113 deprecates the priority scheme, but the frame still exists and clients that
+/// send it are telling: the Akamai fingerprint keeps it.
 fn extract_priority_frames(frames: &[Http2Frame]) -> Vec<Http2Priority> {
     frames
         .iter()

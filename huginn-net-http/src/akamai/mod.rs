@@ -8,17 +8,17 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fmt::Write;
 
-/// HTTP/2 Setting parameter ID
+/// HTTP/2 SETTINGS parameter id: ids 1-6 from RFC 9113 section 6.5.2, 9 from RFC 9218 (its
+/// registered name is `SETTINGS_NO_RFC7540_PRIORITIES`, hence the variant name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u16)]
 pub enum SettingId {
-    HeaderTableSize = 1,
-    EnablePush = 2,
-    MaxConcurrentStreams = 3,
-    InitialWindowSize = 4,
-    MaxFrameSize = 5,
-    MaxHeaderListSize = 6,
-    NoRfc7540Priorities = 9,
+    HeaderTableSize,
+    EnablePush,
+    MaxConcurrentStreams,
+    InitialWindowSize,
+    MaxFrameSize,
+    MaxHeaderListSize,
+    NoRfc7540Priorities,
     Unknown(u16),
 }
 
@@ -101,7 +101,7 @@ impl fmt::Display for Http2Priority {
             self.stream_id,
             self.exclusive,
             self.depends_on,
-            self.weight.saturating_add(1) // Display as 1-256
+            u16::from(self.weight).saturating_add(1) // the byte + 1, so 1-256
         )
     }
 }
@@ -187,15 +187,11 @@ impl AkamaiFingerprint {
         pseudo_header_order: &[PseudoHeader],
     ) -> String {
         // Settings: id:value;id:value;...
-        let settings_str = if settings.is_empty() {
-            String::new()
-        } else {
-            settings
-                .iter()
-                .map(|s| format!("{}:{}", s.id.as_u16(), s.value))
-                .collect::<Vec<_>>()
-                .join(";")
-        };
+        let settings_str = settings
+            .iter()
+            .map(|s| format!("{}:{}", s.id.as_u16(), s.value))
+            .collect::<Vec<_>>()
+            .join(";");
 
         // Window Update: value or "00" if not present
         let window_str = if window_update == 0 {
@@ -216,7 +212,7 @@ impl AkamaiFingerprint {
                         p.stream_id,
                         u8::from(p.exclusive),
                         p.depends_on,
-                        u16::from(p.weight).saturating_add(1) // Weight is 1-256, RFC 7540 says byte+1
+                        u16::from(p.weight).saturating_add(1) // Weight is the byte + 1 (1-256), RFC 9113 section 6.3
                     )
                 })
                 .collect::<Vec<_>>()
