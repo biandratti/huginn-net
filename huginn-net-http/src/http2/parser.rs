@@ -4,11 +4,9 @@ use super::frames::{
 };
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, ParsingMetadata, header_value, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, header_value, parse_cookie_values,
 };
 use loona_hpack::Decoder;
-use std::collections::HashMap;
-use std::time::Instant;
 
 #[derive(Debug, Clone, Default)]
 pub struct Http2Settings {
@@ -55,7 +53,6 @@ pub struct Http2Request {
     pub cookies: Vec<HttpCookie>,
     pub referer: Option<String>,
     pub stream_id: u32,
-    pub parsing_metadata: ParsingMetadata,
     pub frame_sequence: Vec<Http2FrameType>,
     pub settings: Http2Settings,
 }
@@ -66,7 +63,6 @@ pub struct Http2Response {
     pub version: http::Version,
     pub headers: Vec<HttpHeader>,
     pub stream_id: u32,
-    pub parsing_metadata: ParsingMetadata,
     pub frame_sequence: Vec<Http2FrameType>,
     pub server: Option<String>,
     pub content_type: Option<String>,
@@ -123,8 +119,6 @@ impl Http2Parser {
 
     /// Parse HTTP/2 request from binary data
     pub fn parse_request(&self, data: &[u8]) -> Result<Option<Http2Request>, Http2ParseError> {
-        let start_time = Instant::now();
-
         let frame_data = data
             .strip_prefix(HTTP2_CONNECTION_PREFACE)
             .ok_or(Http2ParseError::InvalidPreface)?;
@@ -165,7 +159,6 @@ impl Http2Parser {
             authority: stream.authority,
             scheme: stream.scheme,
             version: http::Version::V20,
-            parsing_metadata: metadata(&headers, start_time),
             headers,
             cookies,
             referer,
@@ -177,8 +170,6 @@ impl Http2Parser {
 
     /// Parse HTTP/2 response from binary data
     pub fn parse_response(&self, data: &[u8]) -> Result<Option<Http2Response>, Http2ParseError> {
-        let start_time = Instant::now();
-
         let frames = self.parse_frames(data)?;
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
@@ -192,7 +183,6 @@ impl Http2Parser {
         Ok(Some(Http2Response {
             status,
             version: http::Version::V20,
-            parsing_metadata: metadata(&stream.headers, start_time),
             server: header_value(&stream.headers, "server"),
             content_type: header_value(&stream.headers, "content-type"),
             headers: stream.headers,
@@ -430,25 +420,4 @@ impl Http2Parser {
 
 pub fn is_http2_traffic(data: &[u8]) -> bool {
     data.starts_with(HTTP2_CONNECTION_PREFACE)
-}
-
-/// Metadata of a parsed HTTP/2 message. HPACK has no malformed lines, case variants or request
-/// line, so those fields stay empty.
-fn metadata(headers: &[HttpHeader], start_time: Instant) -> ParsingMetadata {
-    ParsingMetadata {
-        header_count: headers.len(),
-        duplicate_headers: Vec::new(),
-        case_variations: HashMap::new(),
-        parsing_time_ns: start_time.elapsed().as_nanos() as u64,
-        has_malformed_headers: false,
-        request_line_length: 0,
-        total_headers_length: headers
-            .iter()
-            .map(|h| {
-                h.name
-                    .len()
-                    .saturating_add(h.value.as_ref().map_or(0, String::len))
-            })
-            .sum(),
-    }
 }

@@ -1,9 +1,7 @@
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, ParsingMetadata, header_value, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, header_value, parse_cookie_values,
 };
-use std::collections::HashMap;
-use std::time::Instant;
 
 pub struct Http1Config {
     pub max_headers: usize,
@@ -40,7 +38,6 @@ pub struct Http1Request {
     pub user_agent: Option<String>,
     pub accept_language: Option<String>,
     pub raw_request_line: String,
-    pub parsing_metadata: ParsingMetadata,
 }
 
 #[derive(Debug, Clone)]
@@ -54,7 +51,6 @@ pub struct Http1Response {
     pub server: Option<String>,
     pub content_type: Option<String>,
     pub raw_status_line: String,
-    pub parsing_metadata: ParsingMetadata,
 }
 
 #[derive(Debug, Clone)]
@@ -121,8 +117,6 @@ impl Http1Parser {
     }
 
     pub fn parse_request(&self, data: &[u8]) -> Result<Option<Http1Request>, Http1ParseError> {
-        let start_time = Instant::now();
-
         let mut slots = vec![httparse::EMPTY_HEADER; self.config.max_headers];
         let mut request = httparse::Request::new(&mut slots);
         let head_len = match self.wire.parse_request(&mut request, data) {
@@ -136,8 +130,7 @@ impl Http1Parser {
             return Err(Http1ParseError::IncompleteData);
         };
 
-        let (request_line, all_headers, mut metadata) =
-            self.read_head(&data[..head_len], request.headers)?;
+        let (request_line, all_headers) = self.read_head(&data[..head_len], request.headers)?;
         if request_line.len() > self.config.max_request_line_length {
             return Err(Http1ParseError::InvalidRequestLine(format!(
                 "Request line too long: {} bytes",
@@ -169,9 +162,6 @@ impl Http1Parser {
             .filter(|h| !is(h, "cookie") && !is(h, "referer"))
             .collect();
 
-        metadata.request_line_length = request_line.len();
-        metadata.parsing_time_ns = start_time.elapsed().as_nanos() as u64;
-
         Ok(Some(Http1Request {
             method: method.to_string(),
             uri: uri.to_string(),
@@ -186,13 +176,10 @@ impl Http1Parser {
             headers,
             cookies,
             referer,
-            parsing_metadata: metadata,
         }))
     }
 
     pub fn parse_response(&self, data: &[u8]) -> Result<Option<Http1Response>, Http1ParseError> {
-        let start_time = Instant::now();
-
         let mut slots = vec![httparse::EMPTY_HEADER; self.config.max_headers];
         let mut response = httparse::Response::new(&mut slots);
         let head_len = match self.wire.parse_response(&mut response, data) {
@@ -206,9 +193,7 @@ impl Http1Parser {
         // No reason phrase on the wire is an empty one.
         let reason_phrase = response.reason.unwrap_or_default().to_string();
 
-        let (status_line, headers, mut metadata) =
-            self.read_head(&data[..head_len], response.headers)?;
-        metadata.parsing_time_ns = start_time.elapsed().as_nanos() as u64;
+        let (status_line, headers) = self.read_head(&data[..head_len], response.headers)?;
 
         Ok(Some(Http1Response {
             version: version(minor, status_line)?,
@@ -220,7 +205,6 @@ impl Http1Parser {
             content_type: header_value(&headers, "content-type"),
             raw_status_line: status_line.to_string(),
             headers,
-            parsing_metadata: metadata,
         }))
     }
 
@@ -230,20 +214,18 @@ impl Http1Parser {
         &self,
         head: &'d [u8],
         parsed: &[httparse::Header<'_>],
-    ) -> Result<(&'d str, Vec<HttpHeader>, ParsingMetadata), Http1ParseError> {
+    ) -> Result<(&'d str, Vec<HttpHeader>), Http1ParseError> {
         let mut lines = head_lines(head);
         let first_line = lines.next().ok_or(Http1ParseError::IncompleteData)?;
         let first_line =
             std::str::from_utf8(first_line).map_err(|_| Http1ParseError::InvalidUtf8)?;
 
-        let mut total_length: usize = 0;
         let mut skipped = None;
         let mut next_parsed = parsed.iter().peekable();
         for line in lines {
             if line.len() > self.config.max_header_length {
                 return Err(Http1ParseError::HeaderTooLong(line.len()));
             }
-            total_length = total_length.saturating_add(line.len());
             match next_parsed.peek() {
                 Some(header) if is_line_of(line, header) => {
                     next_parsed.next();
@@ -259,37 +241,22 @@ impl Http1Parser {
             ));
         }
 
-        let mut headers = Vec::with_capacity(parsed.len());
-        let mut duplicate_headers = Vec::new();
-        let mut case_variations: HashMap<String, Vec<String>> = HashMap::new();
-        for (position, header) in parsed.iter().enumerate() {
-            let value = std::str::from_utf8(header.value)
-                .map_err(|_| Http1ParseError::InvalidUtf8)?
-                .trim();
-            let name_lower = header.name.to_ascii_lowercase();
-            let spellings = case_variations.entry(name_lower.clone()).or_default();
-            if !spellings.is_empty() {
-                duplicate_headers.push(name_lower);
-            }
-            spellings.push(header.name.to_string());
-            headers.push(HttpHeader {
-                name: header.name.to_string(),
-                value: Some(value.to_string()),
-                position,
-                source: HeaderSource::Http1Line,
-            });
-        }
-
-        let metadata = ParsingMetadata {
-            header_count: headers.len(),
-            duplicate_headers,
-            case_variations,
-            parsing_time_ns: 0,
-            has_malformed_headers: skipped.is_some(),
-            request_line_length: 0,
-            total_headers_length: total_length,
-        };
-        Ok((first_line, headers, metadata))
+        let headers = parsed
+            .iter()
+            .enumerate()
+            .map(|(position, header)| {
+                let value = std::str::from_utf8(header.value)
+                    .map_err(|_| Http1ParseError::InvalidUtf8)?
+                    .trim();
+                Ok(HttpHeader {
+                    name: header.name.to_string(),
+                    value: Some(value.to_string()),
+                    position,
+                    source: HeaderSource::Http1Line,
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((first_line, headers))
     }
 
     /// HTTP/1.x cookie parsing - single cookie header with '; ' separation according to RFC 6265

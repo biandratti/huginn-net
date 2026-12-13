@@ -153,19 +153,15 @@ fn test_header_order_preservation() {
 }
 
 #[test]
-fn test_case_variations_detection() {
+fn test_duplicate_headers_keep_their_spelling() {
     let parser = Http1Parser::new();
     let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nHOST: example2.com\r\n\r\n";
 
     let result = unwrap_parser_result(parser.parse_request(data));
 
-    assert!(result.parsing_metadata.case_variations.contains_key("host"));
-    assert!(
-        result
-            .parsing_metadata
-            .duplicate_headers
-            .contains(&"host".to_string())
-    );
+    let names: Vec<&str> = result.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, vec!["Host", "HOST"]);
+    assert_eq!(result.host.as_deref(), Some("example.com"));
 }
 
 // ========== SECURITY TESTS ==========
@@ -292,12 +288,14 @@ fn test_malformed_headers() {
     // Header without colon (non-strict mode)
     let data = b"GET / HTTP/1.1\r\nMalformed Header Without Colon\r\nHost: example.com\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert!(result.parsing_metadata.has_malformed_headers);
+    let names: Vec<&str> = result.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, vec!["Host"]);
 
     // Header with empty name
     let data = b"GET / HTTP/1.1\r\n: empty-name\r\nHost: example.com\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert!(result.parsing_metadata.has_malformed_headers);
+    let names: Vec<&str> = result.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, vec!["Host"]);
 }
 
 #[test]
@@ -674,21 +672,6 @@ fn test_config_limits() {
 }
 
 #[test]
-fn test_performance_metadata() {
-    let parser = Http1Parser::new();
-    let data = b"GET /path HTTP/1.1\r\nHost: example.com\r\nUser-Agent: test\r\n\r\n";
-
-    let result = unwrap_parser_result(parser.parse_request(data));
-
-    // Verify metadata is populated
-    assert!(result.parsing_metadata.parsing_time_ns > 0);
-    assert_eq!(result.parsing_metadata.header_count, 2);
-    assert_eq!(result.parsing_metadata.request_line_length, "GET /path HTTP/1.1".len());
-    assert!(result.parsing_metadata.total_headers_length > 0);
-    assert!(!result.parsing_metadata.has_malformed_headers);
-}
-
-#[test]
 fn test_binary_body_does_not_fail_the_head() {
     let parser = Http1Parser::new();
     let mut data =
@@ -711,7 +694,7 @@ fn test_mixed_line_endings_split_per_line() {
     assert_eq!(result.server.as_deref(), Some("nginx"));
     assert_eq!(result.content_type.as_deref(), Some("text/html"));
     assert_eq!(result.content_length, Some(12));
-    assert!(!result.parsing_metadata.has_malformed_headers);
+    assert_eq!(result.headers.len(), 3);
 }
 
 #[test]
@@ -726,7 +709,6 @@ fn test_invalid_header_line_is_skipped_and_positions_stay_contiguous() {
         .map(|h| (h.name.as_str(), h.position))
         .collect();
     assert_eq!(names, vec![("Host", 0), ("Accept", 1)]);
-    assert!(result.parsing_metadata.has_malformed_headers);
 }
 
 #[test]

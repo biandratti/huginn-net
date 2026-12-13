@@ -1,8 +1,8 @@
 use crate::error::HuginnNetHttpError;
-use crate::http::common::HttpProcessor;
-use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
-use crate::http1::process as http1_process;
-use crate::http2::process as http2_process;
+#[cfg(feature = "p0f-request")]
+use crate::http::observable::ObservableHttpRequest;
+#[cfg(feature = "p0f-response")]
+use crate::http::observable::ObservableHttpResponse;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::shared::reassembly::{Head, StreamHead};
 use pnet::packet::Packet;
@@ -17,8 +17,6 @@ use ttl_cache::TtlCache;
 
 /// FlowKey: (Client IP, Server IP, Client Port, Server Port)
 pub type FlowKey = (IpAddr, IpAddr, u16, u16);
-
-use crate::http::common::HttpParser;
 
 /// Valid first bytes for an HTTP request payload.
 ///
@@ -61,15 +59,22 @@ fn looks_like_http_response(data: &[u8]) -> bool {
     data.starts_with(b"HTTP") || crate::http2::process::looks_like_http2_response(data)
 }
 
-/// HTTP parser that automatically detects and processes different HTTP versions
+/// HTTP/1 and HTTP/2 processors: each message goes to the one whose format it has.
+/// Empty when neither `p0f-request` nor `p0f-response` is enabled.
 pub struct HttpProcessors {
-    parsers: Vec<Box<dyn HttpParser + Send>>,
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    http1: crate::http1::process::Http1Processor,
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    http2: crate::http2::process::Http2Processor,
 }
 
 impl HttpProcessors {
     pub fn new() -> Self {
         Self {
-            parsers: vec![Box::new(Http1ParserAdapter::new()), Box::new(Http2ParserAdapter::new())],
+            #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+            http1: crate::http1::process::Http1Processor::new(),
+            #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+            http2: crate::http2::process::Http2Processor::new(),
         }
     }
 
@@ -77,109 +82,36 @@ impl HttpProcessors {
     #[cfg(feature = "p0f-request")]
     #[inline]
     pub fn parse_request(&self, data: &[u8]) -> Option<ObservableHttpRequest> {
-        // Fast-reject: skip the trait-dispatched parser loop for payloads that
-        // obviously can't start an HTTP request or HTTP/2 preface.
+        // Fast-reject payloads that cannot start an HTTP/1 request or the HTTP/2 preface.
         if !looks_like_http_request(data) {
             return None;
         }
-        for parser in &self.parsers {
-            if parser.can_parse(data) {
-                if let Some(result) = parser.parse_request(data) {
-                    return Some(result);
-                }
-            }
-        }
-        None
+        let parsed = if self.http1.can_process_request(data) {
+            self.http1.process_request(data)
+        } else if self.http2.can_process_request(data) {
+            self.http2.process_request(data)
+        } else {
+            return None;
+        };
+        parsed.ok().flatten()
     }
 
     /// Parse HTTP response data using the appropriate parser
     #[cfg(feature = "p0f-response")]
     #[inline]
     pub fn parse_response(&self, data: &[u8]) -> Option<ObservableHttpResponse> {
-        // Fast-reject: skip the parser loop for payloads that don't look like an
-        // HTTP/1.x response line or a valid HTTP/2 frame header.
+        // Fast-reject payloads that are neither an HTTP/1 status line nor an HTTP/2 frame.
         if !looks_like_http_response(data) {
             return None;
         }
-        for parser in &self.parsers {
-            if parser.can_parse(data) {
-                if let Some(result) = parser.parse_response(data) {
-                    return Some(result);
-                }
-            }
-        }
-        None
-    }
-
-    /// Get all supported HTTP versions
-    pub fn supported_versions(&self) -> Vec<crate::http::Version> {
-        self.parsers.iter().map(|p| p.supported_version()).collect()
-    }
-}
-
-/// Adapter that bridges HTTP/1.x processor to the unified HttpParser interface
-struct Http1ParserAdapter {
-    processor: http1_process::Http1Processor,
-}
-
-impl Http1ParserAdapter {
-    fn new() -> Self {
-        Self { processor: http1_process::Http1Processor::new() }
-    }
-}
-
-impl HttpParser for Http1ParserAdapter {
-    fn supported_version(&self) -> crate::http::Version {
-        crate::http::Version::V11
-    }
-
-    fn can_parse(&self, data: &[u8]) -> bool {
-        self.processor.can_process_request(data) || self.processor.can_process_response(data)
-    }
-
-    fn name(&self) -> &'static str {
-        "HTTP/1.x"
-    }
-
-    fn parse_request(&self, data: &[u8]) -> Option<ObservableHttpRequest> {
-        self.processor.process_request(data).ok().flatten()
-    }
-
-    fn parse_response(&self, data: &[u8]) -> Option<ObservableHttpResponse> {
-        self.processor.process_response(data).ok().flatten()
-    }
-}
-
-/// Adapter that bridges HTTP/2 processor to the unified HttpParser interface
-struct Http2ParserAdapter {
-    processor: http2_process::Http2Processor,
-}
-
-impl Http2ParserAdapter {
-    fn new() -> Self {
-        Self { processor: http2_process::Http2Processor::new() }
-    }
-}
-
-impl HttpParser for Http2ParserAdapter {
-    fn supported_version(&self) -> crate::http::Version {
-        crate::http::Version::V20
-    }
-
-    fn can_parse(&self, data: &[u8]) -> bool {
-        self.processor.can_process_request(data) || self.processor.can_process_response(data)
-    }
-
-    fn name(&self) -> &'static str {
-        "HTTP/2"
-    }
-
-    fn parse_request(&self, data: &[u8]) -> Option<ObservableHttpRequest> {
-        self.processor.process_request(data).ok().flatten()
-    }
-
-    fn parse_response(&self, data: &[u8]) -> Option<ObservableHttpResponse> {
-        self.processor.process_response(data).ok().flatten()
+        let parsed = if self.http1.can_process_response(data) {
+            self.http1.process_response(data)
+        } else if self.http2.can_process_response(data) {
+            self.http2.process_response(data)
+        } else {
+            return None;
+        };
+        parsed.ok().flatten()
     }
 }
 

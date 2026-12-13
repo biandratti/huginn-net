@@ -1,5 +1,4 @@
 use huginn_net_http::http;
-use huginn_net_http::http_common::HttpProcessor;
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 use huginn_net_http::http2_process::{
     Http2Processor, convert_http2_request_to_observable, convert_http2_response_to_observable,
@@ -20,15 +19,6 @@ fn test_http2_request_conversion() {
         cookies: vec![],
         referer: None,
         stream_id: 1,
-        parsing_metadata: http_common::ParsingMetadata {
-            header_count: 0,
-            duplicate_headers: vec![],
-            case_variations: std::collections::HashMap::new(),
-            parsing_time_ns: 0,
-            has_malformed_headers: false,
-            request_line_length: 0,
-            total_headers_length: 0,
-        },
         frame_sequence: vec![],
         settings: http2_parser::Http2Settings::default(),
     };
@@ -47,15 +37,6 @@ fn test_http2_response_conversion() {
         version: http::Version::V20,
         headers: vec![],
         stream_id: 1,
-        parsing_metadata: http_common::ParsingMetadata {
-            header_count: 0,
-            duplicate_headers: vec![],
-            case_variations: std::collections::HashMap::new(),
-            parsing_time_ns: 0,
-            has_malformed_headers: false,
-            request_line_length: 0,
-            total_headers_length: 0,
-        },
         frame_sequence: vec![],
         server: Some("nginx/1.20".to_string()),
         content_type: Some("text/html".to_string()),
@@ -201,15 +182,6 @@ fn test_looks_like_http2_response_edge_cases() {
 }
 
 #[test]
-fn test_processor_trait_methods() {
-    let processor = Http2Processor::new();
-
-    // Test trait methods
-    assert_eq!(processor.supported_version(), http::Version::V20);
-    assert_eq!(processor.name(), "HTTP/2");
-}
-
-#[test]
 fn test_parse_http2_request_error_handling() {
     let processor = Http2Processor::new();
 
@@ -281,15 +253,6 @@ fn test_conversion_functions_with_complex_data() {
         }],
         referer: Some("https://example.com".to_string()),
         stream_id: 3,
-        parsing_metadata: http_common::ParsingMetadata {
-            header_count: 1,
-            duplicate_headers: vec![],
-            case_variations: std::collections::HashMap::new(),
-            parsing_time_ns: 12345,
-            has_malformed_headers: false,
-            request_line_length: 0,
-            total_headers_length: 25,
-        },
         frame_sequence: vec![
             http2_parser::Http2FrameType::Settings,
             http2_parser::Http2FrameType::Headers,
@@ -331,15 +294,6 @@ fn test_conversion_functions_with_complex_data() {
             },
         ],
         stream_id: 5,
-        parsing_metadata: http_common::ParsingMetadata {
-            header_count: 2,
-            duplicate_headers: vec![],
-            case_variations: std::collections::HashMap::new(),
-            parsing_time_ns: 54321,
-            has_malformed_headers: false,
-            request_line_length: 0,
-            total_headers_length: 30,
-        },
         frame_sequence: vec![
             http2_parser::Http2FrameType::Headers,
             http2_parser::Http2FrameType::Data,

@@ -1,26 +1,14 @@
 use super::parser as http2_parser;
 use crate::error::HuginnNetHttpError;
-use crate::http;
 use crate::http::common as http_common;
-use crate::http::common::HttpProcessor;
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 
 pub use crate::http::common::extract_traffic_classification;
 
-/// HTTP/2 Protocol Processor
-///
-/// Implements the HttpProcessor trait for HTTP/2 protocol.
-/// Handles both request and response processing with proper protocol detection.
-/// Contains a parser instance that is created once and reused.
+/// Detects HTTP/2 requests and responses and turns them into observations.
 pub struct Http2Processor {
     parser: http2_parser::Http2Parser,
-}
-
-impl Http2Processor {
-    pub fn new() -> Self {
-        Self { parser: http2_parser::Http2Parser::new() }
-    }
 }
 
 impl Default for Http2Processor {
@@ -29,55 +17,33 @@ impl Default for Http2Processor {
     }
 }
 
-impl HttpProcessor for Http2Processor {
-    fn can_process_request(&self, data: &[u8]) -> bool {
-        // VERY SPECIFIC: HTTP/2 requests MUST start with exact connection preface
-        if data.len() < 24 {
-            // Minimum for preface
-            return false;
-        }
+impl Http2Processor {
+    pub fn new() -> Self {
+        Self { parser: http2_parser::Http2Parser::new() }
+    }
 
-        // SPECIFIC: Must start with exact HTTP/2 connection preface
+    /// A request starts with the connection preface (RFC 9113 section 3.4).
+    pub fn can_process_request(&self, data: &[u8]) -> bool {
         http2_parser::is_http2_traffic(data)
     }
 
-    fn can_process_response(&self, data: &[u8]) -> bool {
-        // VERY SPECIFIC: HTTP/2 responses are frame-based, not text-based
-        if data.len() < 9 {
-            // Minimum frame header size
-            return false;
-        }
-
-        // SPECIFIC: Must NOT look like HTTP/1.x first
-        let data_str = String::from_utf8_lossy(&data[..data.len().min(20)]);
-        if data_str.starts_with("HTTP/1.") {
-            return false;
-        }
-
-        // SPECIFIC: Must look like valid HTTP/2 frame
+    /// A response has no preface: its first bytes must look like a frame header.
+    pub fn can_process_response(&self, data: &[u8]) -> bool {
         looks_like_http2_response(data)
     }
 
-    fn process_request(
+    pub fn process_request(
         &self,
         data: &[u8],
     ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
         parse_http2_request(data, &self.parser)
     }
 
-    fn process_response(
+    pub fn process_response(
         &self,
         data: &[u8],
     ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
         parse_http2_response(data, &self.parser)
-    }
-
-    fn supported_version(&self) -> http::Version {
-        http::Version::V20
-    }
-
-    fn name(&self) -> &'static str {
-        "HTTP/2"
     }
 }
 

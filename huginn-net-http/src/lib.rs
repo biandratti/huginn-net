@@ -37,9 +37,9 @@
 //! invoked from `process_tcp_packet` regardless of the other features.
 //!
 //! The always-on raw parsers (`parse_http1_request`, `parse_http2_request`,
-//! `Http1Processor`, `Http2Processor`, the `HttpParser`/`HttpProcessor`
-//! traits) and the `HttpMatcher` trait surface stay compiled regardless of
-//! the feature set so external consumers can keep using them.
+//! `Http1Processor`, `Http2Processor`) and the `HttpMatcher` trait surface
+//! stay compiled regardless of the feature set so external consumers can keep
+//! using them.
 //!
 //! Common opt-in examples:
 //!
@@ -94,7 +94,6 @@ pub use akamai::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, Sett
 pub use analyzer::HuginnNetHttp;
 pub use error::*;
 pub use filter::*;
-pub use http::common::HttpProcessor;
 pub use http::observable::*;
 pub use http1::process::{Http1Processor, parse_http1_request};
 #[cfg(feature = "akamai")]

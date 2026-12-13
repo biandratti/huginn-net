@@ -1,26 +1,12 @@
 use super::parser as http1_parser;
 use crate::error::HuginnNetHttpError;
-use crate::http;
 use crate::http::common as http_common;
-use crate::http::common::HttpProcessor;
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
-use crate::http2::parser as http2_parser;
-use crate::http2::process as http2_process;
 
-/// HTTP/1.x Protocol Processor
-///
-/// Implements the HttpProcessor trait for HTTP/1.0 and HTTP/1.1 protocols.
-/// Handles both request and response processing with proper protocol detection.
-/// Contains a parser instance that is created once and reused.
+/// Detects HTTP/1.0 and HTTP/1.1 requests and responses and turns them into observations.
 pub struct Http1Processor {
     parser: http1_parser::Http1Parser,
-}
-
-impl Http1Processor {
-    pub fn new() -> Self {
-        Self { parser: http1_parser::Http1Parser::new() }
-    }
 }
 
 impl Default for Http1Processor {
@@ -29,19 +15,14 @@ impl Default for Http1Processor {
     }
 }
 
-impl HttpProcessor for Http1Processor {
-    fn can_process_request(&self, data: &[u8]) -> bool {
-        if data.len() < 16 {
-            // Minimum for "GET / HTTP/1.1\r\n"
-            return false;
-        }
+impl Http1Processor {
+    pub fn new() -> Self {
+        Self { parser: http1_parser::Http1Parser::new() }
+    }
 
-        // VERY SPECIFIC: Must NOT be HTTP/2 first
-        if http2_parser::is_http2_traffic(data) {
-            return false;
-        }
-
-        // Exactly three tokens: a known method, a target and HTTP/1.0 or HTTP/1.1.
+    /// The first line has exactly three tokens: a known method, a target and HTTP/1.0 or
+    /// HTTP/1.1. The HTTP/2 preface (`PRI * HTTP/2.0`) fails both.
+    pub fn can_process_request(&self, data: &[u8]) -> bool {
         let mut tokens = first_line(data)
             .split(u8::is_ascii_whitespace)
             .filter(|token| !token.is_empty());
@@ -54,18 +35,8 @@ impl HttpProcessor for Http1Processor {
             && is_http1_version(version)
     }
 
-    fn can_process_response(&self, data: &[u8]) -> bool {
-        if data.len() < 12 {
-            // Minimum for "HTTP/1.1 200"
-            return false;
-        }
-
-        // VERY SPECIFIC: Must NOT look like HTTP/2 frames
-        if http2_process::looks_like_http2_response(data) {
-            return false;
-        }
-
-        // HTTP/1.0 or HTTP/1.1, one space, a three-digit status code.
+    /// The first line is HTTP/1.0 or HTTP/1.1, one space and a three-digit status code.
+    pub fn can_process_response(&self, data: &[u8]) -> bool {
         let mut tokens = first_line(data).splitn(3, |&byte| byte == b' ');
         let (Some(version), Some(status)) = (tokens.next(), tokens.next()) else {
             return false;
@@ -73,26 +44,18 @@ impl HttpProcessor for Http1Processor {
         is_http1_version(version) && status.len() == 3 && status.iter().all(u8::is_ascii_digit)
     }
 
-    fn process_request(
+    pub fn process_request(
         &self,
         data: &[u8],
     ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
         parse_http1_request(data, &self.parser)
     }
 
-    fn process_response(
+    pub fn process_response(
         &self,
         data: &[u8],
     ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
         parse_http1_response(data, &self.parser)
-    }
-
-    fn supported_version(&self) -> http::Version {
-        http::Version::V11 // Primary version, but also supports V10
-    }
-
-    fn name(&self) -> &'static str {
-        "HTTP/1.x"
     }
 }
 
