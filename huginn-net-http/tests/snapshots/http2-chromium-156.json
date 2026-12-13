@@ -1,0 +1,25 @@
+{
+  "pcap_file": "http2-chromium-156.pcap",
+  "pcap_path": "../pcap/http2-chromium-156.pcap",
+  "expected_connections": 1,
+  "connections": [
+    {
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 40003
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 80
+      },
+      "http_request": {
+        "lang": "English",
+        "user_agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
+        "method": "GET",
+        "uri": "/",
+        "raw_signature": null
+      },
+      "http_response": null
+    }
+  ]
+}

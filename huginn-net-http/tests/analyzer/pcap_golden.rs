@@ -225,6 +225,10 @@ fn test_golden_http_snapshots() {
         "http-simple-get",
         "ua-os-divergent-linux-syn-windows-ua",
         "ua-os-consistent-linux-syn-linux-ua",
+        "http2-curl-8.5",
+        "http2-chrome-157",
+        "http2-chromium-156",
+        "http2-firefox-159",
     ];
 
     for pcap_file in golden_test_cases {

@@ -1010,3 +1010,104 @@ fn test_cookie_and_referer_excluded_from_headers_list_http2() {
 
     assert_eq!(filtered_headers.len(), 5);
 }
+
+// HEADERS layout (RFC 9113 section 6.2): optional Pad Length, optional priority fields, the
+// header block fragment, then padding. The block may continue in CONTINUATION frames until
+// END_HEADERS (section 6.10).
+const FLAG_END_STREAM: u8 = 0x01;
+const FLAG_END_HEADERS: u8 = 0x04;
+const FLAG_PADDED: u8 = 0x08;
+const FLAG_PRIORITY: u8 = 0x20;
+const PRIORITY_FIELDS: [u8; 5] = [0x80, 0x00, 0x00, 0x00, 0xff]; // exclusive, depends on 0, weight 256
+
+fn frame_with_flags(frame_type: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
+    let mut frame = create_http2_frame(frame_type, stream_id, payload);
+    frame[4] = flags;
+    frame
+}
+
+/// `:method GET`, `:path /`, `:scheme https`, `:authority localhost`, `user-agent: test`.
+fn request_header_block() -> Vec<u8> {
+    let mut block = vec![0x82, 0x84, 0x87, 0x01, 0x09];
+    block.extend_from_slice(b"localhost");
+    block.extend_from_slice(&[0x0f, 0x2b, 0x04]); // user-agent (static index 58)
+    block.extend_from_slice(b"test");
+    block
+}
+
+fn assert_request_decoded(data: &[u8]) {
+    let request = match Http2Parser::new().parse_request(data) {
+        Ok(Some(request)) => request,
+        other => panic!("request must decode, got {other:?}"),
+    };
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.path, "/");
+    assert_eq!(request.authority.as_deref(), Some("localhost"));
+    let ua = request.headers.iter().find(|h| h.name == "user-agent");
+    assert_eq!(ua.and_then(|h| h.value.as_deref()), Some("test"));
+}
+
+#[test]
+fn test_headers_with_priority_flag_are_decoded() {
+    let mut payload = PRIORITY_FIELDS.to_vec();
+    payload.extend_from_slice(&request_header_block());
+    let headers =
+        frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PRIORITY, 1, &payload);
+    assert_request_decoded(&create_http2_request_with_preface(&[headers]));
+}
+
+#[test]
+fn test_headers_with_padded_flag_are_decoded() {
+    let mut payload = vec![3];
+    payload.extend_from_slice(&request_header_block());
+    payload.extend_from_slice(&[0, 0, 0]);
+    let headers =
+        frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PADDED, 1, &payload);
+    assert_request_decoded(&create_http2_request_with_preface(&[headers]));
+}
+
+#[test]
+fn test_headers_with_padded_and_priority_flags_are_decoded() {
+    // Pad Length comes first, then the priority fields.
+    let mut payload = vec![2];
+    payload.extend_from_slice(&PRIORITY_FIELDS);
+    payload.extend_from_slice(&request_header_block());
+    payload.extend_from_slice(&[0, 0]);
+    let flags = FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PADDED | FLAG_PRIORITY;
+    let headers = frame_with_flags(0x01, flags, 1, &payload);
+    assert_request_decoded(&create_http2_request_with_preface(&[headers]));
+}
+
+#[test]
+fn test_header_block_split_over_continuation_is_decoded_as_one_block() {
+    // Split inside the `localhost` string, so neither fragment decodes on its own.
+    let block = request_header_block();
+    let (first, rest) = block.split_at(8);
+    let headers = frame_with_flags(0x01, FLAG_END_STREAM, 1, first);
+    let continuation = frame_with_flags(0x09, FLAG_END_HEADERS, 1, rest);
+    assert_request_decoded(&create_http2_request_with_preface(&[headers, continuation]));
+}
+
+#[test]
+fn test_headers_with_pad_length_beyond_payload_fail() {
+    let mut payload = vec![200];
+    payload.extend_from_slice(&request_header_block());
+    let headers =
+        frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PADDED, 1, &payload);
+    let data = create_http2_request_with_preface(&[headers]);
+    assert_parser_error(
+        Http2Parser::new().parse_request(&data),
+        Http2ParseError::HpackDecodingFailed,
+    );
+}
+
+#[test]
+fn test_headers_with_priority_flag_and_short_payload_fail() {
+    let headers =
+        frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PRIORITY, 1, &[0x80, 0]);
+    let data = create_http2_request_with_preface(&[headers]);
+    assert_parser_error(
+        Http2Parser::new().parse_request(&data),
+        Http2ParseError::HpackDecodingFailed,
+    );
+}

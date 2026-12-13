@@ -1,0 +1,25 @@
+{
+  "pcap_file": "http2-curl-8.5.pcap",
+  "pcap_path": "../pcap/http2-curl-8.5.pcap",
+  "expected_connections": 1,
+  "connections": [
+    {
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 40001
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 80
+      },
+      "http_request": {
+        "lang": null,
+        "user_agent": "curl/8.5.0",
+        "method": "GET",
+        "uri": "/",
+        "raw_signature": null
+      },
+      "http_response": null
+    }
+  ]
+}
