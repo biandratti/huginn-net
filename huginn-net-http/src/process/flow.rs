@@ -18,19 +18,6 @@ use ttl_cache::TtlCache;
 /// FlowKey: (Client IP, Server IP, Client Port, Server Port)
 pub type FlowKey = (IpAddr, IpAddr, u16, u16);
 
-/// Valid first bytes for an HTTP request payload.
-///
-/// Union of first letters of:
-/// - HTTP/1.x methods (RFC 7231): `GET, POST, PUT, DELETE, HEAD, OPTIONS, TRACE, CONNECT, PATCH`
-/// - WebDAV (RFC 4918): `PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK`
-/// - WebDAV Versioning (RFC 3253): `REPORT`
-/// - HTTP/2 connection preface (RFC 7540): `"PRI * HTTP/2.0..."` (starts with `P`)
-///
-/// Same fast-reject strategy used by nDPI's `http_fs = "CDGHLMOPRU"` table in
-/// `src/lib/protocols/http.c` (we additionally include `T` for `TRACE`).
-#[cfg(feature = "p0f-request")]
-const HTTP_REQUEST_FIRST_BYTES: &[u8] = b"CDGHLMOPRTU";
-
 /// Minimum payload size we attempt to parse. Below this we treat the data as
 /// incomplete and wait for more TCP segments; avoids paying the trait-dispatch
 /// cost on fragments that obviously can't contain an HTTP request or response.
@@ -38,8 +25,8 @@ const HTTP_REQUEST_FIRST_BYTES: &[u8] = b"CDGHLMOPRTU";
 const MIN_HTTP_PAYLOAD_LEN: usize = 4;
 
 /// Cheap pre-filter: does this payload plausibly start an HTTP request (or HTTP/2
-/// connection preface)? Rejects binary protocols (TLS, SSH, etc.) on flows tracked
-/// by `huginn-net-http` before reaching the trait-dispatched parser path.
+/// connection preface)? Both start with a method, so the first byte must be a token
+/// character (RFC 9110 section 5.6.2); binary protocols such as TLS fail here.
 ///
 /// Also rejects fragments smaller than `MIN_HTTP_PAYLOAD_LEN`, so callers don't
 /// need to do their own length guard; the function is self-validating.
@@ -48,7 +35,7 @@ fn looks_like_http_request(data: &[u8]) -> bool {
     if data.len() < MIN_HTTP_PAYLOAD_LEN {
         return false;
     }
-    HTTP_REQUEST_FIRST_BYTES.contains(&data[0])
+    crate::http1::parser::is_tchar(data[0])
 }
 
 /// Cheap pre-filter: does this payload plausibly start an HTTP response?

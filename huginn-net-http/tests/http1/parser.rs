@@ -319,12 +319,25 @@ fn test_strict_parsing_mode() {
 fn test_invalid_methods() {
     let parser = Http1Parser::new();
 
-    let invalid_methods = ["INVALID", "123", "", "G E T", "get"];
+    // Not an RFC 9110 token: empty, or split by spaces.
+    let invalid_methods = ["", "G E T", "GE\"T"];
 
     for method in invalid_methods {
         let data = format!("{method} / HTTP/1.1\r\nHost: example.com\r\n\r\n");
         let result = parser.parse_request(data.as_bytes());
         assert!(result.is_err(), "Method '{method}' should be invalid");
+    }
+}
+
+#[test]
+fn test_any_token_is_a_method() {
+    let parser = Http1Parser::new();
+
+    // Unregistered, custom and lowercase methods are client signals, not errors.
+    for method in ["PURGE", "SEARCH", "QUERY", "get", "X-SCAN"] {
+        let data = format!("{method} / HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        let result = unwrap_parser_result(parser.parse_request(data.as_bytes()));
+        assert_eq!(result.method, method);
     }
 }
 
@@ -617,6 +630,13 @@ fn test_can_parse_detection() {
             .is_some()
     );
 
+    // Methods outside the registered ones are detected too
+    assert!(
+        processors
+            .parse_request(b"PURGE /cache HTTP/1.1\r\n\r\n")
+            .is_some()
+    );
+
     // Invalid data - should not be parseable
     assert!(processors.parse_request(b"").is_none());
     assert!(processors.parse_request(b"short").is_none());
@@ -631,7 +651,6 @@ fn test_error_display_formatting() {
         Http1ParseError::InvalidRequestLine("test".to_string()),
         Http1ParseError::InvalidStatusLine("test".to_string()),
         Http1ParseError::InvalidVersion("test".to_string()),
-        Http1ParseError::InvalidMethod("test".to_string()),
         Http1ParseError::InvalidStatusCode("test".to_string()),
         Http1ParseError::HeaderTooLong(12345),
         Http1ParseError::TooManyHeaders(999),

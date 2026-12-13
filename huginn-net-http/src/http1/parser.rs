@@ -58,7 +58,6 @@ pub enum Http1ParseError {
     InvalidRequestLine(String),
     InvalidStatusLine(String),
     InvalidVersion(String),
-    InvalidMethod(String),
     InvalidStatusCode(String),
     HeaderTooLong(usize),
     TooManyHeaders(usize),
@@ -73,7 +72,6 @@ impl std::fmt::Display for Http1ParseError {
             Self::InvalidRequestLine(line) => write!(f, "Invalid request line: {line}"),
             Self::InvalidStatusLine(line) => write!(f, "Invalid status line: {line}"),
             Self::InvalidVersion(version) => write!(f, "Invalid HTTP version: {version}"),
-            Self::InvalidMethod(method) => write!(f, "Invalid HTTP method: {method}"),
             Self::InvalidStatusCode(code) => write!(f, "Invalid status code: {code}"),
             Self::HeaderTooLong(len) => write!(f, "Header too long: {len} bytes"),
             Self::TooManyHeaders(count) => write!(f, "Too many headers: {count}"),
@@ -136,9 +134,6 @@ impl Http1Parser {
                 "Request line too long: {} bytes",
                 request_line.len()
             )));
-        }
-        if !is_valid_method(method) {
-            return Err(Http1ParseError::InvalidMethod(method.to_string()));
         }
 
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
@@ -271,29 +266,10 @@ impl Default for Http1Parser {
     }
 }
 
-/// HTTP/1 methods accepted as a request (RFC 9110 plus WebDAV and CalDAV).
-pub(crate) fn is_valid_method(method: &str) -> bool {
-    matches!(
-        method,
-        "GET"
-            | "POST"
-            | "PUT"
-            | "DELETE"
-            | "HEAD"
-            | "OPTIONS"
-            | "PATCH"
-            | "TRACE"
-            | "CONNECT"
-            | "PROPFIND"
-            | "PROPPATCH"
-            | "MKCOL"
-            | "COPY"
-            | "MOVE"
-            | "LOCK"
-            | "UNLOCK"
-            | "MKCALENDAR"
-            | "REPORT"
-    )
+/// Token character (RFC 9110 section 5.6.2), the grammar of a method name. httparse checks
+/// the full method; this is for cheap detection before parsing.
+pub(crate) fn is_tchar(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
 }
 
 /// Head lines without their line ending, from the first line to the blank line. Leading blank

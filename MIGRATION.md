@@ -89,6 +89,7 @@ Only if you call these directly:
 | `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
 | `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |
+| `Http1ParseError::InvalidMethod` | removed: any RFC 9110 token is a method; an invalid one is `InvalidRequestLine` |
 | `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed, nothing read it; with `strict_parsing` an invalid header line is still `MalformedHeader` |
 | `http::request_optional_headers()` and the other five header-list functions | constants: `http::REQUEST_OPTIONAL_HEADERS`, `RESPONSE_OPTIONAL_HEADERS`, `REQUEST_SKIP_VALUE_HEADERS`, `RESPONSE_SKIP_VALUE_HEADERS`, `REQUEST_COMMON_HEADERS`, `RESPONSE_COMMON_HEADERS` (also in `huginn_net_db::http`) |
 

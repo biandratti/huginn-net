@@ -20,8 +20,8 @@ impl Http1Processor {
         Self { parser: http1_parser::Http1Parser::new() }
     }
 
-    /// The first line has exactly three tokens: a known method, a target and HTTP/1.0 or
-    /// HTTP/1.1. The HTTP/2 preface (`PRI * HTTP/2.0`) fails both.
+    /// The first line has exactly three words: a method (RFC 9110 token), a target and
+    /// HTTP/1.0 or HTTP/1.1. The HTTP/2 preface (`PRI * HTTP/2.0`) fails on the version.
     pub fn can_process_request(&self, data: &[u8]) -> bool {
         let mut tokens = first_line(data)
             .split(u8::is_ascii_whitespace)
@@ -31,8 +31,7 @@ impl Http1Processor {
         else {
             return false;
         };
-        std::str::from_utf8(method).is_ok_and(http1_parser::is_valid_method)
-            && is_http1_version(version)
+        method.iter().all(|&byte| http1_parser::is_tchar(byte)) && is_http1_version(version)
     }
 
     /// The first line is HTTP/1.0 or HTTP/1.1, one space and a three-digit status code.
