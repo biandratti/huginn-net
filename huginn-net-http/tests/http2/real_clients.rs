@@ -72,20 +72,46 @@ fn p0f_parser_does_not_share_hpack_state_between_connections() {
 }
 
 #[cfg(feature = "akamai")]
+const AKAMAI: &[(&str, &str)] = &[
+    ("http2-curl-8.5.pcap", "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"),
+    ("http2-chrome-157.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
+    ("http2-chromium-156.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
+    ("http2-firefox-159.pcap", "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s"),
+];
+
+#[cfg(feature = "akamai")]
 #[test]
 fn akamai_fingerprints_of_real_clients_unchanged() {
     use huginn_net_http::akamai_extractor::extract_akamai_fingerprint_from_bytes;
 
-    const AKAMAI: &[(&str, &str)] = &[
-        ("http2-curl-8.5.pcap", "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"),
-        ("http2-chrome-157.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
-        ("http2-chromium-156.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
-        ("http2-firefox-159.pcap", "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s"),
-    ];
     for (pcap, expected) in AKAMAI {
         match extract_akamai_fingerprint_from_bytes(&client_stream(pcap)) {
             Ok(fp) => assert_eq!(fp.fingerprint, *expected, "{pcap}"),
             Err(e) => panic!("{pcap}: {e}"),
+        }
+    }
+}
+
+#[cfg(feature = "akamai")]
+#[test]
+fn akamai_fingerprint_is_the_same_when_headers_continue() {
+    use crate::captures::split_first_headers;
+    use huginn_net_http::akamai_extractor::extract_akamai_fingerprint_from_bytes;
+
+    // A client may send the header block as HEADERS + CONTINUATION (RFC 9113 section 4.3),
+    // split anywhere, even inside a pseudo-header. Pseudo-headers come first, so the first 48
+    // bytes of the block cover them in every client.
+    for (pcap, expected) in AKAMAI {
+        let stream = client_stream(pcap);
+        let splits: Vec<Vec<u8>> = (1..=48)
+            .map_while(|cut| split_first_headers(&stream, cut))
+            .collect();
+        assert!(!splits.is_empty(), "{pcap}");
+        for split in splits {
+            match extract_akamai_fingerprint_from_bytes(&split) {
+                Ok(fp) => assert_eq!(fp.fingerprint, *expected, "{pcap}"),
+                Err(e) => panic!("{pcap}: {e}"),
+            }
         }
     }
 }

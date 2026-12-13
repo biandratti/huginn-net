@@ -1,6 +1,6 @@
 use super::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
-use crate::http2::frames::{Http2Frame, Http2FrameType, headers_fragment, settings_pairs};
+use crate::http2::frames::{Http2Frame, Http2FrameType, frames_len, header_blocks, settings_pairs};
 use crate::http2::parser::Http2Parser;
 use loona_hpack::Decoder;
 
@@ -25,7 +25,7 @@ use loona_hpack::Decoder;
 /// ```
 #[must_use]
 pub fn calculate_frames_bytes_consumed(frames: &[Http2Frame]) -> usize {
-    frames.iter().map(|f| f.total_size()).sum()
+    frames_len(frames)
 }
 
 /// Extract Akamai HTTP/2 fingerprint directly from raw bytes
@@ -138,14 +138,11 @@ fn extract_window_update(frames: &[Http2Frame]) -> u32 {
 
 #[doc(hidden)]
 pub fn parse_window_update_payload(payload: &[u8]) -> Option<u32> {
-    if payload.len() < 4 {
+    // R (1 bit) + Window Size Increment (31 bits), RFC 9113 section 6.9.
+    let [b0, b1, b2, b3, ..] = *payload else {
         return None;
-    }
-
-    // Clear reserved bit (first bit)
-    let increment = u32::from_be_bytes([payload[0] & 0x7F, payload[1], payload[2], payload[3]]);
-
-    Some(increment)
+    };
+    Some(u32::from_be_bytes([b0 & 0x7F, b1, b2, b3]))
 }
 
 /// Extract PRIORITY frames
@@ -162,15 +159,16 @@ fn extract_priority_frames(frames: &[Http2Frame]) -> Vec<Http2Priority> {
 
 #[doc(hidden)]
 pub fn parse_priority_payload(stream_id: u32, payload: &[u8]) -> Option<Http2Priority> {
-    if payload.len() < 5 {
+    // E (1 bit) + Stream Dependency (31 bits) + Weight (8 bits), RFC 9113 section 6.3.
+    let [b0, b1, b2, b3, weight, ..] = *payload else {
         return None;
-    }
-
-    let exclusive = (payload[0] & 0x80) != 0;
-    let depends_on = u32::from_be_bytes([payload[0] & 0x7F, payload[1], payload[2], payload[3]]);
-    let weight = payload[4];
-
-    Some(Http2Priority { stream_id, exclusive, depends_on, weight })
+    };
+    Some(Http2Priority {
+        stream_id,
+        exclusive: b0 & 0x80 != 0,
+        depends_on: u32::from_be_bytes([b0 & 0x7F, b1, b2, b3]),
+        weight,
+    })
 }
 
 /// Extract pseudo-header order from HEADERS frame.
@@ -193,8 +191,12 @@ fn extract_pseudo_header_order(
         return Ok(Vec::new()); // no HEADERS frame yet, legitimate, not an error
     };
 
-    let block = headers_fragment(frame.flags, &frame.payload)
+    // The first block of that stream: HEADERS plus any CONTINUATION (RFC 9113 section 4.3).
+    let blocks = header_blocks(frames, frame.stream_id)
         .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?;
+    let Some(block) = blocks.first() else {
+        return Ok(Vec::new());
+    };
 
     let mut order = Vec::new();
     Decoder::new()

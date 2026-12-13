@@ -1,18 +1,19 @@
 pub const HTTP2_CONNECTION_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
+/// Frame type (RFC 9113 section 6). Types without a variant, such as ALTSVC or ORIGIN, are
+/// `Unknown` and are ignored, as section 4.1 requires.
 #[derive(Debug, Clone, PartialEq)]
-#[repr(u8)]
 pub enum Http2FrameType {
-    Data = 0x0,
-    Headers = 0x1,
-    Priority = 0x2,
-    RstStream = 0x3,
-    Settings = 0x4,
-    PushPromise = 0x5,
-    Ping = 0x6,
-    GoAway = 0x7,
-    WindowUpdate = 0x8,
-    Continuation = 0x9,
+    Data,
+    Headers,
+    Priority,
+    RstStream,
+    Settings,
+    PushPromise,
+    Ping,
+    GoAway,
+    WindowUpdate,
+    Continuation,
     Unknown(u8),
 }
 
@@ -93,7 +94,7 @@ impl Http2Frame {
 }
 
 /// HEADERS / CONTINUATION flag: last fragment of the header block.
-pub(crate) const FLAG_END_HEADERS: u8 = 0x04;
+const FLAG_END_HEADERS: u8 = 0x04;
 const FLAG_PADDED: u8 = 0x08;
 const FLAG_PRIORITY: u8 = 0x20;
 
@@ -117,6 +118,34 @@ pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], Strin
         })?;
     }
     Ok(fragment)
+}
+
+/// Header blocks of a stream, in arrival order: each HEADERS fragment joined with the
+/// CONTINUATION fragments that follow it up to END_HEADERS (RFC 9113 section 4.3). A block whose
+/// END_HEADERS has not arrived is returned as it is.
+pub(crate) fn header_blocks(frames: &[Http2Frame], stream_id: u32) -> Result<Vec<Vec<u8>>, String> {
+    let mut blocks: Vec<Vec<u8>> = Vec::new();
+    let mut open = false;
+    for frame in frames.iter().filter(|f| f.stream_id == stream_id) {
+        match frame.frame_type {
+            Http2FrameType::Headers => {
+                blocks.push(headers_fragment(frame.flags, &frame.payload)?.to_vec());
+            }
+            Http2FrameType::Continuation if open => {
+                if let Some(block) = blocks.last_mut() {
+                    block.extend_from_slice(&frame.payload);
+                }
+            }
+            _ => continue,
+        }
+        open = frame.flags & FLAG_END_HEADERS == 0;
+    }
+    Ok(blocks)
+}
+
+/// Bytes the frames take on the wire, headers included.
+pub(crate) fn frames_len(frames: &[Http2Frame]) -> usize {
+    frames.iter().map(Http2Frame::total_size).sum()
 }
 
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).

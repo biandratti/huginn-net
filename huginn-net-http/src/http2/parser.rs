@@ -1,6 +1,5 @@
 use super::frames::{
-    FLAG_END_HEADERS, HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, headers_fragment,
-    settings_pairs,
+    HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, frames_len, header_blocks, settings_pairs,
 };
 use crate::http;
 use crate::http::common::{
@@ -237,7 +236,7 @@ impl Http2Parser {
         data: &[u8],
     ) -> Result<(Vec<Http2Frame>, usize), Http2ParseError> {
         let frames = self.parse_frames(data)?;
-        let bytes_consumed: usize = frames.iter().map(|f| f.total_size()).sum();
+        let bytes_consumed = frames_len(&frames);
         Ok((frames, bytes_consumed))
     }
 
@@ -322,27 +321,9 @@ impl Http2Parser {
         let mut scheme = None;
         let mut status = None;
 
-        // A header block is a HEADERS fragment plus its CONTINUATION fragments, up to
-        // END_HEADERS (RFC 9113 section 4.3).
+        let blocks =
+            header_blocks(frames, stream_id).map_err(|_| Http2ParseError::HpackDecodingFailed)?;
         let mut decoder = Decoder::new();
-        let mut blocks: Vec<Vec<u8>> = Vec::new();
-        let mut open = false;
-        for frame in frames.iter().filter(|f| f.stream_id == stream_id) {
-            match frame.frame_type {
-                Http2FrameType::Headers => {
-                    let fragment = headers_fragment(frame.flags, &frame.payload)
-                        .map_err(|_| Http2ParseError::HpackDecodingFailed)?;
-                    blocks.push(fragment.to_vec());
-                }
-                Http2FrameType::Continuation if open => {
-                    if let Some(block) = blocks.last_mut() {
-                        block.extend_from_slice(&frame.payload);
-                    }
-                }
-                _ => continue,
-            }
-            open = frame.flags & FLAG_END_HEADERS == 0;
-        }
         // A block without END_HEADERS is decoded as is; if incomplete, the decode fails.
         for block in &blocks {
             for header in Self::decode_block(&mut decoder, block)? {
