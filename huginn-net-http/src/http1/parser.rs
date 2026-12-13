@@ -1,6 +1,6 @@
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, ParsingMetadata, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, ParsingMetadata, header_value, parse_cookie_values,
 };
 use std::collections::HashMap;
 use std::time::Instant;
@@ -9,7 +9,6 @@ pub struct Http1Config {
     pub max_headers: usize,
     pub max_request_line_length: usize,
     pub max_header_length: usize,
-    pub preserve_header_order: bool,
     pub parse_cookies: bool,
     pub strict_parsing: bool,
 }
@@ -20,7 +19,6 @@ impl Default for Http1Config {
             max_headers: 100,
             max_request_line_length: 8192,
             max_header_length: 8192,
-            preserve_header_order: true,
             parse_cookies: true,
             strict_parsing: false,
         }
@@ -178,12 +176,12 @@ impl Http1Parser {
             method: method.to_string(),
             uri: uri.to_string(),
             version: version(minor, request_line)?,
-            content_length: first_value(&headers, "content-length").and_then(|v| v.parse().ok()),
-            transfer_encoding: first_value(&headers, "transfer-encoding"),
-            connection: first_value(&headers, "connection"),
-            host: first_value(&headers, "host"),
-            user_agent: first_value(&headers, "user-agent"),
-            accept_language: first_value(&headers, "accept-language"),
+            content_length: header_value(&headers, "content-length").and_then(|v| v.parse().ok()),
+            transfer_encoding: header_value(&headers, "transfer-encoding"),
+            connection: header_value(&headers, "connection"),
+            host: header_value(&headers, "host"),
+            user_agent: header_value(&headers, "user-agent"),
+            accept_language: header_value(&headers, "accept-language"),
             raw_request_line: request_line.to_string(),
             headers,
             cookies,
@@ -216,10 +214,10 @@ impl Http1Parser {
             version: version(minor, status_line)?,
             status_code,
             reason_phrase,
-            content_length: first_value(&headers, "content-length").and_then(|v| v.parse().ok()),
-            transfer_encoding: first_value(&headers, "transfer-encoding"),
-            server: first_value(&headers, "server"),
-            content_type: first_value(&headers, "content-type"),
+            content_length: header_value(&headers, "content-length").and_then(|v| v.parse().ok()),
+            transfer_encoding: header_value(&headers, "transfer-encoding"),
+            server: header_value(&headers, "server"),
+            content_type: header_value(&headers, "content-type"),
             raw_status_line: status_line.to_string(),
             headers,
             parsing_metadata: metadata,
@@ -343,13 +341,6 @@ fn head_lines(head: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// Whether a raw header line is the one httparse parsed as `header`.
 fn is_line_of(line: &[u8], header: &httparse::Header<'_>) -> bool {
     line.starts_with(header.name.as_bytes()) && line.get(header.name.len()) == Some(&b':')
-}
-
-fn first_value(headers: &[HttpHeader], name: &str) -> Option<String> {
-    headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case(name))
-        .and_then(|h| h.value.clone())
 }
 
 fn version(minor: u8, first_line: &str) -> Result<http::Version, Http1ParseError> {

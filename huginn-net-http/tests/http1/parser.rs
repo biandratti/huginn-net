@@ -656,7 +656,6 @@ fn test_config_limits() {
         max_headers: 2,
         max_request_line_length: 50,
         max_header_length: 30,
-        preserve_header_order: true,
         parse_cookies: false,
         strict_parsing: true,
     };

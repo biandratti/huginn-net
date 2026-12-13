@@ -25,7 +25,7 @@ use crate::error::HuginnNetHttpError;
 /// }
 /// ```
 pub struct Http2FingerprintExtractor {
-    parser: Http2Parser<'static>,
+    parser: Http2Parser,
     buffer: Vec<u8>,
     parsed_offset: usize,
     fingerprint: Option<AkamaiFingerprint>,

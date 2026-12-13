@@ -4,11 +4,10 @@ use super::frames::{
 };
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, ParsingMetadata, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, ParsingMetadata, header_value, parse_cookie_values,
 };
 use loona_hpack::Decoder;
 use std::collections::HashMap;
-use std::marker::PhantomData;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Default)]
@@ -32,21 +31,16 @@ pub struct Http2Stream {
     pub status: Option<u16>,
 }
 
+/// Limits of the HTTP/2 parser.
 pub struct Http2Config {
+    /// Largest frame payload accepted; frames above it end frame parsing. Default 16384, the
+    /// initial `SETTINGS_MAX_FRAME_SIZE` (RFC 9113 section 6.5.2).
     pub max_frame_size: u32,
-    pub max_streams: u32,
-    pub enable_hpack: bool,
-    pub strict_parsing: bool,
 }
 
 impl Default for Http2Config {
     fn default() -> Self {
-        Self {
-            max_frame_size: 16384,
-            max_streams: 100,
-            enable_hpack: false,
-            strict_parsing: false,
-        }
+        Self { max_frame_size: 16384 }
     }
 }
 
@@ -81,15 +75,9 @@ pub struct Http2Response {
 #[derive(Debug, Clone)]
 pub enum Http2ParseError {
     InvalidPreface,
-    InvalidFrameHeader,
-    InvalidFrameLength(u32),
-    InvalidStreamId(u32),
     FrameTooLarge(u32),
     MissingRequiredHeaders,
-    InvalidPseudoHeader(String),
     IncompleteFrame,
-    InvalidUtf8,
-    UnsupportedFeature(String),
     HpackDecodingFailed,
 }
 
@@ -97,15 +85,9 @@ impl std::fmt::Display for Http2ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidPreface => write!(f, "Invalid HTTP/2 connection preface"),
-            Self::InvalidFrameHeader => write!(f, "Invalid HTTP/2 frame header"),
-            Self::InvalidFrameLength(len) => write!(f, "Invalid frame length: {len}"),
-            Self::InvalidStreamId(id) => write!(f, "Invalid stream ID: {id}"),
             Self::FrameTooLarge(size) => write!(f, "Frame too large: {size} bytes"),
             Self::MissingRequiredHeaders => write!(f, "Missing required pseudo-headers"),
-            Self::InvalidPseudoHeader(name) => write!(f, "Invalid pseudo-header: {name}"),
             Self::IncompleteFrame => write!(f, "Incomplete HTTP/2 frame"),
-            Self::InvalidUtf8 => write!(f, "Invalid UTF-8 in HTTP/2 data"),
-            Self::UnsupportedFeature(feature) => write!(f, "Unsupported feature: {feature}"),
             Self::HpackDecodingFailed => write!(f, "HPACK decoding failed"),
         }
     }
@@ -120,42 +102,33 @@ impl std::error::Error for Http2ParseError {}
 ///
 /// Each `parse_request` / `parse_response` call uses a fresh HPACK state: the parser keeps no
 /// state between calls.
-pub struct Http2Parser<'a> {
+pub struct Http2Parser {
     config: Http2Config,
-    /// Keeps the public lifetime parameter.
-    _lifetime: PhantomData<&'a ()>,
 }
 
-impl<'a> Default for Http2Parser<'a> {
+impl Default for Http2Parser {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<'a> Http2Parser<'a> {
+impl Http2Parser {
     pub fn new() -> Self {
         Self::with_config(Http2Config::default())
     }
 
     pub fn with_config(config: Http2Config) -> Self {
-        Self { config, _lifetime: PhantomData }
+        Self { config }
     }
 
     /// Parse HTTP/2 request from binary data
     pub fn parse_request(&self, data: &[u8]) -> Result<Option<Http2Request>, Http2ParseError> {
         let start_time = Instant::now();
 
-        if !Self::has_http2_preface(data) {
-            return Err(Http2ParseError::InvalidPreface);
-        }
-
-        let frame_data = &data[HTTP2_CONNECTION_PREFACE.len()..];
+        let frame_data = data
+            .strip_prefix(HTTP2_CONNECTION_PREFACE)
+            .ok_or(Http2ParseError::InvalidPreface)?;
         let frames = self.parse_frames(frame_data)?;
-
-        if frames.is_empty() {
-            return Ok(None);
-        }
-
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
@@ -166,50 +139,25 @@ impl<'a> Http2Parser<'a> {
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
         let path = stream.path.ok_or(Http2ParseError::MissingRequiredHeaders)?;
 
-        let parsing_time = start_time.elapsed().as_nanos() as u64;
-        let frame_sequence: Vec<Http2FrameType> =
-            frames.iter().map(|f| f.frame_type.clone()).collect();
-
-        let mut headers = Vec::new();
-        let mut headers_map = HashMap::new();
-        let mut referer: Option<String> = None;
-        let mut cookie_headers: Vec<&HttpHeader> = Vec::new();
-
-        for header in &stream.headers {
-            let header_name_lower = header.name.to_lowercase();
-
-            if header_name_lower == "cookie" {
-                cookie_headers.push(header);
-            } else if header_name_lower == "referer" {
-                if let Some(ref value) = header.value {
-                    referer = Some(value.clone());
-                }
-            } else {
-                if let Some(ref value) = header.value {
-                    headers_map.insert(header_name_lower, value.clone());
-                }
-                headers.push(header.clone());
-            }
-        }
-
-        let cookies = self.parse_cookies_from_headers(&cookie_headers);
-
-        let metadata = ParsingMetadata {
-            header_count: headers.len(),
-            duplicate_headers: Vec::new(),
-            case_variations: HashMap::new(),
-            parsing_time_ns: parsing_time,
-            has_malformed_headers: false,
-            request_line_length: 0,
-            total_headers_length: headers
+        let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
+        let cookies = parse_cookie_values(
+            stream
+                .headers
                 .iter()
-                .map(|h| {
-                    h.name
-                        .len()
-                        .saturating_add(h.value.as_ref().map_or(0, |v| v.len()))
-                })
-                .sum(),
-        };
+                .filter(|h| is(h, "cookie"))
+                .filter_map(|h| h.value.as_deref()),
+        );
+        let referer = stream
+            .headers
+            .iter()
+            .rev()
+            .find(|h| is(h, "referer"))
+            .and_then(|h| h.value.clone());
+        let headers: Vec<HttpHeader> = stream
+            .headers
+            .into_iter()
+            .filter(|h| !is(h, "cookie") && !is(h, "referer"))
+            .collect();
 
         Ok(Some(Http2Request {
             method,
@@ -217,12 +165,12 @@ impl<'a> Http2Parser<'a> {
             authority: stream.authority,
             scheme: stream.scheme,
             version: http::Version::V20,
+            parsing_metadata: metadata(&headers, start_time),
             headers,
             cookies,
             referer,
             stream_id,
-            parsing_metadata: metadata,
-            frame_sequence,
+            frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
             settings: Self::extract_settings(&frames),
         }))
     }
@@ -232,11 +180,6 @@ impl<'a> Http2Parser<'a> {
         let start_time = Instant::now();
 
         let frames = self.parse_frames(data)?;
-
-        if frames.is_empty() {
-            return Ok(None);
-        }
-
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
@@ -246,49 +189,16 @@ impl<'a> Http2Parser<'a> {
             .status
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
 
-        let parsing_time = start_time.elapsed().as_nanos() as u64;
-        let frame_sequence: Vec<Http2FrameType> =
-            frames.iter().map(|f| f.frame_type.clone()).collect();
-
-        let mut headers_map = HashMap::new();
-        for header in &stream.headers {
-            if let Some(ref value) = header.value {
-                headers_map.insert(header.name.to_lowercase(), value.clone());
-            }
-        }
-
-        let metadata = ParsingMetadata {
-            header_count: stream.headers.len(),
-            duplicate_headers: Vec::new(),
-            case_variations: HashMap::new(),
-            parsing_time_ns: parsing_time,
-            has_malformed_headers: false,
-            request_line_length: 0,
-            total_headers_length: stream
-                .headers
-                .iter()
-                .map(|h| {
-                    h.name
-                        .len()
-                        .saturating_add(h.value.as_ref().map_or(0, |v| v.len()))
-                })
-                .sum(),
-        };
-
         Ok(Some(Http2Response {
             status,
             version: http::Version::V20,
+            parsing_metadata: metadata(&stream.headers, start_time),
+            server: header_value(&stream.headers, "server"),
+            content_type: header_value(&stream.headers, "content-type"),
             headers: stream.headers,
             stream_id,
-            parsing_metadata: metadata,
-            frame_sequence,
-            server: headers_map.get("server").cloned(),
-            content_type: headers_map.get("content-type").cloned(),
+            frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
         }))
-    }
-
-    fn has_http2_preface(data: &[u8]) -> bool {
-        data.starts_with(HTTP2_CONNECTION_PREFACE)
     }
 
     /// Parse HTTP/2 frames from raw data
@@ -298,29 +208,11 @@ impl<'a> Http2Parser<'a> {
     pub fn parse_frames(&self, data: &[u8]) -> Result<Vec<Http2Frame>, Http2ParseError> {
         let mut frames = Vec::new();
         let mut remaining = data;
-
-        while remaining.len() >= 9 {
-            let frame_length = u32::from_be_bytes([0, remaining[0], remaining[1], remaining[2]]);
-            let frame_total_size = match usize::try_from(9_u32.saturating_add(frame_length)) {
-                Ok(size) => size,
-                Err(_) => break,
-            };
-
-            if remaining.len() < frame_total_size {
-                break;
-            }
-
-            match self.parse_single_frame(remaining) {
-                Ok((rest, frame)) => {
-                    frames.push(frame);
-                    remaining = rest;
-                }
-                Err(_) => {
-                    break;
-                }
-            }
+        // Stops at the first incomplete or oversized frame.
+        while let Ok((rest, frame)) = self.parse_single_frame(remaining) {
+            frames.push(frame);
+            remaining = rest;
         }
-
         Ok(frames)
     }
 
@@ -401,50 +293,35 @@ impl<'a> Http2Parser<'a> {
         &self,
         data: &'b [u8],
     ) -> Result<(&'b [u8], Http2Frame), Http2ParseError> {
-        if data.len() < 9 {
+        // Frame header (RFC 9113 section 4.1): length (24), type, flags, R + stream id (31).
+        let [l0, l1, l2, frame_type, flags, s0, s1, s2, s3, rest @ ..] = data else {
             return Err(Http2ParseError::IncompleteFrame);
-        }
-
-        let length = u32::from_be_bytes([0, data[0], data[1], data[2]]);
-        let frame_type_byte = data[3];
-        let flags = data[4];
-        let stream_id = u32::from_be_bytes([data[5], data[6], data[7], data[8]]) & 0x7FFF_FFFF;
-
+        };
+        let length = u32::from_be_bytes([0, *l0, *l1, *l2]);
         if length > self.config.max_frame_size {
             return Err(Http2ParseError::FrameTooLarge(length));
         }
-
-        let frame_total_size = match usize::try_from(9_u32.saturating_add(length)) {
-            Ok(size) => size,
-            Err(_) => return Err(Http2ParseError::FrameTooLarge(length)),
-        };
-
-        if data.len() < frame_total_size {
-            return Err(Http2ParseError::IncompleteFrame);
-        }
-
-        let payload_start = 9;
-        let payload_end = frame_total_size;
-        let payload = data[payload_start..payload_end].to_vec();
+        let payload_len =
+            usize::try_from(length).map_err(|_| Http2ParseError::FrameTooLarge(length))?;
+        let (payload, rest) = rest
+            .split_at_checked(payload_len)
+            .ok_or(Http2ParseError::IncompleteFrame)?;
 
         let frame = Http2Frame {
-            frame_type: Http2FrameType::from(frame_type_byte),
-            stream_id,
-            flags,
-            payload,
+            frame_type: Http2FrameType::from(*frame_type),
+            stream_id: u32::from_be_bytes([*s0, *s1, *s2, *s3]) & 0x7FFF_FFFF,
+            flags: *flags,
+            payload: payload.to_vec(),
             length,
         };
-
-        Ok((&data[payload_end..], frame))
+        Ok((rest, frame))
     }
 
     fn find_primary_stream(frames: &[Http2Frame]) -> Option<u32> {
-        for frame in frames {
-            if frame.stream_id > 0 && frame.frame_type == Http2FrameType::Headers {
-                return Some(frame.stream_id);
-            }
-        }
-        None
+        frames
+            .iter()
+            .find(|f| f.stream_id > 0 && f.frame_type == Http2FrameType::Headers)
+            .map(|f| f.stream_id)
     }
 
     fn build_stream(stream_id: u32, frames: &[Http2Frame]) -> Result<Http2Stream, Http2ParseError> {
@@ -553,4 +430,25 @@ impl<'a> Http2Parser<'a> {
 
 pub fn is_http2_traffic(data: &[u8]) -> bool {
     data.starts_with(HTTP2_CONNECTION_PREFACE)
+}
+
+/// Metadata of a parsed HTTP/2 message. HPACK has no malformed lines, case variants or request
+/// line, so those fields stay empty.
+fn metadata(headers: &[HttpHeader], start_time: Instant) -> ParsingMetadata {
+    ParsingMetadata {
+        header_count: headers.len(),
+        duplicate_headers: Vec::new(),
+        case_variations: HashMap::new(),
+        parsing_time_ns: start_time.elapsed().as_nanos() as u64,
+        has_malformed_headers: false,
+        request_line_length: 0,
+        total_headers_length: headers
+            .iter()
+            .map(|h| {
+                h.name
+                    .len()
+                    .saturating_add(h.value.as_ref().map_or(0, String::len))
+            })
+            .sum(),
+    }
 }

@@ -36,6 +36,14 @@ pub struct HttpCookie {
     pub position: usize,
 }
 
+/// Value of the first header with this name, compared without case.
+pub(crate) fn header_value(headers: &[HttpHeader], name: &str) -> Option<String> {
+    headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+        .and_then(|h| h.value.clone())
+}
+
 /// Cookies from one or more `Cookie` header values, split on `;`, numbered across all values.
 /// A cookie without `=` is kept with `value: None`.
 pub(crate) fn parse_cookie_values<'v>(
@@ -171,4 +179,64 @@ pub fn build_params(software: &str, matched: Option<MatchedSignatureNotes>) -> H
 pub struct MatchedSignatureNotes {
     pub dishonest: bool,
     pub generic: bool,
+}
+
+/// p0f header list of a message: headers in the optional list are marked `?`, headers in the
+/// skip-value list keep only their name. `same_name` compares a list entry with a header name:
+/// HTTP/1 compares exactly, HTTP/2 ignores case (its names are lowercase on the wire).
+pub(crate) fn signature_headers(
+    headers: &[HttpHeader],
+    is_request: bool,
+    same_name: fn(&str, &str) -> bool,
+) -> Vec<super::Header> {
+    let (optional, skip_value) = if is_request {
+        (super::request_optional_headers(), super::request_skip_value_headers())
+    } else {
+        (super::response_optional_headers(), super::response_skip_value_headers())
+    };
+    headers
+        .iter()
+        .map(|header| {
+            let listed = |list: &[&str]| list.iter().any(|name| same_name(name, &header.name));
+            if listed(&optional) {
+                super::Header::new(&header.name).optional()
+            } else if listed(&skip_value) {
+                super::Header::new(&header.name)
+            } else {
+                super::Header::new(&header.name).with_optional_value(header.value.as_deref())
+            }
+        })
+        .collect()
+}
+
+/// Common headers of the signature that the message does not carry (names compared without
+/// case).
+pub(crate) fn absent_headers(headers: &[HttpHeader], is_request: bool) -> Vec<super::Header> {
+    let common = if is_request {
+        super::request_common_headers()
+    } else {
+        super::response_common_headers()
+    };
+    common
+        .into_iter()
+        .filter(|name| !headers.iter().any(|h| h.name.eq_ignore_ascii_case(name)))
+        .map(super::Header::new)
+        .collect()
+}
+
+/// Traffic classification of a user agent or server header, `???` when absent (p0f).
+pub fn extract_traffic_classification(value: Option<&str>) -> String {
+    value.unwrap_or("???").to_string()
+}
+
+/// Turns a parser result into an observation, logging and wrapping parse errors.
+pub(crate) fn observe<T, O, E: std::fmt::Display>(
+    parsed: Result<Option<T>, E>,
+    what: &str,
+    convert: impl FnOnce(T) -> O,
+) -> Result<Option<O>, crate::error::HuginnNetHttpError> {
+    parsed.map(|message| message.map(convert)).map_err(|e| {
+        tracing::debug!("Failed to parse {what}: {e}");
+        crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {e}"))
+    })
 }

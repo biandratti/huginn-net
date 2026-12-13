@@ -83,6 +83,11 @@ Only if you call these directly:
 | `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | one more argument after the HTTP processors: `&mut TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>` |
 | `HttpProcessor::has_complete_data`, `http1_process::has_complete_headers`, `http2_process::has_complete_data` | removed: `process_request` / `process_response` return `Ok(None)` while the data is incomplete |
 | `http1_process::looks_like_http1_response` | removed: `Http1Processor::can_process_response` |
+| `Http2Parser<'a>`, e.g. `Http2Parser<'static>` | `Http2Parser` |
+| `Http2Config { max_frame_size, max_streams, enable_hpack, strict_parsing }` | `Http2Config { max_frame_size }`: the other fields had no effect |
+| `Http1Config { preserve_header_order, .. }` | remove the field: header order is always kept |
+| `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
+| `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
 
 ---
 

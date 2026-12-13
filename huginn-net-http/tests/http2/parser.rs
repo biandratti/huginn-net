@@ -627,9 +627,6 @@ fn test_utf8_validation() {
             Err(Http2ParseError::HpackDecodingFailed) => {
                 // Expected: HPACK decoder rejected invalid data
             }
-            Err(Http2ParseError::InvalidUtf8) => {
-                // Also acceptable: explicit UTF-8 validation
-            }
             Err(_) => {
                 // Other errors are also acceptable
             }
@@ -642,15 +639,9 @@ fn test_error_display_formatting() {
     // Test that all error types format correctly
     let errors = vec![
         Http2ParseError::InvalidPreface,
-        Http2ParseError::InvalidFrameHeader,
-        Http2ParseError::InvalidFrameLength(12345),
-        Http2ParseError::InvalidStreamId(67890),
         Http2ParseError::FrameTooLarge(999999),
         Http2ParseError::MissingRequiredHeaders,
-        Http2ParseError::InvalidPseudoHeader(":invalid".to_string()),
         Http2ParseError::IncompleteFrame,
-        Http2ParseError::InvalidUtf8,
-        Http2ParseError::UnsupportedFeature("test".to_string()),
         Http2ParseError::HpackDecodingFailed,
     ];
 
@@ -664,11 +655,7 @@ fn test_error_display_formatting() {
 #[test]
 fn test_config_edge_cases() {
     // Test parser with different configurations
-    let config = Http2Config {
-        max_frame_size: 1, // Very small max frame size
-        strict_parsing: true,
-        ..Default::default()
-    };
+    let config = Http2Config { max_frame_size: 1 }; // Very small max frame size
 
     let parser = Http2Parser::with_config(config);
 

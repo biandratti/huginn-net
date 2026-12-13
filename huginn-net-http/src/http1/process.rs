@@ -1,14 +1,12 @@
 use super::parser as http1_parser;
 use crate::error::HuginnNetHttpError;
 use crate::http;
-use crate::http::Header;
 use crate::http::common as http_common;
 use crate::http::common::HttpProcessor;
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 use crate::http2::parser as http2_parser;
 use crate::http2::process as http2_process;
-use tracing::debug;
 
 /// HTTP/1.x Protocol Processor
 ///
@@ -43,24 +41,17 @@ impl HttpProcessor for Http1Processor {
             return false;
         }
 
-        let data_str = String::from_utf8_lossy(data);
-        let first_line = data_str.lines().next().unwrap_or("");
-
-        // SPECIFIC: Must be exact HTTP/1.x request line format (exactly 3 tokens).
-        let mut tokens = first_line.split_whitespace();
-        let (Some(method), Some(uri), Some(version)) =
-            (tokens.next(), tokens.next(), tokens.next())
+        // Exactly three tokens: a known method, a target and HTTP/1.0 or HTTP/1.1.
+        let mut tokens = first_line(data)
+            .split(u8::is_ascii_whitespace)
+            .filter(|token| !token.is_empty());
+        let (Some(method), Some(_target), Some(version), None) =
+            (tokens.next(), tokens.next(), tokens.next(), tokens.next())
         else {
             return false;
         };
-        if tokens.next().is_some() {
-            return false;
-        }
-
-        // SPECIFIC: Must be exact HTTP/1.0 or HTTP/1.1
-        http1_parser::is_valid_method(method)
-            && (version == "HTTP/1.0" || version == "HTTP/1.1")
-            && !uri.is_empty() // Must have URI
+        std::str::from_utf8(method).is_ok_and(http1_parser::is_valid_method)
+            && is_http1_version(version)
     }
 
     fn can_process_response(&self, data: &[u8]) -> bool {
@@ -70,23 +61,16 @@ impl HttpProcessor for Http1Processor {
         }
 
         // VERY SPECIFIC: Must NOT look like HTTP/2 frames
-        if data.len() >= 9 && http2_process::looks_like_http2_response(data) {
+        if http2_process::looks_like_http2_response(data) {
             return false;
         }
 
-        let data_str = String::from_utf8_lossy(data);
-        let first_line = data_str.lines().next().unwrap_or("");
-
-        // SPECIFIC: Must be exact HTTP/1.x response line format.
-        let mut tokens = first_line.splitn(3, ' ');
-        let (Some(version_str), Some(status_str)) = (tokens.next(), tokens.next()) else {
+        // HTTP/1.0 or HTTP/1.1, one space, a three-digit status code.
+        let mut tokens = first_line(data).splitn(3, |&byte| byte == b' ');
+        let (Some(version), Some(status)) = (tokens.next(), tokens.next()) else {
             return false;
         };
-
-        // SPECIFIC: Must be exact HTTP/1.0 or HTTP/1.1 with valid status code
-        (version_str == "HTTP/1.0" || version_str == "HTTP/1.1")
-            && status_str.len() == 3
-            && status_str.chars().all(|c| c.is_ascii_digit())
+        is_http1_version(version) && status.len() == 3 && status.iter().all(u8::is_ascii_digit)
     }
 
     fn process_request(
@@ -117,21 +101,18 @@ fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> Obser
         .accept_language
         .and_then(http_languages::get_highest_quality_language);
 
-    let headers_in_order = convert_headers_to_http_format(&req.headers, true);
-    let headers_absent = build_absent_headers_from_new_parser(&req.headers, true);
-
     ObservableHttpRequest {
         matching: crate::observable::HttpRequestObservation {
             version: req.version,
-            horder: headers_in_order,
-            habsent: headers_absent,
-            expsw: extract_traffic_classification(req.user_agent.as_deref()),
+            horder: http_common::signature_headers(&req.headers, true, |a, b| a == b),
+            habsent: http_common::absent_headers(&req.headers, true),
+            expsw: http_common::extract_traffic_classification(req.user_agent.as_deref()),
         },
         lang,
-        user_agent: req.user_agent.clone(),
+        user_agent: req.user_agent,
         headers: req.headers,
-        cookies: req.cookies.clone(),
-        referer: req.referer.clone(),
+        cookies: req.cookies,
+        referer: req.referer,
         method: Some(req.method),
         uri: Some(req.uri),
     }
@@ -140,116 +121,46 @@ fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> Obser
 fn convert_http1_response_to_observable(
     res: http1_parser::Http1Response,
 ) -> ObservableHttpResponse {
-    let headers_in_order = convert_headers_to_http_format(&res.headers, false);
-    let headers_absent = build_absent_headers_from_new_parser(&res.headers, false);
-
     ObservableHttpResponse {
         matching: crate::observable::HttpResponseObservation {
             version: res.version,
-            horder: headers_in_order,
-            habsent: headers_absent,
-            expsw: extract_traffic_classification(res.server.as_deref()),
+            horder: http_common::signature_headers(&res.headers, false, |a, b| a == b),
+            habsent: http_common::absent_headers(&res.headers, false),
+            expsw: http_common::extract_traffic_classification(res.server.as_deref()),
         },
         headers: res.headers,
         status_code: Some(res.status_code),
     }
 }
 
-/// Convert HTTP headers to fingerprint format
-/// Formats headers according to p0f-style fingerprinting rules.
-pub fn convert_headers_to_http_format(
-    headers: &[http_common::HttpHeader],
-    is_request: bool,
-) -> Vec<Header> {
-    let mut headers_in_order: Vec<Header> = Vec::with_capacity(headers.len());
-    let optional_list = if is_request {
-        http::request_optional_headers()
-    } else {
-        http::response_optional_headers()
-    };
-    let skip_value_list = if is_request {
-        http::request_skip_value_headers()
-    } else {
-        http::response_skip_value_headers()
-    };
-
-    for header in headers {
-        if optional_list.contains(&header.name.as_str()) {
-            headers_in_order.push(Header::new(&header.name).optional());
-        } else if skip_value_list.contains(&header.name.as_str()) {
-            headers_in_order.push(Header::new(&header.name));
-        } else {
-            headers_in_order
-                .push(Header::new(&header.name).with_optional_value(header.value.clone()));
-        }
-    }
-
-    headers_in_order
-}
-
-/// Build list of absent common headers for fingerprinting
-/// Returns a list of common headers that are expected but not present in the request/response.
-pub fn build_absent_headers_from_new_parser(
-    headers: &[http_common::HttpHeader],
-    is_request: bool,
-) -> Vec<Header> {
-    let common_list: Vec<&str> = if is_request {
-        http::request_common_headers()
-    } else {
-        http::response_common_headers()
-    };
-
-    let current_headers: Vec<String> = headers.iter().map(|h| h.name.to_lowercase()).collect();
-
-    let mut headers_absent: Vec<Header> = Vec::with_capacity(common_list.len());
-    for header in &common_list {
-        if !current_headers.contains(&header.to_lowercase()) {
-            headers_absent.push(Header::new(header));
-        }
-    }
-    headers_absent
-}
-
 pub fn parse_http1_request(
     data: &[u8],
     parser: &http1_parser::Http1Parser,
 ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
-    match parser.parse_request(data) {
-        Ok(Some(req)) => {
-            let observable = convert_http1_request_to_observable(req);
-            Ok(Some(observable))
-        }
-        Ok(None) => {
-            debug!("Incomplete HTTP/1.x request data");
-            Ok(None)
-        }
-        Err(e) => {
-            debug!("Failed to parse HTTP/1.x request: {}", e);
-            Err(HuginnNetHttpError::Parse(format!("Failed to parse HTTP/1.x request: {e}")))
-        }
-    }
+    http_common::observe(
+        parser.parse_request(data),
+        "HTTP/1.x request",
+        convert_http1_request_to_observable,
+    )
 }
 
 pub fn parse_http1_response(
     data: &[u8],
     parser: &http1_parser::Http1Parser,
 ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
-    match parser.parse_response(data) {
-        Ok(Some(res)) => {
-            let observable = convert_http1_response_to_observable(res);
-            Ok(Some(observable))
-        }
-        Ok(None) => {
-            debug!("Incomplete HTTP/1.x response data");
-            Ok(None)
-        }
-        Err(e) => {
-            debug!("Failed to parse HTTP/1.x response: {}", e);
-            Err(HuginnNetHttpError::Parse(format!("Failed to parse HTTP/1.x response: {e}")))
-        }
-    }
+    http_common::observe(
+        parser.parse_response(data),
+        "HTTP/1.x response",
+        convert_http1_response_to_observable,
+    )
 }
 
-fn extract_traffic_classification(value: Option<&str>) -> String {
-    value.unwrap_or("???").to_string()
+/// First line of the data, without its line ending.
+fn first_line(data: &[u8]) -> &[u8] {
+    let line = data.split(|&byte| byte == b'\n').next().unwrap_or(data);
+    line.strip_suffix(b"\r").unwrap_or(line)
+}
+
+fn is_http1_version(token: &[u8]) -> bool {
+    token == b"HTTP/1.0" || token == b"HTTP/1.1"
 }
