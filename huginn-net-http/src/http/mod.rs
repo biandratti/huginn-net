@@ -3,10 +3,7 @@ pub mod languages;
 pub mod observable;
 pub mod ua_os;
 
-pub use common::{
-    HeaderSource, HttpCookie, HttpHeader, HttpParser, HttpProcessor, MatchedSignatureNotes,
-    ParsingMetadata, build_params,
-};
+pub use common::{HeaderSource, HttpCookie, HttpHeader, MatchedSignatureNotes, build_params};
 pub use languages::get_highest_quality_language;
 pub use observable::*;
 pub use ua_os::{
@@ -26,36 +23,6 @@ pub enum Version {
     V30,
     /// Matches any HTTP version (used in database signatures).
     Any,
-}
-
-impl Version {
-    pub fn parse(version_str: &str) -> Option<Self> {
-        match version_str {
-            "HTTP/1.0" => Some(Version::V10),
-            "HTTP/1.1" => Some(Version::V11),
-            "HTTP/2" | "HTTP/2.0" => Some(Version::V20),
-            "HTTP/3" | "HTTP/3.0" => Some(Version::V30),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Version::V10 => "HTTP/1.0",
-            Version::V11 => "HTTP/1.1",
-            Version::V20 => "HTTP/2",
-            Version::V30 => "HTTP/3",
-            Version::Any => "Any",
-        }
-    }
-}
-
-impl std::str::FromStr for Version {
-    type Err = ();
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::parse(s).ok_or(())
-    }
 }
 
 impl core::fmt::Display for Version {
@@ -164,60 +131,55 @@ impl core::fmt::Display for HttpParams {
     }
 }
 
-pub fn request_optional_headers() -> Vec<&'static str> {
-    vec![
-        "Cookie",
-        "Referer",
-        "Origin",
-        "Range",
-        "If-Modified-Since",
-        "If-None-Match",
-        "Via",
-        "X-Forwarded-For",
-        "Authorization",
-        "Proxy-Authorization",
-        "Cache-Control",
-    ]
-}
+/// Request headers a p0f signature marks optional (`?Name`).
+pub const REQUEST_OPTIONAL_HEADERS: &[&str] = &[
+    "Cookie",
+    "Referer",
+    "Origin",
+    "Range",
+    "If-Modified-Since",
+    "If-None-Match",
+    "Via",
+    "X-Forwarded-For",
+    "Authorization",
+    "Proxy-Authorization",
+    "Cache-Control",
+];
 
-pub fn response_optional_headers() -> Vec<&'static str> {
-    vec![
-        "Set-Cookie",
-        "Last-Modified",
-        "ETag",
-        "Content-Length",
-        "Content-Disposition",
-        "Cache-Control",
-        "Expires",
-        "Pragma",
-        "Location",
-        "Refresh",
-        "Content-Range",
-        "Vary",
-    ]
-}
+/// Response headers a p0f signature marks optional (`?Name`).
+pub const RESPONSE_OPTIONAL_HEADERS: &[&str] = &[
+    "Set-Cookie",
+    "Last-Modified",
+    "ETag",
+    "Content-Length",
+    "Content-Disposition",
+    "Cache-Control",
+    "Expires",
+    "Pragma",
+    "Location",
+    "Refresh",
+    "Content-Range",
+    "Vary",
+];
 
-pub fn request_skip_value_headers() -> Vec<&'static str> {
-    vec!["Host", "User-Agent"]
-}
+/// Request headers whose value a p0f signature leaves out.
+pub const REQUEST_SKIP_VALUE_HEADERS: &[&str] = &["Host", "User-Agent"];
 
-pub fn response_skip_value_headers() -> Vec<&'static str> {
-    vec!["Date", "Content-Type", "Server"]
-}
+/// Response headers whose value a p0f signature leaves out.
+pub const RESPONSE_SKIP_VALUE_HEADERS: &[&str] = &["Date", "Content-Type", "Server"];
 
-pub fn request_common_headers() -> Vec<&'static str> {
-    vec![
-        "Host",
-        "User-Agent",
-        "Connection",
-        "Accept",
-        "Accept-Encoding",
-        "Accept-Language",
-        "Accept-Charset",
-        "Keep-Alive",
-    ]
-}
+/// Request headers whose absence a p0f signature records.
+pub const REQUEST_COMMON_HEADERS: &[&str] = &[
+    "Host",
+    "User-Agent",
+    "Connection",
+    "Accept",
+    "Accept-Encoding",
+    "Accept-Language",
+    "Accept-Charset",
+    "Keep-Alive",
+];
 
-pub fn response_common_headers() -> Vec<&'static str> {
-    vec!["Content-Type", "Connection", "Keep-Alive", "Accept-Ranges", "Date"]
-}
+/// Response headers whose absence a p0f signature records.
+pub const RESPONSE_COMMON_HEADERS: &[&str] =
+    &["Content-Type", "Connection", "Keep-Alive", "Accept-Ranges", "Date"];

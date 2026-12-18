@@ -52,3 +52,48 @@ pub(crate) fn request_pseudo_headers() -> Vec<u8> {
     block.extend_from_slice(b"localhost");
     block
 }
+
+/// The stream with its first request HEADERS split in two: a HEADERS without END_HEADERS that
+/// carries the first `cut` bytes of the header block, then a CONTINUATION with the rest.
+/// `None` when that HEADERS is padded or `cut` is not inside the block.
+#[cfg(feature = "akamai")]
+pub(crate) fn split_first_headers(stream: &[u8], cut: usize) -> Option<Vec<u8>> {
+    let mut offset = huginn_net_http::HTTP2_CONNECTION_PREFACE.len();
+    loop {
+        let payload_start = offset.checked_add(9)?;
+        let [l0, l1, l2, frame_type, flags, s0, s1, s2, s3] = *stream.get(offset..payload_start)?
+        else {
+            return None;
+        };
+        let len = usize::try_from(u32::from_be_bytes([0, l0, l1, l2])).ok()?;
+        let next = payload_start.checked_add(len)?;
+        let stream_id = u32::from_be_bytes([s0, s1, s2, s3]) & 0x7fff_ffff;
+        if frame_type == 0x01 && stream_id > 0 {
+            if flags & 0x08 != 0 || cut == 0 {
+                return None;
+            }
+            let priority_len: usize = if flags & 0x20 != 0 { 5 } else { 0 };
+            let payload = stream.get(payload_start..next)?;
+            let (first, rest) = payload.split_at_checked(priority_len.checked_add(cut)?)?;
+            if rest.is_empty() {
+                return None;
+            }
+            let mut split = stream.get(..offset)?.to_vec();
+            split.extend(frame_header(first.len(), 0x01, flags & !0x04, stream_id)?);
+            split.extend_from_slice(first);
+            split.extend(frame_header(rest.len(), 0x09, 0x04, stream_id)?);
+            split.extend_from_slice(rest);
+            split.extend_from_slice(stream.get(next..)?);
+            return Some(split);
+        }
+        offset = next;
+    }
+}
+
+#[cfg(feature = "akamai")]
+fn frame_header(len: usize, frame_type: u8, flags: u8, stream_id: u32) -> Option<Vec<u8>> {
+    let [_, l0, l1, l2] = u32::try_from(len).ok()?.to_be_bytes();
+    let mut header = vec![l0, l1, l2, frame_type, flags];
+    header.extend_from_slice(&stream_id.to_be_bytes());
+    Some(header)
+}

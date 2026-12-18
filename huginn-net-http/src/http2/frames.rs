@@ -1,18 +1,19 @@
 pub const HTTP2_CONNECTION_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
+/// Frame type (RFC 9113 section 6). Types without a variant, such as ALTSVC or ORIGIN, are
+/// `Unknown` and are ignored, as section 4.1 requires.
 #[derive(Debug, Clone, PartialEq)]
-#[repr(u8)]
 pub enum Http2FrameType {
-    Data = 0x0,
-    Headers = 0x1,
-    Priority = 0x2,
-    RstStream = 0x3,
-    Settings = 0x4,
-    PushPromise = 0x5,
-    Ping = 0x6,
-    GoAway = 0x7,
-    WindowUpdate = 0x8,
-    Continuation = 0x9,
+    Data,
+    Headers,
+    Priority,
+    RstStream,
+    Settings,
+    PushPromise,
+    Ping,
+    GoAway,
+    WindowUpdate,
+    Continuation,
     Unknown(u8),
 }
 
@@ -40,7 +41,6 @@ pub struct Http2Frame {
     pub stream_id: u32,
     pub flags: u8,
     pub payload: Vec<u8>,
-    pub length: u32,
 }
 
 impl Http2Frame {
@@ -61,14 +61,7 @@ impl Http2Frame {
     /// ```
     #[must_use]
     pub fn new(frame_type_byte: u8, flags: u8, stream_id: u32, payload: Vec<u8>) -> Self {
-        let length = payload.len() as u32;
-        Self {
-            frame_type: Http2FrameType::from(frame_type_byte),
-            stream_id,
-            flags,
-            payload,
-            length,
-        }
+        Self { frame_type: Http2FrameType::from(frame_type_byte), stream_id, flags, payload }
     }
 
     /// Returns the total size of the frame in bytes (header + payload)
@@ -88,12 +81,12 @@ impl Http2Frame {
     /// ```
     #[must_use]
     pub fn total_size(&self) -> usize {
-        9_usize.saturating_add(self.length as usize)
+        9_usize.saturating_add(self.payload.len())
     }
 }
 
 /// HEADERS / CONTINUATION flag: last fragment of the header block.
-pub(crate) const FLAG_END_HEADERS: u8 = 0x04;
+const FLAG_END_HEADERS: u8 = 0x04;
 const FLAG_PADDED: u8 = 0x08;
 const FLAG_PRIORITY: u8 = 0x20;
 
@@ -117,4 +110,41 @@ pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], Strin
         })?;
     }
     Ok(fragment)
+}
+
+/// Header blocks of a stream, in arrival order: each HEADERS fragment joined with the
+/// CONTINUATION fragments that follow it up to END_HEADERS (RFC 9113 section 4.3).
+///
+/// `None` while the last block is still waiting for END_HEADERS: an open block can end on a
+/// header boundary and decode as a shorter header list.
+pub(crate) fn header_blocks(
+    frames: &[Http2Frame],
+    stream_id: u32,
+) -> Result<Option<Vec<Vec<u8>>>, String> {
+    let mut blocks: Vec<Vec<u8>> = Vec::new();
+    let mut open = false;
+    for frame in frames.iter().filter(|f| f.stream_id == stream_id) {
+        match frame.frame_type {
+            Http2FrameType::Headers => {
+                blocks.push(headers_fragment(frame.flags, &frame.payload)?.to_vec());
+            }
+            Http2FrameType::Continuation if open => {
+                if let Some(block) = blocks.last_mut() {
+                    block.extend_from_slice(&frame.payload);
+                }
+            }
+            _ => continue,
+        }
+        open = frame.flags & FLAG_END_HEADERS == 0;
+    }
+    Ok((!open).then_some(blocks))
+}
+
+/// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).
+pub(crate) fn settings_pairs(payload: &[u8]) -> impl Iterator<Item = (u16, u32)> + '_ {
+    payload.chunks_exact(6).filter_map(|pair| {
+        let id = u16::from_be_bytes(pair.get(..2)?.try_into().ok()?);
+        let value = u32::from_be_bytes(pair.get(2..)?.try_into().ok()?);
+        Some((id, value))
+    })
 }

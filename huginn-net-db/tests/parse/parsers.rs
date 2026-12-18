@@ -8,10 +8,10 @@ use huginn_net_db::tcp::{
     IpVersion, PayloadSize, QuirkSet, Signature as TcpSignature, Ttl, WindowSize,
 };
 use huginn_net_db::{Label, Type};
-use lazy_static::lazy_static;
+use std::sync::LazyLock;
 
-lazy_static! {
-    static ref LABELS: Vec<(&'static str, Label)> = vec![
+static LABELS: LazyLock<Vec<(&'static str, Label)>> = LazyLock::new(|| {
+    vec![
         (
             "s:!:Uncle John's Networked ls Utility:2.3.0.1",
             Label {
@@ -42,9 +42,11 @@ lazy_static! {
         (
             "s:!:curl:",
             Label { ty: Type::Specified, class: None, name: "curl".to_owned(), flavor: None },
-        )
-    ];
-    static ref TCP_SIGNATURES: Vec<(&'static str, TcpSignature)> = vec![
+        ),
+    ]
+});
+static TCP_SIGNATURES: LazyLock<Vec<(&'static str, TcpSignature)>> = LazyLock::new(|| {
+    vec![
         (
             "*:64:0:*:mss*20,10:mss,sok,ts,nop,ws:df,id+:0",
             TcpSignature {
@@ -57,7 +59,7 @@ lazy_static! {
                 olayout: vec![Mss, Sok, TS, Nop, Ws],
                 quirks: QuirkSet::from([Df, NonZeroID]),
                 pclass: PayloadSize::Zero,
-            }
+            },
         ),
         (
             "*:64:0:*:16384,0:mss::0",
@@ -71,7 +73,7 @@ lazy_static! {
                 olayout: vec![Mss],
                 quirks: QuirkSet::EMPTY,
                 pclass: PayloadSize::Zero,
-            }
+            },
         ),
         (
             "4:128:0:1460:mtu*2,0:mss,nop,ws::0",
@@ -85,7 +87,7 @@ lazy_static! {
                 olayout: vec![Mss, Nop, Ws],
                 quirks: QuirkSet::EMPTY,
                 pclass: PayloadSize::Zero,
-            }
+            },
         ),
         (
             "*:64-:0:265:%512,0:mss,sok,ts:ack+:0",
@@ -99,7 +101,7 @@ lazy_static! {
                 olayout: vec![Mss, Sok, TS],
                 quirks: QuirkSet::from([AckNumNonZero]),
                 pclass: PayloadSize::Zero,
-            }
+            },
         ),
         (
             "*:64:0:*:mss*44,1:mss,sok,ts,nop,ws:df,id+:0",
@@ -113,7 +115,7 @@ lazy_static! {
                 olayout: vec![Mss, Sok, TS, Nop, Ws],
                 quirks: QuirkSet::from([Df, NonZeroID]),
                 pclass: PayloadSize::Zero,
-            }
+            },
         ),
         (
             "*:64:0:*:*,*:mss,sok,ts,nop,ws:df,id+:0",
@@ -127,16 +129,20 @@ lazy_static! {
                 olayout: vec![Mss, Sok, TS, Nop, Ws],
                 quirks: QuirkSet::from([Df, NonZeroID]),
                 pclass: PayloadSize::Zero,
-            }
-        )
-    ];
-    static ref TTLS: Vec<(&'static str, Ttl)> = vec![
+            },
+        ),
+    ]
+});
+static TTLS: LazyLock<Vec<(&'static str, Ttl)>> = LazyLock::new(|| {
+    vec![
         ("64", Ttl::Value(64)),
         ("54+10", Ttl::Distance(54, 10)),
         ("64-", Ttl::Bad(64)),
-        ("54+?", Ttl::Guess(54))
-    ];
-    static ref HTTP_SIGNATURES: Vec<(&'static str, HttpSignature)> = vec![(
+        ("54+?", Ttl::Guess(54)),
+    ]
+});
+static HTTP_SIGNATURES: LazyLock<Vec<(&'static str, HttpSignature)>> = LazyLock::new(|| {
+    vec![(
         "*:Host,User-Agent,Accept=[,*/*;q=],?Accept-Language,Accept-Encoding=[gzip,deflate],Accept-Charset=[utf-8;q=0.7,*;q=0.7],Keep-Alive=[300],Connection=[keep-alive]::Firefox/",
         HttpSignature {
             version: HttpVersion::Any,
@@ -152,28 +158,30 @@ lazy_static! {
             ],
             habsent: vec![],
             expsw: "Firefox/".to_owned(),
-        }
-    )];
-    static ref HTTP_HEADERS: Vec<(&'static str, HttpHeader)> = vec![
+        },
+    )]
+});
+static HTTP_HEADERS: LazyLock<Vec<(&'static str, HttpHeader)>> = LazyLock::new(|| {
+    vec![
         ("Host", HttpHeader { optional: false, name: "Host".to_owned(), value: None }),
         (
             "User-Agent",
-            HttpHeader { optional: false, name: "User-Agent".to_owned(), value: None }
+            HttpHeader { optional: false, name: "User-Agent".to_owned(), value: None },
         ),
         (
             "Accept=[,*/*;q=]",
             HttpHeader {
                 optional: false,
                 name: "Accept".to_owned(),
-                value: Some(",*/*;q=".to_owned())
-            }
+                value: Some(",*/*;q=".to_owned()),
+            },
         ),
         (
             "?Accept-Language",
-            HttpHeader { optional: true, name: "Accept-Language".to_owned(), value: None }
+            HttpHeader { optional: true, name: "Accept-Language".to_owned(), value: None },
         ),
-    ];
-}
+    ]
+});
 
 #[test]
 fn test_label() {

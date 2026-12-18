@@ -1,6 +1,5 @@
 use huginn_net_http::http;
 use huginn_net_http::http_common;
-use huginn_net_http::http_common::HttpProcessor;
 use huginn_net_http::http1_process;
 
 #[test]

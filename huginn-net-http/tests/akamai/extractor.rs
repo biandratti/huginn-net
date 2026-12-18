@@ -128,7 +128,7 @@ fn test_headers_priority_flag_pseudo_headers_not_empty_regression() {
     let settings_frame = Http2Frame::new(0x4, 0x00, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64]);
 
     // HEADERS frame with FLAG_PRIORITY (0x20) | FLAG_END_HEADERS (0x04) on stream 1.
-    // RFC 7540 §6.2 payload layout when PRIORITY flag is set:
+    // RFC 9113 section 6.2 payload layout when PRIORITY flag is set:
     //   [E(1b) + StreamDep(31b) = 4 bytes] [Weight(1 byte)] [HPACK block...]
     //
     // HPACK static table:
@@ -138,7 +138,7 @@ fn test_headers_priority_flag_pseudo_headers_not_empty_regression() {
     //   index 1 → :authority "" (0x41 + literal)
 
     let headers_payload = vec![
-        // priority data (5 bytes, RFC 7540 §6.3)
+        // priority data (5 bytes, RFC 9113 section 6.3)
         0x00, 0x00, 0x00, 0x00, // E=0, StreamDep=0
         0xFF, // Weight=255
         // HPACK indexed header fields
