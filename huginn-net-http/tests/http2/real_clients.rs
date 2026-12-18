@@ -1,0 +1,91 @@
+//! Requests of real browsers and curl (`pcap/http2-*.pcap`).
+
+use crate::captures::{client_stream, connection_with_headers, request_pseudo_headers};
+use huginn_net_http::http2_parser::{Http2ParseError, Http2Parser};
+
+struct Client {
+    pcap: &'static str,
+    user_agent: &'static str,
+    headers: usize,
+}
+
+const CLIENTS: &[Client] = &[
+    Client { pcap: "http2-curl-8.5.pcap", user_agent: "curl/8.5.0", headers: 2 },
+    Client {
+        pcap: "http2-chrome-157.pcap",
+        user_agent: "HeadlessChrome/157.0.0.0",
+        headers: 13,
+    },
+    Client {
+        pcap: "http2-chromium-156.pcap",
+        user_agent: "HeadlessChrome/156.0.0.0",
+        headers: 13,
+    },
+    Client { pcap: "http2-firefox-159.pcap", user_agent: "Firefox/159.0", headers: 10 },
+];
+
+#[test]
+fn p0f_parser_reads_real_browser_requests() {
+    for client in CLIENTS {
+        let request = match Http2Parser::new().parse_request(&client_stream(client.pcap)) {
+            Ok(Some(request)) => request,
+            other => panic!("{}: {other:?}", client.pcap),
+        };
+        assert_eq!(request.method, "GET", "{}", client.pcap);
+        assert_eq!(request.path, "/", "{}", client.pcap);
+        assert_eq!(request.authority.as_deref(), Some("localhost:8443"), "{}", client.pcap);
+        let ua = request
+            .headers
+            .iter()
+            .find(|h| h.name == "user-agent")
+            .and_then(|h| h.value.as_deref())
+            .unwrap_or_default();
+        assert!(ua.contains(client.user_agent), "{}: {ua}", client.pcap);
+        assert_eq!(request.headers.len(), client.headers, "{}", client.pcap);
+    }
+}
+
+#[test]
+fn p0f_parser_does_not_share_hpack_state_between_connections() {
+    let parser = Http2Parser::new();
+
+    // Connection A inserts `x-secret: aaa` at dynamic index 62.
+    let mut block_a = request_pseudo_headers();
+    block_a.extend_from_slice(&[0x40, 0x08]);
+    block_a.extend_from_slice(b"x-secret");
+    block_a.push(0x03);
+    block_a.extend_from_slice(b"aaa");
+    match parser.parse_request(&connection_with_headers(&block_a)) {
+        Ok(Some(request)) => {
+            assert!(request.headers.iter().any(|h| h.name == "x-secret"));
+        }
+        other => panic!("connection A: {other:?}"),
+    }
+
+    // Connection B references index 62 with an empty table: it must fail, not see A's entry.
+    let mut block_b = request_pseudo_headers();
+    block_b.push(0xbe);
+    match parser.parse_request(&connection_with_headers(&block_b)) {
+        Err(Http2ParseError::HpackDecodingFailed) => {}
+        other => panic!("connection B must fail to decode, got {other:?}"),
+    }
+}
+
+#[cfg(feature = "akamai")]
+#[test]
+fn akamai_fingerprints_of_real_clients_unchanged() {
+    use huginn_net_http::akamai_extractor::extract_akamai_fingerprint_from_bytes;
+
+    const AKAMAI: &[(&str, &str)] = &[
+        ("http2-curl-8.5.pcap", "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"),
+        ("http2-chrome-157.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
+        ("http2-chromium-156.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
+        ("http2-firefox-159.pcap", "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s"),
+    ];
+    for (pcap, expected) in AKAMAI {
+        match extract_akamai_fingerprint_from_bytes(&client_stream(pcap)) {
+            Ok(fp) => assert_eq!(fp.fingerprint, *expected, "{pcap}"),
+            Err(e) => panic!("{pcap}: {e}"),
+        }
+    }
+}

@@ -42,6 +42,20 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **Sequential Mode** - Single-threaded processing (for PCAP files and low-resource environments)
 - **Akamai HTTP/2 Fingerprinting** - Extract Akamai fingerprints from HTTP/2 ClientHello frames (see [Akamai Fingerprinting](#akamai-http2-fingerprinting) section)
 
+### What works on HTTPS
+
+| Traffic | TCP (p0f) | HTTP (p0f) | Akamai HTTP/2 | TLS (JA4) |
+|---------|-----------|------------|---------------|-----------|
+| Plain HTTP | yes | yes | standalone extractor, on the client bytes | - |
+| HTTPS | yes | no | standalone extractor, inside a proxy that terminates TLS | yes |
+
+p0f HTTP signatures are for plain HTTP/1: p0f is older than HTTP/2 and never read encrypted
+traffic. HTTP/2 requests are parsed and get a signature, but they come back `NotMatched`: the
+bundled database has no HTTP/2 signatures, its `*` version signatures are only tried against
+HTTP/1.0 and HTTP/1.1, and header names are compared with their case (HTTP/2 names are
+lowercase). For HTTPS clients use JA4, plus Akamai where the decrypted HTTP/2 bytes are
+available. TCP signatures work either way, they only look at the SYN.
+
 ### Akamai HTTP/2 Fingerprinting
 
 This crate includes an **Akamai HTTP/2 fingerprint parser** that extracts fingerprints from HTTP/2 connection frames (SETTINGS, WINDOW_UPDATE, PRIORITY, HEADERS) following the [Blackhat EU 2017 specification](https://www.blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf).

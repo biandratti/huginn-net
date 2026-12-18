@@ -1,9 +1,11 @@
-use super::frames::{HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType};
+use super::frames::{
+    FLAG_END_HEADERS, HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, headers_fragment,
+};
 use crate::http;
 use crate::http::common::{HeaderSource, HttpCookie, HttpHeader, ParsingMetadata};
 use hpack_patched::Decoder;
-use std::cell::RefCell;
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Default)]
@@ -110,16 +112,15 @@ impl std::error::Error for Http2ParseError {}
 
 /// HTTP/2 Protocol Parser
 ///
-/// Provides parsing capabilities for HTTP/2 requests and responses according to RFC 7540.
+/// Provides parsing capabilities for HTTP/2 requests and responses according to RFC 9113.
 /// Supports HPACK header compression and handles various frame types.
 ///
-/// # Thread Safety
-///
-/// **This parser is NOT thread-safe.** Each thread should create its own instance.
-/// The internal HPACK decoder maintains state and uses `RefCell` for interior mutability.
+/// Each `parse_request` / `parse_response` call uses a fresh HPACK state: the parser keeps no
+/// state between calls.
 pub struct Http2Parser<'a> {
     config: Http2Config,
-    hpack_decoder: RefCell<Decoder<'a>>,
+    /// Keeps the public lifetime parameter.
+    _lifetime: PhantomData<&'a ()>,
 }
 
 impl<'a> Default for Http2Parser<'a> {
@@ -130,11 +131,11 @@ impl<'a> Default for Http2Parser<'a> {
 
 impl<'a> Http2Parser<'a> {
     pub fn new() -> Self {
-        Self { config: Http2Config::default(), hpack_decoder: RefCell::new(Decoder::new()) }
+        Self::with_config(Http2Config::default())
     }
 
     pub fn with_config(config: Http2Config) -> Self {
-        Self { config, hpack_decoder: RefCell::new(Decoder::new()) }
+        Self { config, _lifetime: PhantomData }
     }
 
     /// Parse HTTP/2 request from binary data
@@ -155,7 +156,9 @@ impl<'a> Http2Parser<'a> {
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
-        let stream = self.build_stream(stream_id, &frames)?;
+        let Some(stream) = Self::build_stream(stream_id, &frames)? else {
+            return Ok(None);
+        };
 
         let method = stream
             .method
@@ -236,7 +239,9 @@ impl<'a> Http2Parser<'a> {
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
-        let stream = self.build_stream(stream_id, &frames)?;
+        let Some(stream) = Self::build_stream(stream_id, &frames)? else {
+            return Ok(None);
+        };
 
         let status = stream
             .status
@@ -443,11 +448,11 @@ impl<'a> Http2Parser<'a> {
         None
     }
 
+    /// `None` while the last header block of the stream is still waiting for END_HEADERS.
     fn build_stream(
-        &self,
         stream_id: u32,
         frames: &[Http2Frame],
-    ) -> Result<Http2Stream, Http2ParseError> {
+    ) -> Result<Option<Http2Stream>, Http2ParseError> {
         let mut headers = Vec::new();
         let mut method = None;
         let mut path = None;
@@ -455,40 +460,62 @@ impl<'a> Http2Parser<'a> {
         let mut scheme = None;
         let mut status = None;
 
-        let stream_frames: Vec<&Http2Frame> =
-            frames.iter().filter(|f| f.stream_id == stream_id).collect();
-
-        for frame in stream_frames {
+        // A header block is a HEADERS fragment plus its CONTINUATION fragments, up to
+        // END_HEADERS (RFC 9113 section 4.3).
+        let mut decoder = Decoder::new();
+        let mut blocks: Vec<Vec<u8>> = Vec::new();
+        let mut open = false;
+        for frame in frames.iter().filter(|f| f.stream_id == stream_id) {
             match frame.frame_type {
-                Http2FrameType::Headers | Http2FrameType::Continuation => {
-                    let frame_headers = self.parse_headers_payload(&frame.payload)?;
-                    for header in frame_headers {
-                        match header.name.as_str() {
-                            ":method" => method = Some(header.value.clone().unwrap_or_default()),
-                            ":path" => path = Some(header.value.clone().unwrap_or_default()),
-                            ":authority" => {
-                                authority = Some(header.value.clone().unwrap_or_default())
-                            }
-                            ":scheme" => scheme = Some(header.value.clone().unwrap_or_default()),
-                            ":status" => {
-                                status = header.value.as_ref().and_then(|v| v.parse().ok())
-                            }
-                            _ => headers.push(header),
-                        }
+                Http2FrameType::Headers => {
+                    let fragment = headers_fragment(frame.flags, &frame.payload)
+                        .map_err(|_| Http2ParseError::HpackDecodingFailed)?;
+                    blocks.push(fragment.to_vec());
+                }
+                Http2FrameType::Continuation if open => {
+                    if let Some(block) = blocks.last_mut() {
+                        block.extend_from_slice(&frame.payload);
                     }
                 }
-                _ => {}
+                _ => continue,
+            }
+            open = frame.flags & FLAG_END_HEADERS == 0;
+        }
+        // An open block can end on a header boundary and decode as a shorter header list,
+        // so it is not decoded until its END_HEADERS arrives.
+        if open {
+            return Ok(None);
+        }
+        for block in &blocks {
+            for header in Self::decode_block(&mut decoder, block)? {
+                match header.name.as_str() {
+                    ":method" => method = Some(header.value.clone().unwrap_or_default()),
+                    ":path" => path = Some(header.value.clone().unwrap_or_default()),
+                    ":authority" => authority = Some(header.value.clone().unwrap_or_default()),
+                    ":scheme" => scheme = Some(header.value.clone().unwrap_or_default()),
+                    ":status" => status = header.value.as_ref().and_then(|v| v.parse().ok()),
+                    _ => headers.push(header),
+                }
             }
         }
 
-        Ok(Http2Stream { stream_id, headers, method, path, authority, scheme, status })
+        Ok(Some(Http2Stream {
+            stream_id,
+            headers,
+            method,
+            path,
+            authority,
+            scheme,
+            status,
+        }))
     }
 
-    fn parse_headers_payload(&self, payload: &[u8]) -> Result<Vec<HttpHeader>, Http2ParseError> {
-        let headers = self
-            .hpack_decoder
-            .borrow_mut()
-            .decode(payload)
+    fn decode_block(
+        decoder: &mut Decoder<'_>,
+        block: &[u8],
+    ) -> Result<Vec<HttpHeader>, Http2ParseError> {
+        let headers = decoder
+            .decode(block)
             .map_err(|_| Http2ParseError::HpackDecodingFailed)?;
 
         let mut http_headers = Vec::new();

@@ -505,3 +505,42 @@ fn test_conversion_functions_with_complex_data() {
     assert_eq!(observable.matching.version, http::Version::V20);
     assert!(!observable.headers.is_empty());
 }
+
+#[test]
+fn signature_drops_user_agent_value_and_marks_optional_headers() {
+    use crate::captures::{client_stream, connection_with_headers, request_pseudo_headers};
+    use huginn_net_http::http2_parser::Http2Parser;
+    use huginn_net_http::http2_process::parse_http2_request;
+
+    // user-agent is in the signature without its value.
+    let curl = match parse_http2_request(&client_stream("http2-curl-8.5.pcap"), &Http2Parser::new())
+    {
+        Ok(Some(req)) => req.matching,
+        other => panic!("{other:?}"),
+    };
+    let Some(ua) = curl.horder.iter().find(|h| h.name == "user-agent") else {
+        panic!("user-agent missing from the signature");
+    };
+    assert_eq!(ua.value, None);
+
+    // cache-control is optional, as in HTTP/1.
+    let mut block = request_pseudo_headers();
+    block.extend_from_slice(&[0x0f, 0x09, 0x08]); // cache-control (static index 24)
+    block.extend_from_slice(b"no-cache");
+    block.extend_from_slice(&[0x0f, 0x2b, 0x04]); // user-agent (static index 58)
+    block.extend_from_slice(b"test");
+    let observation =
+        match parse_http2_request(&connection_with_headers(&block), &Http2Parser::new()) {
+            Ok(Some(req)) => req.matching,
+            other => panic!("{other:?}"),
+        };
+    let Some(cache_control) = observation
+        .horder
+        .iter()
+        .find(|h| h.name == "cache-control")
+    else {
+        panic!("cache-control missing from the signature");
+    };
+    assert!(cache_control.optional, "cache-control must be optional");
+    assert_eq!(cache_control.value, None);
+}
