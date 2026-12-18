@@ -963,3 +963,28 @@ fn test_headers_with_priority_flag_and_short_payload_fail() {
         Http2ParseError::HpackDecodingFailed,
     );
 }
+
+#[test]
+fn test_open_header_block_cut_on_a_header_boundary_is_incomplete() {
+    // The HEADERS fragment ends after `user-agent`, a whole header: it decodes alone, but
+    // the block is not finished until the CONTINUATION with END_HEADERS arrives.
+    let first = request_header_block();
+    let mut rest = vec![0x0f, 0x04, 0x03]; // accept (static index 19)
+    rest.extend_from_slice(b"*/*");
+    let headers = frame_with_flags(0x01, FLAG_END_STREAM, 1, &first);
+    let continuation = frame_with_flags(0x09, FLAG_END_HEADERS, 1, &rest);
+
+    let partial = create_http2_request_with_preface(std::slice::from_ref(&headers));
+    match Http2Parser::new().parse_request(&partial) {
+        Ok(None) => {}
+        other => panic!("open header block must be incomplete, got {other:?}"),
+    }
+
+    let complete = create_http2_request_with_preface(&[headers, continuation]);
+    let request = match Http2Parser::new().parse_request(&complete) {
+        Ok(Some(request)) => request,
+        other => panic!("request must decode, got {other:?}"),
+    };
+    let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["user-agent", "accept"]);
+}

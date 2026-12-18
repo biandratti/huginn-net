@@ -39,7 +39,8 @@ fn tcp_payload_to_server(frame: &[u8]) -> Option<&[u8]> {
 pub(crate) fn connection_with_headers(block: &[u8]) -> Vec<u8> {
     let mut bytes = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
     bytes.extend_from_slice(&[0, 0, 0, 0x04, 0, 0, 0, 0, 0]);
-    let len = u8::try_from(block.len()).unwrap_or(u8::MAX);
+    let len = u8::try_from(block.len())
+        .unwrap_or_else(|_| panic!("block of {} bytes does not fit this helper", block.len()));
     bytes.extend_from_slice(&[0, 0, len, 0x01, 0x05, 0, 0, 0, 1]);
     bytes.extend_from_slice(block);
     bytes

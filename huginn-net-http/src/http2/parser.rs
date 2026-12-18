@@ -124,7 +124,9 @@ impl Http2Parser {
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
-        let stream = Self::build_stream(stream_id, &frames)?;
+        let Some(stream) = Self::build_stream(stream_id, &frames)? else {
+            return Ok(None);
+        };
 
         let method = stream
             .method
@@ -172,7 +174,9 @@ impl Http2Parser {
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
-        let stream = Self::build_stream(stream_id, &frames)?;
+        let Some(stream) = Self::build_stream(stream_id, &frames)? else {
+            return Ok(None);
+        };
 
         let status = stream
             .status
@@ -256,7 +260,11 @@ impl Http2Parser {
             .map(|f| f.stream_id)
     }
 
-    fn build_stream(stream_id: u32, frames: &[Http2Frame]) -> Result<Http2Stream, Http2ParseError> {
+    /// `None` while the last header block of the stream is still waiting for END_HEADERS.
+    fn build_stream(
+        stream_id: u32,
+        frames: &[Http2Frame],
+    ) -> Result<Option<Http2Stream>, Http2ParseError> {
         let mut headers = Vec::new();
         let mut method = None;
         let mut path = None;
@@ -264,10 +272,12 @@ impl Http2Parser {
         let mut scheme = None;
         let mut status = None;
 
-        let blocks =
-            header_blocks(frames, stream_id).map_err(|_| Http2ParseError::HpackDecodingFailed)?;
+        let Some(blocks) =
+            header_blocks(frames, stream_id).map_err(|_| Http2ParseError::HpackDecodingFailed)?
+        else {
+            return Ok(None);
+        };
         let mut decoder = Decoder::new();
-        // A block without END_HEADERS is decoded as is; if incomplete, the decode fails.
         for block in &blocks {
             for header in Self::decode_block(&mut decoder, block)? {
                 match header.name.as_str() {
@@ -281,7 +291,7 @@ impl Http2Parser {
             }
         }
 
-        Ok(Http2Stream { headers, method, path, authority, scheme, status })
+        Ok(Some(Http2Stream { headers, method, path, authority, scheme, status }))
     }
 
     fn decode_block(

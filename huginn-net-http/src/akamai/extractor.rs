@@ -167,8 +167,12 @@ fn extract_pseudo_header_order(
     };
 
     // The first block of that stream: HEADERS plus any CONTINUATION (RFC 9113 section 4.3).
-    let blocks = header_blocks(frames, frame.stream_id)
-        .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?;
+    // A block still waiting for END_HEADERS is like no HEADERS frame yet.
+    let Some(blocks) = header_blocks(frames, frame.stream_id)
+        .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?
+    else {
+        return Ok(Vec::new());
+    };
     let Some(block) = blocks.first() else {
         return Ok(Vec::new());
     };

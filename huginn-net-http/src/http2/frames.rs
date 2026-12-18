@@ -113,9 +113,14 @@ pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], Strin
 }
 
 /// Header blocks of a stream, in arrival order: each HEADERS fragment joined with the
-/// CONTINUATION fragments that follow it up to END_HEADERS (RFC 9113 section 4.3). A block whose
-/// END_HEADERS has not arrived is returned as it is.
-pub(crate) fn header_blocks(frames: &[Http2Frame], stream_id: u32) -> Result<Vec<Vec<u8>>, String> {
+/// CONTINUATION fragments that follow it up to END_HEADERS (RFC 9113 section 4.3).
+///
+/// `None` while the last block is still waiting for END_HEADERS: an open block can end on a
+/// header boundary and decode as a shorter header list.
+pub(crate) fn header_blocks(
+    frames: &[Http2Frame],
+    stream_id: u32,
+) -> Result<Option<Vec<Vec<u8>>>, String> {
     let mut blocks: Vec<Vec<u8>> = Vec::new();
     let mut open = false;
     for frame in frames.iter().filter(|f| f.stream_id == stream_id) {
@@ -132,7 +137,7 @@ pub(crate) fn header_blocks(frames: &[Http2Frame], stream_id: u32) -> Result<Vec
         }
         open = frame.flags & FLAG_END_HEADERS == 0;
     }
-    Ok(blocks)
+    Ok((!open).then_some(blocks))
 }
 
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).

@@ -50,10 +50,11 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 | HTTPS | yes | no | standalone extractor, inside a proxy that terminates TLS | yes |
 
 p0f HTTP signatures are for plain HTTP/1: p0f is older than HTTP/2 and never read encrypted
-traffic. HTTP/2 requests are parsed and get a signature, but the bundled database has no
-HTTP/2 signatures, so they come back `NotMatched`. For HTTPS clients use JA4, plus Akamai where
-the decrypted HTTP/2 bytes are available. TCP signatures work either way, they only look at
-the SYN.
+traffic. HTTP/2 requests are parsed and get a signature, but they come back `NotMatched`: the
+bundled database has no HTTP/2 signatures, its `*` version signatures are only tried against
+HTTP/1.0 and HTTP/1.1, and header names are compared with their case (HTTP/2 names are
+lowercase). For HTTPS clients use JA4, plus Akamai where the decrypted HTTP/2 bytes are
+available. TCP signatures work either way, they only look at the SYN.
 
 ### Akamai HTTP/2 Fingerprinting
 
