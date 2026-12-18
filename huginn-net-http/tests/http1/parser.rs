@@ -225,25 +225,17 @@ fn test_too_many_headers() {
 }
 
 #[test]
-fn test_invalid_utf8_handling() {
+fn test_header_value_outside_utf8_is_kept() {
     let parser = Http1Parser::new();
 
-    // Create data with invalid UTF-8 sequences
-    let mut data = Vec::from("GET / HTTP/1.1\r\nHost: ");
-    data.extend_from_slice(&[0xFF, 0xFE, 0xFD]); // Invalid UTF-8
-    data.extend_from_slice(b"\r\n\r\n");
+    // Latin-1 `e` with acute accent: legal obs-text (RFC 9110 section 5.5), not UTF-8.
+    let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: caf\xe9/1.0\r\n\r\n";
 
-    let result = parser.parse_request(&data);
-    assert!(result.is_err());
-
-    if let Err(Http1ParseError::InvalidUtf8) = result {
-        // Expected
-    } else {
-        panic!("Expected InvalidUtf8 error");
-    }
+    let request = unwrap_parser_result(parser.parse_request(data));
+    assert_eq!(request.user_agent.as_deref(), Some("caf\u{fffd}/1.0"));
+    let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["Host", "User-Agent"]);
 }
-
-// ========== EDGE CASES ==========
 
 #[test]
 fn test_empty_data() {
@@ -770,4 +762,65 @@ fn test_invalid_start_is_rejected_before_the_head_is_complete() {
             .is_err()
     );
     assert_parser_none(parser.parse_request(b"GET / HTTP/1.1\r\nHost: exa"));
+}
+
+#[test]
+fn test_malformed_header_lines_are_reported_with_their_place() {
+    let parser = Http1Parser::new();
+    let data = b"GET / HTTP/1.1\r\nHost : example.com\r\nAccept: */*\r\nX-A: b\x01c\r\n\
+        no colon here\r\nUser-Agent: test\r\n folded\r\n\r\n";
+
+    let request = unwrap_parser_result(parser.parse_request(data));
+    let headers: Vec<(&str, usize)> = request
+        .headers
+        .iter()
+        .map(|h| (h.name.as_str(), h.position))
+        .collect();
+    assert_eq!(headers, [("Accept", 0), ("User-Agent", 1)]);
+
+    let malformed: Vec<(&str, usize)> = request
+        .malformed_lines
+        .iter()
+        .map(|l| (l.line.as_str(), l.position))
+        .collect();
+    assert_eq!(
+        malformed,
+        [
+            ("Host : example.com", 0),
+            ("X-A: b\u{1}c", 1),
+            ("no colon here", 1),
+            (" folded", 2),
+        ]
+    );
+}
+
+#[test]
+fn test_malformed_line_is_told_apart_from_a_valid_header_of_the_same_name() {
+    let parser = Http1Parser::new();
+    let data = b"GET / HTTP/1.1\r\nX-A: b\x01c\r\nX-A: ok\r\n\r\n";
+
+    let request = unwrap_parser_result(parser.parse_request(data));
+    assert_eq!(request.headers.len(), 1);
+    assert_eq!(request.headers[0].value.as_deref(), Some("ok"));
+    assert_eq!(request.malformed_lines.len(), 1);
+    assert_eq!(request.malformed_lines[0].line, "X-A: b\u{1}c");
+    assert_eq!(request.malformed_lines[0].position, 0);
+}
+
+#[test]
+fn test_well_formed_messages_have_no_malformed_lines() {
+    let parser = Http1Parser::new();
+
+    let request = unwrap_parser_result(
+        parser.parse_request(b"GET / HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\n\r\n"),
+    );
+    assert!(request.malformed_lines.is_empty());
+
+    let response = unwrap_parser_result(
+        parser.parse_response(b"HTTP/1.1 200 OK\r\nServer: nginx\r\nBad Name: x\r\n\r\n"),
+    );
+    assert_eq!(response.headers.len(), 1);
+    assert_eq!(response.malformed_lines.len(), 1);
+    assert_eq!(response.malformed_lines[0].line, "Bad Name: x");
+    assert_eq!(response.malformed_lines[0].position, 1);
 }

@@ -25,6 +25,18 @@ impl HttpHeader {
     }
 }
 
+/// A header line of an HTTP/1 message that is not a valid header (RFC 9112 section 5), such as
+/// `Host : a`, a line without a colon or a folded continuation line. It is kept as observed: it
+/// is not in `headers` and not in the signature.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MalformedHeaderLine {
+    /// The line as received, without its line ending. Invalid UTF-8 is replaced by U+FFFD.
+    pub line: String,
+    /// Where the line sits among the valid headers: the `position` of the header that follows
+    /// it, or the number of headers when it is the last line.
+    pub position: usize,
+}
+
 /// Represents an HTTP cookie
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpCookie {

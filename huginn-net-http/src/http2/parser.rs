@@ -32,11 +32,26 @@ pub struct Http2Config {
     /// Largest frame payload accepted; frames above it end frame parsing. Default 16384, the
     /// initial `SETTINGS_MAX_FRAME_SIZE` (RFC 9113 section 6.5.2).
     pub max_frame_size: u32,
+    /// Largest decoded header list accepted per message, counted as
+    /// `SETTINGS_MAX_HEADER_LIST_SIZE` does: name length + value length + 32 for each header
+    /// (RFC 9113 section 6.5.2). Above it the message is `HeaderListTooLarge`. Default 65536.
+    ///
+    /// HPACK lets a few bytes on the wire repeat a large header thousands of times (32 KB can
+    /// decode to more than 100 MB); this bounds the memory one message can take.
+    ///
+    /// Why 65536: the RFC sets no limit, so the default follows what servers accept. nginx
+    /// takes 32 KB of decoded request headers by default (`large_client_header_buffers 4 8k`)
+    /// and Envoy 60 KiB (`max_request_headers_kb`), so a larger request is refused by the
+    /// usual servers and is not ordinary client traffic. It also leaves room for anything the
+    /// pipeline can carry: it buffers 32 KB per direction, at most about 52 KB of header text
+    /// with the densest Huffman coding (5 bits per character). The limits of p0f (32 headers
+    /// of 1 KB) are too low for HTTP/2, where each cookie is a header of its own.
+    pub max_header_list_size: usize,
 }
 
 impl Default for Http2Config {
     fn default() -> Self {
-        Self { max_frame_size: 16384 }
+        Self { max_frame_size: 16384, max_header_list_size: 65536 }
     }
 }
 
@@ -73,6 +88,8 @@ pub enum Http2ParseError {
     MissingRequiredHeaders,
     IncompleteFrame,
     HpackDecodingFailed,
+    /// The decoded header list is larger than `Http2Config::max_header_list_size` (the limit).
+    HeaderListTooLarge(usize),
 }
 
 impl std::fmt::Display for Http2ParseError {
@@ -83,6 +100,9 @@ impl std::fmt::Display for Http2ParseError {
             Self::MissingRequiredHeaders => write!(f, "Missing required pseudo-headers"),
             Self::IncompleteFrame => write!(f, "Incomplete HTTP/2 frame"),
             Self::HpackDecodingFailed => write!(f, "HPACK decoding failed"),
+            Self::HeaderListTooLarge(limit) => {
+                write!(f, "Header list larger than {limit} bytes")
+            }
         }
     }
 }
@@ -124,7 +144,7 @@ impl Http2Parser {
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
-        let Some(stream) = Self::build_stream(stream_id, &frames)? else {
+        let Some(stream) = self.build_stream(stream_id, &frames)? else {
             return Ok(None);
         };
 
@@ -174,7 +194,7 @@ impl Http2Parser {
         let Some(stream_id) = Self::find_primary_stream(&frames) else {
             return Ok(None);
         };
-        let Some(stream) = Self::build_stream(stream_id, &frames)? else {
+        let Some(stream) = self.build_stream(stream_id, &frames)? else {
             return Ok(None);
         };
 
@@ -262,6 +282,7 @@ impl Http2Parser {
 
     /// `None` while the last header block of the stream is still waiting for END_HEADERS.
     fn build_stream(
+        &self,
         stream_id: u32,
         frames: &[Http2Frame],
     ) -> Result<Option<Http2Stream>, Http2ParseError> {
@@ -278,8 +299,10 @@ impl Http2Parser {
             return Ok(None);
         };
         let mut decoder = Decoder::new();
+        // What is left of max_header_list_size, across the blocks of the message.
+        let mut budget = self.config.max_header_list_size;
         for block in &blocks {
-            for header in Self::decode_block(&mut decoder, block)? {
+            for header in self.decode_block(&mut decoder, block, &mut budget)? {
                 match header.name.as_str() {
                     ":method" => method = Some(header.value.clone().unwrap_or_default()),
                     ":path" => path = Some(header.value.clone().unwrap_or_default()),
@@ -294,34 +317,40 @@ impl Http2Parser {
         Ok(Some(Http2Stream { headers, method, path, authority, scheme, status }))
     }
 
+    /// Decodes one header block. `budget` is what is left of `max_header_list_size`: once a
+    /// header does not fit, nothing more is kept and the block is `HeaderListTooLarge`.
     fn decode_block(
+        &self,
         decoder: &mut Decoder<'_>,
         block: &[u8],
+        budget: &mut usize,
     ) -> Result<Vec<HttpHeader>, Http2ParseError> {
-        let headers = decoder
-            .decode(block)
+        let mut headers = Vec::new();
+        let mut too_large = false;
+        decoder
+            .decode_with_cb(block, |name, value| {
+                if too_large {
+                    return;
+                }
+                let size = name.len().saturating_add(value.len()).saturating_add(32);
+                let Some(left) = budget.checked_sub(size) else {
+                    too_large = true;
+                    return;
+                };
+                *budget = left;
+                headers.push(HttpHeader {
+                    name: String::from_utf8_lossy(&name).into_owned(),
+                    value: (!value.is_empty())
+                        .then(|| String::from_utf8_lossy(&value).into_owned()),
+                    position: headers.len(),
+                    source: HeaderSource::Http2Header,
+                });
+            })
             .map_err(|_| Http2ParseError::HpackDecodingFailed)?;
-
-        let mut http_headers = Vec::new();
-
-        for (position, (name, value)) in headers.iter().enumerate() {
-            let name_str = String::from_utf8_lossy(name).to_string();
-            let value_str = String::from_utf8_lossy(value);
-            let value_opt = if value_str.is_empty() {
-                None
-            } else {
-                Some(value_str.to_string())
-            };
-
-            http_headers.push(HttpHeader {
-                name: name_str,
-                value: value_opt,
-                position,
-                source: HeaderSource::Http2Header,
-            });
+        if too_large {
+            return Err(Http2ParseError::HeaderListTooLarge(self.config.max_header_list_size));
         }
-
-        Ok(http_headers)
+        Ok(headers)
     }
 
     fn extract_settings(frames: &[Http2Frame]) -> Http2Settings {

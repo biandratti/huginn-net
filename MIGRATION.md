@@ -84,13 +84,15 @@ Only if you call these directly:
 | `has_complete_data` (processors), `http1_process::has_complete_headers`, `http2_process::has_complete_data` | removed: `process_request` / `process_response` return `Ok(None)` while the data is incomplete |
 | `http1_process::looks_like_http1_response` | removed: `Http1Processor::can_process_response` |
 | `Http2Parser<'a>`, e.g. `Http2Parser<'static>` | `Http2Parser` |
-| `Http2Config { max_frame_size, max_streams, enable_hpack, strict_parsing }` | `Http2Config { max_frame_size }`: the other fields had no effect |
+| `Http2Config { max_frame_size, max_streams, enable_hpack, strict_parsing }` | `Http2Config { max_frame_size, max_header_list_size }` (or `..Http2Config::default()`): the removed fields had no effect; `max_header_list_size` (default 65536) bounds the decoded header list |
 | `Http1Config { preserve_header_order, .. }` | remove the field: header order is always kept |
 | `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
+| exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
 | `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |
 | `Http1ParseError::InvalidMethod` | removed: any RFC 9110 token is a method; an invalid one is `InvalidRequestLine` |
-| `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed, nothing read it; with `strict_parsing` an invalid header line is still `MalformedHeader` |
+| `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed_lines.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |
+| struct literals of `Http1Request`, `Http1Response`, `ObservableHttpRequest`, `ObservableHttpResponse` | add the `malformed_lines` field (`Vec::new()` when there are none) |
 | `http::request_optional_headers()` and the other five header-list functions | constants: `http::REQUEST_OPTIONAL_HEADERS`, `RESPONSE_OPTIONAL_HEADERS`, `REQUEST_SKIP_VALUE_HEADERS`, `RESPONSE_SKIP_VALUE_HEADERS`, `REQUEST_COMMON_HEADERS`, `RESPONSE_COMMON_HEADERS` (also in `huginn_net_db::http`) |
 | `http::Version::parse(s)`, `s.parse::<Version>()`, `version.as_str()` | removed, nothing used them; match on the `Version` variants (`Display` still prints p0f's `0`/`1`/`2`/`3`/`*`) |
 | `parser.parse_frames(data)?`, `parse_frames_with_offset(data)?`, `parse_frames_skip_preface(data)?` on `Http2Parser` | `let (frames, consumed) = parser.parse_frames(data);`: one function, no `Result` (it never failed); skips the preface if present, and `consumed` includes it |

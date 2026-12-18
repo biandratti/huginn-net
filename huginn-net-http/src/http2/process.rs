@@ -64,6 +64,7 @@ pub fn convert_http2_request_to_observable(
         lang,
         user_agent,
         headers: req.headers,
+        malformed_lines: Vec::new(),
         cookies: req.cookies,
         referer: req.referer,
         method: Some(req.method),
@@ -82,6 +83,7 @@ pub fn convert_http2_response_to_observable(
             expsw: extract_traffic_classification(res.server.as_deref()),
         },
         headers: res.headers,
+        malformed_lines: Vec::new(),
         status_code: Some(res.status),
     }
 }
@@ -110,8 +112,9 @@ fn parse_http2_response(
 }
 
 /// Whether the data starts with something shaped like an HTTP/2 frame header (RFC 9113
-/// section 4.1): a length within the default `SETTINGS_MAX_FRAME_SIZE` of 16384 and a frame
-/// type defined by RFC 9113. Responses carry no preface, so this is the only cheap test.
+/// section 4.1): a length within the default `SETTINGS_MAX_FRAME_SIZE` of 16384 and a known
+/// frame type, the ten of RFC 9113 plus ALTSVC (10, RFC 7838). Responses carry no preface, so
+/// this is the only cheap test.
 pub fn looks_like_http2_response(data: &[u8]) -> bool {
     match data {
         [l0, l1, l2, frame_type, _, _, _, _, _, ..] => {

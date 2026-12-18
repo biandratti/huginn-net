@@ -601,7 +601,8 @@ fn test_error_display_formatting() {
 #[test]
 fn test_config_edge_cases() {
     // Test parser with different configurations
-    let config = Http2Config { max_frame_size: 1 }; // Very small max frame size
+    // Very small max frame size
+    let config = Http2Config { max_frame_size: 1, ..Http2Config::default() };
 
     let parser = Http2Parser::with_config(config);
 
@@ -987,4 +988,51 @@ fn test_open_header_block_cut_on_a_header_boundary_is_incomplete() {
     };
     let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
     assert_eq!(names, ["user-agent", "accept"]);
+}
+
+/// `GET /` plus one 4000-byte header added to the dynamic table and referenced `references`
+/// times by index 62 (one byte each).
+fn repeated_large_header_block(references: usize) -> Vec<u8> {
+    let mut block = vec![0x82, 0x84, 0x87, 0x40, 0x01, b'a'];
+    block.extend_from_slice(&[0x7f, 0xa1, 0x1e]); // value length 4000, not Huffman-coded
+    block.extend(std::iter::repeat_n(b'b', 4000));
+    block.extend(std::iter::repeat_n(0xbe, references));
+    block
+}
+
+#[test]
+fn test_header_list_larger_than_the_limit_is_rejected() {
+    // 12,000 one-byte references to a 4000-byte header: 16 KB on the wire, 48 MB decoded.
+    let block = repeated_large_header_block(12_000);
+    let headers = frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS, 1, &block);
+    let data = create_http2_request_with_preface(&[headers]);
+
+    assert_parser_error(
+        Http2Parser::new().parse_request(&data),
+        Http2ParseError::HeaderListTooLarge(0),
+    );
+}
+
+#[test]
+fn test_header_list_limit_is_configurable_and_exact() {
+    // Each header counts name + value + 32. The header and its two references are
+    // 3 x (1 + 4000 + 32) = 12,099; `:method GET`, `:path /` and `:scheme https` add 124.
+    let block = repeated_large_header_block(2);
+    let headers = frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS, 1, &block);
+    let data = create_http2_request_with_preface(&[headers]);
+
+    let request = match Http2Parser::new().parse_request(&data) {
+        Ok(Some(request)) => request,
+        other => panic!("request under the default limit must decode, got {other:?}"),
+    };
+    assert_eq!(request.headers.len(), 3);
+
+    let exact = Http2Config { max_header_list_size: 12_223, ..Http2Config::default() };
+    assert!(matches!(Http2Parser::with_config(exact).parse_request(&data), Ok(Some(_))));
+
+    let one_short = Http2Config { max_header_list_size: 12_222, ..Http2Config::default() };
+    match Http2Parser::with_config(one_short).parse_request(&data) {
+        Err(Http2ParseError::HeaderListTooLarge(12_222)) => {}
+        other => panic!("expected HeaderListTooLarge(12222), got {other:?}"),
+    }
 }

@@ -126,3 +126,18 @@ fn test_params_without_a_match_cannot_be_dishonest_or_generic() {
 
     assert!(params.is_empty());
 }
+
+#[test]
+fn test_malformed_header_line_reaches_the_observation() {
+    let parser = http1_parser::Http1Parser::new();
+    let data = b"GET / HTTP/1.1\r\nHost : example.com\r\nAccept: */*\r\n\r\n";
+
+    let request = match parse_http1_request(data, &parser) {
+        Ok(Some(request)) => request,
+        other => panic!("request must parse, got {other:?}"),
+    };
+    // The signature only has the valid header; the line httparse skipped is still visible.
+    assert_eq!(request.matching.horder.len(), 1);
+    assert_eq!(request.malformed_lines.len(), 1);
+    assert_eq!(request.malformed_lines[0].line, "Host : example.com");
+}

@@ -1,6 +1,6 @@
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, header_value, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, header_value, parse_cookie_values,
 };
 
 pub struct Http1Config {
@@ -29,6 +29,8 @@ pub struct Http1Request {
     pub uri: String,
     pub version: http::Version,
     pub headers: Vec<HttpHeader>,
+    /// Header lines that are not valid headers, in wire order. Empty for a well-formed request.
+    pub malformed_lines: Vec<MalformedHeaderLine>,
     pub cookies: Vec<HttpCookie>,
     pub referer: Option<String>,
     pub content_length: Option<usize>,
@@ -46,6 +48,8 @@ pub struct Http1Response {
     pub status_code: u16,
     pub reason_phrase: String,
     pub headers: Vec<HttpHeader>,
+    /// Header lines that are not valid headers, in wire order. Empty for a well-formed response.
+    pub malformed_lines: Vec<MalformedHeaderLine>,
     pub content_length: Option<usize>,
     pub transfer_encoding: Option<String>,
     pub server: Option<String>,
@@ -128,7 +132,8 @@ impl Http1Parser {
             return Err(Http1ParseError::IncompleteData);
         };
 
-        let (request_line, all_headers) = self.read_head(&data[..head_len], request.headers)?;
+        let (request_line, all_headers, malformed_lines) =
+            self.read_head(&data[..head_len], request.headers)?;
         if request_line.len() > self.config.max_request_line_length {
             return Err(Http1ParseError::InvalidRequestLine(format!(
                 "Request line too long: {} bytes",
@@ -169,6 +174,7 @@ impl Http1Parser {
             accept_language: header_value(&headers, "accept-language"),
             raw_request_line: request_line.to_string(),
             headers,
+            malformed_lines,
             cookies,
             referer,
         }))
@@ -188,7 +194,8 @@ impl Http1Parser {
         // No reason phrase on the wire is an empty one.
         let reason_phrase = response.reason.unwrap_or_default().to_string();
 
-        let (status_line, headers) = self.read_head(&data[..head_len], response.headers)?;
+        let (status_line, headers, malformed_lines) =
+            self.read_head(&data[..head_len], response.headers)?;
 
         Ok(Some(Http1Response {
             version: version(minor, status_line)?,
@@ -200,58 +207,49 @@ impl Http1Parser {
             content_type: header_value(&headers, "content-type"),
             raw_status_line: status_line.to_string(),
             headers,
+            malformed_lines,
         }))
     }
 
     /// Reads the first line and the header lines of a complete head, next to what httparse
-    /// parsed: line limits, header lines httparse skipped as invalid, and the header list.
+    /// parsed: line limits, the header list, and the header lines httparse skipped as invalid.
     fn read_head<'d>(
         &self,
         head: &'d [u8],
         parsed: &[httparse::Header<'_>],
-    ) -> Result<(&'d str, Vec<HttpHeader>), Http1ParseError> {
+    ) -> Result<(&'d str, Vec<HttpHeader>, Vec<MalformedHeaderLine>), Http1ParseError> {
         let mut lines = head_lines(head);
         let first_line = lines.next().ok_or(Http1ParseError::IncompleteData)?;
         let first_line =
             std::str::from_utf8(first_line).map_err(|_| Http1ParseError::InvalidUtf8)?;
 
-        let mut skipped = None;
+        let mut headers = Vec::with_capacity(parsed.len());
+        let mut malformed_lines = Vec::new();
         let mut next_parsed = parsed.iter().peekable();
         for line in lines {
             if line.len() > self.config.max_header_length {
                 return Err(Http1ParseError::HeaderTooLong(line.len()));
             }
-            match next_parsed.peek() {
-                Some(header) if is_line_of(line, header) => {
-                    next_parsed.next();
+            match next_parsed.next_if(|header| is_line_of(line, header)) {
+                // A value outside UTF-8 (RFC 9110 obs-text) is kept, its bytes replaced.
+                Some(header) => headers.push(HttpHeader {
+                    name: header.name.to_string(),
+                    value: Some(String::from_utf8_lossy(header.value).trim().to_string()),
+                    position: headers.len(),
+                    source: HeaderSource::Http1Line,
+                }),
+                None if self.config.strict_parsing => {
+                    return Err(Http1ParseError::MalformedHeader(
+                        String::from_utf8_lossy(line).into_owned(),
+                    ));
                 }
-                _ => {
-                    skipped.get_or_insert(line);
-                }
+                None => malformed_lines.push(MalformedHeaderLine {
+                    line: String::from_utf8_lossy(line).into_owned(),
+                    position: headers.len(),
+                }),
             }
         }
-        if let (true, Some(line)) = (self.config.strict_parsing, skipped) {
-            return Err(Http1ParseError::MalformedHeader(
-                String::from_utf8_lossy(line).into_owned(),
-            ));
-        }
-
-        let headers = parsed
-            .iter()
-            .enumerate()
-            .map(|(position, header)| {
-                let value = std::str::from_utf8(header.value)
-                    .map_err(|_| Http1ParseError::InvalidUtf8)?
-                    .trim();
-                Ok(HttpHeader {
-                    name: header.name.to_string(),
-                    value: Some(value.to_string()),
-                    position,
-                    source: HeaderSource::Http1Line,
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        Ok((first_line, headers))
+        Ok((first_line, headers, malformed_lines))
     }
 
     /// HTTP/1.x cookie parsing - single cookie header with '; ' separation according to RFC 6265
@@ -281,9 +279,10 @@ fn head_lines(head: &[u8]) -> impl Iterator<Item = &[u8]> {
         .take_while(|line| !line.is_empty())
 }
 
-/// Whether a raw header line is the one httparse parsed as `header`.
+/// Whether a raw header line is the one httparse parsed as `header`: the name httparse returns
+/// is a slice of the same buffer, at the start of its line.
 fn is_line_of(line: &[u8], header: &httparse::Header<'_>) -> bool {
-    line.starts_with(header.name.as_bytes()) && line.get(header.name.len()) == Some(&b':')
+    std::ptr::eq(line.as_ptr(), header.name.as_ptr())
 }
 
 fn version(minor: u8, first_line: &str) -> Result<http::Version, Http1ParseError> {
