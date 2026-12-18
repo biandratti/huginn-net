@@ -17,7 +17,7 @@
         "user_agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0",
         "method": "GET",
         "uri": "/",
-        "raw_signature": null
+        "raw_signature": "2:user-agent,accept=[text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8],accept-language=[en-US,en;q=0.9],accept-encoding=[gzip, deflate, br, zstd],upgrade-insecure-requests=[1],sec-fetch-dest=[document],sec-fetch-mode=[navigate],sec-fetch-site=[none],priority=[u=0, i],te=[trailers]:Host,Connection,Accept-Charset,Keep-Alive:Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0"
       },
       "http_response": null
     }
