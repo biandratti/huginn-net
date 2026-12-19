@@ -140,6 +140,24 @@ pub(crate) fn header_blocks(
     Ok((!open).then_some(blocks))
 }
 
+/// Number of frames up to the end of the first request header block: the first HEADERS frame of
+/// a stream other than 0 and its CONTINUATION frames, through END_HEADERS.
+///
+/// `None` while no request has arrived or its header block is still open.
+#[cfg(feature = "akamai")]
+pub(crate) fn first_request_end(frames: &[Http2Frame]) -> Option<usize> {
+    let start = frames
+        .iter()
+        .position(|f| f.frame_type == Http2FrameType::Headers && f.stream_id > 0)?;
+    let stream_id = frames.get(start)?.stream_id;
+    let last = frames.iter().enumerate().skip(start).find(|(_, f)| {
+        f.stream_id == stream_id
+            && matches!(f.frame_type, Http2FrameType::Headers | Http2FrameType::Continuation)
+            && f.flags & FLAG_END_HEADERS != 0
+    })?;
+    last.0.checked_add(1)
+}
+
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).
 pub(crate) fn settings_pairs(payload: &[u8]) -> impl Iterator<Item = (u16, u32)> + '_ {
     payload.chunks_exact(6).filter_map(|pair| {

@@ -1,6 +1,8 @@
 use super::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
-use crate::http2::frames::{Http2Frame, Http2FrameType, header_blocks, settings_pairs};
+use crate::http2::frames::{
+    Http2Frame, Http2FrameType, first_request_end, header_blocks, settings_pairs,
+};
 use crate::http2::parser::Http2Parser;
 use loona_hpack::Decoder;
 
@@ -40,6 +42,11 @@ pub fn extract_akamai_fingerprint_from_bytes(
 /// This function analyzes HTTP/2 connection frames (SETTINGS, WINDOW_UPDATE, PRIORITY, HEADERS)
 /// to generate an Akamai fingerprint following the Blackhat EU 2017 specification.
 ///
+/// The fingerprint is made of the frames up to the end of the first request header block
+/// (HEADERS and its CONTINUATION frames). Later frames are ignored, so the result does not
+/// depend on how many of them the caller had already read. While that header block has not
+/// fully arrived, every frame is used and the pseudo-header order is empty.
+///
 /// # Parameters
 /// - `frames`: Slice of HTTP/2 frames captured from the connection start
 ///
@@ -62,6 +69,9 @@ pub fn extract_akamai_fingerprint_from_bytes(
 pub fn extract_akamai_fingerprint(
     frames: &[Http2Frame],
 ) -> Result<AkamaiFingerprint, HuginnNetHttpError> {
+    let frames = first_request_end(frames)
+        .and_then(|end| frames.get(..end))
+        .unwrap_or(frames);
     let settings = extract_settings_parameters(frames);
     if settings.is_empty() {
         return Err(HuginnNetHttpError::NoSettingsFrame);

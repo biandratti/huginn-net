@@ -80,7 +80,9 @@ use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
 
 let mut extractor = Http2FingerprintExtractor::new();
 
-// Add HTTP/2 data incrementally (handles connection preface automatically)
+// Add the client bytes as they arrive, from the start of the connection (the preface is
+// skipped). The fingerprint is ready once the first request HEADERS has arrived, however
+// the bytes were split.
 extractor.add_bytes(&http2_data)?;
 
 if let Some(fingerprint) = extractor.get_fingerprint() {

@@ -229,3 +229,34 @@ fn test_parse_settings_incomplete_setting() {
     assert_eq!(settings.len(), 1);
     assert_eq!(settings[0].id, SettingId::HeaderTableSize);
 }
+
+#[test]
+fn test_frames_after_the_first_request_are_not_part_of_the_fingerprint() {
+    let settings = Http2Frame::new(0x4, 0, 0, vec![0x00, 0x01, 0x00, 0x01, 0x00, 0x00]);
+    let window_update = Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x03, 0xE8]);
+    // :method GET, :scheme http, :path / with END_HEADERS
+    let request = Http2Frame::new(0x1, 0x4, 1, vec![0x82, 0x86, 0x84]);
+    let priority = Http2Frame::new(0x2, 0, 3, vec![0x00, 0x00, 0x00, 0x00, 200]);
+
+    let through_request = [settings.clone(), window_update.clone(), request.clone()];
+    let expected = "1:65536|1000|0|m,s,p";
+    match extract_akamai_fingerprint(&through_request) {
+        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, expected),
+        Err(e) => panic!("{e}"),
+    }
+
+    // Frames a caller happened to read after the request change nothing.
+    let later_window_update = Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x00, 0x07]);
+    let with_later = [settings.clone(), request.clone(), priority.clone(), later_window_update];
+    match extract_akamai_fingerprint(&with_later) {
+        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, "1:65536|00|0|m,s,p"),
+        Err(e) => panic!("{e}"),
+    }
+
+    // Before the request, the same PRIORITY frame is part of it.
+    let with_earlier = [settings, window_update, priority, request];
+    match extract_akamai_fingerprint(&with_earlier) {
+        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, "1:65536|1000|3:0:0:201|m,s,p"),
+        Err(e) => panic!("{e}"),
+    }
+}

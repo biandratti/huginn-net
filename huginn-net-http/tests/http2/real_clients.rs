@@ -115,3 +115,73 @@ fn akamai_fingerprint_is_the_same_when_headers_continue() {
         }
     }
 }
+
+/// Offsets where each frame of a client stream ends.
+#[cfg(feature = "akamai")]
+fn frame_ends(bytes: &[u8]) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut pos = huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE.len();
+    while let Some(&[l0, l1, l2]) = bytes.get(pos..).and_then(|rest| rest.first_chunk::<3>()) {
+        let length = usize::from(l0) << 16 | usize::from(l1) << 8 | usize::from(l2);
+        pos = pos.saturating_add(9).saturating_add(length);
+        ends.push(pos.min(bytes.len()));
+    }
+    ends
+}
+
+/// Feeds `bytes` to the incremental extractor in pieces that end at `cuts`.
+#[cfg(feature = "akamai")]
+fn incremental(bytes: &[u8], cuts: &[usize]) -> Option<String> {
+    use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
+
+    let mut extractor = Http2FingerprintExtractor::new();
+    let mut start = 0usize;
+    for &end in cuts.iter().chain(std::iter::once(&bytes.len())) {
+        if end <= start {
+            continue;
+        }
+        if let Err(e) = extractor.add_bytes(&bytes[start..end]) {
+            panic!("add_bytes failed after {end} bytes: {e}");
+        }
+        start = end;
+    }
+    extractor.get_fingerprint().map(|fp| fp.fingerprint.clone())
+}
+
+#[cfg(feature = "akamai")]
+#[test]
+fn incremental_extractor_gives_the_same_result_when_frames_arrive_separately() {
+    for (pcap, expected) in AKAMAI {
+        let bytes = client_stream(pcap);
+        let ends = frame_ends(&bytes);
+        // SETTINGS and WINDOW_UPDATE in one read, the request in the next: browsers write them
+        // as two TLS records.
+        let Some(&before_headers) = ends.get(1) else {
+            panic!("{pcap}: fewer than two frames");
+        };
+        let cases: [(&str, Vec<usize>); 3] = [
+            ("settings and window update, then the request", vec![before_headers]),
+            ("byte by byte", (1..bytes.len()).collect()),
+            ("one read per frame", ends),
+        ];
+        for (how, cuts) in cases {
+            assert_eq!(incremental(&bytes, &cuts).as_deref(), Some(*expected), "{pcap}: {how}");
+        }
+    }
+}
+
+#[cfg(feature = "akamai")]
+#[test]
+fn incremental_extractor_waits_for_the_end_of_a_continued_header_block() {
+    use crate::captures::split_first_headers;
+
+    for (pcap, expected) in AKAMAI {
+        let stream = client_stream(pcap);
+        let Some(split) = split_first_headers(&stream, 10) else {
+            panic!("{pcap}: header block shorter than 10 bytes");
+        };
+        // Every frame in its own read: HEADERS without END_HEADERS arrives alone.
+        let ends = frame_ends(&split);
+        assert_eq!(incremental(&split, &ends).as_deref(), Some(*expected), "{pcap}");
+    }
+}

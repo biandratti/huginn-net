@@ -14,6 +14,10 @@ pub enum HuginnNetHttpError {
     #[error("No SETTINGS frame found in captured frames")]
     NoSettingsFrame,
 
+    /// The first HTTP/2 request did not arrive within the bytes an extractor keeps.
+    #[error("No complete request HEADERS in the first {0} bytes")]
+    NoRequestHeaders(usize),
+
     /// Malformed pseudo-headers in an HTTP/2 HEADERS frame.
     #[error("Malformed pseudo-headers in HEADERS frame: {0}")]
     MalformedPseudoHeaders(String),

@@ -179,7 +179,9 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
                     HuginnNetHttpError::UnsupportedProtocol(msg) => {
                         HuginnNetError::UnsupportedProtocol(msg)
                     }
-                    e @ (HuginnNetHttpError::InvalidConfig(_) | HuginnNetHttpError::Io(_)) => {
+                    e @ (HuginnNetHttpError::InvalidConfig(_)
+                    | HuginnNetHttpError::Io(_)
+                    | HuginnNetHttpError::NoRequestHeaders(_)) => {
                         HuginnNetError::Parse(e.to_string())
                     }
                     HuginnNetHttpError::NoSettingsFrame => {
@@ -272,7 +274,9 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
                     HuginnNetHttpError::UnsupportedProtocol(msg) => {
                         HuginnNetError::UnsupportedProtocol(msg)
                     }
-                    e @ (HuginnNetHttpError::InvalidConfig(_) | HuginnNetHttpError::Io(_)) => {
+                    e @ (HuginnNetHttpError::InvalidConfig(_)
+                    | HuginnNetHttpError::Io(_)
+                    | HuginnNetHttpError::NoRequestHeaders(_)) => {
                         HuginnNetError::Parse(e.to_string())
                     }
                     HuginnNetHttpError::NoSettingsFrame => {
