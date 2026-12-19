@@ -75,36 +75,33 @@ fn test_parse_request_without_referer() {
 }
 
 #[test]
-fn test_cookie_and_referer_excluded_from_headers_list() {
+fn test_cookie_and_referer_stay_in_headers_at_their_place() {
     let parser = Http1Parser::new();
     let data = b"GET /page HTTP/1.1\r\nHost: example.com\r\nCookie: session=abc123\r\nReferer: https://google.com\r\nUser-Agent: test-browser\r\nAccept: text/html\r\n\r\n";
 
     let request = unwrap_parser_result(parser.parse_request(data));
 
+    // The parsed copies.
     assert_eq!(request.cookies.len(), 1);
     assert_eq!(request.cookies[0].name, "session");
     assert_eq!(request.cookies[0].value, Some("abc123".to_string()));
     assert_eq!(request.referer, Some("https://google.com".to_string()));
 
-    let header_names: Vec<String> = request
+    let headers: Vec<(&str, Option<&str>, usize)> = request
         .headers
         .iter()
-        .map(|h| h.name.to_lowercase())
+        .map(|h| (h.name.as_str(), h.value.as_deref(), h.position))
         .collect();
-    assert!(
-        !header_names.contains(&"cookie".to_string()),
-        "Cookie header should not be in headers list"
+    assert_eq!(
+        headers,
+        [
+            ("Host", Some("example.com"), 0),
+            ("Cookie", Some("session=abc123"), 1),
+            ("Referer", Some("https://google.com"), 2),
+            ("User-Agent", Some("test-browser"), 3),
+            ("Accept", Some("text/html"), 4),
+        ]
     );
-    assert!(
-        !header_names.contains(&"referer".to_string()),
-        "Referer header should not be in headers list"
-    );
-
-    assert!(header_names.contains(&"host".to_string()));
-    assert!(header_names.contains(&"user-agent".to_string()));
-    assert!(header_names.contains(&"accept".to_string()));
-
-    assert_eq!(request.headers.len(), 3);
 }
 
 #[test]

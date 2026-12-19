@@ -128,7 +128,7 @@ impl Http1Parser {
             return Err(Http1ParseError::IncompleteData);
         };
 
-        let (request_line, all_headers, malformed_lines) =
+        let (request_line, headers, malformed_lines) =
             self.read_head(&data[..head_len], request.headers)?;
         if request_line.len() > self.config.max_request_line_length {
             return Err(Http1ParseError::InvalidRequestLine(format!(
@@ -140,7 +140,7 @@ impl Http1Parser {
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
         let cookies = if self.config.parse_cookies {
             parse_cookie_values(
-                all_headers
+                headers
                     .iter()
                     .filter(|h| is(h, "cookie"))
                     .filter_map(|h| h.value.as_deref()),
@@ -148,15 +148,11 @@ impl Http1Parser {
         } else {
             Vec::new()
         };
-        let referer = all_headers
+        let referer = headers
             .iter()
             .rev()
             .find(|h| is(h, "referer"))
             .and_then(|h| h.value.clone());
-        let headers: Vec<HttpHeader> = all_headers
-            .into_iter()
-            .filter(|h| !is(h, "cookie") && !is(h, "referer"))
-            .collect();
 
         Ok(Some(Http1Request {
             method: method.to_string(),

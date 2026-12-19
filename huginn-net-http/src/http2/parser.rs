@@ -166,11 +166,6 @@ impl Http2Parser {
             .rev()
             .find(|h| is(h, "referer"))
             .and_then(|h| h.value.clone());
-        let headers: Vec<HttpHeader> = stream
-            .headers
-            .into_iter()
-            .filter(|h| !is(h, "cookie") && !is(h, "referer"))
-            .collect();
 
         Ok(Some(Http2Request {
             method,
@@ -178,7 +173,7 @@ impl Http2Parser {
             authority: stream.authority,
             scheme: stream.scheme,
             version: http::Version::V20,
-            headers,
+            headers: stream.headers,
             cookies,
             referer,
             stream_id,

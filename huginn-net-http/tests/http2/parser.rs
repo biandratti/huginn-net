@@ -844,7 +844,7 @@ fn test_empty_payload_frames() {
 }
 
 #[test]
-fn test_cookie_and_referer_excluded_from_headers_list_http2() {
+fn test_cookie_and_referer_stay_in_headers_at_their_place_http2() {
     let data = request_with_fields(&[
         ("cookie", "session=abc123"),
         ("referer", "https://google.com"),
@@ -863,7 +863,7 @@ fn test_cookie_and_referer_excluded_from_headers_list_http2() {
     assert_eq!(cookies, pairs(&[("session", Some("abc123"))]));
     assert_eq!(request.referer.as_deref(), Some("https://google.com"));
     let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
-    assert_eq!(names, ["user-agent", "accept"]);
+    assert_eq!(names, ["cookie", "referer", "user-agent", "accept"]);
 }
 
 // HEADERS flags (RFC 9113 section 6.2).
