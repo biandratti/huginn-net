@@ -113,8 +113,9 @@ impl Http2FingerprintExtractor {
             return Ok(None);
         }
 
+        // Only the bytes that still fit under the limit are taken.
         let room = Self::MAX_CAPTURED_BYTES.saturating_sub(self.received);
-        let data = data.get(..room).unwrap_or(data);
+        let (data, _over_the_limit) = data.split_at(data.len().min(room));
         self.received = self.received.saturating_add(data.len());
         self.pending.extend_from_slice(data);
 

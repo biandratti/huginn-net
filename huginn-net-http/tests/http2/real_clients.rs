@@ -71,24 +71,69 @@ fn p0f_parser_does_not_share_hpack_state_between_connections() {
     }
 }
 
+/// One client of `tests/snapshots/akamai_real_clients.json`: the complete Akamai fingerprint of
+/// a capture, hand-maintained.
 #[cfg(feature = "akamai")]
-const AKAMAI: &[(&str, &str)] = &[
-    ("http2-curl-8.5.pcap", "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"),
-    ("http2-chrome-157.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
-    ("http2-chromium-156.pcap", "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"),
-    ("http2-firefox-159.pcap", "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s"),
-];
+#[derive(serde::Deserialize)]
+struct AkamaiClient {
+    name: String,
+    pcap: String,
+    expected_fingerprint: AkamaiExpected,
+}
+
+#[cfg(feature = "akamai")]
+#[derive(serde::Deserialize)]
+struct AkamaiExpected {
+    signature: String,
+    settings: Vec<String>,
+    window_update: u32,
+    priority_frames_count: usize,
+    pseudo_header_order: Vec<String>,
+}
+
+#[cfg(feature = "akamai")]
+fn akamai_clients() -> Vec<AkamaiClient> {
+    let path = "tests/snapshots/akamai_real_clients.json";
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    serde_json::from_str(&data).unwrap_or_else(|e| panic!("parse {path}: {e}"))
+}
+
+/// `(pcap, fingerprint)` of every real client.
+#[cfg(feature = "akamai")]
+fn akamai_signatures() -> Vec<(String, String)> {
+    akamai_clients()
+        .into_iter()
+        .map(|client| (client.pcap, client.expected_fingerprint.signature))
+        .collect()
+}
 
 #[cfg(feature = "akamai")]
 #[test]
-fn akamai_fingerprints_of_real_clients_unchanged() {
+fn akamai_golden_snapshots_of_real_clients() {
     use huginn_net_http::akamai_extractor::extract_akamai_fingerprint_from_bytes;
 
-    for (pcap, expected) in AKAMAI {
-        match extract_akamai_fingerprint_from_bytes(&client_stream(pcap)) {
-            Ok(fp) => assert_eq!(fp.fingerprint, *expected, "{pcap}"),
-            Err(e) => panic!("{pcap}: {e}"),
-        }
+    let clients = akamai_clients();
+    assert_eq!(clients.len(), CLIENTS.len(), "one snapshot per capture");
+    for AkamaiClient { name, pcap, expected_fingerprint: expected } in clients {
+        let actual = match extract_akamai_fingerprint_from_bytes(&client_stream(&pcap)) {
+            Ok(fingerprint) => fingerprint,
+            Err(e) => panic!("{name}: {e}"),
+        };
+        let settings: Vec<String> = actual.settings.iter().map(ToString::to_string).collect();
+        let pseudo_headers: Vec<String> = actual
+            .pseudo_header_order
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(actual.fingerprint, expected.signature, "{name}: signature");
+        assert_eq!(settings, expected.settings, "{name}: settings");
+        assert_eq!(actual.window_update, expected.window_update, "{name}: window update");
+        assert_eq!(
+            actual.priority_frames.len(),
+            expected.priority_frames_count,
+            "{name}: priority frames"
+        );
+        assert_eq!(pseudo_headers, expected.pseudo_header_order, "{name}: pseudo-header order");
     }
 }
 
@@ -101,7 +146,7 @@ fn akamai_fingerprint_is_the_same_when_headers_continue() {
     // A client may send the header block as HEADERS + CONTINUATION (RFC 9113 section 4.3),
     // split anywhere, even inside a pseudo-header. Pseudo-headers come first, so the first 48
     // bytes of the block cover them in every client.
-    for (pcap, expected) in AKAMAI {
+    for (pcap, expected) in &akamai_signatures() {
         let stream = client_stream(pcap);
         let splits: Vec<Vec<u8>> = (1..=48)
             .map_while(|cut| split_first_headers(&stream, cut))
@@ -151,7 +196,7 @@ fn incremental(bytes: &[u8], cuts: &[usize]) -> Option<String> {
 #[cfg(feature = "akamai")]
 #[test]
 fn incremental_extractor_gives_the_same_result_when_frames_arrive_separately() {
-    for (pcap, expected) in AKAMAI {
+    for (pcap, expected) in &akamai_signatures() {
         let bytes = client_stream(pcap);
         let ends = frame_ends(&bytes);
         // SETTINGS and WINDOW_UPDATE in one read, the request in the next: browsers write them
@@ -165,7 +210,11 @@ fn incremental_extractor_gives_the_same_result_when_frames_arrive_separately() {
             ("one read per frame", ends),
         ];
         for (how, cuts) in cases {
-            assert_eq!(incremental(&bytes, &cuts).as_deref(), Some(*expected), "{pcap}: {how}");
+            assert_eq!(
+                incremental(&bytes, &cuts).as_deref(),
+                Some(expected.as_str()),
+                "{pcap}: {how}"
+            );
         }
     }
 }
@@ -175,13 +224,13 @@ fn incremental_extractor_gives_the_same_result_when_frames_arrive_separately() {
 fn incremental_extractor_waits_for_the_end_of_a_continued_header_block() {
     use crate::captures::split_first_headers;
 
-    for (pcap, expected) in AKAMAI {
+    for (pcap, expected) in &akamai_signatures() {
         let stream = client_stream(pcap);
         let Some(split) = split_first_headers(&stream, 10) else {
             panic!("{pcap}: header block shorter than 10 bytes");
         };
         // Every frame in its own read: HEADERS without END_HEADERS arrives alone.
         let ends = frame_ends(&split);
-        assert_eq!(incremental(&split, &ends).as_deref(), Some(*expected), "{pcap}");
+        assert_eq!(incremental(&split, &ends).as_deref(), Some(expected.as_str()), "{pcap}");
     }
 }

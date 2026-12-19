@@ -1,0 +1,46 @@
+[
+  {
+    "name": "curl 8.5",
+    "pcap": "http2-curl-8.5.pcap",
+    "expected_fingerprint": {
+      "signature": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p",
+      "settings": ["MAX_CONCURRENT_STREAMS: 100", "INITIAL_WINDOW_SIZE: 10485760", "ENABLE_PUSH: 0"],
+      "window_update": 1048510465,
+      "priority_frames_count": 0,
+      "pseudo_header_order": ["m", "s", "a", "p"]
+    }
+  },
+  {
+    "name": "Chrome 157 (headless)",
+    "pcap": "http2-chrome-157.pcap",
+    "expected_fingerprint": {
+      "signature": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p",
+      "settings": ["HEADER_TABLE_SIZE: 65536", "ENABLE_PUSH: 0", "INITIAL_WINDOW_SIZE: 6291456", "MAX_HEADER_LIST_SIZE: 262144"],
+      "window_update": 15663105,
+      "priority_frames_count": 0,
+      "pseudo_header_order": ["m", "a", "s", "p"]
+    }
+  },
+  {
+    "name": "Chromium 156 (headless)",
+    "pcap": "http2-chromium-156.pcap",
+    "expected_fingerprint": {
+      "signature": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p",
+      "settings": ["HEADER_TABLE_SIZE: 65536", "ENABLE_PUSH: 0", "INITIAL_WINDOW_SIZE: 6291456", "MAX_HEADER_LIST_SIZE: 262144"],
+      "window_update": 15663105,
+      "priority_frames_count": 0,
+      "pseudo_header_order": ["m", "a", "s", "p"]
+    }
+  },
+  {
+    "name": "Firefox 159",
+    "pcap": "http2-firefox-159.pcap",
+    "expected_fingerprint": {
+      "signature": "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s",
+      "settings": ["HEADER_TABLE_SIZE: 65536", "ENABLE_PUSH: 0", "INITIAL_WINDOW_SIZE: 131072", "MAX_FRAME_SIZE: 16384"],
+      "window_update": 12517377,
+      "priority_frames_count": 0,
+      "pseudo_header_order": ["m", "p", "a", "s"]
+    }
+  }
+]
