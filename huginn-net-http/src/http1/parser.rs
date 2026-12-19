@@ -29,7 +29,6 @@ pub struct Http1Request {
     pub uri: String,
     pub version: http::Version,
     pub headers: Vec<HttpHeader>,
-    /// Header lines that are not valid headers, in wire order. Empty for a well-formed request.
     pub malformed_lines: Vec<MalformedHeaderLine>,
     pub cookies: Vec<HttpCookie>,
     pub referer: Option<String>,
@@ -48,7 +47,6 @@ pub struct Http1Response {
     pub status_code: u16,
     pub reason_phrase: String,
     pub headers: Vec<HttpHeader>,
-    /// Header lines that are not valid headers, in wire order. Empty for a well-formed response.
     pub malformed_lines: Vec<MalformedHeaderLine>,
     pub content_length: Option<usize>,
     pub transfer_encoding: Option<String>,
@@ -108,8 +106,6 @@ impl Http1Parser {
     }
 
     pub fn with_config(config: Http1Config) -> Self {
-        // Clients are observed, not served: skip bad header lines instead of rejecting the
-        // message (strict_parsing rejects them later), and accept extra spaces in the first line.
         let mut wire = httparse::ParserConfig::default();
         wire.allow_multiple_spaces_in_request_line_delimiters(true)
             .allow_multiple_spaces_in_response_status_delimiters(true)

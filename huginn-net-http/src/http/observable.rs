@@ -47,7 +47,6 @@ pub struct ObservableHttpRequest {
     pub lang: Option<String>,
     pub user_agent: Option<String>,
     pub headers: Vec<HttpHeader>,
-    /// HTTP/1 header lines that are not valid headers; always empty for HTTP/2.
     pub malformed_lines: Vec<MalformedHeaderLine>,
     pub cookies: Vec<HttpCookie>,
     pub referer: Option<String>,
@@ -59,7 +58,6 @@ pub struct ObservableHttpRequest {
 pub struct ObservableHttpResponse {
     pub matching: HttpResponseObservation,
     pub headers: Vec<HttpHeader>,
-    /// HTTP/1 header lines that are not valid headers; always empty for HTTP/2.
     pub malformed_lines: Vec<MalformedHeaderLine>,
     pub status_code: Option<u16>,
 }

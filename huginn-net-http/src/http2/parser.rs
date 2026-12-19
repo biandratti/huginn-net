@@ -88,7 +88,6 @@ pub enum Http2ParseError {
     MissingRequiredHeaders,
     IncompleteFrame,
     HpackDecodingFailed,
-    /// The decoded header list is larger than `Http2Config::max_header_list_size` (the limit).
     HeaderListTooLarge(usize),
 }
 
