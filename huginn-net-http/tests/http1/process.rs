@@ -141,3 +141,21 @@ fn test_malformed_header_line_reaches_the_observation() {
     assert_eq!(request.malformed_lines.len(), 1);
     assert_eq!(request.malformed_lines[0].line, "Host : example.com");
 }
+
+#[test]
+fn test_cookie_and_referer_are_in_the_signature_at_their_place() {
+    let parser = http1_parser::Http1Parser::new();
+    let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nReferer: https://example.org/\r\nAccept: */*\r\nCookie: session=abc123\r\n\r\n";
+
+    let request = match parse_http1_request(data, &parser) {
+        Ok(Some(request)) => request,
+        other => panic!("request must parse, got {other:?}"),
+    };
+    // Both are optional headers in p0f: the name with `?`, never the value.
+    assert_eq!(
+        request.to_string(),
+        "1:Host,?Referer,Accept=[*/*],?Cookie:User-Agent,Connection,Accept-Encoding,Accept-Language,Accept-Charset,Keep-Alive:???"
+    );
+    assert_eq!(request.referer.as_deref(), Some("https://example.org/"));
+    assert_eq!(request.cookies.len(), 1);
+}

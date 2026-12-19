@@ -46,9 +46,12 @@ pub struct ObservableHttpRequest {
     pub matching: HttpRequestObservation,
     pub lang: Option<String>,
     pub user_agent: Option<String>,
+    /// Every header of the request in wire order, `Cookie` and `Referer` included.
     pub headers: Vec<HttpHeader>,
     pub malformed_lines: Vec<MalformedHeaderLine>,
+    /// The cookies of every `Cookie` header, parsed. The headers themselves are in `headers`.
     pub cookies: Vec<HttpCookie>,
+    /// Value of the `Referer` header, which is also in `headers`.
     pub referer: Option<String>,
     pub method: Option<String>,
     pub uri: Option<String>,
