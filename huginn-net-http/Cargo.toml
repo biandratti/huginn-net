@@ -22,8 +22,8 @@ akamai = ["dep:sha2"]
 
 [dependencies]
 crossbeam-channel = { workspace = true }
-hpack-patched = { workspace = true }
-lazy_static = { workspace = true }
+httparse = { workspace = true }
+loona-hpack = { workspace = true }
 pcap-file = { workspace = true }
 pnet = { workspace = true }
 serde = { workspace = true, optional = true }

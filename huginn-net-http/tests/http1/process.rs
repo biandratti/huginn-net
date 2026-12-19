@@ -1,8 +1,6 @@
 use huginn_net_http::http;
 use huginn_net_http::http::Header;
-use huginn_net_http::http1_process::{
-    has_complete_headers, parse_http1_request, parse_http1_response,
-};
+use huginn_net_http::http1_process::{parse_http1_request, parse_http1_response};
 use huginn_net_http::{http_common, http1_parser};
 
 #[test]
@@ -130,37 +128,16 @@ fn test_params_without_a_match_cannot_be_dishonest_or_generic() {
 }
 
 #[test]
-fn test_incomplete_headers() {
-    let data = b"GET /path HTTP/1.1\r\nHost: example.com\r\n";
-    assert!(!has_complete_headers(data));
-}
+fn test_malformed_header_line_reaches_the_observation() {
+    let parser = http1_parser::Http1Parser::new();
+    let data = b"GET / HTTP/1.1\r\nHost : example.com\r\nAccept: */*\r\n\r\n";
 
-#[test]
-fn test_complete_headers() {
-    let data = b"GET /path HTTP/1.1\r\nHost: example.com\r\nCookie: session=abc\r\n\r\n";
-    assert!(has_complete_headers(data));
-}
-
-#[test]
-fn test_complete_headers_with_body() {
-    let data = b"GET /path HTTP/1.1\r\nHost: example.com\r\n\r\nbody data here";
-    assert!(has_complete_headers(data));
-}
-
-#[test]
-fn test_empty_data() {
-    let data = b"";
-    assert!(!has_complete_headers(data));
-}
-
-#[test]
-fn test_too_short_data() {
-    let data = b"GET";
-    assert!(!has_complete_headers(data));
-}
-
-#[test]
-fn test_response_headers() {
-    let data = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nSet-Cookie: id=123\r\n\r\n";
-    assert!(has_complete_headers(data));
+    let request = match parse_http1_request(data, &parser) {
+        Ok(Some(request)) => request,
+        other => panic!("request must parse, got {other:?}"),
+    };
+    // The signature only has the valid header; the line httparse skipped is still visible.
+    assert_eq!(request.matching.horder.len(), 1);
+    assert_eq!(request.malformed_lines.len(), 1);
+    assert_eq!(request.malformed_lines[0].line, "Host : example.com");
 }

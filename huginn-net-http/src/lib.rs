@@ -37,9 +37,9 @@
 //! invoked from `process_tcp_packet` regardless of the other features.
 //!
 //! The always-on raw parsers (`parse_http1_request`, `parse_http2_request`,
-//! `Http1Processor`, `Http2Processor`, the `HttpParser`/`HttpProcessor`
-//! traits) and the `HttpMatcher` trait surface stay compiled regardless of
-//! the feature set so external consumers can keep using them.
+//! `Http1Processor`, `Http2Processor`) and the `HttpMatcher` trait surface
+//! stay compiled regardless of the feature set so external consumers can keep
+//! using them.
 //!
 //! Common opt-in examples:
 //!
@@ -85,21 +85,14 @@ pub mod shared;
 // Top-level re-exports
 // ---------------------------------------------------------------------------
 #[cfg(feature = "akamai")]
-pub use akamai::extractor::{
-    calculate_frames_bytes_consumed, extract_akamai_fingerprint,
-    extract_akamai_fingerprint_from_bytes,
-};
+pub use akamai::extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
 #[cfg(feature = "akamai")]
 pub use akamai::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 pub use analyzer::HuginnNetHttp;
 pub use error::*;
 pub use filter::*;
-pub use http::common::HttpProcessor;
 pub use http::observable::*;
-pub use http1::process::{
-    Http1Processor, build_absent_headers_from_new_parser, convert_headers_to_http_format,
-    parse_http1_request,
-};
+pub use http1::process::{Http1Processor, parse_http1_request};
 #[cfg(feature = "akamai")]
 pub use http2::Http2FingerprintExtractor;
 pub use http2::process::{Http2Processor, parse_http2_request};

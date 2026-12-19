@@ -28,6 +28,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **HTTP/1.x & HTTP/2** - Support for both major protocol versions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed HTTP headers, header ordering, language preferences, and other observable signals for custom fingerprinting and analysis
+- **Anomalies kept** - HTTP/1 header lines that are not valid headers (`Host : a`, a line without a colon) are left out of the signature but reported in `malformed_lines`, with their place among the headers
 - **Extensible fingerprinting** - Build custom fingerprints using typed observable data (`ObservableHttpRequest`, `ObservableHttpResponse`) without being limited to predefined p0f signatures
 
 ## Features

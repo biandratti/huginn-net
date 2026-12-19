@@ -1,4 +1,4 @@
-use super::common::{HttpCookie, HttpHeader};
+use super::common::{HttpCookie, HttpHeader, MalformedHeaderLine};
 use super::{Header, Version};
 use core::fmt;
 use std::fmt::Formatter;
@@ -47,6 +47,7 @@ pub struct ObservableHttpRequest {
     pub lang: Option<String>,
     pub user_agent: Option<String>,
     pub headers: Vec<HttpHeader>,
+    pub malformed_lines: Vec<MalformedHeaderLine>,
     pub cookies: Vec<HttpCookie>,
     pub referer: Option<String>,
     pub method: Option<String>,
@@ -57,6 +58,7 @@ pub struct ObservableHttpRequest {
 pub struct ObservableHttpResponse {
     pub matching: HttpResponseObservation,
     pub headers: Vec<HttpHeader>,
+    pub malformed_lines: Vec<MalformedHeaderLine>,
     pub status_code: Option<u16>,
 }
 

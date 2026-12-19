@@ -28,7 +28,6 @@ tracing = { workspace = true }
 [dev-dependencies]
 huginn-net-http = { workspace = true, features = ["full"] }
 huginn-net-tcp = { workspace = true, features = ["full"] }
-lazy_static = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

@@ -1,8 +1,8 @@
 use crate::error::HuginnNetHttpError;
-use crate::http::common::HttpProcessor;
-use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
-use crate::http1::process as http1_process;
-use crate::http2::process as http2_process;
+#[cfg(feature = "p0f-request")]
+use crate::http::observable::ObservableHttpRequest;
+#[cfg(feature = "p0f-response")]
+use crate::http::observable::ObservableHttpResponse;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::shared::reassembly::{Head, StreamHead};
 use pnet::packet::Packet;
@@ -18,26 +18,6 @@ use ttl_cache::TtlCache;
 /// FlowKey: (Client IP, Server IP, Client Port, Server Port)
 pub type FlowKey = (IpAddr, IpAddr, u16, u16);
 
-use crate::http::common::HttpParser;
-
-/// Valid first bytes for an HTTP request payload.
-///
-/// Union of first letters of:
-/// - HTTP/1.x methods (RFC 7231): `GET, POST, PUT, DELETE, HEAD, OPTIONS, TRACE, CONNECT, PATCH`
-/// - WebDAV (RFC 4918): `PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK`
-/// - WebDAV Versioning (RFC 3253): `REPORT`
-/// - HTTP/2 connection preface (RFC 7540): `"PRI * HTTP/2.0..."` (starts with `P`)
-///
-/// Same fast-reject strategy used by nDPI's `http_fs = "CDGHLMOPRU"` table in
-/// `src/lib/protocols/http.c` (we additionally include `T` for `TRACE`).
-#[cfg(feature = "p0f-request")]
-const HTTP_REQUEST_FIRST_BYTES: &[u8] = b"CDGHLMOPRTU";
-
-/// Maximum legal frame length for an HTTP/2 frame using the default `SETTINGS_MAX_FRAME_SIZE`
-/// (RFC 7540 §6.5.2). Used to discriminate HTTP/2 frames from random binary noise.
-#[cfg(feature = "p0f-response")]
-const HTTP2_MAX_FRAME_LEN: u32 = 16384;
-
 /// Minimum payload size we attempt to parse. Below this we treat the data as
 /// incomplete and wait for more TCP segments; avoids paying the trait-dispatch
 /// cost on fragments that obviously can't contain an HTTP request or response.
@@ -45,8 +25,8 @@ const HTTP2_MAX_FRAME_LEN: u32 = 16384;
 const MIN_HTTP_PAYLOAD_LEN: usize = 4;
 
 /// Cheap pre-filter: does this payload plausibly start an HTTP request (or HTTP/2
-/// connection preface)? Rejects binary protocols (TLS, SSH, etc.) on flows tracked
-/// by `huginn-net-http` before reaching the trait-dispatched parser path.
+/// connection preface)? Both start with a method, so the first byte must be a token
+/// character (RFC 9110 section 5.6.2); binary protocols such as TLS fail here.
 ///
 /// Also rejects fragments smaller than `MIN_HTTP_PAYLOAD_LEN`, so callers don't
 /// need to do their own length guard; the function is self-validating.
@@ -55,39 +35,33 @@ fn looks_like_http_request(data: &[u8]) -> bool {
     if data.len() < MIN_HTTP_PAYLOAD_LEN {
         return false;
     }
-    HTTP_REQUEST_FIRST_BYTES.contains(&data[0])
+    crate::http1::parser::is_tchar(data[0])
 }
 
 /// Cheap pre-filter: does this payload plausibly start an HTTP response?
-/// - HTTP/1.x responses always start with the literal `"HTTP"` (then `/1.0` or `/1.1`).
-/// - HTTP/2 responses are sequences of frames with no magic prefix, so we accept any
-///   payload whose first 9 bytes look like a valid frame header (reasonable length and
-///   a known frame type byte). Same structural test used by
-///   `crate::http2::process::looks_like_http2_response`.
+/// HTTP/1.x responses start with `"HTTP"`; HTTP/2 responses have no magic prefix, so the first
+/// 9 bytes must look like a frame header.
 #[cfg(feature = "p0f-response")]
 fn looks_like_http_response(data: &[u8]) -> bool {
-    if data.starts_with(b"HTTP") {
-        return true;
-    }
-    if data.len() < 9 {
-        return false;
-    }
-    let frame_length = u32::from_be_bytes([0, data[0], data[1], data[2]]);
-    if frame_length > HTTP2_MAX_FRAME_LEN {
-        return false;
-    }
-    matches!(data[3], 0..=10)
+    data.starts_with(b"HTTP") || crate::http2::process::looks_like_http2_response(data)
 }
 
-/// HTTP parser that automatically detects and processes different HTTP versions
+/// HTTP/1 and HTTP/2 processors: each message goes to the one whose format it has.
+/// Empty when neither `p0f-request` nor `p0f-response` is enabled.
 pub struct HttpProcessors {
-    parsers: Vec<Box<dyn HttpParser + Send>>,
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    http1: crate::http1::process::Http1Processor,
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    http2: crate::http2::process::Http2Processor,
 }
 
 impl HttpProcessors {
     pub fn new() -> Self {
         Self {
-            parsers: vec![Box::new(Http1ParserAdapter::new()), Box::new(Http2ParserAdapter::new())],
+            #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+            http1: crate::http1::process::Http1Processor::new(),
+            #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+            http2: crate::http2::process::Http2Processor::new(),
         }
     }
 
@@ -95,109 +69,36 @@ impl HttpProcessors {
     #[cfg(feature = "p0f-request")]
     #[inline]
     pub fn parse_request(&self, data: &[u8]) -> Option<ObservableHttpRequest> {
-        // Fast-reject: skip the trait-dispatched parser loop for payloads that
-        // obviously can't start an HTTP request or HTTP/2 preface.
+        // Fast-reject payloads that cannot start an HTTP/1 request or the HTTP/2 preface.
         if !looks_like_http_request(data) {
             return None;
         }
-        for parser in &self.parsers {
-            if parser.can_parse(data) {
-                if let Some(result) = parser.parse_request(data) {
-                    return Some(result);
-                }
-            }
-        }
-        None
+        let parsed = if self.http1.can_process_request(data) {
+            self.http1.process_request(data)
+        } else if self.http2.can_process_request(data) {
+            self.http2.process_request(data)
+        } else {
+            return None;
+        };
+        parsed.ok().flatten()
     }
 
     /// Parse HTTP response data using the appropriate parser
     #[cfg(feature = "p0f-response")]
     #[inline]
     pub fn parse_response(&self, data: &[u8]) -> Option<ObservableHttpResponse> {
-        // Fast-reject: skip the parser loop for payloads that don't look like an
-        // HTTP/1.x response line or a valid HTTP/2 frame header.
+        // Fast-reject payloads that are neither an HTTP/1 status line nor an HTTP/2 frame.
         if !looks_like_http_response(data) {
             return None;
         }
-        for parser in &self.parsers {
-            if parser.can_parse(data) {
-                if let Some(result) = parser.parse_response(data) {
-                    return Some(result);
-                }
-            }
-        }
-        None
-    }
-
-    /// Get all supported HTTP versions
-    pub fn supported_versions(&self) -> Vec<crate::http::Version> {
-        self.parsers.iter().map(|p| p.supported_version()).collect()
-    }
-}
-
-/// Adapter that bridges HTTP/1.x processor to the unified HttpParser interface
-struct Http1ParserAdapter {
-    processor: http1_process::Http1Processor,
-}
-
-impl Http1ParserAdapter {
-    fn new() -> Self {
-        Self { processor: http1_process::Http1Processor::new() }
-    }
-}
-
-impl HttpParser for Http1ParserAdapter {
-    fn supported_version(&self) -> crate::http::Version {
-        crate::http::Version::V11
-    }
-
-    fn can_parse(&self, data: &[u8]) -> bool {
-        self.processor.can_process_request(data) || self.processor.can_process_response(data)
-    }
-
-    fn name(&self) -> &'static str {
-        "HTTP/1.x"
-    }
-
-    fn parse_request(&self, data: &[u8]) -> Option<ObservableHttpRequest> {
-        self.processor.process_request(data).ok().flatten()
-    }
-
-    fn parse_response(&self, data: &[u8]) -> Option<ObservableHttpResponse> {
-        self.processor.process_response(data).ok().flatten()
-    }
-}
-
-/// Adapter that bridges HTTP/2 processor to the unified HttpParser interface
-struct Http2ParserAdapter {
-    processor: http2_process::Http2Processor,
-}
-
-impl Http2ParserAdapter {
-    fn new() -> Self {
-        Self { processor: http2_process::Http2Processor::new() }
-    }
-}
-
-impl HttpParser for Http2ParserAdapter {
-    fn supported_version(&self) -> crate::http::Version {
-        crate::http::Version::V20
-    }
-
-    fn can_parse(&self, data: &[u8]) -> bool {
-        self.processor.can_process_request(data) || self.processor.can_process_response(data)
-    }
-
-    fn name(&self) -> &'static str {
-        "HTTP/2"
-    }
-
-    fn parse_request(&self, data: &[u8]) -> Option<ObservableHttpRequest> {
-        self.processor.process_request(data).ok().flatten()
-    }
-
-    fn parse_response(&self, data: &[u8]) -> Option<ObservableHttpResponse> {
-        self.processor.process_response(data).ok().flatten()
+        let parsed = if self.http1.can_process_response(data) {
+            self.http1.process_response(data)
+        } else if self.http2.can_process_response(data) {
+            self.http2.process_response(data)
+        } else {
+            return None;
+        };
+        parsed.ok().flatten()
     }
 }
 

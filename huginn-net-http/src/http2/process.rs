@@ -1,26 +1,14 @@
 use super::parser as http2_parser;
 use crate::error::HuginnNetHttpError;
-use crate::http;
-use crate::http::Header;
 use crate::http::common as http_common;
-use crate::http::common::HttpProcessor;
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
-use tracing::debug;
 
-/// HTTP/2 Protocol Processor
-///
-/// Implements the HttpProcessor trait for HTTP/2 protocol.
-/// Handles both request and response processing with proper protocol detection.
-/// Contains a parser instance that is created once and reused.
+pub use crate::http::common::extract_traffic_classification;
+
+/// Detects HTTP/2 requests and responses and turns them into observations.
 pub struct Http2Processor {
-    parser: http2_parser::Http2Parser<'static>,
-}
-
-impl Http2Processor {
-    pub fn new() -> Self {
-        Self { parser: http2_parser::Http2Parser::new() }
-    }
+    parser: http2_parser::Http2Parser,
 }
 
 impl Default for Http2Processor {
@@ -29,96 +17,56 @@ impl Default for Http2Processor {
     }
 }
 
-impl HttpProcessor for Http2Processor {
-    fn can_process_request(&self, data: &[u8]) -> bool {
-        // VERY SPECIFIC: HTTP/2 requests MUST start with exact connection preface
-        if data.len() < 24 {
-            // Minimum for preface
-            return false;
-        }
+impl Http2Processor {
+    pub fn new() -> Self {
+        Self { parser: http2_parser::Http2Parser::new() }
+    }
 
-        // SPECIFIC: Must start with exact HTTP/2 connection preface
+    /// A request starts with the connection preface (RFC 9113 section 3.4).
+    pub fn can_process_request(&self, data: &[u8]) -> bool {
         http2_parser::is_http2_traffic(data)
     }
 
-    fn can_process_response(&self, data: &[u8]) -> bool {
-        // VERY SPECIFIC: HTTP/2 responses are frame-based, not text-based
-        if data.len() < 9 {
-            // Minimum frame header size
-            return false;
-        }
-
-        // SPECIFIC: Must NOT look like HTTP/1.x first
-        let data_str = String::from_utf8_lossy(&data[..data.len().min(20)]);
-        if data_str.starts_with("HTTP/1.") {
-            return false;
-        }
-
-        // SPECIFIC: Must look like valid HTTP/2 frame
+    /// A response has no preface: its first bytes must look like a frame header.
+    pub fn can_process_response(&self, data: &[u8]) -> bool {
         looks_like_http2_response(data)
     }
 
-    fn has_complete_data(&self, data: &[u8]) -> bool {
-        has_complete_data(data)
-    }
-
-    fn process_request(
+    pub fn process_request(
         &self,
         data: &[u8],
     ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
         parse_http2_request(data, &self.parser)
     }
 
-    fn process_response(
+    pub fn process_response(
         &self,
         data: &[u8],
     ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
         parse_http2_response(data, &self.parser)
-    }
-
-    fn supported_version(&self) -> http::Version {
-        http::Version::V20
-    }
-
-    fn name(&self) -> &'static str {
-        "HTTP/2"
     }
 }
 
 pub fn convert_http2_request_to_observable(
     req: http2_parser::Http2Request,
 ) -> ObservableHttpRequest {
-    // Create map once for all lookups (only headers with values)
-    let mut headers_map = std::collections::HashMap::new();
-    for header in &req.headers {
-        if let Some(ref value) = header.value {
-            headers_map.insert(header.name.to_lowercase(), value.as_str());
-        }
-    }
-
-    let lang = headers_map
-        .get("accept-language")
-        .and_then(|accept_language| {
-            http_languages::get_highest_quality_language(accept_language.to_string())
-        });
-
-    let headers_in_order = convert_http2_headers_to_http_format(&req.headers, true);
-    let headers_absent = build_absent_headers_from_http2(&req.headers, true);
-
-    let user_agent = headers_map.get("user-agent").map(|s| s.to_string());
+    let user_agent = http_common::header_value(&req.headers, "user-agent");
+    let lang = http_common::header_value(&req.headers, "accept-language")
+        .and_then(http_languages::get_highest_quality_language);
 
     ObservableHttpRequest {
         matching: crate::observable::HttpRequestObservation {
             version: req.version,
-            horder: headers_in_order,
-            habsent: headers_absent,
+            horder: http_common::signature_headers(&req.headers, true, str::eq_ignore_ascii_case),
+            habsent: http_common::absent_headers(&req.headers, true),
             expsw: extract_traffic_classification(user_agent.as_deref()),
         },
         lang,
         user_agent,
         headers: req.headers,
-        cookies: req.cookies.clone(),
-        referer: req.referer.clone(),
+        malformed_lines: Vec::new(),
+        cookies: req.cookies,
+        referer: req.referer,
         method: Some(req.method),
         uri: Some(req.path),
     }
@@ -127,186 +75,51 @@ pub fn convert_http2_request_to_observable(
 pub fn convert_http2_response_to_observable(
     res: http2_parser::Http2Response,
 ) -> ObservableHttpResponse {
-    let headers_in_order = convert_http2_headers_to_http_format(&res.headers, false);
-    let headers_absent = build_absent_headers_from_http2(&res.headers, false);
-
     ObservableHttpResponse {
         matching: crate::observable::HttpResponseObservation {
             version: res.version,
-            horder: headers_in_order,
-            habsent: headers_absent,
+            horder: http_common::signature_headers(&res.headers, false, str::eq_ignore_ascii_case),
+            habsent: http_common::absent_headers(&res.headers, false),
             expsw: extract_traffic_classification(res.server.as_deref()),
         },
         headers: res.headers,
+        malformed_lines: Vec::new(),
         status_code: Some(res.status),
     }
 }
 
-fn convert_http2_headers_to_http_format(
-    headers: &[http_common::HttpHeader],
-    is_request: bool,
-) -> Vec<Header> {
-    let mut headers_in_order: Vec<Header> = Vec::with_capacity(headers.len());
-    let optional_list = if is_request {
-        http::request_optional_headers()
-    } else {
-        http::response_optional_headers()
-    };
-    let skip_value_list = if is_request {
-        http::request_skip_value_headers()
-    } else {
-        http::response_skip_value_headers()
-    };
-
-    // HTTP/2 header names are lowercase; the lists use HTTP/1 spelling.
-    for header in headers {
-        let in_list = |list: &[&str]| list.iter().any(|n| n.eq_ignore_ascii_case(&header.name));
-        if in_list(&optional_list) {
-            headers_in_order.push(Header::new(&header.name).optional());
-        } else if in_list(&skip_value_list) {
-            headers_in_order.push(Header::new(&header.name));
-        } else {
-            headers_in_order
-                .push(Header::new(&header.name).with_optional_value(header.value.clone()));
-        }
-    }
-
-    headers_in_order
-}
-
-fn build_absent_headers_from_http2(
-    headers: &[http_common::HttpHeader],
-    is_request: bool,
-) -> Vec<Header> {
-    let common_list: Vec<&str> = if is_request {
-        http::request_common_headers()
-    } else {
-        http::response_common_headers()
-    };
-
-    let current_headers: Vec<String> = headers.iter().map(|h| h.name.to_lowercase()).collect();
-
-    let mut headers_absent: Vec<Header> = Vec::with_capacity(common_list.len());
-    for header in &common_list {
-        if !current_headers.contains(&header.to_lowercase()) {
-            headers_absent.push(Header::new(header));
-        }
-    }
-    headers_absent
-}
-
 /// Parse HTTP/2 request and convert to ObservableHttpRequest
-///
-/// This function parses HTTP/2 request data and converts it to an ObservableHttpRequest
-/// that can be used for fingerprinting and analysis.
 pub fn parse_http2_request(
     data: &[u8],
-    parser: &http2_parser::Http2Parser<'_>,
+    parser: &http2_parser::Http2Parser,
 ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
-    match parser.parse_request(data) {
-        Ok(Some(req)) => {
-            let observable = convert_http2_request_to_observable(req);
-            Ok(Some(observable))
-        }
-        Ok(None) => {
-            debug!("Incomplete HTTP/2 request data");
-            Ok(None)
-        }
-        Err(e) => {
-            debug!("Failed to parse HTTP/2 request: {}", e);
-            Err(HuginnNetHttpError::Parse(format!("Failed to parse HTTP/2 request: {e}")))
-        }
-    }
+    http_common::observe(
+        parser.parse_request(data),
+        "HTTP/2 request",
+        convert_http2_request_to_observable,
+    )
 }
 
 fn parse_http2_response(
     data: &[u8],
-    parser: &http2_parser::Http2Parser<'_>,
+    parser: &http2_parser::Http2Parser,
 ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
-    match parser.parse_response(data) {
-        Ok(Some(res)) => {
-            let observable = convert_http2_response_to_observable(res);
-            Ok(Some(observable))
-        }
-        Ok(None) => {
-            debug!("Incomplete HTTP/2 response data");
-            Ok(None)
-        }
-        Err(e) => {
-            debug!("Failed to parse HTTP/2 response: {}", e);
-            Err(HuginnNetHttpError::Parse(format!("Failed to parse HTTP/2 response: {e}")))
-        }
-    }
+    http_common::observe(
+        parser.parse_response(data),
+        "HTTP/2 response",
+        convert_http2_response_to_observable,
+    )
 }
 
-pub fn extract_traffic_classification(value: Option<&str>) -> String {
-    value.unwrap_or("???").to_string()
-}
-
-/// Check if data looks like HTTP/2 response (frames without preface)
+/// Whether the data starts with something shaped like an HTTP/2 frame header (RFC 9113
+/// section 4.1): a length within the default `SETTINGS_MAX_FRAME_SIZE` of 16384 and a known
+/// frame type, the ten of RFC 9113 plus ALTSVC (10, RFC 7838). Responses carry no preface, so
+/// this is the only cheap test.
 pub fn looks_like_http2_response(data: &[u8]) -> bool {
-    if data.len() < 9 {
-        return false;
-    }
-
-    // HTTP/2 frame format: 3 bytes length + 1 byte type + 1 byte flags + 4 bytes stream_id
-    let frame_length = u32::from_be_bytes([0, data[0], data[1], data[2]]);
-    let frame_type = data[3];
-
-    // Check if frame length is more than the default max frame size
-    if frame_length > 16384 {
-        return false;
-    }
-
-    // Check if frame type is valid HTTP/2 frame type
-    // Common response frame types: HEADERS(1), DATA(0), SETTINGS(4), WINDOW_UPDATE(8)
-    matches!(frame_type, 0..=10)
-}
-
-/// Check if HTTP/2 data has complete frames for parsing
-pub fn has_complete_data(data: &[u8]) -> bool {
-    // For requests: Must have at least the connection preface
-    if data.starts_with(crate::http2_parser::HTTP2_CONNECTION_PREFACE) {
-        let frame_data = &data[crate::http2_parser::HTTP2_CONNECTION_PREFACE.len()..];
-        return has_complete_frames(frame_data);
-    }
-
-    // For responses: No preface, check frames directly
-    has_complete_frames(data)
-}
-
-/// Check if we have complete HTTP/2 frames (at least HEADERS frame)
-fn has_complete_frames(data: &[u8]) -> bool {
-    let mut remaining = data;
-
-    while remaining.len() >= 9 {
-        // Parse frame header (9 bytes)
-        let length = u32::from_be_bytes([0, remaining[0], remaining[1], remaining[2]]);
-        let frame_type_byte = remaining[3];
-        let _flags = remaining[4];
-        let stream_id =
-            u32::from_be_bytes([remaining[5], remaining[6], remaining[7], remaining[8]])
-                & 0x7FFF_FFFF;
-
-        // Check if frame is complete
-        let frame_total_size = match usize::try_from(9_u32.saturating_add(length)) {
-            Ok(size) => size,
-            Err(_) => return false, // Frame too large
-        };
-
-        if remaining.len() < frame_total_size {
-            return false; // Incomplete frame
+    match data {
+        [l0, l1, l2, frame_type, _, _, _, _, _, ..] => {
+            u32::from_be_bytes([0, *l0, *l1, *l2]) <= 16384 && *frame_type <= 10
         }
-
-        // Check if this is a HEADERS frame (type 0x1) with a valid stream ID
-        if frame_type_byte == 0x1 && stream_id > 0 {
-            // We need at least one complete HEADERS frame
-            return true;
-        }
-
-        // Move to next frame
-        remaining = &remaining[frame_total_size..];
+        _ => false,
     }
-
-    false
 }
