@@ -152,8 +152,6 @@ impl Http2Parser {
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
         let path = stream.path.ok_or(Http2ParseError::MissingRequiredHeaders)?;
 
-        // Cookie and Referer stay in `headers` at their place: p0f signatures list them
-        // (`?Cookie`, `?Referer`). `cookies` and `referer` are parsed copies.
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
         let cookies = parse_cookie_values(
             stream

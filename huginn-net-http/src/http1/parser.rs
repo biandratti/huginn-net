@@ -137,8 +137,6 @@ impl Http1Parser {
             )));
         }
 
-        // Cookie and Referer stay in `headers` at their place: p0f signatures list them
-        // (`?Cookie`, `?Referer`). `cookies` and `referer` are parsed copies.
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
         let cookies = if self.config.parse_cookies {
             parse_cookie_values(

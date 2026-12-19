@@ -863,7 +863,6 @@ fn test_cookie_and_referer_stay_in_headers_at_their_place_http2() {
     assert_eq!(cookies, pairs(&[("session", Some("abc123"))]));
     assert_eq!(request.referer.as_deref(), Some("https://google.com"));
     let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
-    // The header list keeps both, in wire order: p0f signatures list them.
     assert_eq!(names, ["cookie", "referer", "user-agent", "accept"]);
 }
 

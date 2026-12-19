@@ -87,7 +87,6 @@ fn test_cookie_and_referer_stay_in_headers_at_their_place() {
     assert_eq!(request.cookies[0].value, Some("abc123".to_string()));
     assert_eq!(request.referer, Some("https://google.com".to_string()));
 
-    // The header list keeps both, in wire order: p0f signatures list them.
     let headers: Vec<(&str, Option<&str>, usize)> = request
         .headers
         .iter()
