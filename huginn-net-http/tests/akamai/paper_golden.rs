@@ -7,9 +7,12 @@
 //! place of each one in `source`. The paper gives no captures, so each test builds the frames a
 //! client with those values sends, and the extractor must give the paper's fingerprint.
 //!
-//! The paper gives a pseudo-header order for some clients only. For the others (Edge, OkHttp,
-//! Firefox for Android, nghttp2) `pseudo_header_order` is null: the test still sends a request,
-//! because there is no fingerprint without one, and compares the three parts the paper prints.
+//! The paper does not give every part for every client, and nothing is invented to fill them:
+//! - no pseudo-header order (Edge, OkHttp, Firefox for Android, nghttp2): `pseudo_header_order`
+//!   is null. The test still sends a request, because there is no fingerprint without one, and
+//!   compares the three parts the paper prints.
+//! - only the pseudo-header order (Safari, Jetty): `settings` is null. The test sends a SETTINGS
+//!   frame, because there is no fingerprint without one, and compares the order.
 
 use huginn_net_http::{Http2Frame, HuginnNetHttpError, extract_akamai_fingerprint};
 use serde::Deserialize;
@@ -18,16 +21,19 @@ use serde::Deserialize;
 struct PaperCase {
     name: String,
     source: String,
-    user_agent: String,
-    /// SETTINGS parameters as `[id, value]`, in the order sent.
-    settings: Vec<(u16, u32)>,
+    /// `None` when the paper names the client without a User-Agent.
+    user_agent: Option<String>,
+    /// SETTINGS parameters as `[id, value]`, in the order sent. `None` when the paper does not
+    /// give them.
+    settings: Option<Vec<(u16, u32)>>,
     /// `None` when the client sends no WINDOW_UPDATE frame.
     window_update: Option<u32>,
     priorities: Vec<Priority>,
     /// `m`, `a`, `s`, `p` separated by commas, as in the fingerprint. `None` when the paper does
     /// not give it.
     pseudo_header_order: Option<String>,
-    /// As the paper prints it: with the pseudo-header order only when it gives one.
+    /// The parts the paper prints: the whole fingerprint, its first three parts, or the
+    /// pseudo-header order alone.
     expected_fingerprint: String,
 }
 
@@ -55,6 +61,9 @@ fn load_paper_cases() -> Vec<PaperCase> {
 /// Order of the request's pseudo-headers when the paper gives none. It is not compared.
 const ANY_ORDER: &str = "m,p,s,a";
 
+/// SETTINGS parameters when the paper gives none. They are not compared.
+const ANY_SETTINGS: &[(u16, u32)] = &[(3, 100)];
+
 /// HPACK block of a GET request with its pseudo-headers in the order of the case (RFC 7541).
 fn request_block(case: &PaperCase) -> Vec<u8> {
     let mut block = Vec::new();
@@ -81,6 +90,8 @@ fn request_block(case: &PaperCase) -> Vec<u8> {
 fn connection_start(case: &PaperCase) -> Vec<Http2Frame> {
     let settings: Vec<u8> = case
         .settings
+        .as_deref()
+        .unwrap_or(ANY_SETTINGS)
         .iter()
         .flat_map(|(id, value)| [id.to_be_bytes().to_vec(), value.to_be_bytes().to_vec()].concat())
         .collect();
@@ -120,22 +131,27 @@ fn test_paper_fingerprints() {
     let cases = load_paper_cases();
     assert!(!cases.is_empty());
     for case in cases {
-        let context = format!("{} ({}; {})", case.name, case.user_agent, case.source);
+        let user_agent = case
+            .user_agent
+            .as_deref()
+            .unwrap_or("no User-Agent in the paper");
+        let context = format!("{} ({user_agent}; {})", case.name, case.source);
         let frames = connection_start(&case);
         let fingerprint = match extract_akamai_fingerprint(&frames) {
             Ok(fingerprint) => fingerprint.fingerprint,
             Err(e) => panic!("{context}: {e}"),
         };
-        if case.pseudo_header_order.is_some() {
-            assert_eq!(fingerprint, case.expected_fingerprint, "{context}");
-        } else {
-            // The paper prints three parts for this client: the order of the request the test
-            // added is left out of the comparison.
-            let Some((three_parts, _order)) = fingerprint.rsplit_once('|') else {
-                panic!("{context}: {fingerprint}");
-            };
-            assert_eq!(three_parts, case.expected_fingerprint, "{context}");
-        }
+        let Some((three_parts, order)) = fingerprint.rsplit_once('|') else {
+            panic!("{context}: {fingerprint}");
+        };
+        // Only what the paper prints is compared.
+        let compared = match (&case.settings, &case.pseudo_header_order) {
+            (Some(_), Some(_)) => fingerprint.as_str(),
+            (Some(_), None) => three_parts,
+            (None, Some(_)) => order,
+            (None, None) => panic!("{context}: the case has nothing to compare"),
+        };
+        assert_eq!(compared, case.expected_fingerprint, "{context}");
     }
 }
 

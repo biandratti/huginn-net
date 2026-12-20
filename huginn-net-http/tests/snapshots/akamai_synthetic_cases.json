@@ -30,7 +30,6 @@
     ],
     "expected_fingerprint": {
       "signature": "3:100;4:6291456|15662849|3:0:0:201|m,s,p",
-      "hash": "d61de056d06748c2f2c2a6dac6709b9e",
       "settings_count": 2,
       "window_update": 15662849,
       "priority_frames_count": 1,
@@ -62,7 +61,6 @@
     ],
     "expected_fingerprint": {
       "signature": "3:4096;4:100;1:0|12517121|0|m,s,p",
-      "hash": "5ddcbbdf8b3ac1e966a64efdab7f7550",
       "settings_count": 3,
       "window_update": 12517121,
       "priority_frames_count": 0,
@@ -106,7 +104,6 @@
     ],
     "expected_fingerprint": {
       "signature": "3:100;4:65535;2:1|16711681|3:1:0:256,5:1:3:256|m,s,p",
-      "hash": "e618e1a7d9d6e53787ea25bcb5f9a07f",
       "settings_count": 3,
       "window_update": 16711681,
       "priority_frames_count": 2,
@@ -144,7 +141,6 @@
     ],
     "expected_fingerprint": {
       "signature": "3:100;4:6291456|15662849|3:0:0:201|m,s,p",
-      "hash": "d61de056d06748c2f2c2a6dac6709b9e",
       "settings_count": 2,
       "window_update": 15662849,
       "priority_frames_count": 1,
@@ -176,7 +172,6 @@
     ],
     "expected_fingerprint": {
       "signature": "3:4096;4:65536|983040|0|m,s,p",
-      "hash": "b103feae8217190c09eef84d7ef74f81",
       "settings_count": 2,
       "window_update": 983040,
       "priority_frames_count": 0,

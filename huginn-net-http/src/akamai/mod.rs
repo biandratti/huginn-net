@@ -1,9 +1,7 @@
 pub mod extractor;
 pub use extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
 
-use sha2::{Digest, Sha256};
 use std::fmt;
-use std::fmt::Write;
 
 /// HTTP/2 SETTINGS parameter id: ids 1-6 from RFC 9113 section 6.5.2, 9 from RFC 9218 (its
 /// registered name is `SETTINGS_NO_RFC7540_PRIORITIES`, hence the variant name).
@@ -168,8 +166,6 @@ pub struct AkamaiFingerprint {
     pub pseudo_header_order: Vec<PseudoHeader>,
     /// Fingerprint string representation
     pub fingerprint: String,
-    /// Hash of the fingerprint (for database lookup)
-    pub hash: String,
 }
 
 impl AkamaiFingerprint {
@@ -252,24 +248,7 @@ impl AkamaiFingerprint {
             &pseudo_header_order,
         );
 
-        let hash = Self::hash_fingerprint(&fingerprint);
-
-        Self { settings, window_update, priority_frames, pseudo_header_order, fingerprint, hash }
-    }
-
-    /// Hash the fingerprint for database lookup (SHA-256 truncated)
-    #[must_use]
-    pub fn hash_fingerprint(fingerprint: &str) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(fingerprint.as_bytes());
-        let result = hasher.finalize();
-        // Take only the first 16 bytes (= 32 hex chars)
-        result[..16]
-            .iter()
-            .fold(String::with_capacity(32), |mut acc, b| {
-                let _ = write!(acc, "{b:02x}");
-                acc
-            })
+        Self { settings, window_update, priority_frames, pseudo_header_order, fingerprint }
     }
 }
 
@@ -277,7 +256,6 @@ impl fmt::Display for AkamaiFingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "Akamai HTTP/2 Fingerprint:")?;
         writeln!(f, "  Fingerprint: {}", self.fingerprint)?;
-        writeln!(f, "  Hash:        {}", self.hash)?;
         writeln!(f)?;
         writeln!(f, "  SETTINGS:")?;
         for setting in &self.settings {

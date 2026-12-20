@@ -26,6 +26,16 @@
     "expected_fingerprint": "1:65536;3:1000;4:6291456|15663105|0|m,a,s,p"
   },
   {
+    "name": "Chrome 58 on Windows 10",
+    "source": "Example 2 (page 6, \"identical to Chrome in Example #1\") for the first three parts, pseudo-header table (page 7, Google Chrome 58.0.3029.110 on Mac OS X) for the order; the paper does not print them as one string",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.96 Safari/537.36",
+    "settings": [[1, 65536], [3, 1000], [4, 6291456]],
+    "window_update": 15663105,
+    "priorities": [],
+    "pseudo_header_order": "m,a,s,p",
+    "expected_fingerprint": "1:65536;3:1000;4:6291456|15663105|0|m,a,s,p"
+  },
+  {
     "name": "Curl 7.54.0",
     "source": "Example 8 (page 6) for the first three parts, pseudo-header table (page 7, Curl v7.54.0 on Mac OS X) for the order; the paper does not print them as one string",
     "user_agent": "Curl/7.54.0",
@@ -96,5 +106,25 @@
     ],
     "pseudo_header_order": null,
     "expected_fingerprint": "3:100;4:65535|00|3:0:0:201,5:0:0:101,7:0:0:1,9:0:7:1,11:0:3:1"
+  },
+  {
+    "name": "Safari 10.1 on Mac OS X",
+    "source": "pseudo-header table (page 7); the paper gives no SETTINGS, WINDOW_UPDATE or PRIORITY values for this client, so only the order is compared",
+    "user_agent": null,
+    "settings": null,
+    "window_update": null,
+    "priorities": [],
+    "pseudo_header_order": "m,s,p,a",
+    "expected_fingerprint": "m,s,p,a"
+  },
+  {
+    "name": "Jetty HTTP2 Client 9.3.4.v20151007",
+    "source": "pseudo-header table (page 7); the paper gives no SETTINGS, WINDOW_UPDATE or PRIORITY values for this client, so only the order is compared",
+    "user_agent": null,
+    "settings": null,
+    "window_update": null,
+    "priorities": [],
+    "pseudo_header_order": "s,m,a,p",
+    "expected_fingerprint": "s,m,a,p"
   }
 ]

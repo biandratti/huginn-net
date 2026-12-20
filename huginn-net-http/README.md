@@ -87,7 +87,6 @@ extractor.add_bytes(&http2_data)?;
 
 if let Some(fingerprint) = extractor.get_fingerprint() {
     println!("Akamai fingerprint: {}", fingerprint.fingerprint);
-    println!("Fingerprint hash: {}", fingerprint.hash);
 }
 ```
 

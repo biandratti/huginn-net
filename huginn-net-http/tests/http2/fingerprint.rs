@@ -134,7 +134,6 @@ fn test_fingerprint_in_one_read() {
     assert_eq!(fingerprint.fingerprint, CONNECTION_START_FINGERPRINT);
     assert_eq!(fingerprint.settings.len(), 3);
     assert_eq!(fingerprint.window_update, 15_663_105);
-    assert!(!fingerprint.hash.is_empty());
 }
 
 #[test]
