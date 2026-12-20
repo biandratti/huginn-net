@@ -28,7 +28,7 @@ use loona_hpack::Decoder;
 ///
 /// let data = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00";
 /// match extract_akamai_fingerprint_from_bytes(data) {
-///     Ok(fingerprint) => println!("Akamai: {}", fingerprint.fingerprint),
+///     Ok(akamai_http) => println!("Akamai: {}", akamai_http.fingerprint),
 ///     Err(e) => eprintln!("Extraction failed: {e}"),
 /// }
 /// ```
@@ -87,7 +87,7 @@ pub fn extract_akamai_fingerprint_from_bytes(
 /// # use huginn_net_http::http2_parser::Http2Frame;
 /// # let frames: Vec<Http2Frame> = vec![];
 /// match extract_akamai_fingerprint(&frames) {
-///     Ok(fingerprint) => println!("Akamai: {}", fingerprint.fingerprint),
+///     Ok(akamai_http) => println!("Akamai: {}", akamai_http.fingerprint),
 ///     Err(e) => eprintln!("Extraction failed: {e}"),
 /// }
 /// ```

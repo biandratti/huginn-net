@@ -85,8 +85,8 @@ let mut extractor = Http2FingerprintExtractor::new();
 // the bytes were split.
 extractor.add_bytes(&http2_data)?;
 
-if let Some(fingerprint) = extractor.get_fingerprint() {
-    println!("Akamai fingerprint: {}", fingerprint.fingerprint);
+if let Some(akamai_http) = extractor.get_fingerprint() {
+    println!("Akamai fingerprint: {}", akamai_http.fingerprint);
 }
 ```
 

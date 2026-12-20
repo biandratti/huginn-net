@@ -22,8 +22,8 @@ use crate::error::HuginnNetHttpError;
 /// extractor.add_bytes(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00");
 ///
 /// // Ready once the first request header block has arrived
-/// if let Some(fingerprint) = extractor.get_fingerprint() {
-///     println!("Akamai: {}", fingerprint.fingerprint);
+/// if let Some(akamai_http) = extractor.get_fingerprint() {
+///     println!("Akamai: {}", akamai_http.fingerprint);
 /// }
 /// ```
 pub struct Http2FingerprintExtractor {
@@ -106,8 +106,8 @@ impl Http2FingerprintExtractor {
     /// let mut extractor = Http2FingerprintExtractor::new();
     /// loop {
     ///     match extractor.add_bytes(&read()) {
-    ///         Ok(Some(fingerprint)) => {
-    ///             println!("Got fingerprint: {}", fingerprint.fingerprint);
+    ///         Ok(Some(akamai_http)) => {
+    ///             println!("Got fingerprint: {}", akamai_http.fingerprint);
     ///             break;
     ///         }
     ///         Ok(None) => continue, // need more data
