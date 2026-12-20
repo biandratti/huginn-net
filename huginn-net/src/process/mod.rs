@@ -181,9 +181,7 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
                     }
                     e @ (HuginnNetHttpError::InvalidConfig(_)
                     | HuginnNetHttpError::Io(_)
-                    | HuginnNetHttpError::NoRequestHeaders(_)) => {
-                        HuginnNetError::Parse(e.to_string())
-                    }
+                    | HuginnNetHttpError::NoRequestHeaders) => HuginnNetError::Parse(e.to_string()),
                     HuginnNetHttpError::NoSettingsFrame => {
                         HuginnNetError::Parse("No SETTINGS frame found".to_string())
                     }
@@ -276,9 +274,7 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
                     }
                     e @ (HuginnNetHttpError::InvalidConfig(_)
                     | HuginnNetHttpError::Io(_)
-                    | HuginnNetHttpError::NoRequestHeaders(_)) => {
-                        HuginnNetError::Parse(e.to_string())
-                    }
+                    | HuginnNetHttpError::NoRequestHeaders) => HuginnNetError::Parse(e.to_string()),
                     HuginnNetHttpError::NoSettingsFrame => {
                         HuginnNetError::Parse("No SETTINGS frame found".to_string())
                     }

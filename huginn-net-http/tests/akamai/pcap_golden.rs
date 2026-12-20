@@ -1,4 +1,7 @@
-//! Golden tests for Akamai HTTP/2 fingerprinting
+//! Akamai fingerprints of hand-made frames (`tests/snapshots/akamai_test_cases.json`).
+//!
+//! These frames are not captures of real clients: real ones are in `tests/http2/real_clients.rs`
+//! and the values of the paper in `paper_golden.rs`.
 
 use huginn_net_http::{Http2Frame, extract_akamai_fingerprint};
 use serde::{Deserialize, Serialize};
@@ -147,6 +150,8 @@ fn test_chrome_fingerprint() {
                 0xC8, // weight = 200
             ],
         ),
+        // The first request: :method GET, :scheme http, :path /
+        Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
     let fingerprint = extract_akamai_fingerprint(&chrome_frames)
@@ -181,6 +186,8 @@ fn test_firefox_fingerprint() {
             0,
             vec![0x00, 0xBE, 0xFF, 0x01], // increment = 12517377
         ),
+        // The first request: :method GET, :scheme http, :path /
+        Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
     let fingerprint = extract_akamai_fingerprint(&firefox_frames)
@@ -201,6 +208,8 @@ fn test_fingerprint_deterministic() {
     let frames = vec![
         Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64]),
         Http2Frame::new(0x8, 0x0, 0, vec![0x00, 0xEE, 0xFF, 0x01]),
+        // The first request: :method GET, :scheme http, :path /
+        Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
     let fp1 = extract_akamai_fingerprint(&frames)
@@ -217,11 +226,15 @@ fn test_different_browsers_different_fingerprints() {
     let chrome_frames = vec![
         Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64]),
         Http2Frame::new(0x8, 0x0, 0, vec![0x00, 0xEE, 0xFF, 0x01]),
+        // The first request: :method GET, :scheme http, :path /
+        Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
     let firefox_frames = vec![
         Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x10, 0x00]),
         Http2Frame::new(0x8, 0x0, 0, vec![0x00, 0xBE, 0xFF, 0x01]),
+        // The first request: :method GET, :scheme http, :path /
+        Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
     let chrome_fp = extract_akamai_fingerprint(&chrome_frames)
@@ -241,9 +254,11 @@ fn test_different_browsers_different_fingerprints() {
 
 #[test]
 fn test_minimal_frames() {
-    // Only SETTINGS frame (minimum required)
-    let minimal_frames =
-        vec![Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64])];
+    // The minimum: a SETTINGS frame and the first request
+    let minimal_frames = vec![
+        Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64]),
+        Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
+    ];
 
     let fingerprint = extract_akamai_fingerprint(&minimal_frames)
         .unwrap_or_else(|e| panic!("Should generate fingerprint with minimal frames: {e}"));
@@ -251,6 +266,22 @@ fn test_minimal_frames() {
     assert_eq!(fingerprint.settings.len(), 1);
     assert_eq!(fingerprint.window_update, 0);
     assert_eq!(fingerprint.priority_frames.len(), 0);
+    assert_eq!(fingerprint.fingerprint, "3:100|00|0|m,s,p");
+}
+
+#[test]
+fn test_settings_without_a_request_is_not_a_fingerprint() {
+    use huginn_net_http::HuginnNetHttpError;
+    let settings = Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64]);
+
+    // No request yet.
+    let result = extract_akamai_fingerprint(std::slice::from_ref(&settings));
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
+
+    // A request whose header block is still open (HEADERS without END_HEADERS).
+    let open_request = Http2Frame::new(0x1, 0x0, 1, vec![0x82]);
+    let result = extract_akamai_fingerprint(&[settings, open_request]);
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
 }
 
 #[test]

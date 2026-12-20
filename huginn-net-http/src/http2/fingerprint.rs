@@ -30,7 +30,9 @@ pub struct Http2FingerprintExtractor {
     parser: Http2Parser,
     /// Bytes received and not yet parsed: the start of a frame, or of the preface.
     pending: Vec<u8>,
-    /// Bytes taken since the start of the connection, at most [`Self::MAX_CAPTURED_BYTES`].
+    /// Bytes the extractor reads while it waits for the first request.
+    max_captured_bytes: usize,
+    /// Bytes taken since the start of the connection, at most `max_captured_bytes`.
     received: usize,
     /// Frames parsed so far: the fingerprint needs all of them, not only the last batch.
     frames: Vec<Http2Frame>,
@@ -40,24 +42,35 @@ pub struct Http2FingerprintExtractor {
 }
 
 impl Http2FingerprintExtractor {
-    /// Bytes of the connection the extractor reads while it waits for the first request. A
-    /// client that has not sent its first request by then gets [`NoRequestHeaders`].
+    /// Default for the bytes of the connection the extractor reads while it waits for the first
+    /// request. A client that has not sent its first request by then gets [`NoRequestHeaders`].
     ///
     /// Real clients send it within the first few kilobytes; the limit leaves room for a request
     /// with very large cookies.
     ///
     /// [`NoRequestHeaders`]: HuginnNetHttpError::NoRequestHeaders
-    pub const MAX_CAPTURED_BYTES: usize = 64 * 1024;
+    pub const DEFAULT_MAX_CAPTURED_BYTES: usize = 64 * 1024;
 
-    /// Create a new HTTP/2 fingerprint extractor
+    /// Create a new HTTP/2 fingerprint extractor that reads at most
+    /// [`Self::DEFAULT_MAX_CAPTURED_BYTES`]
     ///
     /// # Returns
     /// A new `Http2FingerprintExtractor` instance ready to process HTTP/2 data
     #[must_use]
     pub fn new() -> Self {
+        Self::with_max_captured_bytes(Self::DEFAULT_MAX_CAPTURED_BYTES)
+    }
+
+    /// Create a new HTTP/2 fingerprint extractor that reads at most `max_captured_bytes` of the
+    /// connection while it waits for the first request
+    ///
+    /// The limit bounds the memory one connection can hold. [`Self::reset`] keeps it.
+    #[must_use]
+    pub fn with_max_captured_bytes(max_captured_bytes: usize) -> Self {
         Self {
             parser: Http2Parser::new(),
             pending: Vec::new(),
+            max_captured_bytes,
             received: 0,
             frames: Vec::new(),
             fingerprint: None,
@@ -80,8 +93,8 @@ impl Http2FingerprintExtractor {
     ///   already returned, or an earlier call returned an error
     /// - `Err(NoSettingsFrame)` if the first request arrived with no SETTINGS frame before it
     /// - `Err(MalformedPseudoHeaders)` if the HEADERS frame is present but its payload is corrupt
-    /// - `Err(NoRequestHeaders)` if the first request did not arrive within
-    ///   [`Self::MAX_CAPTURED_BYTES`]
+    /// - `Err(NoRequestHeaders)` if the first request did not arrive within the limit of
+    ///   captured bytes
     ///
     /// After an error, call [`Self::reset`] to use the extractor for another connection.
     ///
@@ -114,7 +127,7 @@ impl Http2FingerprintExtractor {
         }
 
         // Only the bytes that still fit under the limit are taken.
-        let room = Self::MAX_CAPTURED_BYTES.saturating_sub(self.received);
+        let room = self.max_captured_bytes.saturating_sub(self.received);
         let (data, _over_the_limit) = data.split_at(data.len().min(room));
         self.received = self.received.saturating_add(data.len());
         self.pending.extend_from_slice(data);
@@ -131,11 +144,11 @@ impl Http2FingerprintExtractor {
         }
 
         if first_request_end(&self.frames).is_none() {
-            if self.received < Self::MAX_CAPTURED_BYTES {
+            if self.received < self.max_captured_bytes {
                 return Ok(None);
             }
             self.finish();
-            return Err(HuginnNetHttpError::NoRequestHeaders(Self::MAX_CAPTURED_BYTES));
+            return Err(HuginnNetHttpError::NoRequestHeaders);
         }
         let result = extract_akamai_fingerprint(&self.frames);
         self.finish();
@@ -172,9 +185,9 @@ impl Http2FingerprintExtractor {
 
     /// Reset the extractor to process a new connection
     ///
-    /// Clears the parsing state, allowing the extractor to be reused.
+    /// Clears the parsing state, allowing the extractor to be reused with the same limit.
     pub fn reset(&mut self) {
-        *self = Self::new();
+        *self = Self::with_max_captured_bytes(self.max_captured_bytes);
     }
 }
 

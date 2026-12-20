@@ -1,208 +1,151 @@
-//! Golden tests based on Blackhat EU 2017 Paper
-//!
-//! These tests validate against the REAL fingerprints published in the
-//! original research paper by Shuster, et al.
+//! Fingerprints published in the paper that defines the format:
+//! "Passive Fingerprinting of HTTP/2 Clients", Shuster and Segal, Akamai, Blackhat EU 2017.
 //!
 //! Paper: https://blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf
+//!
+//! `tests/snapshots/akamai_paper_cases.json` holds the values as the paper prints them, with the
+//! place of each one in `source`. The paper gives no captures, so each test builds the frames a
+//! client with those values sends, and the extractor must give the paper's fingerprint.
+//!
+//! Only the clients the paper gives a pseudo-header order for are here. Its other examples
+//! (Edge, OkHttp, Firefox for Android, nghttp2) have no order in the paper, so they cannot be
+//! complete fingerprints without inventing one.
 
-use huginn_net_http::{Http2Frame, extract_akamai_fingerprint};
-use serde::{Deserialize, Serialize};
-use std::fs;
+use huginn_net_http::{Http2Frame, HuginnNetHttpError, extract_akamai_fingerprint};
+use serde::Deserialize;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-struct PaperTestCase {
+#[derive(Deserialize)]
+struct PaperCase {
     name: String,
-    description: String,
-    paper_reference: String,
-    frames: Vec<FrameSnapshot>,
-    expected_fingerprint: Option<ExpectedFingerprint>,
+    source: String,
+    user_agent: String,
+    /// SETTINGS parameters as `[id, value]`, in the order sent.
+    settings: Vec<(u16, u32)>,
+    window_update: u32,
+    priorities: Vec<Priority>,
+    /// `m`, `a`, `s`, `p` separated by commas, as in the fingerprint.
+    pseudo_header_order: String,
+    expected_fingerprint: String,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-struct FrameSnapshot {
-    frame_type: u8,
-    flags: u8,
+/// A PRIORITY frame as the paper's fingerprint writes it: the weight is 1 to 256.
+#[derive(Deserialize)]
+struct Priority {
     stream_id: u32,
-    payload: Vec<u8>,
+    exclusive: u8,
+    depends_on: u32,
+    weight: u16,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-struct ExpectedFingerprint {
-    signature: String,
-    hash: String,
-    settings_count: usize,
-    window_update: u32,
-    priority_frames_count: usize,
-    pseudo_headers_count: usize,
+const SETTINGS: u8 = 0x4;
+const WINDOW_UPDATE: u8 = 0x8;
+const PRIORITY: u8 = 0x2;
+const HEADERS: u8 = 0x1;
+const END_STREAM_AND_HEADERS: u8 = 0x5;
+
+fn load_paper_cases() -> Vec<PaperCase> {
+    let path = "tests/snapshots/akamai_paper_cases.json";
+    let data = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+    serde_json::from_str(&data).unwrap_or_else(|e| panic!("parse {path}: {e}"))
 }
 
-impl From<FrameSnapshot> for Http2Frame {
-    fn from(snapshot: FrameSnapshot) -> Self {
-        Http2Frame::new(snapshot.frame_type, snapshot.flags, snapshot.stream_id, snapshot.payload)
+/// HPACK block of a GET request with its pseudo-headers in the given order (RFC 7541).
+fn request_block(case: &PaperCase) -> Vec<u8> {
+    let mut block = Vec::new();
+    for pseudo_header in case.pseudo_header_order.split(',') {
+        match pseudo_header {
+            "m" => block.push(0x82), // :method GET, static table index 2
+            "p" => block.push(0x84), // :path /, index 4
+            "s" => block.push(0x87), // :scheme https, index 7
+            "a" => {
+                // :authority (name index 1) with a literal value, not indexed
+                let authority = b"http2.some.site";
+                block.push(0x01);
+                block.push(u8::try_from(authority.len()).unwrap_or_else(|e| panic!("{e}")));
+                block.extend_from_slice(authority);
+            }
+            other => panic!("{}: unknown pseudo-header {other:?}", case.name),
+        }
     }
+    block
 }
 
-fn load_paper_test_cases() -> Vec<PaperTestCase> {
-    let test_data = match fs::read_to_string("tests/snapshots/akamai_paper_cases.json") {
-        Ok(data) => data,
-        Err(e) => panic!("Failed to read akamai_paper_cases.json: {e}"),
-    };
-
-    match serde_json::from_str(&test_data) {
-        Ok(cases) => cases,
-        Err(e) => panic!("Failed to parse paper test cases JSON: {e}"),
+/// The frames a client with the values of `case` sends, up to its first request.
+fn connection_start(case: &PaperCase) -> Vec<Http2Frame> {
+    let settings: Vec<u8> = case
+        .settings
+        .iter()
+        .flat_map(|(id, value)| [id.to_be_bytes().to_vec(), value.to_be_bytes().to_vec()].concat())
+        .collect();
+    let mut frames = vec![
+        Http2Frame::new(SETTINGS, 0, 0, settings),
+        Http2Frame::new(WINDOW_UPDATE, 0, 0, case.window_update.to_be_bytes().to_vec()),
+    ];
+    let mut last_stream = 0;
+    for priority in &case.priorities {
+        // On the wire: E (1 bit) + stream dependency (31 bits), then the weight minus one.
+        let Some(weight) = priority
+            .weight
+            .checked_sub(1)
+            .and_then(|w| u8::try_from(w).ok())
+        else {
+            panic!("{}: weight {} is not 1 to 256", case.name, priority.weight);
+        };
+        let dependency = priority.depends_on | (u32::from(priority.exclusive) << 31);
+        let mut payload = dependency.to_be_bytes().to_vec();
+        payload.push(weight);
+        frames.push(Http2Frame::new(PRIORITY, 0, priority.stream_id, payload));
+        last_stream = last_stream.max(priority.stream_id);
     }
+    // The request goes on the next client stream after the ones PRIORITY reserved.
+    let request_stream = last_stream.saturating_add(1) | 1;
+    frames.push(Http2Frame::new(
+        HEADERS,
+        END_STREAM_AND_HEADERS,
+        request_stream,
+        request_block(case),
+    ));
+    frames
 }
 
-struct ActualFingerprint<'a> {
-    signature: &'a str,
-    hash: &'a str,
-    settings_count: usize,
-    window_update: u32,
-    priority_count: usize,
-    pseudo_headers_count: usize,
-}
-
-fn assert_paper_fingerprint_matches(
-    actual: &ActualFingerprint<'_>,
-    expected: &ExpectedFingerprint,
-    test_name: &str,
-) {
-    assert_eq!(
-        actual.signature, expected.signature,
-        "[{test_name}] Signature mismatch (vs Paper)"
-    );
-    assert_eq!(
-        actual.settings_count, expected.settings_count,
-        "[{test_name}] Settings count mismatch"
-    );
-    assert_eq!(
-        actual.window_update, expected.window_update,
-        "[{test_name}] Window update mismatch"
-    );
-    assert_eq!(
-        actual.priority_count, expected.priority_frames_count,
-        "[{test_name}] Priority frames count mismatch"
-    );
-    assert_eq!(
-        actual.pseudo_headers_count, expected.pseudo_headers_count,
-        "[{test_name}] Pseudo-headers count mismatch"
-    );
-
-    // Hash validation is optional here since paper doesn't provide hashes
-    if !expected.hash.starts_with("PAPER_") {
-        assert_eq!(actual.hash, expected.hash, "[{test_name}] Hash mismatch");
-    }
-}
-
-/// Main test: Validates against Blackhat EU 2017 paper examples
 #[test]
-fn test_paper_golden_snapshots() {
-    let test_cases = load_paper_test_cases();
-
-    for test_case in test_cases {
-        println!("📄 Running Paper Test: {}", test_case.name);
-        println!("   Description: {}", test_case.description);
-        println!("   Reference: {}", test_case.paper_reference);
-
-        let frames: Vec<Http2Frame> = test_case.frames.into_iter().map(Http2Frame::from).collect();
-
-        let fingerprint = extract_akamai_fingerprint(&frames);
-
-        match (&fingerprint, &test_case.expected_fingerprint) {
-            (Ok(actual_fp), Some(expected)) => {
-                let actual = ActualFingerprint {
-                    signature: &actual_fp.fingerprint,
-                    hash: &actual_fp.hash,
-                    settings_count: actual_fp.settings.len(),
-                    window_update: actual_fp.window_update,
-                    priority_count: actual_fp.priority_frames.len(),
-                    pseudo_headers_count: actual_fp.pseudo_header_order.len(),
-                };
-
-                assert_paper_fingerprint_matches(&actual, expected, &test_case.name);
+fn test_paper_fingerprints() {
+    let cases = load_paper_cases();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let context = format!("{} ({}; {})", case.name, case.user_agent, case.source);
+        let frames = connection_start(&case);
+        match extract_akamai_fingerprint(&frames) {
+            Ok(fingerprint) => {
+                assert_eq!(fingerprint.fingerprint, case.expected_fingerprint, "{context}");
             }
-            (Err(_), None) => { /* expected: no fingerprint */ }
-            (Ok(actual), None) => {
-                panic!(
-                    "[{}] Expected no fingerprint, but got: {}",
-                    test_case.name, actual.fingerprint
-                );
-            }
-            (Err(e), Some(_)) => {
-                panic!("[{}] Expected fingerprint from paper, but got error: {e}", test_case.name);
-            }
+            Err(e) => panic!("{context}: {e}"),
         }
     }
 }
 
 #[test]
-fn test_paper_chrome_61() {
-    // Chrome 61 has the most PRIORITY frames in the paper example
-    let frames = vec![
-        Http2Frame::new(0x4, 0x0, 0, vec![0, 3, 0, 0, 0, 100, 0, 4, 0, 96, 0, 0, 0, 2, 0, 0, 0, 0]),
-        Http2Frame::new(0x8, 0x0, 0, vec![0, 238, 255, 1]),
-        Http2Frame::new(0x2, 0x0, 3, vec![0, 0, 0, 0, 200]),
-        Http2Frame::new(0x2, 0x0, 5, vec![0, 0, 0, 0, 100]),
-        Http2Frame::new(0x2, 0x0, 7, vec![0, 0, 0, 0, 0]),
-        Http2Frame::new(0x2, 0x0, 9, vec![0, 0, 0, 7, 0]),
-        Http2Frame::new(0x2, 0x0, 11, vec![0, 0, 0, 3, 0]),
-        Http2Frame::new(0x2, 0x0, 13, vec![0, 0, 0, 0, 240]),
-    ];
-
-    let fingerprint = extract_akamai_fingerprint(&frames)
-        .unwrap_or_else(|e| panic!("Failed to extract Chrome 61 fingerprint from paper: {e}"));
-
-    // Verify structure
-    assert_eq!(fingerprint.settings.len(), 3, "Chrome 61 should have 3 SETTINGS");
-    assert_eq!(fingerprint.window_update, 15662849, "Chrome 61 WINDOW_UPDATE");
-    assert_eq!(fingerprint.priority_frames.len(), 6, "Chrome 61 should have 6 PRIORITY frames");
-
-    // Verify signature format (values may differ slightly from paper due to exact byte values)
-    assert!(fingerprint.fingerprint.contains("3:100"));
-    assert!(fingerprint.fingerprint.contains("4:6291456"));
-    assert!(fingerprint.fingerprint.contains("|15662849|")); // Actual value from payload
+fn test_paper_fingerprints_need_the_request() {
+    // The paper's last part is the pseudo-header order: without the request there is no
+    // fingerprint, not one that ends early.
+    for case in load_paper_cases() {
+        let mut frames = connection_start(&case);
+        frames.pop();
+        let result = extract_akamai_fingerprint(&frames);
+        assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{}", case.name);
+    }
 }
 
 #[test]
-fn test_paper_firefox_55() {
-    let frames = vec![
-        Http2Frame::new(0x4, 0x0, 0, vec![0, 3, 0, 0, 16, 0, 0, 4, 0, 2, 0, 0, 0, 1, 0, 1, 0, 0]),
-        Http2Frame::new(0x8, 0x0, 0, vec![0, 190, 255, 1]),
+fn test_paper_missing_frames_are_written_as_the_paper_says() {
+    // Section 4.0: WU is `00` if the frame is not present, P is `0` if there are no PRIORITY
+    // frames. The paper's nghttp2 example (`3:100;4:65535|00|...`) has no WINDOW_UPDATE.
+    let frames = [
+        Http2Frame::new(SETTINGS, 0, 0, vec![0, 3, 0, 0, 0, 100, 0, 4, 0, 0, 255, 255]),
+        Http2Frame::new(HEADERS, END_STREAM_AND_HEADERS, 1, vec![0x82, 0x84, 0x87]),
     ];
-
-    let fingerprint = extract_akamai_fingerprint(&frames)
-        .unwrap_or_else(|e| panic!("Failed to extract Firefox 55 fingerprint from paper: {e}"));
-
-    assert_eq!(fingerprint.settings.len(), 3, "Firefox 55 should have 3 SETTINGS");
-    assert_eq!(fingerprint.window_update, 12517121, "Firefox 55 WINDOW_UPDATE");
-    assert_eq!(fingerprint.priority_frames.len(), 0, "Firefox 55 has no PRIORITY frames");
-}
-
-#[test]
-fn test_paper_safari_11() {
-    let frames = vec![
-        Http2Frame::new(
-            0x4,
-            0x0,
-            0,
-            vec![0, 3, 0, 0, 0, 100, 0, 4, 0, 0, 255, 255, 0, 2, 0, 0, 0, 1],
-        ),
-        Http2Frame::new(0x8, 0x0, 0, vec![0, 255, 0, 1]),
-        Http2Frame::new(0x2, 0x0, 3, vec![128, 0, 0, 0, 255]),
-        Http2Frame::new(0x2, 0x0, 5, vec![128, 0, 0, 3, 255]),
-    ];
-
-    let fingerprint = extract_akamai_fingerprint(&frames)
-        .unwrap_or_else(|e| panic!("Failed to extract Safari 11 fingerprint from paper: {e}"));
-
-    assert_eq!(fingerprint.settings.len(), 3, "Safari 11 should have 3 SETTINGS");
-    assert_eq!(fingerprint.window_update, 16711681, "Safari 11 WINDOW_UPDATE");
-    assert_eq!(fingerprint.priority_frames.len(), 2, "Safari 11 should have 2 PRIORITY frames");
-
-    // Safari uses exclusive bit (0x80)
-    assert!(
-        fingerprint.priority_frames.iter().all(|p| p.exclusive),
-        "Safari 11 PRIORITY frames should be exclusive"
-    );
+    match extract_akamai_fingerprint(&frames) {
+        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, "3:100;4:65535|00|0|m,p,s"),
+        Err(e) => panic!("{e}"),
+    }
 }

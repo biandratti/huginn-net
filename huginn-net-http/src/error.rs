@@ -14,9 +14,10 @@ pub enum HuginnNetHttpError {
     #[error("No SETTINGS frame found in captured frames")]
     NoSettingsFrame,
 
-    /// The first HTTP/2 request did not arrive within the bytes an extractor keeps.
-    #[error("No complete request HEADERS in the first {0} bytes")]
-    NoRequestHeaders(usize),
+    /// No complete first request (HEADERS and its CONTINUATION frames) in the captured HTTP/2
+    /// frames: the Akamai fingerprint needs its pseudo-header order.
+    #[error("No complete request HEADERS found in captured frames")]
+    NoRequestHeaders,
 
     /// Malformed pseudo-headers in an HTTP/2 HEADERS frame.
     #[error("Malformed pseudo-headers in HEADERS frame: {0}")]

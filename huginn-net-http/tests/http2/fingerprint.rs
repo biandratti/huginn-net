@@ -266,7 +266,7 @@ fn test_corrupt_header_block_is_an_error() {
 
 #[test]
 fn test_capture_without_a_request_ends_at_the_limit() {
-    let limit = Http2FingerprintExtractor::MAX_CAPTURED_BYTES;
+    let limit = Http2FingerprintExtractor::DEFAULT_MAX_CAPTURED_BYTES;
     let ping = frame(PING, 0, 0, &[0; 8]);
     let mut extractor = Http2FingerprintExtractor::new();
     assert_eq!(feed(&mut extractor, &[&settings_frame(&[(1, 65536)])]), None);
@@ -280,10 +280,7 @@ fn test_capture_without_a_request_ends_at_the_limit() {
         }
         assert!(fed <= limit, "the capture must end at the limit");
     };
-    assert!(
-        matches!(error, HuginnNetHttpError::NoRequestHeaders(bytes) if bytes == limit),
-        "{error:?}"
-    );
+    assert!(matches!(error, HuginnNetHttpError::NoRequestHeaders), "{error:?}");
 
     // Over: a request that arrives now is not read.
     assert_eq!(feed(&mut extractor, &[&headers_frame()]), None);
@@ -291,7 +288,7 @@ fn test_capture_without_a_request_ends_at_the_limit() {
 
 #[test]
 fn test_request_that_ends_exactly_at_the_limit_is_read() {
-    let limit = Http2FingerprintExtractor::MAX_CAPTURED_BYTES;
+    let limit = Http2FingerprintExtractor::DEFAULT_MAX_CAPTURED_BYTES;
     let start = settings_frame(&[(1, 65536)]);
     let request = headers_frame();
     let ping = frame(PING, 0, 0, &[0; 8]);
@@ -317,7 +314,7 @@ fn test_request_that_ends_exactly_at_the_limit_is_read() {
     let mut extractor = Http2FingerprintExtractor::new();
     let late = [&[0u8, 0, 0, PING, 0, 0, 0, 0, 0][..], &data].concat();
     let result = extractor.add_bytes(&late);
-    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders(_))), "{result:?}");
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
 }
 
 #[test]
@@ -337,4 +334,20 @@ fn test_reset_starts_a_new_connection() {
         feed(&mut extractor, &[&connection_start()]).as_deref(),
         Some(CONNECTION_START_FINGERPRINT)
     );
+}
+
+#[test]
+fn test_capture_limit_is_configurable_and_kept_by_reset() {
+    let data = connection_start();
+    // One byte short of the connection start: the request does not fit.
+    let mut extractor = Http2FingerprintExtractor::with_max_captured_bytes(data.len() - 1);
+    let result = extractor.add_bytes(&data);
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
+
+    extractor.reset();
+    let result = extractor.add_bytes(&data);
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
+
+    let mut extractor = Http2FingerprintExtractor::with_max_captured_bytes(data.len());
+    assert_eq!(feed(&mut extractor, &[&data]).as_deref(), Some(CONNECTION_START_FINGERPRINT));
 }

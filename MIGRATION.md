@@ -88,7 +88,8 @@ Only if you call these directly:
 | `Http1Config { preserve_header_order, .. }` | remove the field: header order is always kept |
 | `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
 | exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
-| exhaustive `match` on `HuginnNetHttpError` | add an arm for `NoRequestHeaders(limit)` |
+| exhaustive `match` on `HuginnNetHttpError` | add an arm for `NoRequestHeaders` |
+| `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok` with an empty pseudo-header order when the first request had not arrived | they return `Err(NoRequestHeaders)`: a fingerprint is complete or there is none. Treat that error as "read more and call again", or use `Http2FingerprintExtractor`, which waits |
 | `Http2FingerprintExtractor::add_bytes` returning `Some` on the call that brings SETTINGS | it returns `Some` on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame` and `NoRequestHeaders` are now errors of `add_bytes`; after an error call `reset()` |
 | `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |

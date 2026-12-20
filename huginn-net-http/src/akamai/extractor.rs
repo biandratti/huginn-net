@@ -16,8 +16,10 @@ use loona_hpack::Decoder;
 /// - `data`: Raw HTTP/2 frame data (may include connection preface)
 ///
 /// # Returns
-/// - `Ok(AkamaiFingerprint)` if enough frames are present and fingerprint can be extracted
+/// - `Ok(AkamaiFingerprint)` if the data holds a SETTINGS frame and a complete first request
 /// - `Err(NoSettingsFrame)` if no SETTINGS frame was found
+/// - `Err(NoRequestHeaders)` if the first request has not fully arrived: there is no fingerprint
+///   without its pseudo-header order
 /// - `Err(MalformedPseudoHeaders)` if a HEADERS frame was present but its payload is corrupt
 ///
 /// # Example
@@ -37,24 +39,47 @@ pub fn extract_akamai_fingerprint_from_bytes(
     extract_akamai_fingerprint(&frames)
 }
 
-/// Extract Akamai HTTP/2 fingerprint from HTTP/2 frames
+/// Builds the Akamai fingerprint of an HTTP/2 client from the frames it sent
 ///
-/// This function analyzes HTTP/2 connection frames (SETTINGS, WINDOW_UPDATE, PRIORITY, HEADERS)
-/// to generate an Akamai fingerprint following the Blackhat EU 2017 specification.
+/// The fingerprint describes how a client opens an HTTP/2 connection, which differs between
+/// browsers and tools (Blackhat EU 2017, "Passive Fingerprinting of HTTP/2 Clients"). It has
+/// four parts, separated by `|`:
 ///
-/// The fingerprint is made of the frames up to the end of the first request header block
-/// (HEADERS and its CONTINUATION frames). Later frames are ignored, so the result does not
-/// depend on how many of them the caller had already read. While that header block has not
-/// fully arrived, every frame is used and the pseudo-header order is empty.
+/// ```text
+/// 1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p
+/// ```
+///
+/// | Part | Taken from |
+/// |------|------------|
+/// | `1:65536;2:0;...` | the parameters of the SETTINGS frame, in the order sent |
+/// | `15663105` | the connection WINDOW_UPDATE (`00` if the client sent none) |
+/// | `0` | the PRIORITY frames (`0` if the client sent none) |
+/// | `m,a,s,p` | the order of the pseudo-headers (`:method`, `:authority`, `:scheme`, `:path`) in the first request |
+///
+/// # Which frames are used
+///
+/// A client sends these frames at the start of the connection, and the first request (a
+/// HEADERS frame, plus CONTINUATION frames when the headers are large) comes last. Only the
+/// frames from the start up to the end of that first request are used. Anything after it is
+/// ignored, so a client gets the same fingerprint whether the caller had read just the request
+/// or more of the connection.
+///
+/// A fingerprint is complete or there is none: while `frames` holds no complete first request,
+/// the result is `Err(NoRequestHeaders)`, never a fingerprint without its last part. To wait
+/// for the request while the bytes arrive, use
+/// [`Http2FingerprintExtractor`](crate::http2_fingerprint_extractor::Http2FingerprintExtractor).
 ///
 /// # Parameters
-/// - `frames`: Slice of HTTP/2 frames captured from the connection start
+/// - `frames`: the frames the client sent, from the start of the connection
 ///
 /// # Returns
-/// - `Ok(AkamaiFingerprint)` if enough frames are present and all fields are valid
-/// - `Err(NoSettingsFrame)` if no SETTINGS frame was found (insufficient data)
-/// - `Err(MalformedPseudoHeaders)` if a HEADERS frame was present but its payload is corrupt,
-///   this is a strong indicator of spoofed or bot-generated traffic
+/// - `Ok(AkamaiFingerprint)` when there is a SETTINGS frame with at least one parameter and a
+///   complete first request
+/// - `Err(NoSettingsFrame)` when there is no such SETTINGS frame: the frames are not the start
+///   of a connection, or not enough of it has arrived
+/// - `Err(NoRequestHeaders)` when the first request has not fully arrived: more data is needed
+/// - `Err(MalformedPseudoHeaders)` when the first request is there but its header block cannot
+///   be decoded, a strong indicator of spoofed or bot-generated traffic
 ///
 /// # Example
 /// ```no_run
@@ -69,12 +94,17 @@ pub fn extract_akamai_fingerprint_from_bytes(
 pub fn extract_akamai_fingerprint(
     frames: &[Http2Frame],
 ) -> Result<AkamaiFingerprint, HuginnNetHttpError> {
-    let frames = first_request_end(frames)
-        .and_then(|end| frames.get(..end))
-        .unwrap_or(frames);
+    let first_request = first_request_end(frames);
+    let frames = match first_request {
+        Some(end) => frames.split_at(end).0,
+        None => frames,
+    };
     let settings = extract_settings_parameters(frames);
     if settings.is_empty() {
         return Err(HuginnNetHttpError::NoSettingsFrame);
+    }
+    if first_request.is_none() {
+        return Err(HuginnNetHttpError::NoRequestHeaders);
     }
     let window_update = extract_window_update(frames);
     let priority_frames = extract_priority_frames(frames);
@@ -156,12 +186,12 @@ pub fn parse_priority_payload(stream_id: u32, payload: &[u8]) -> Option<Http2Pri
     })
 }
 
-/// Extract pseudo-header order from HEADERS frame.
+/// Pseudo-header order of the first request, whose header block must be complete in `frames`.
 ///
 /// Returns:
-/// - `Ok(vec![])` if no HEADERS frame is present yet (legitimate, data may arrive later).
 /// - `Ok(headers)` if decoded successfully.
-/// - `Err(MalformedPseudoHeaders)` if a HEADERS frame is present but its payload is corrupt.
+/// - `Err(NoRequestHeaders)` if `frames` holds no complete first request.
+/// - `Err(MalformedPseudoHeaders)` if the header block is corrupt.
 ///
 /// Pseudo-headers in HTTP/2: `:method`, `:path`, `:authority`, `:scheme`, `:status` (responses).
 fn extract_pseudo_header_order(
@@ -173,19 +203,14 @@ fn extract_pseudo_header_order(
         .find(|f| f.frame_type == Http2FrameType::Headers && f.stream_id > 0);
 
     let Some(frame) = headers_frame else {
-        return Ok(Vec::new()); // no HEADERS frame yet, legitimate, not an error
+        return Err(HuginnNetHttpError::NoRequestHeaders);
     };
 
     // The first block of that stream: HEADERS plus any CONTINUATION (RFC 9113 section 4.3).
-    // A block still waiting for END_HEADERS is like no HEADERS frame yet.
-    let Some(blocks) = header_blocks(frames, frame.stream_id)
+    let blocks = header_blocks(frames, frame.stream_id)
         .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?
-    else {
-        return Ok(Vec::new());
-    };
-    let Some(block) = blocks.first() else {
-        return Ok(Vec::new());
-    };
+        .ok_or(HuginnNetHttpError::NoRequestHeaders)?;
+    let block = blocks.first().ok_or(HuginnNetHttpError::NoRequestHeaders)?;
 
     let mut order = Vec::new();
     Decoder::new()

@@ -91,6 +91,8 @@ if let Some(fingerprint) = extractor.get_fingerprint() {
 }
 ```
 
+A fingerprint is complete or there is none: without the first request there is no pseudo-header order, so `add_bytes` keeps returning `None` and `extract_akamai_fingerprint` returns `NoRequestHeaders`. `Http2FingerprintExtractor::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB).
+
 This design allows you to extract Akamai fingerprints **before TLS termination** or in scenarios where you need to preserve the exact original frame structure, while still using the main pipeline for standard HTTP/1.x and HTTP/2 analysis with p0f-style fingerprinting.
 
 ## Quick Start
