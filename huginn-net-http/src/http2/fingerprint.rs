@@ -92,7 +92,9 @@ impl Http2FingerprintExtractor {
     /// - `Ok(None)` if more data is needed, or the extractor has finished: the fingerprint was
     ///   already returned, or an earlier call returned an error
     /// - `Err(NoSettingsFrame)` if the first request arrived with no SETTINGS frame before it
-    /// - `Err(MalformedPseudoHeaders)` if the HEADERS frame is present but its payload is corrupt
+    /// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size
+    /// - `Err(MalformedPseudoHeaders)` if the HEADERS frame is present but its payload is
+    ///   corrupt, or the request has no pseudo-header
     /// - `Err(NoRequestHeaders)` if the first request did not arrive within the limit of
     ///   captured bytes
     ///

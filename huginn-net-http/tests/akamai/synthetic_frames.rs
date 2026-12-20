@@ -27,7 +27,7 @@ struct FrameSnapshot {
 struct ExpectedFingerprint {
     signature: String,
     settings_count: usize,
-    window_update: u32,
+    window_update: Option<u32>,
     priority_frames_count: usize,
     pseudo_headers_count: usize,
 }
@@ -53,7 +53,7 @@ fn load_test_cases() -> Vec<AkamaiTestCase> {
 struct ActualFingerprint<'a> {
     signature: &'a str,
     settings_count: usize,
-    window_update: u32,
+    window_update: Option<u32>,
     priority_count: usize,
     pseudo_headers_count: usize,
 }
@@ -154,7 +154,7 @@ fn test_fingerprint_with_a_priority_frame() {
         .unwrap_or_else(|e| panic!("Failed to extract fingerprint: {e}"));
 
     assert_eq!(fingerprint.settings.len(), 2);
-    assert_eq!(fingerprint.window_update, 15662849);
+    assert_eq!(fingerprint.window_update, Some(15662849));
     assert_eq!(fingerprint.priority_frames.len(), 1);
 
     // Verify signature format
@@ -188,7 +188,7 @@ fn test_fingerprint_without_priority_frames() {
         .unwrap_or_else(|e| panic!("Failed to extract fingerprint: {e}"));
 
     assert_eq!(fingerprint.settings.len(), 3);
-    assert_eq!(fingerprint.window_update, 12517121);
+    assert_eq!(fingerprint.window_update, Some(12517121));
     assert_eq!(fingerprint.priority_frames.len(), 0);
 
     // Verify signature format
@@ -251,7 +251,7 @@ fn test_minimal_frames() {
         .unwrap_or_else(|e| panic!("Should generate fingerprint with minimal frames: {e}"));
 
     assert_eq!(fingerprint.settings.len(), 1);
-    assert_eq!(fingerprint.window_update, 0);
+    assert_eq!(fingerprint.window_update, None);
     assert_eq!(fingerprint.priority_frames.len(), 0);
     assert_eq!(fingerprint.fingerprint, "3:100|00|0|m,s,p");
 }

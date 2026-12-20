@@ -86,7 +86,7 @@ struct AkamaiClient {
 struct AkamaiExpected {
     signature: String,
     settings: Vec<String>,
-    window_update: u32,
+    window_update: Option<u32>,
     priority_frames_count: usize,
     pseudo_header_order: Vec<String>,
 }

@@ -185,7 +185,8 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
                     HuginnNetHttpError::NoSettingsFrame => {
                         HuginnNetError::Parse("No SETTINGS frame found".to_string())
                     }
-                    HuginnNetHttpError::MalformedPseudoHeaders(msg) => HuginnNetError::Parse(msg),
+                    HuginnNetHttpError::MalformedPseudoHeaders(msg)
+                    | HuginnNetHttpError::MalformedFrame(msg) => HuginnNetError::Parse(msg),
                 })
         } else {
             Err(HuginnNetError::UnexpectedPackage("Invalid IPv4 packet data".to_string()))
@@ -278,7 +279,8 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
                     HuginnNetHttpError::NoSettingsFrame => {
                         HuginnNetError::Parse("No SETTINGS frame found".to_string())
                     }
-                    HuginnNetHttpError::MalformedPseudoHeaders(msg) => HuginnNetError::Parse(msg),
+                    HuginnNetHttpError::MalformedPseudoHeaders(msg)
+                    | HuginnNetHttpError::MalformedFrame(msg) => HuginnNetError::Parse(msg),
                 })
         } else {
             Err(HuginnNetError::UnexpectedPackage("Invalid IPv6 packet data".to_string()))

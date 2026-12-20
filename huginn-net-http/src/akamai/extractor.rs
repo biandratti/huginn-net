@@ -20,7 +20,9 @@ use loona_hpack::Decoder;
 /// - `Err(NoSettingsFrame)` if no SETTINGS frame was found
 /// - `Err(NoRequestHeaders)` if the first request has not fully arrived: there is no fingerprint
 ///   without its pseudo-header order
-/// - `Err(MalformedPseudoHeaders)` if a HEADERS frame was present but its payload is corrupt
+/// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size
+/// - `Err(MalformedPseudoHeaders)` if a HEADERS frame was present but its payload is corrupt, or
+///   the request has no pseudo-header
 ///
 /// # Example
 /// ```no_run
@@ -73,13 +75,16 @@ pub fn extract_akamai_fingerprint_from_bytes(
 /// - `frames`: the frames the client sent, from the start of the connection
 ///
 /// # Returns
-/// - `Ok(AkamaiFingerprint)` when there is a SETTINGS frame with at least one parameter and a
-///   complete first request
-/// - `Err(NoSettingsFrame)` when there is no such SETTINGS frame: the frames are not the start
-///   of a connection, or not enough of it has arrived
+/// - `Ok(AkamaiFingerprint)` when there is a SETTINGS frame and a complete first request. A
+///   SETTINGS frame without parameters counts: the first part of the fingerprint is then empty
+/// - `Err(NoSettingsFrame)` when there is no SETTINGS frame: the frames are not the start of a
+///   connection, or not enough of it has arrived
 /// - `Err(NoRequestHeaders)` when the first request has not fully arrived: more data is needed
+/// - `Err(MalformedFrame)` when a SETTINGS, WINDOW_UPDATE or PRIORITY frame has a size its type
+///   does not allow: nothing is guessed from a broken frame
 /// - `Err(MalformedPseudoHeaders)` when the first request is there but its header block cannot
-///   be decoded, a strong indicator of spoofed or bot-generated traffic
+///   be decoded or holds no pseudo-header, a strong indicator of spoofed or bot-generated
+///   traffic
 ///
 /// # Example
 /// ```no_run
@@ -99,15 +104,12 @@ pub fn extract_akamai_fingerprint(
         Some(end) => frames.split_at(end).0,
         None => frames,
     };
-    let settings = extract_settings_parameters(frames);
-    if settings.is_empty() {
-        return Err(HuginnNetHttpError::NoSettingsFrame);
-    }
+    let settings = extract_settings_parameters(frames)?;
     if first_request.is_none() {
         return Err(HuginnNetHttpError::NoRequestHeaders);
     }
-    let window_update = extract_window_update(frames);
-    let priority_frames = extract_priority_frames(frames);
+    let window_update = extract_window_update(frames)?;
+    let priority_frames = extract_priority_frames(frames)?;
     let pseudo_header_order = extract_pseudo_header_order(frames)?;
     Ok(AkamaiFingerprint::new(
         settings,
@@ -117,41 +119,67 @@ pub fn extract_akamai_fingerprint(
     ))
 }
 
-/// Extract SETTINGS frame parameters
+/// ACK flag of a SETTINGS frame (RFC 9113 section 6.5).
+const FLAG_ACK: u8 = 0x1;
+
+fn malformed_frame(frame: &Http2Frame, name: &str) -> HuginnNetHttpError {
+    HuginnNetHttpError::MalformedFrame(format!(
+        "{name} frame on stream {} with a payload of {} bytes",
+        frame.stream_id,
+        frame.payload.len()
+    ))
+}
+
+/// Parameters of the client's SETTINGS frame: the first one that is not an acknowledgement.
 ///
 /// SETTINGS frame format (RFC 9113 section 6.5.1):
 /// Each setting is 6 bytes: [id:16][value:32]
-fn extract_settings_parameters(frames: &[Http2Frame]) -> Vec<SettingParameter> {
-    frames
+fn extract_settings_parameters(
+    frames: &[Http2Frame],
+) -> Result<Vec<SettingParameter>, HuginnNetHttpError> {
+    let frame = frames
         .iter()
-        .find(|f| f.frame_type == Http2FrameType::Settings && f.stream_id == 0)
-        .map(|frame| parse_settings_payload(&frame.payload))
-        .unwrap_or_default()
+        .find(|f| {
+            f.frame_type == Http2FrameType::Settings && f.stream_id == 0 && f.flags & FLAG_ACK == 0
+        })
+        .ok_or(HuginnNetHttpError::NoSettingsFrame)?;
+    parse_settings_payload(&frame.payload).ok_or_else(|| malformed_frame(frame, "SETTINGS"))
 }
 
+/// `None` when the payload is not a whole number of 6-byte parameters.
 #[doc(hidden)]
-pub fn parse_settings_payload(payload: &[u8]) -> Vec<SettingParameter> {
-    settings_pairs(payload)
-        .map(|(id, value)| SettingParameter { id: SettingId::from(id), value })
-        .collect()
+pub fn parse_settings_payload(payload: &[u8]) -> Option<Vec<SettingParameter>> {
+    if payload.len() % 6 != 0 {
+        return None;
+    }
+    Some(
+        settings_pairs(payload)
+            .map(|(id, value)| SettingParameter { id: SettingId::from(id), value })
+            .collect(),
+    )
 }
 
-/// Extract WINDOW_UPDATE value
+/// Increment of the first connection WINDOW_UPDATE frame, `None` when the client sent none.
 ///
 /// WINDOW_UPDATE frame format (RFC 9113 section 6.9):
 /// [R:1][Window Size Increment:31]
-fn extract_window_update(frames: &[Http2Frame]) -> u32 {
-    frames
+fn extract_window_update(frames: &[Http2Frame]) -> Result<Option<u32>, HuginnNetHttpError> {
+    let Some(frame) = frames
         .iter()
         .find(|f| f.frame_type == Http2FrameType::WindowUpdate && f.stream_id == 0)
-        .and_then(|frame| parse_window_update_payload(&frame.payload))
-        .unwrap_or(0)
+    else {
+        return Ok(None);
+    };
+    parse_window_update_payload(&frame.payload)
+        .map(Some)
+        .ok_or_else(|| malformed_frame(frame, "WINDOW_UPDATE"))
 }
 
+/// `None` when the payload is not 4 bytes.
 #[doc(hidden)]
 pub fn parse_window_update_payload(payload: &[u8]) -> Option<u32> {
     // R (1 bit) + Window Size Increment (31 bits), RFC 9113 section 6.9.
-    let [b0, b1, b2, b3, ..] = *payload else {
+    let [b0, b1, b2, b3] = *payload else {
         return None;
     };
     Some(u32::from_be_bytes([b0 & 0x7F, b1, b2, b3]))
@@ -164,18 +192,24 @@ pub fn parse_window_update_payload(payload: &[u8]) -> Option<u32> {
 ///
 /// RFC 9113 deprecates the priority scheme, but the frame still exists and clients that
 /// send it are telling: the Akamai fingerprint keeps it.
-fn extract_priority_frames(frames: &[Http2Frame]) -> Vec<Http2Priority> {
+fn extract_priority_frames(
+    frames: &[Http2Frame],
+) -> Result<Vec<Http2Priority>, HuginnNetHttpError> {
     frames
         .iter()
         .filter(|f| f.frame_type == Http2FrameType::Priority)
-        .filter_map(|frame| parse_priority_payload(frame.stream_id, &frame.payload))
+        .map(|frame| {
+            parse_priority_payload(frame.stream_id, &frame.payload)
+                .ok_or_else(|| malformed_frame(frame, "PRIORITY"))
+        })
         .collect()
 }
 
+/// `None` when the payload is not 5 bytes.
 #[doc(hidden)]
 pub fn parse_priority_payload(stream_id: u32, payload: &[u8]) -> Option<Http2Priority> {
     // E (1 bit) + Stream Dependency (31 bits) + Weight (8 bits), RFC 9113 section 6.3.
-    let [b0, b1, b2, b3, weight, ..] = *payload else {
+    let [b0, b1, b2, b3, weight] = *payload else {
         return None;
     };
     Some(Http2Priority {
@@ -191,7 +225,8 @@ pub fn parse_priority_payload(stream_id: u32, payload: &[u8]) -> Option<Http2Pri
 /// Returns:
 /// - `Ok(headers)` if decoded successfully.
 /// - `Err(NoRequestHeaders)` if `frames` holds no complete first request.
-/// - `Err(MalformedPseudoHeaders)` if the header block is corrupt.
+/// - `Err(MalformedPseudoHeaders)` if the header block is corrupt, a pseudo-header name is not
+///   UTF-8, or the request has no pseudo-header.
 ///
 /// Pseudo-headers in HTTP/2: `:method`, `:path`, `:authority`, `:scheme`, `:status` (responses).
 fn extract_pseudo_header_order(
@@ -212,17 +247,30 @@ fn extract_pseudo_header_order(
         .ok_or(HuginnNetHttpError::NoRequestHeaders)?;
     let block = blocks.first().ok_or(HuginnNetHttpError::NoRequestHeaders)?;
 
+    // Only the name counts for the order: the value is not read.
     let mut order = Vec::new();
+    let mut invalid_name = false;
     Decoder::new()
-        .decode_with_cb(block, |name, value| {
-            if name.starts_with(b":") && std::str::from_utf8(&value).is_ok() {
-                if let Ok(name) = std::str::from_utf8(&name) {
-                    order.push(PseudoHeader::from(name));
+        .decode_with_cb(block, |name, _value| {
+            if name.starts_with(b":") {
+                match std::str::from_utf8(&name) {
+                    Ok(name) => order.push(PseudoHeader::from(name)),
+                    Err(_) => invalid_name = true,
                 }
             }
         })
         .map_err(|e| {
             HuginnNetHttpError::MalformedPseudoHeaders(format!("HPACK decode error: {e:?}"))
         })?;
+    if invalid_name {
+        return Err(HuginnNetHttpError::MalformedPseudoHeaders(
+            "pseudo-header name is not UTF-8".to_string(),
+        ));
+    }
+    if order.is_empty() {
+        return Err(HuginnNetHttpError::MalformedPseudoHeaders(
+            "request without pseudo-headers".to_string(),
+        ));
+    }
     Ok(order)
 }

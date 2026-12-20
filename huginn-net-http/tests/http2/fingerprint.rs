@@ -133,7 +133,7 @@ fn test_fingerprint_in_one_read() {
     };
     assert_eq!(fingerprint.fingerprint, CONNECTION_START_FINGERPRINT);
     assert_eq!(fingerprint.settings.len(), 3);
-    assert_eq!(fingerprint.window_update, 15_663_105);
+    assert_eq!(fingerprint.window_update, Some(15_663_105));
 }
 
 #[test]
@@ -239,15 +239,18 @@ fn test_request_without_settings_is_an_error() {
     let result = extractor.add_bytes(&headers_frame());
     assert!(matches!(result, Err(HuginnNetHttpError::NoSettingsFrame)), "{result:?}");
 
-    // An empty SETTINGS frame has no parameters to fingerprint either.
-    extractor.reset();
-    let data = [frame(SETTINGS, 0, 0, &[]), headers_frame()].concat();
-    let result = extractor.add_bytes(&data);
-    assert!(matches!(result, Err(HuginnNetHttpError::NoSettingsFrame)), "{result:?}");
-
     // The capture is over: later bytes give nothing, not the error again.
     assert_eq!(feed(&mut extractor, &[&connection_start()]), None);
     assert!(!extractor.fingerprint_extracted());
+}
+
+#[test]
+fn test_settings_frame_without_parameters_gives_a_fingerprint() {
+    // A client that keeps every default sends an empty SETTINGS frame. It is still the start
+    // of a connection: the first part of the fingerprint is empty.
+    let mut extractor = Http2FingerprintExtractor::new();
+    let data = [frame(SETTINGS, 0, 0, &[]), headers_frame()].concat();
+    assert_eq!(feed(&mut extractor, &[&data]).as_deref(), Some("|00|0|m,s,p"));
 }
 
 #[test]

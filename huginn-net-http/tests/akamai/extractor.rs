@@ -2,7 +2,7 @@ use huginn_net_http::akamai_extractor::{
     extract_akamai_fingerprint, parse_priority_payload, parse_settings_payload,
     parse_window_update_payload,
 };
-use huginn_net_http::{Http2Frame, SettingId, SettingParameter};
+use huginn_net_http::{Http2Frame, HuginnNetHttpError, SettingId, SettingParameter};
 
 #[test]
 fn test_parse_settings_payload() {
@@ -13,7 +13,9 @@ fn test_parse_settings_payload() {
         0x00, 0x00, 0x00, 0x00, // Value: 0
     ];
 
-    let settings = parse_settings_payload(&payload);
+    let Some(settings) = parse_settings_payload(&payload) else {
+        panic!("a whole number of parameters must parse");
+    };
 
     assert_eq!(settings.len(), 2);
     assert_eq!(settings[0].id, SettingId::HeaderTableSize);
@@ -33,7 +35,9 @@ fn test_parse_settings_payload_chrome() {
         0x00, 0x06, 0x00, 0x04, 0x00, 0x00, // MAX_HEADER_LIST_SIZE: 262144
     ];
 
-    let settings = parse_settings_payload(&payload);
+    let Some(settings) = parse_settings_payload(&payload) else {
+        panic!("a whole number of parameters must parse");
+    };
 
     assert_eq!(settings.len(), 6);
     assert_eq!(settings[0], SettingParameter { id: SettingId::HeaderTableSize, value: 65536 });
@@ -213,9 +217,7 @@ fn test_headers_priority_flag_truncated_payload_returns_error() {
 
 #[test]
 fn test_parse_settings_empty_payload() {
-    let payload = vec![];
-    let settings = parse_settings_payload(&payload);
-    assert!(settings.is_empty());
+    assert_eq!(parse_settings_payload(&[]), Some(Vec::new()));
 }
 
 #[test]
@@ -224,10 +226,112 @@ fn test_parse_settings_incomplete_setting() {
         0x00, 0x01, 0x00, 0x00, 0x10, 0x00, // Complete setting
         0x00, 0x02, 0x00, // Incomplete setting (missing 3 bytes)
     ];
+    assert_eq!(parse_settings_payload(&payload), None);
+}
 
-    let settings = parse_settings_payload(&payload);
-    assert_eq!(settings.len(), 1);
-    assert_eq!(settings[0].id, SettingId::HeaderTableSize);
+#[test]
+fn test_parse_payloads_longer_than_the_frame_type_allows() {
+    assert_eq!(parse_window_update_payload(&[0x00, 0x00, 0x03, 0xE8, 0x00]), None);
+    assert_eq!(parse_priority_payload(1, &[0x00, 0x00, 0x00, 0x00, 220, 0x00]), None);
+}
+
+const SETTINGS_ONE: [u8; 6] = [0x00, 0x03, 0x00, 0x00, 0x00, 0x64];
+
+fn request() -> Http2Frame {
+    // :method GET, :scheme http, :path /
+    Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84])
+}
+
+fn fingerprint_of(frames: &[Http2Frame]) -> String {
+    match extract_akamai_fingerprint(frames) {
+        Ok(fingerprint) => fingerprint.fingerprint,
+        Err(e) => panic!("expected a fingerprint, got: {e}"),
+    }
+}
+
+#[test]
+fn test_settings_frame_without_parameters_is_a_settings_frame() {
+    // A client that keeps every default sends an empty SETTINGS frame: valid, and not the
+    // same as sending none.
+    let frames = [Http2Frame::new(0x4, 0, 0, Vec::new()), request()];
+    assert_eq!(fingerprint_of(&frames), "|00|0|m,s,p");
+
+    assert!(matches!(
+        extract_akamai_fingerprint(&[request()]),
+        Err(HuginnNetHttpError::NoSettingsFrame)
+    ));
+}
+
+#[test]
+fn test_settings_acknowledgement_is_not_the_client_settings() {
+    let ack = Http2Frame::new(0x4, 0x1, 0, Vec::new());
+
+    assert!(matches!(
+        extract_akamai_fingerprint(&[ack.clone(), request()]),
+        Err(HuginnNetHttpError::NoSettingsFrame)
+    ));
+
+    let frames = [ack, Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec()), request()];
+    assert_eq!(fingerprint_of(&frames), "3:100|00|0|m,s,p");
+}
+
+#[test]
+fn test_frames_with_an_invalid_size_are_errors() {
+    let settings = Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec());
+    let cases = [
+        vec![
+            Http2Frame::new(0x4, 0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64, 0x00]),
+            request(),
+        ],
+        vec![settings.clone(), Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x03]), request()],
+        vec![settings, Http2Frame::new(0x2, 0, 3, vec![0x00, 0x00, 0x00]), request()],
+    ];
+    for frames in cases {
+        let result = extract_akamai_fingerprint(&frames);
+        assert!(
+            matches!(result, Err(HuginnNetHttpError::MalformedFrame(_))),
+            "expected MalformedFrame, got: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn test_window_update_of_zero_is_kept_as_sent() {
+    let settings = Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec());
+    let zero = Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x00, 0x00]);
+
+    let fingerprint = match extract_akamai_fingerprint(&[settings, zero, request()]) {
+        Ok(fingerprint) => fingerprint,
+        Err(e) => panic!("expected a fingerprint, got: {e}"),
+    };
+    assert_eq!(fingerprint.window_update, Some(0));
+    assert_eq!(fingerprint.fingerprint, "3:100|0|0|m,s,p");
+}
+
+#[test]
+fn test_pseudo_header_with_a_value_that_is_not_utf8_keeps_its_place() {
+    // :method GET, :authority with the value 0xFF 0xFE (literal, name index 1), :path /
+    let block = vec![0x82, 0x01, 0x02, 0xFF, 0xFE, 0x84];
+    let frames = [
+        Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec()),
+        Http2Frame::new(0x1, 0x5, 1, block),
+    ];
+    assert_eq!(fingerprint_of(&frames), "3:100|00|0|m,a,p");
+}
+
+#[test]
+fn test_request_without_pseudo_headers_is_malformed() {
+    // One regular header: literal without indexing, name "a", value "b".
+    let block = vec![0x00, 0x01, b'a', 0x01, b'b'];
+    let frames = [
+        Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec()),
+        Http2Frame::new(0x1, 0x5, 1, block),
+    ];
+    let result = extract_akamai_fingerprint(&frames);
+    assert!(
+        matches!(result, Err(HuginnNetHttpError::MalformedPseudoHeaders(_))),
+        "expected MalformedPseudoHeaders, got: {result:?}"
+    );
 }
 
 #[test]

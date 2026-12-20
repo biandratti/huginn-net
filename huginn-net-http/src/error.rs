@@ -19,6 +19,11 @@ pub enum HuginnNetHttpError {
     #[error("No complete request HEADERS found in captured frames")]
     NoRequestHeaders,
 
+    /// An HTTP/2 SETTINGS, WINDOW_UPDATE or PRIORITY frame whose payload has a size the frame
+    /// type does not allow (RFC 9113 sections 6.3, 6.5 and 6.9).
+    #[error("Malformed HTTP/2 frame: {0}")]
+    MalformedFrame(String),
+
     /// Malformed pseudo-headers in an HTTP/2 HEADERS frame.
     #[error("Malformed pseudo-headers in HEADERS frame: {0}")]
     MalformedPseudoHeaders(String),

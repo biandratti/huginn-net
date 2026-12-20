@@ -149,7 +149,7 @@ impl fmt::Display for PseudoHeader {
 ///
 /// Format: `S[;]|WU|P[,]|PS[,]`
 /// - S: Settings parameters (id:value;...)
-/// - WU: Window Update value
+/// - WU: Window Update value (`00` when the client sent none)
 /// - P: Priority frames (stream:exclusive:depends_on:weight,...)
 /// - PS: Pseudo-header order (m,p,a,s)
 ///
@@ -158,8 +158,9 @@ impl fmt::Display for PseudoHeader {
 pub struct AkamaiFingerprint {
     /// SETTINGS frame parameters (order matters)
     pub settings: Vec<SettingParameter>,
-    /// WINDOW_UPDATE initial value
-    pub window_update: u32,
+    /// Increment of the first connection WINDOW_UPDATE frame, `None` when the client sent none
+    /// before its first request (written `00` in the fingerprint)
+    pub window_update: Option<u32>,
     /// PRIORITY frames
     pub priority_frames: Vec<Http2Priority>,
     /// Pseudo-header order from HEADERS frame
@@ -175,7 +176,7 @@ impl AkamaiFingerprint {
     #[must_use]
     pub fn generate_fingerprint_string(
         settings: &[SettingParameter],
-        window_update: u32,
+        window_update: Option<u32>,
         priority_frames: &[Http2Priority],
         pseudo_header_order: &[PseudoHeader],
     ) -> String {
@@ -187,10 +188,9 @@ impl AkamaiFingerprint {
             .join(";");
 
         // Window Update: value or "00" if not present
-        let window_str = if window_update == 0 {
-            "00".to_string()
-        } else {
-            window_update.to_string()
+        let window_str = match window_update {
+            Some(increment) => increment.to_string(),
+            None => "00".to_string(),
         };
 
         // Priority: stream:exclusive:depends_on:weight,...
@@ -237,7 +237,7 @@ impl AkamaiFingerprint {
     #[must_use]
     pub fn new(
         settings: Vec<SettingParameter>,
-        window_update: u32,
+        window_update: Option<u32>,
         priority_frames: Vec<Http2Priority>,
         pseudo_header_order: Vec<PseudoHeader>,
     ) -> Self {
@@ -262,7 +262,10 @@ impl fmt::Display for AkamaiFingerprint {
             writeln!(f, "    {setting}")?;
         }
         writeln!(f)?;
-        writeln!(f, "  WINDOW_UPDATE: {}", self.window_update)?;
+        match self.window_update {
+            Some(increment) => writeln!(f, "  WINDOW_UPDATE: {increment}")?,
+            None => writeln!(f, "  WINDOW_UPDATE: none")?,
+        }
         writeln!(f)?;
         if self.priority_frames.is_empty() {
             writeln!(f, "  PRIORITY: none")?;
