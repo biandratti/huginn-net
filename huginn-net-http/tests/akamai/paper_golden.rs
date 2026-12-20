@@ -7,9 +7,9 @@
 //! place of each one in `source`. The paper gives no captures, so each test builds the frames a
 //! client with those values sends, and the extractor must give the paper's fingerprint.
 //!
-//! Only the clients the paper gives a pseudo-header order for are here. Its other examples
-//! (Edge, OkHttp, Firefox for Android, nghttp2) have no order in the paper, so they cannot be
-//! complete fingerprints without inventing one.
+//! The paper gives a pseudo-header order for some clients only. For the others (Edge, OkHttp,
+//! Firefox for Android, nghttp2) `pseudo_header_order` is null: the test still sends a request,
+//! because there is no fingerprint without one, and compares the three parts the paper prints.
 
 use huginn_net_http::{Http2Frame, HuginnNetHttpError, extract_akamai_fingerprint};
 use serde::Deserialize;
@@ -21,10 +21,13 @@ struct PaperCase {
     user_agent: String,
     /// SETTINGS parameters as `[id, value]`, in the order sent.
     settings: Vec<(u16, u32)>,
-    window_update: u32,
+    /// `None` when the client sends no WINDOW_UPDATE frame.
+    window_update: Option<u32>,
     priorities: Vec<Priority>,
-    /// `m`, `a`, `s`, `p` separated by commas, as in the fingerprint.
-    pseudo_header_order: String,
+    /// `m`, `a`, `s`, `p` separated by commas, as in the fingerprint. `None` when the paper does
+    /// not give it.
+    pseudo_header_order: Option<String>,
+    /// As the paper prints it: with the pseudo-header order only when it gives one.
     expected_fingerprint: String,
 }
 
@@ -49,10 +52,14 @@ fn load_paper_cases() -> Vec<PaperCase> {
     serde_json::from_str(&data).unwrap_or_else(|e| panic!("parse {path}: {e}"))
 }
 
-/// HPACK block of a GET request with its pseudo-headers in the given order (RFC 7541).
+/// Order of the request's pseudo-headers when the paper gives none. It is not compared.
+const ANY_ORDER: &str = "m,p,s,a";
+
+/// HPACK block of a GET request with its pseudo-headers in the order of the case (RFC 7541).
 fn request_block(case: &PaperCase) -> Vec<u8> {
     let mut block = Vec::new();
-    for pseudo_header in case.pseudo_header_order.split(',') {
+    let order = case.pseudo_header_order.as_deref().unwrap_or(ANY_ORDER);
+    for pseudo_header in order.split(',') {
         match pseudo_header {
             "m" => block.push(0x82), // :method GET, static table index 2
             "p" => block.push(0x84), // :path /, index 4
@@ -77,10 +84,10 @@ fn connection_start(case: &PaperCase) -> Vec<Http2Frame> {
         .iter()
         .flat_map(|(id, value)| [id.to_be_bytes().to_vec(), value.to_be_bytes().to_vec()].concat())
         .collect();
-    let mut frames = vec![
-        Http2Frame::new(SETTINGS, 0, 0, settings),
-        Http2Frame::new(WINDOW_UPDATE, 0, 0, case.window_update.to_be_bytes().to_vec()),
-    ];
+    let mut frames = vec![Http2Frame::new(SETTINGS, 0, 0, settings)];
+    if let Some(increment) = case.window_update {
+        frames.push(Http2Frame::new(WINDOW_UPDATE, 0, 0, increment.to_be_bytes().to_vec()));
+    }
     let mut last_stream = 0;
     for priority in &case.priorities {
         // On the wire: E (1 bit) + stream dependency (31 bits), then the weight minus one.
@@ -115,11 +122,19 @@ fn test_paper_fingerprints() {
     for case in cases {
         let context = format!("{} ({}; {})", case.name, case.user_agent, case.source);
         let frames = connection_start(&case);
-        match extract_akamai_fingerprint(&frames) {
-            Ok(fingerprint) => {
-                assert_eq!(fingerprint.fingerprint, case.expected_fingerprint, "{context}");
-            }
+        let fingerprint = match extract_akamai_fingerprint(&frames) {
+            Ok(fingerprint) => fingerprint.fingerprint,
             Err(e) => panic!("{context}: {e}"),
+        };
+        if case.pseudo_header_order.is_some() {
+            assert_eq!(fingerprint, case.expected_fingerprint, "{context}");
+        } else {
+            // The paper prints three parts for this client: the order of the request the test
+            // added is left out of the comparison.
+            let Some((three_parts, _order)) = fingerprint.rsplit_once('|') else {
+                panic!("{context}: {fingerprint}");
+            };
+            assert_eq!(three_parts, case.expected_fingerprint, "{context}");
         }
     }
 }
@@ -133,19 +148,5 @@ fn test_paper_fingerprints_need_the_request() {
         frames.pop();
         let result = extract_akamai_fingerprint(&frames);
         assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{}", case.name);
-    }
-}
-
-#[test]
-fn test_paper_missing_frames_are_written_as_the_paper_says() {
-    // Section 4.0: WU is `00` if the frame is not present, P is `0` if there are no PRIORITY
-    // frames. The paper's nghttp2 example (`3:100;4:65535|00|...`) has no WINDOW_UPDATE.
-    let frames = [
-        Http2Frame::new(SETTINGS, 0, 0, vec![0, 3, 0, 0, 0, 100, 0, 4, 0, 0, 255, 255]),
-        Http2Frame::new(HEADERS, END_STREAM_AND_HEADERS, 1, vec![0x82, 0x84, 0x87]),
-    ];
-    match extract_akamai_fingerprint(&frames) {
-        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, "3:100;4:65535|00|0|m,p,s"),
-        Err(e) => panic!("{e}"),
     }
 }

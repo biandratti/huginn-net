@@ -44,5 +44,57 @@
     "priorities": [],
     "pseudo_header_order": "a,m,p,s",
     "expected_fingerprint": "2:0;4:4194304;6:10485760|1073741824|0|a,m,p,s"
+  },
+  {
+    "name": "Microsoft Edge 14 on Windows 10",
+    "source": "Example 3 (page 6); the paper gives no pseudo-header order for this client, so only its three parts are compared",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/51.0.2704.79 Safari/537.36 Edge/14.14393",
+    "settings": [[3, 1024], [4, 10485760]],
+    "window_update": 10420225,
+    "priorities": [],
+    "pseudo_header_order": null,
+    "expected_fingerprint": "3:1024;4:10485760|10420225|0"
+  },
+  {
+    "name": "OkHttp 3.6.0",
+    "source": "Example 4 (page 6); the paper gives no pseudo-header order for this client, so only its three parts are compared",
+    "user_agent": "okhttp/3.6.0",
+    "settings": [[4, 16777216]],
+    "window_update": 16711681,
+    "priorities": [],
+    "pseudo_header_order": null,
+    "expected_fingerprint": "4:16777216|16711681|0"
+  },
+  {
+    "name": "Firefox 53.0 on Android",
+    "source": "Example 6 (page 6); the paper gives no pseudo-header order for this client, so only its three parts are compared",
+    "user_agent": "Mozilla/5.0 (Android 7.1.2; Mobile; rv:53.0) Gecko/53.0 Firefox/53.0",
+    "settings": [[1, 4096], [4, 32768], [5, 16384]],
+    "window_update": 12517377,
+    "priorities": [
+      { "stream_id": 3, "exclusive": 0, "depends_on": 0, "weight": 201 },
+      { "stream_id": 5, "exclusive": 0, "depends_on": 0, "weight": 101 },
+      { "stream_id": 7, "exclusive": 0, "depends_on": 0, "weight": 1 },
+      { "stream_id": 9, "exclusive": 0, "depends_on": 7, "weight": 1 },
+      { "stream_id": 11, "exclusive": 0, "depends_on": 3, "weight": 1 }
+    ],
+    "pseudo_header_order": null,
+    "expected_fingerprint": "1:4096;4:32768;5:16384|12517377|3:0:0:201,5:0:0:101,7:0:0:1,9:0:7:1,11:0:3:1"
+  },
+  {
+    "name": "nghttp2 1.22.0 CLI client",
+    "source": "Example 9 (page 6): no WINDOW_UPDATE frame, written 00; the paper gives no pseudo-header order for this client, so only its three parts are compared",
+    "user_agent": "nghttp2/1.22.0",
+    "settings": [[3, 100], [4, 65535]],
+    "window_update": null,
+    "priorities": [
+      { "stream_id": 3, "exclusive": 0, "depends_on": 0, "weight": 201 },
+      { "stream_id": 5, "exclusive": 0, "depends_on": 0, "weight": 101 },
+      { "stream_id": 7, "exclusive": 0, "depends_on": 0, "weight": 1 },
+      { "stream_id": 9, "exclusive": 0, "depends_on": 7, "weight": 1 },
+      { "stream_id": 11, "exclusive": 0, "depends_on": 3, "weight": 1 }
+    ],
+    "pseudo_header_order": null,
+    "expected_fingerprint": "3:100;4:65535|00|3:0:0:201,5:0:0:101,7:0:0:1,9:0:7:1,11:0:3:1"
   }
 ]

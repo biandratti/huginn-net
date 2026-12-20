@@ -1,4 +1,4 @@
-//! Akamai fingerprints of hand-made frames (`tests/snapshots/akamai_test_cases.json`).
+//! Akamai fingerprints of hand-made frames (`tests/snapshots/akamai_synthetic_cases.json`).
 //!
 //! These frames are not captures of real clients: real ones are in `tests/http2/real_clients.rs`
 //! and the values of the paper in `paper_golden.rs`.
@@ -40,9 +40,9 @@ impl From<FrameSnapshot> for Http2Frame {
 }
 
 fn load_test_cases() -> Vec<AkamaiTestCase> {
-    let test_data = match fs::read_to_string("tests/snapshots/akamai_test_cases.json") {
+    let test_data = match fs::read_to_string("tests/snapshots/akamai_synthetic_cases.json") {
         Ok(data) => data,
-        Err(e) => panic!("Failed to read akamai_test_cases.json: {e}"),
+        Err(e) => panic!("Failed to read akamai_synthetic_cases.json: {e}"),
     };
 
     match serde_json::from_str(&test_data) {
@@ -86,11 +86,11 @@ fn assert_fingerprint_matches(
 }
 
 #[test]
-fn test_akamai_golden_snapshots() {
+fn test_synthetic_snapshots() {
     let test_cases = load_test_cases();
 
     for test_case in test_cases {
-        println!("Running Akamai golden test: {}", test_case.name);
+        println!("Running synthetic case: {}", test_case.name);
         println!("  Description: {}", test_case.description);
 
         let frames: Vec<Http2Frame> = test_case.frames.into_iter().map(Http2Frame::from).collect();
@@ -124,8 +124,8 @@ fn test_akamai_golden_snapshots() {
 }
 
 #[test]
-fn test_chrome_fingerprint() {
-    let chrome_frames = vec![
+fn test_fingerprint_with_a_priority_frame() {
+    let first_frames = vec![
         Http2Frame::new(
             0x4, // SETTINGS
             0x0,
@@ -154,8 +154,8 @@ fn test_chrome_fingerprint() {
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let fingerprint = extract_akamai_fingerprint(&chrome_frames)
-        .unwrap_or_else(|e| panic!("Failed to extract Chrome fingerprint: {e}"));
+    let fingerprint = extract_akamai_fingerprint(&first_frames)
+        .unwrap_or_else(|e| panic!("Failed to extract fingerprint: {e}"));
 
     assert_eq!(fingerprint.settings.len(), 2);
     assert_eq!(fingerprint.window_update, 15662849);
@@ -168,8 +168,8 @@ fn test_chrome_fingerprint() {
 }
 
 #[test]
-fn test_firefox_fingerprint() {
-    let firefox_frames = vec![
+fn test_fingerprint_without_priority_frames() {
+    let second_frames = vec![
         Http2Frame::new(
             0x4, // SETTINGS
             0x0,
@@ -190,8 +190,8 @@ fn test_firefox_fingerprint() {
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let fingerprint = extract_akamai_fingerprint(&firefox_frames)
-        .unwrap_or_else(|e| panic!("Failed to extract Firefox fingerprint: {e}"));
+    let fingerprint = extract_akamai_fingerprint(&second_frames)
+        .unwrap_or_else(|e| panic!("Failed to extract fingerprint: {e}"));
 
     assert_eq!(fingerprint.settings.len(), 3);
     assert_eq!(fingerprint.window_update, 12517121);
@@ -222,34 +222,31 @@ fn test_fingerprint_deterministic() {
 }
 
 #[test]
-fn test_different_browsers_different_fingerprints() {
-    let chrome_frames = vec![
+fn test_different_settings_give_different_fingerprints() {
+    let first_frames = vec![
         Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64]),
         Http2Frame::new(0x8, 0x0, 0, vec![0x00, 0xEE, 0xFF, 0x01]),
         // The first request: :method GET, :scheme http, :path /
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let firefox_frames = vec![
+    let second_frames = vec![
         Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x10, 0x00]),
         Http2Frame::new(0x8, 0x0, 0, vec![0x00, 0xBE, 0xFF, 0x01]),
         // The first request: :method GET, :scheme http, :path /
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let chrome_fp = extract_akamai_fingerprint(&chrome_frames)
-        .unwrap_or_else(|e| panic!("Chrome fingerprint failed: {e}"));
-    let firefox_fp = extract_akamai_fingerprint(&firefox_frames)
-        .unwrap_or_else(|e| panic!("Firefox fingerprint failed: {e}"));
+    let first = extract_akamai_fingerprint(&first_frames)
+        .unwrap_or_else(|e| panic!("First fingerprint failed: {e}"));
+    let second = extract_akamai_fingerprint(&second_frames)
+        .unwrap_or_else(|e| panic!("Second fingerprint failed: {e}"));
 
     assert_ne!(
-        chrome_fp.fingerprint, firefox_fp.fingerprint,
-        "Different browsers must produce different signatures"
+        first.fingerprint, second.fingerprint,
+        "Different settings must produce different signatures"
     );
-    assert_ne!(
-        chrome_fp.hash, firefox_fp.hash,
-        "Different browsers must produce different hashes"
-    );
+    assert_ne!(first.hash, second.hash, "Different settings must produce different hashes");
 }
 
 #[test]
