@@ -62,7 +62,6 @@
 
 pub mod analyzer;
 pub mod error;
-pub mod filter;
 pub mod matcher_api;
 #[cfg(feature = "mtu")]
 pub mod mtu;
@@ -85,6 +84,7 @@ pub use output::*;
 #[doc(hidden)]
 pub use process::TcpPacketProcessor;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
+pub use shared::filter;
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};

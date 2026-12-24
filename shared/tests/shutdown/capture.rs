@@ -1,3 +1,5 @@
+//! `run_capture` tests.
+
 use crate::lib::shared::shutdown::{Next, run_capture};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

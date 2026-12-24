@@ -1,0 +1,21 @@
+//! Analyzer statistics.
+//!
+//! Plain atomic counters, read on demand with [`StatsHandle::snapshot`]. Exporters read
+//! [`AnalyzerStats::metrics`]; [`CATALOG`] lists every metric up front.
+//!
+//! Stored values are monotonic over the analyzer's lifetime. Totals and queue depth are derived
+//! at snapshot time. Counters are read one at a time, so a snapshot taken during a run can be
+//! slightly inconsistent; derived values saturate at zero.
+
+mod counters;
+mod metrics;
+mod snapshot;
+
+pub use counters::{
+    Counter, Counters, DispatchSide, MAX_RESULT_KINDS, StatsHandle, WorkSide, WorkerCounters,
+};
+pub use metrics::{
+    CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
+    PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+};
+pub use snapshot::{AnalyzerStats, PoolStats, ResultCount, WorkerStats};

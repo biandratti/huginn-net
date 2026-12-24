@@ -1,5 +1,4 @@
-//! Reassembles the start of one TCP direction, enough to parse an HTTP head or a TLS
-//! ClientHello.
+//! [`StreamHead`]: in-order bytes from the start, plus the segments held past a gap.
 
 /// Result of reading the reassembled head.
 #[derive(Debug, PartialEq, Eq)]

@@ -1,0 +1,58 @@
+//! Metric catalog and `AnalyzerStats::metrics` tests.
+
+use super::parallel_counters;
+use crate::lib::shared::stats::{CATALOG, Counters, QUEUE_DEPTH, RESULTS};
+use std::collections::HashSet;
+
+#[test]
+fn test_catalog_names_are_unique_and_prefixed() {
+    let mut names = HashSet::new();
+    for descriptor in CATALOG {
+        assert!(descriptor.name.starts_with("huginn_net."), "{}", descriptor.name);
+        assert!(!descriptor.description.is_empty(), "{}", descriptor.name);
+        assert!(!descriptor.unit.is_empty(), "{}", descriptor.name);
+        assert!(names.insert(descriptor.name), "duplicate metric {}", descriptor.name);
+    }
+    const { assert!(!QUEUE_DEPTH.monotonic, "queue depth is a gauge") };
+    const { assert!(RESULTS.monotonic) };
+}
+
+#[test]
+fn test_sequential_metrics() {
+    let counters = Counters::new("test", &["a", "b"], None);
+    if let Some(block) = counters.worker(0) {
+        block.work.processed.add(5);
+        block.work.results[1].add(2);
+    }
+    let metrics: Vec<_> = counters.snapshot().metrics().collect();
+    // processed, filtered, errors and one results value per kind.
+    assert_eq!(metrics.len(), 5);
+    for metric in &metrics {
+        assert_eq!(metric.protocol, "test");
+        assert_eq!(metric.worker, None);
+        assert!(CATALOG.iter().any(|d| d.name == metric.name), "{} not in catalog", metric.name);
+    }
+    let processed = metrics
+        .iter()
+        .find(|m| m.name == "huginn_net.packets.processed");
+    assert_eq!(processed.map(|m| m.value), Some(5));
+    let b = metrics
+        .iter()
+        .find(|m| m.name == RESULTS.name && m.result == Some("b"));
+    assert_eq!(b.map(|m| m.value), Some(2));
+}
+
+#[test]
+fn test_parallel_metrics() {
+    let metrics: Vec<_> = parallel_counters().snapshot().metrics().collect();
+    // Per worker: seven packet and queue values plus one results value per kind.
+    assert_eq!(metrics.len(), 16);
+    for metric in &metrics {
+        assert!(metric.worker.is_some(), "{} without worker", metric.name);
+        assert!(CATALOG.iter().any(|d| d.name == metric.name), "{} not in catalog", metric.name);
+    }
+    let depth = metrics
+        .iter()
+        .find(|m| m.name == QUEUE_DEPTH.name && m.worker == Some(0));
+    assert_eq!(depth.map(|m| (m.value, m.monotonic)), Some((3, false)));
+}
