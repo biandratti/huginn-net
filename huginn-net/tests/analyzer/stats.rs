@@ -259,3 +259,27 @@ fn test_failing_protocol_does_not_stop_the_others() {
     assert_eq!(block(&stats.http, "http").errors, 0);
     assert_eq!(block(&stats.tls, "tls").errors, 0);
 }
+
+/// A later IP fragment has no TCP header: an error for every protocol, and nothing is read.
+#[test]
+fn test_later_ip_fragment_is_an_error_for_all() {
+    let Some((timestamp, mut fragment)) = read_pcap(PCAP)
+        .into_iter()
+        .find(|(_, data)| data.windows(4).any(|bytes| bytes == b"GET "))
+    else {
+        panic!("{PCAP} has no request");
+    };
+    // Ethernet 14 + IPv4 fragment offset 6.
+    fragment[20..22].copy_from_slice(&0x0010u16.to_be_bytes());
+    let path = write_pcap("fragment", &[(timestamp, fragment)]);
+
+    let mut analyzer = analyzer(AnalysisConfig::default());
+    let results = run(&mut analyzer, &path.to_string_lossy());
+    let stats = analyzer.stats().snapshot();
+    let _ = std::fs::remove_file(&path);
+
+    assert!(results.is_empty());
+    for block in stats.protocols() {
+        assert_eq!((block.processed, block.errors), (1, 1), "{}", block.protocol);
+    }
+}

@@ -381,3 +381,38 @@ fn test_other_connections_do_not_evict_a_request_waiting_for_its_response() {
         assert!(out.http_response.is_some(), "response lost, tls: {tls}");
     }
 }
+
+/// A packet carrying [`REQUEST`], with the given IPv4 flags and fragment offset.
+fn request_fragment(flags_and_offset: u16) -> Vec<u8> {
+    let mut bytes = packet(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    bytes[6..8].copy_from_slice(&flags_and_offset.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn test_first_ip_fragment_is_read() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let out = flows.feed_packet(&request_fragment(0x2000));
+    assert!(out.http_request.is_some());
+}
+
+/// Only the first fragment has a TCP header: the data of the others may look like one.
+#[test]
+fn test_later_ip_fragment_is_an_error() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    // With more fragments to come, and the last one.
+    for flags_and_offset in [0x2010u16, 0x0010] {
+        let bytes = request_fragment(flags_and_offset);
+        let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        assert!(process_http_ipv4(&ip, &mut flows.connections, &flows.processors).is_err());
+    }
+    // The connection was not touched.
+    assert!(
+        flows
+            .feed(Dir::ToServer, 1001, PSH_ACK, REQUEST)
+            .http_request
+            .is_some()
+    );
+}

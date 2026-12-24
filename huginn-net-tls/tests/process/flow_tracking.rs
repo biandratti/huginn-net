@@ -360,3 +360,32 @@ fn test_client_hello_is_read_after_its_syn_was_evicted() {
     let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
     assert_eq!(sni(out), SNI);
 }
+
+/// A packet carrying a ClientHello, with the given IPv4 flags and fragment offset.
+fn client_hello_fragment(flags_and_offset: u16) -> Vec<u8> {
+    let mut bytes = packet(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
+    bytes[6..8].copy_from_slice(&flags_and_offset.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn test_first_ip_fragment_is_read() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    assert!(flows.feed_packet(&client_hello_fragment(0x2000)).is_some());
+}
+
+/// Only the first fragment has a TCP header: the data of the others may look like one.
+#[test]
+fn test_later_ip_fragment_is_an_error() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    // With more fragments to come, and the last one.
+    for flags_and_offset in [0x2010u16, 0x0010] {
+        let bytes = client_hello_fragment(flags_and_offset);
+        let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        assert!(process_ipv4_packet(&ip, &mut flows.connections, &[]).is_err());
+    }
+    // The connection was not touched.
+    assert!(flows.feed_packet(&client_hello_fragment(0)).is_some());
+}

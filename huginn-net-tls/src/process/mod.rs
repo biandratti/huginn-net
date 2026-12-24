@@ -37,6 +37,10 @@ pub fn process_ipv4_packet(
     if ipv4.get_next_level_protocol() != pnet::packet::ip::IpNextHeaderProtocols::Tcp {
         return Err(HuginnNetTlsError::UnsupportedProtocol("IPv4".to_string()));
     }
+    // Only the first fragment has the TCP header.
+    if ipv4.get_fragment_offset() > 0 {
+        return Err(HuginnNetTlsError::Parse("IPv4 fragment without a TCP header".to_string()));
+    }
 
     let tcp = match TcpPacket::new(ipv4.payload()) {
         Some(tcp) => tcp,

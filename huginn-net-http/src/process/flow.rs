@@ -265,6 +265,10 @@ pub fn process_http_ipv4(
     if packet.get_next_level_protocol() != IpNextHeaderProtocols::Tcp {
         return Err(HuginnNetHttpError::UnsupportedProtocol("IPv4".to_string()));
     }
+    // Only the first fragment has the TCP header.
+    if packet.get_fragment_offset() > 0 {
+        return Err(HuginnNetHttpError::Parse("IPv4 fragment without a TCP header".to_string()));
+    }
     if let Some(tcp) = TcpPacket::new(packet.payload()) {
         process_tcp_packet(
             http_flows,

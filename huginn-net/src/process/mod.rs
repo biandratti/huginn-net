@@ -154,6 +154,8 @@ impl ObservablePackage {
 
 trait IpPacketProcessor: Packet {
     fn is_tcp(&self) -> bool;
+    /// Whether it is an IP fragment after the first, which has no TCP header.
+    fn is_later_fragment(&self) -> bool;
     fn get_protocol_error(&self) -> String;
     fn get_addresses(&self) -> (IpAddr, IpAddr);
     fn process_http_with_data(
@@ -174,6 +176,10 @@ trait IpPacketProcessor: Packet {
 impl IpPacketProcessor for Ipv4Packet<'_> {
     fn is_tcp(&self) -> bool {
         self.get_next_level_protocol() == IpNextHeaderProtocols::Tcp
+    }
+
+    fn is_later_fragment(&self) -> bool {
+        self.get_fragment_offset() > 0
     }
 
     fn get_protocol_error(&self) -> String {
@@ -271,6 +277,11 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
 impl IpPacketProcessor for Ipv6Packet<'_> {
     fn is_tcp(&self) -> bool {
         self.get_next_header() == IpNextHeaderProtocols::Tcp
+    }
+
+    /// Never: in IPv6 the next header of a fragment is the fragment header, not TCP.
+    fn is_later_fragment(&self) -> bool {
+        false
     }
 
     fn get_protocol_error(&self) -> String {
@@ -378,6 +389,12 @@ fn process_ip<P: IpPacketProcessor>(
         return Err((
             Stage::NotTcp,
             HuginnNetError::UnsupportedProtocol(packet.get_protocol_error()),
+        ));
+    }
+    if packet.is_later_fragment() {
+        return Err((
+            Stage::Packet,
+            HuginnNetError::UnexpectedPackage("IP fragment without a TCP header".to_string()),
         ));
     }
 
