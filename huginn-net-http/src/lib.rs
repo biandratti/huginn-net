@@ -70,7 +70,6 @@
 pub mod akamai;
 pub mod analyzer;
 pub mod error;
-pub mod filter;
 pub mod http;
 pub mod http1;
 pub mod http2;
@@ -104,6 +103,7 @@ pub use process::HttpPacketProcessor;
 pub use process::{FlowKey, HttpProcessors, TcpFlow};
 pub use process::{SharedHttpMatcher, SharedObservedOsSource};
 pub use process::{process_ipv4_packet, process_ipv6_packet};
+pub use shared::filter;
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
