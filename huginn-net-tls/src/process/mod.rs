@@ -1,6 +1,8 @@
+pub mod flow;
 pub mod processor;
 pub mod tls;
 
+pub use flow::TlsFlows;
 pub use processor::TlsPacketProcessor;
 pub use tls::{
     determine_tls_version, extract_tls_signature_from_client_hello, is_tls_traffic,
@@ -12,13 +14,9 @@ use crate::error::HuginnNetTlsError;
 use crate::fingerprint::ObservableTlsClient;
 use crate::fingerprint::Signature;
 use crate::output::{IpPort, TlsClientOutput};
-use crate::shared::reassembly::{Head, StreamHead};
 use pnet::packet::Packet;
 use pnet::packet::tcp::{TcpFlags, TcpPacket};
 use std::net::IpAddr;
-use std::time::Duration;
-use tracing::debug;
-use ttl_cache::TtlCache;
 
 /// Flow key: (Source IP, Destination IP, Source Port, Destination Port)
 pub type FlowKey = (IpAddr, IpAddr, u16, u16);
@@ -33,7 +31,7 @@ pub struct ObservablePackage {
 #[inline]
 pub fn process_ipv4_packet(
     ipv4: &pnet::packet::ipv4::Ipv4Packet<'_>,
-    tcp_flows: &mut TtlCache<FlowKey, TlsFlow>,
+    flows: &mut TlsFlows,
     s1_excluded_extensions: &[u16],
 ) -> Result<Option<TlsClientOutput>, HuginnNetTlsError> {
     if ipv4.get_next_level_protocol() != pnet::packet::ip::IpNextHeaderProtocols::Tcp {
@@ -49,7 +47,7 @@ pub fn process_ipv4_packet(
         tcp,
         IpAddr::V4(ipv4.get_source()),
         IpAddr::V4(ipv4.get_destination()),
-        tcp_flows,
+        flows,
         s1_excluded_extensions,
     )
 }
@@ -57,7 +55,7 @@ pub fn process_ipv4_packet(
 #[inline]
 pub fn process_ipv6_packet(
     ipv6: &pnet::packet::ipv6::Ipv6Packet<'_>,
-    tcp_flows: &mut TtlCache<FlowKey, TlsFlow>,
+    flows: &mut TlsFlows,
     s1_excluded_extensions: &[u16],
 ) -> Result<Option<TlsClientOutput>, HuginnNetTlsError> {
     if ipv6.get_next_header() != pnet::packet::ip::IpNextHeaderProtocols::Tcp {
@@ -73,79 +71,16 @@ pub fn process_ipv6_packet(
         tcp,
         IpAddr::V6(ipv6.get_source()),
         IpAddr::V6(ipv6.get_destination()),
-        tcp_flows,
+        flows,
         s1_excluded_extensions,
     )
-}
-
-/// Max plaintext record, header included (RFC 8446, 5.1). Also the per-flow buffer limit.
-const MAX_CLIENT_HELLO_RECORD: usize = 16_389;
-
-/// TLS record header length.
-const RECORD_HEADER_LEN: usize = 5;
-
-/// Handshake message type of a ClientHello.
-const CLIENT_HELLO: u8 = 0x01;
-
-/// Flow lifetime in the cache.
-const FLOW_TTL: Duration = Duration::from_secs(20);
-
-/// Client side of a TCP connection, reassembled until its ClientHello is read.
-///
-/// Kept after the read so retransmissions are not reported again.
-pub struct TlsFlow {
-    client: StreamHead,
-}
-
-impl TlsFlow {
-    const fn new() -> Self {
-        Self { client: StreamHead::new() }
-    }
-}
-
-/// Whether `payload` starts a ClientHello record.
-fn starts_client_hello(payload: &[u8]) -> bool {
-    is_tls_traffic(payload) && payload.get(RECORD_HEADER_LEN) == Some(&CLIENT_HELLO)
-}
-
-/// Reads the ClientHello at the start of the client's data.
-fn read_client_hello(data: &[u8]) -> Head<Signature> {
-    let Some(header) = data.get(..RECORD_HEADER_LEN) else {
-        return if data.first().is_some_and(|&b| b != 0x16) {
-            Head::Rejected
-        } else {
-            Head::Incomplete
-        };
-    };
-    if !is_tls_traffic(header) {
-        return Head::Rejected;
-    }
-    let record_len = usize::from(u16::from_be_bytes([header[3], header[4]]));
-    let needed = record_len.saturating_add(RECORD_HEADER_LEN);
-    if needed > MAX_CLIENT_HELLO_RECORD
-        || data
-            .get(RECORD_HEADER_LEN)
-            .is_some_and(|&kind| kind != CLIENT_HELLO)
-    {
-        return Head::Rejected;
-    }
-    let Some(record) = data.get(..needed) else {
-        return Head::Incomplete;
-    };
-    match parse_tls_client_hello(record) {
-        Ok(signature) => Head::Parsed(signature),
-        Err(e) => {
-            debug!("ClientHello not parsed, giving up the flow: {e}");
-            Head::Rejected
-        }
-    }
 }
 
 fn process_tcp_packet(
     tcp: TcpPacket<'_>,
     src_ip: IpAddr,
     dst_ip: IpAddr,
-    tcp_flows: &mut TtlCache<FlowKey, TlsFlow>,
+    flows: &mut TlsFlows,
     s1_excluded_extensions: &[u16],
 ) -> Result<Option<TlsClientOutput>, HuginnNetTlsError> {
     let src_port = tcp.get_source();
@@ -155,40 +90,25 @@ fn process_tcp_packet(
     let syn = flags & TcpFlags::SYN != 0;
     let payload = tcp.payload();
 
-    // Start a flow on the client's SYN, or on a ClientHello if the SYN was missed.
     if syn && flags & TcpFlags::ACK == 0 {
-        let flow = TlsFlow { client: StreamHead::from_syn(tcp.get_sequence()) };
-        tcp_flows.insert(flow_key, flow, FLOW_TTL);
-    } else if !payload.is_empty()
-        && !tcp_flows.contains_key(&flow_key)
-        && starts_client_hello(payload)
-    {
-        tcp_flows.insert(flow_key, TlsFlow::new(), FLOW_TTL);
+        flows.open(flow_key, tcp.get_sequence());
     }
 
     let mut output = None;
     if !payload.is_empty() {
-        if let Some(flow) = tcp_flows.get_mut(&flow_key) {
-            let was_done = flow.client.is_done();
-            // SYN takes one sequence number (TCP Fast Open data comes after it).
-            let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
-            output = flow
-                .client
-                .feed(sequence, payload, MAX_CLIENT_HELLO_RECORD, read_client_hello)
-                .map(|signature| TlsClientOutput {
-                    source: IpPort::new(src_ip, src_port),
-                    destination: IpPort::new(dst_ip, dst_port),
-                    sig: observe(signature, s1_excluded_extensions),
-                });
-            if !was_done && flow.client.is_done() && output.is_none() {
-                tcp_flows.remove(&flow_key);
-            }
-        }
+        // SYN takes one sequence number (TCP Fast Open data comes after it).
+        let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
+        output = flows
+            .feed(flow_key, sequence, payload)
+            .map(|signature| TlsClientOutput {
+                source: IpPort::new(src_ip, src_port),
+                destination: IpPort::new(dst_ip, dst_port),
+                sig: observe(signature, s1_excluded_extensions),
+            });
     }
 
     if flags & (TcpFlags::FIN | TcpFlags::RST) != 0 {
-        tcp_flows.remove(&flow_key);
-        tcp_flows.remove(&(dst_ip, src_ip, dst_port, src_port));
+        flows.close(flow_key);
     }
 
     Ok(output)

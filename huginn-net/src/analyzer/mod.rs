@@ -138,7 +138,7 @@ pub struct HuginnNet<'a> {
     connection_tracker: ConnectionTracker,
     http_flows: TtlCache<FlowKey, TcpFlow>,
     http_processors: HttpProcessors,
-    tls_flows: TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>,
+    tls_flows: huginn_net_tls::TlsFlows,
     #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
     observed_os: observed_os::ObservedOsCache,
     pub(crate) config: AnalysisConfig,
@@ -207,7 +207,7 @@ impl<'a> HuginnNet<'a> {
             http_matcher,
             connection_tracker: ConnectionTracker::new(connection_tracker_size),
             http_flows: TtlCache::new(http_flows_size),
-            tls_flows: TtlCache::new(tls_flows_size),
+            tls_flows: huginn_net_tls::TlsFlows::new(tls_flows_size),
             http_processors: HttpProcessors::new(),
             #[cfg(all(feature = "tcp-syn", feature = "http-p0f-request"))]
             observed_os: observed_os::ObservedOsCache::new(connection_tracker_size),
@@ -242,7 +242,7 @@ impl<'a> HuginnNet<'a> {
         Ok(Self {
             connection_tracker: ConnectionTracker::new(connection_tracker_size),
             http_flows: TtlCache::new(http_flows_size),
-            tls_flows: TtlCache::new(tls_flows_size),
+            tls_flows: huginn_net_tls::TlsFlows::new(tls_flows_size),
             http_processors: HttpProcessors::new(),
             counters: ProtocolCounters::new(&config),
             config,
@@ -287,7 +287,7 @@ impl<'a> HuginnNet<'a> {
             cache_sizes(&self.config, self.max_connections);
         self.connection_tracker = ConnectionTracker::new(connection_tracker_size);
         self.http_flows = TtlCache::new(http_flows_size);
-        self.tls_flows = TtlCache::new(tls_flows_size);
+        self.tls_flows = huginn_net_tls::TlsFlows::new(tls_flows_size);
         #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
         {
             self.observed_os = observed_os::ObservedOsCache::new(connection_tracker_size);

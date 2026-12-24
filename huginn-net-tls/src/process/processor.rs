@@ -1,6 +1,6 @@
 //! TLS implementation of the shared `Processor`.
 
-use super::{FlowKey, TlsFlow, process_ipv4_packet, process_ipv6_packet};
+use super::{TlsFlows, process_ipv4_packet, process_ipv6_packet};
 use crate::error::HuginnNetTlsError;
 use crate::filter::FilterConfig;
 use crate::filter::raw as raw_filter;
@@ -11,13 +11,12 @@ use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use ttl_cache::TtlCache;
 
 /// Processes TLS packets: filter, parse, reassemble the ClientHello, compute JA4.
 ///
-/// Owns its flow cache: one per sequential run or per worker.
+/// Owns its connections: one per sequential run or per worker.
 pub struct TlsPacketProcessor {
-    flows: TtlCache<FlowKey, TlsFlow>,
+    flows: TlsFlows,
     filter: Option<FilterConfig>,
     s1_excluded_extensions: Arc<[u16]>,
 }
@@ -29,7 +28,7 @@ impl TlsPacketProcessor {
         filter: Option<FilterConfig>,
         s1_excluded_extensions: Arc<[u16]>,
     ) -> Self {
-        Self { flows: TtlCache::new(max_connections), filter, s1_excluded_extensions }
+        Self { flows: TlsFlows::new(max_connections), filter, s1_excluded_extensions }
     }
 }
 
