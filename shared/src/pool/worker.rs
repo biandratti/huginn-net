@@ -2,6 +2,7 @@
 
 use super::config::ParallelConfig;
 use super::processor::{Processor, process_one};
+use crate::shared::link::Frame;
 use crate::shared::stats::{Counters, WorkSide};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::io;
@@ -18,7 +19,7 @@ use tracing::debug;
 /// `dispatch` takes `&mut self` so the dispatch counters have a single writer. Dropping the pool
 /// without [`WorkerPool::finish`] closes the queues; workers drain them and exit.
 pub struct WorkerPool<P: Processor> {
-    senders: Vec<Sender<Vec<u8>>>,
+    senders: Vec<Sender<Frame>>,
     handles: Vec<JoinHandle<()>>,
     counters: Arc<Counters>,
     stop: Arc<Stop>,
@@ -86,7 +87,7 @@ impl<P: Processor> WorkerPool<P> {
 
     /// Queues `packet` on its worker, or counts it as dropped if the queue is full. Returns
     /// `false` once the result receiver is gone.
-    pub fn dispatch(&mut self, packet: Vec<u8>) -> bool {
+    pub fn dispatch(&mut self, packet: Frame) -> bool {
         let id = P::route(&packet, self.workers)
             .checked_rem(self.workers.get())
             .unwrap_or(0);
@@ -130,7 +131,7 @@ impl<P: Processor> WorkerPool<P> {
 struct Worker<P: Processor> {
     id: usize,
     processor: P,
-    packets: Receiver<Vec<u8>>,
+    packets: Receiver<Frame>,
     results: mpsc::Sender<P::Output>,
     counters: Arc<Counters>,
     stop: Arc<Stop>,
@@ -167,7 +168,7 @@ impl<P: Processor> Worker<P> {
 }
 
 /// Counts the remaining packets as discarded until the queue closes.
-fn discard_rest(packets: &Receiver<Vec<u8>>, counters: &WorkSide) {
+fn discard_rest(packets: &Receiver<Frame>, counters: &WorkSide) {
     for _ in packets.iter() {
         counters.discarded.incr();
     }
@@ -176,7 +177,7 @@ fn discard_rest(packets: &Receiver<Vec<u8>>, counters: &WorkSide) {
 /// If the processor panics, keeps the worker's packets accounted for: the rest of its queue,
 /// and what is dispatched to it until the pool finishes, is counted as discarded.
 struct DiscardOnPanic<'a> {
-    packets: &'a Receiver<Vec<u8>>,
+    packets: &'a Receiver<Frame>,
     counters: &'a WorkSide,
 }
 

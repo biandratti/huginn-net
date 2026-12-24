@@ -7,6 +7,7 @@ use crate::filter::raw as raw_filter;
 use crate::output::TlsClientOutput;
 use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
+use crate::shared::link::Frame;
 use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use std::num::NonZeroUsize;
@@ -38,14 +39,14 @@ impl Processor for TlsPacketProcessor {
     const PROTOCOL: &'static str = "tls";
     const RESULT_KINDS: &'static [&'static str] = &["client_hello"];
 
-    fn process(&mut self, packet: &[u8]) -> Result<Outcome<TlsClientOutput>, HuginnNetTlsError> {
+    fn process(&mut self, packet: &Frame) -> Result<Outcome<TlsClientOutput>, HuginnNetTlsError> {
         if let Some(filter) = &self.filter {
-            if !raw_filter::apply(packet, filter) {
+            if !raw_filter::apply(&packet.data, packet.link, filter) {
                 return Ok(Outcome::Filtered);
             }
         }
         let excluded = self.s1_excluded_extensions.as_ref();
-        let output = match parse_packet(packet) {
+        let output = match parse_packet(&packet.data, packet.link) {
             // Not TCP: not an error.
             IpPacket::Ipv4(ipv4)
                 if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
@@ -66,8 +67,8 @@ impl Processor for TlsPacketProcessor {
         kind(0);
     }
 
-    fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
+    fn route(packet: &Frame, _workers: NonZeroUsize) -> usize {
         // No TCP connection: worker 0.
-        hash_connection(packet).unwrap_or(0)
+        hash_connection(&packet.data, packet.link).unwrap_or(0)
     }
 }

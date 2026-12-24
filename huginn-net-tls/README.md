@@ -143,6 +143,10 @@ fn main() -> Result<(), HuginnNetTlsError> {
 
 For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-tls.rs`](../examples/cli-tls.rs).
 
+### Capture formats
+
+The pcap header, or the interface, says what comes before each IP packet: Ethernet, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_pcap` and `analyze_network` return an error for any other, such as Wi-Fi in monitor mode.
+
 ### Filtering
 
 The library supports packet filtering to reduce processing overhead and focus on specific traffic. Filters can be combined using AND logic (all conditions must match):

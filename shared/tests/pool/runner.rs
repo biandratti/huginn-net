@@ -4,6 +4,7 @@ use super::{LONG, assert_accounted, assert_invalid_input, counts, parallel};
 use crate::cases::support::{
     ERROR, FILTERED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet, source,
 };
+use crate::lib::shared::link::Frame;
 use crate::lib::shared::pool::run;
 use crate::lib::shared::shutdown::{Next, ShutdownConfig};
 use crate::lib::shared::stats::Counters;
@@ -15,7 +16,7 @@ fn shutdown(timeout: Duration) -> ShutdownConfig {
     ShutdownConfig { shutdown_timeout: timeout, ..ShutdownConfig::default() }
 }
 
-fn every_outcome(route: u8) -> Vec<Vec<u8>> {
+fn every_outcome(route: u8) -> Vec<Frame> {
     [NOTHING, FILTERED, ERROR, RESULT_A, RESULT_AB]
         .into_iter()
         .map(|code| packet(route, code))
@@ -47,7 +48,7 @@ fn test_sequential_run_counts_every_outcome() {
 
 #[test]
 fn test_parallel_run_processes_every_packet() {
-    let packets: Vec<Vec<u8>> = (0..200u8).flat_map(|i| every_outcome(i % 2)).collect();
+    let packets: Vec<Frame> = (0..200u8).flat_map(|i| every_outcome(i % 2)).collect();
     let config = parallel(2, 1000);
     let (tx, rx) = mpsc::channel();
     let counters = Counters::for_processor::<TestProcessor>(Some(&config));
@@ -104,7 +105,7 @@ fn test_parallel_run_reports_a_worker_panic() {
 /// With a zero timeout every packet is still accounted for.
 #[test]
 fn test_zero_timeout_accounts_for_every_packet() {
-    let packets: Vec<Vec<u8>> = (0..2000u32)
+    let packets: Vec<Frame> = (0..2000u32)
         .map(|i| packet(u8::try_from(i % 4).unwrap_or(0), RESULT_A))
         .collect();
     let config = parallel(4, 1000);

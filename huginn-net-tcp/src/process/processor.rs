@@ -9,6 +9,7 @@ use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
+use crate::shared::link::Frame;
 use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use std::num::NonZeroUsize;
@@ -49,14 +50,14 @@ impl Processor for TcpPacketProcessor {
         "uptime",
     ];
 
-    fn process(&mut self, packet: &[u8]) -> Result<Outcome<TcpAnalysisResult>, HuginnNetTcpError> {
+    fn process(&mut self, packet: &Frame) -> Result<Outcome<TcpAnalysisResult>, HuginnNetTcpError> {
         if let Some(filter) = &self.filter {
-            if !raw_filter::apply(packet, filter) {
+            if !raw_filter::apply(&packet.data, packet.link, filter) {
                 return Ok(Outcome::Filtered);
             }
         }
         let matcher = self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
-        let result = match parse_packet(packet) {
+        let result = match parse_packet(&packet.data, packet.link) {
             // Not TCP: nothing to report, not an error.
             IpPacket::Ipv4(ipv4)
                 if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
@@ -106,8 +107,8 @@ impl Processor for TcpPacketProcessor {
         }
     }
 
-    fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
+    fn route(packet: &Frame, _workers: NonZeroUsize) -> usize {
         // Packets without a TCP connection go to worker 0.
-        hash_connection(packet).unwrap_or(0)
+        hash_connection(&packet.data, packet.link).unwrap_or(0)
     }
 }

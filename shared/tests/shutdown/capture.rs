@@ -1,14 +1,19 @@
 //! `run_capture` tests.
 
+use crate::lib::shared::link::{Frame, LinkType};
 use crate::lib::shared::shutdown::{Next, run_capture};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+fn frame(byte: u8) -> Frame {
+    Frame::new(LinkType::RawIp, vec![byte])
+}
+
 #[test]
 fn test_run_capture_stops_at_end_of_input() {
-    let mut packets = vec![vec![1u8], vec![2u8], vec![3u8]].into_iter();
+    let mut packets = vec![frame(1), frame(2), frame(3)].into_iter();
     let mut seen = Vec::new();
     let read = run_capture::<String>(
         || packets.next().map_or(Next::End, Next::Packet),
@@ -20,16 +25,16 @@ fn test_run_capture_stops_at_end_of_input() {
         },
     );
     assert_eq!(read, Ok(()));
-    assert_eq!(seen, vec![vec![1u8], vec![2u8], vec![3u8]]);
+    assert_eq!(seen, vec![frame(1), frame(2), frame(3)]);
 }
 
 #[test]
 fn test_run_capture_continues_after_read_errors() {
     let mut steps = vec![
         Next::Error("bad packet".to_string()),
-        Next::Packet(vec![1u8]),
+        Next::Packet(frame(1)),
         Next::Idle,
-        Next::Packet(vec![2u8]),
+        Next::Packet(frame(2)),
     ]
     .into_iter();
     let mut seen = 0usize;
@@ -50,7 +55,7 @@ fn test_run_capture_continues_after_read_errors() {
 fn test_run_capture_stops_when_handler_refuses() {
     let mut handled = 0usize;
     let read = run_capture::<String>(
-        || Next::Packet(vec![0u8]),
+        || Next::Packet(frame(0)),
         None,
         Duration::ZERO,
         |_| {
@@ -97,7 +102,7 @@ fn test_run_capture_keeps_capturing_for_drain_delay() {
     let read = run_capture::<String>(
         || {
             thread::sleep(Duration::from_millis(5));
-            Next::Packet(vec![0u8])
+            Next::Packet(frame(0))
         },
         Some(&cancel),
         drain_delay,
@@ -118,7 +123,7 @@ fn test_run_capture_without_drain_delay_stops_at_once() {
     let cancel = AtomicBool::new(true);
     let mut handled = 0usize;
     let read = run_capture::<String>(
-        || Next::Packet(vec![0u8]),
+        || Next::Packet(frame(0)),
         Some(&cancel),
         Duration::ZERO,
         |_| {
@@ -133,9 +138,9 @@ fn test_run_capture_without_drain_delay_stops_at_once() {
 #[test]
 fn test_run_capture_stops_on_fatal_read_error() {
     let mut steps = vec![
-        Next::Packet(vec![1u8]),
+        Next::Packet(frame(1)),
         Next::Fatal("truncated".to_string()),
-        Next::Packet(vec![2u8]),
+        Next::Packet(frame(2)),
     ]
     .into_iter();
     let mut seen = Vec::new();
@@ -149,5 +154,5 @@ fn test_run_capture_stops_on_fatal_read_error() {
         },
     );
     assert_eq!(read, Err("truncated".to_string()));
-    assert_eq!(seen, vec![vec![1u8]]);
+    assert_eq!(seen, vec![frame(1)]);
 }

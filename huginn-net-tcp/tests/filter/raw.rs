@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 
+use huginn_net_tcp::LinkType;
 use huginn_net_tcp::filter::{FilterConfig, FilterMode, IpFilter, PortFilter};
 
 /// Helper to create an IPv4 TCP packet (minimal: IP header + TCP ports)
@@ -213,7 +214,7 @@ fn test_raw_filter_malformed_ihl_zero_is_rejected() {
         .with_port_filter(PortFilter::new().destination(443));
 
     let packet = build_raw_ipv4_packet_with_ihl(0, 12345, 443);
-    assert!(huginn_net_tcp::raw_filter::apply(&packet, &filter));
+    assert!(huginn_net_tcp::raw_filter::apply(&packet, LinkType::RawIp, &filter));
 }
 
 #[test]
@@ -223,7 +224,7 @@ fn test_raw_filter_malformed_ihl_one_is_rejected() {
         .with_port_filter(PortFilter::new().destination(80));
 
     let packet = build_raw_ipv4_packet_with_ihl(1, 12345, 80);
-    assert!(huginn_net_tcp::raw_filter::apply(&packet, &filter));
+    assert!(huginn_net_tcp::raw_filter::apply(&packet, LinkType::RawIp, &filter));
 }
 
 #[test]
@@ -233,7 +234,7 @@ fn test_raw_filter_malformed_ihl_four_is_rejected() {
         .with_port_filter(PortFilter::new().destination(22));
 
     let packet = build_raw_ipv4_packet_with_ihl(4, 12345, 22);
-    assert!(huginn_net_tcp::raw_filter::apply(&packet, &filter));
+    assert!(huginn_net_tcp::raw_filter::apply(&packet, LinkType::RawIp, &filter));
 }
 
 #[test]
@@ -243,7 +244,7 @@ fn test_raw_filter_valid_ihl_five_is_processed() {
         .with_port_filter(PortFilter::new().destination(22));
 
     let packet = build_raw_ipv4_packet_with_ihl(5, 12345, 22);
-    assert!(!huginn_net_tcp::raw_filter::apply(&packet, &filter));
+    assert!(!huginn_net_tcp::raw_filter::apply(&packet, LinkType::RawIp, &filter));
 }
 
 #[test]
@@ -254,5 +255,5 @@ fn test_raw_filter_valid_ihl_five_passes_non_matching_port() {
         .with_port_filter(PortFilter::new().destination(22));
 
     let packet = build_raw_ipv4_packet_with_ihl(5, 12345, 443);
-    assert!(huginn_net_tcp::raw_filter::apply(&packet, &filter));
+    assert!(huginn_net_tcp::raw_filter::apply(&packet, LinkType::RawIp, &filter));
 }

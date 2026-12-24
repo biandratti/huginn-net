@@ -1,6 +1,7 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_db::{Database, HttpSignatureMatcher, SharedHttpSignatureMatcher};
 use huginn_net_http::matcher_api::HttpMatcher;
+use huginn_net_http::shared::link::{Frame, LinkType};
 use huginn_net_http::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_http::shared::stats::Counters;
 use huginn_net_http::{
@@ -9,6 +10,7 @@ use huginn_net_http::{
 use pcap_file::pcap::PcapReader;
 use std::error::Error;
 use std::fs::File;
+use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -315,18 +317,19 @@ fn generate_final_report(_c: &mut Criterion) {
     println!();
 }
 
-fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Frame>, Box<dyn Error>> {
     let file = File::open(pcap_path)?;
     let mut pcap_reader = PcapReader::new(file)?;
+    let link = LinkType::from_pcap(pcap_reader.header().datalink.into())?;
     let mut packets = Vec::new();
     while let Some(pkt) = pcap_reader.next_packet() {
-        packets.push(pkt?.data().into());
+        packets.push(Frame::new(link, pkt?.data().into()));
     }
     Ok(packets)
 }
 
 /// Load packets from PCAP and repeat them for stable benchmarking
-fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Frame>, Box<dyn Error>> {
     let packets = load_packets_from_pcap(pcap_path)?;
     if packets.is_empty() {
         return Ok(packets);
@@ -343,12 +346,12 @@ fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>,
 
 /// Process a packet using the public HTTP API
 fn process_http_packet(
-    packet: &[u8],
+    packet: &Frame,
     http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
 ) -> Option<huginn_net_http::HttpAnalysisResult> {
-    match huginn_net_http::packet_parser::parse_packet(packet) {
+    match huginn_net_http::packet_parser::parse_packet(&packet.data, packet.link) {
         huginn_net_http::packet_parser::IpPacket::Ipv4(ipv4) => {
             process_ipv4_packet(&ipv4, http_flows, http_processors, matcher, None).ok()
         }
@@ -474,7 +477,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
     group.bench_function("http_packet_parsing", |b| {
         b.iter(|| {
             for packet in packets.iter() {
-                let _ = huginn_net_http::packet_parser::parse_packet(packet);
+                black_box(huginn_net_http::packet_parser::parse_packet(&packet.data, packet.link));
             }
         })
     });
@@ -508,7 +511,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
     let parsing_time = measure_average_time(
         || {
             for packet in packets.iter() {
-                let _ = huginn_net_http::packet_parser::parse_packet(packet);
+                black_box(huginn_net_http::packet_parser::parse_packet(&packet.data, packet.link));
             }
         },
         10,
@@ -923,7 +926,7 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
     group.bench_function("minimal_processing", |b| {
         b.iter(|| {
             for packet in packets.iter() {
-                let _ = huginn_net_http::packet_parser::parse_packet(packet);
+                black_box(huginn_net_http::packet_parser::parse_packet(&packet.data, packet.link));
             }
         })
     });
@@ -980,7 +983,7 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
     let minimal_processing_time = measure_average_time(
         || {
             for packet in packets.iter() {
-                let _ = huginn_net_http::packet_parser::parse_packet(packet);
+                black_box(huginn_net_http::packet_parser::parse_packet(&packet.data, packet.link));
             }
         },
         10,
@@ -1046,7 +1049,7 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
 
 /// Runs `packets` through a pool of `workers` until all are processed. Queues hold the whole
 /// set so nothing is dropped.
-fn run_parallel(workers: usize, packets: &[Vec<u8>], matcher: &Arc<dyn HttpMatcher + Send + Sync>) {
+fn run_parallel(workers: usize, packets: &[Frame], matcher: &Arc<dyn HttpMatcher + Send + Sync>) {
     let config =
         match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {
             Ok(config) => config,

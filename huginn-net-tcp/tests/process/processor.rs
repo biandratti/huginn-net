@@ -1,3 +1,4 @@
+use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::{
     FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
@@ -8,13 +9,13 @@ use std::sync::mpsc;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 
-fn pcap_packets() -> Vec<Vec<u8>> {
+fn pcap_packets() -> Vec<Frame> {
     let file = File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
     let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read pcap: {e}"));
     let mut packets = Vec::new();
     while let Some(packet) = reader.next_packet() {
         match packet {
-            Ok(packet) => packets.push(packet.data().to_vec()),
+            Ok(packet) => packets.push(Frame::new(LinkType::Ethernet, packet.data().to_vec())),
             Err(e) => panic!("bad packet in {SOURCE_PCAP}: {e}"),
         }
     }
@@ -22,7 +23,7 @@ fn pcap_packets() -> Vec<Vec<u8>> {
 }
 
 /// First packet of `SOURCE_PCAP`: the client SYN.
-fn syn_packet() -> Vec<u8> {
+fn syn_packet() -> Frame {
     match pcap_packets().into_iter().next() {
         Some(packet) => packet,
         None => panic!("{SOURCE_PCAP} is empty"),
@@ -82,7 +83,10 @@ fn test_non_ip_packet_is_nothing() {
     arp[12] = 0x08;
     arp[13] = 0x06;
     let mut processor = TcpPacketProcessor::new(100, None, None);
-    assert!(matches!(processor.process(&arp), Ok(Outcome::Nothing)));
+    assert!(matches!(
+        processor.process(&Frame::new(LinkType::Ethernet, arp)),
+        Ok(Outcome::Nothing)
+    ));
 }
 
 #[test]
@@ -93,7 +97,10 @@ fn test_non_tcp_packet_is_nothing() {
     udp[16..18].copy_from_slice(&28u16.to_be_bytes());
     udp[23] = 0x11; // protocol UDP
     let mut processor = TcpPacketProcessor::new(100, None, None);
-    assert!(matches!(processor.process(&udp), Ok(Outcome::Nothing)));
+    assert!(matches!(
+        processor.process(&Frame::new(LinkType::Ethernet, udp)),
+        Ok(Outcome::Nothing)
+    ));
 }
 
 /// Every result carries at least one kind.

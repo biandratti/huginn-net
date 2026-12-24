@@ -1,6 +1,12 @@
 //! `hash_connection` tests.
 
+use crate::lib::shared::link::LinkType;
 use crate::lib::shared::pool::hash_connection;
+
+/// Hash of an Ethernet frame.
+fn hash(frame: &[u8]) -> Option<usize> {
+    hash_connection(frame, LinkType::Ethernet)
+}
 
 /// Ethernet + IPv4 + TCP (ports only matter).
 fn ipv4(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {
@@ -37,13 +43,13 @@ const SERVER: ([u8; 4], u16) = ([10, 0, 0, 1], 443);
 
 #[test]
 fn test_both_directions_of_an_ipv4_connection_hash_the_same() {
-    assert_eq!(hash_connection(&ipv4(CLIENT, SERVER)), hash_connection(&ipv4(SERVER, CLIENT)));
+    assert_eq!(hash(&ipv4(CLIENT, SERVER)), hash(&ipv4(SERVER, CLIENT)));
 }
 
 #[test]
 fn test_both_directions_of_an_ipv6_connection_hash_the_same() {
     let (client, server) = ((1, 50000), (2, 443));
-    assert_eq!(hash_connection(&ipv6(client, server)), hash_connection(&ipv6(server, client)));
+    assert_eq!(hash(&ipv6(client, server)), hash(&ipv6(server, client)));
 }
 
 #[test]
@@ -51,7 +57,7 @@ fn test_connections_of_one_client_spread_over_workers() {
     let workers = 4;
     let mut used = [false; 4];
     for port in 50000..50064u16 {
-        let hash = hash_connection(&ipv4((CLIENT.0, port), SERVER));
+        let hash = hash(&ipv4((CLIENT.0, port), SERVER));
         let worker = hash
             .unwrap_or_else(|| panic!("no connection"))
             .checked_rem(workers)
@@ -64,7 +70,7 @@ fn test_connections_of_one_client_spread_over_workers() {
 #[test]
 fn test_raw_ip_packet_hashes_like_the_ethernet_one() {
     let framed = ipv4(CLIENT, SERVER);
-    assert_eq!(hash_connection(&framed[14..]), hash_connection(&framed));
+    assert_eq!(hash_connection(&framed[14..], LinkType::RawIp), hash(&framed));
 }
 
 #[test]
@@ -73,8 +79,8 @@ fn test_null_datalink_packet_hashes_like_the_ethernet_one() {
     for framed in [ipv4(CLIENT, SERVER), ipv6((1, 50000), (2, 443))] {
         let mut null = vec![0x1e, 0x00, 0x00, 0x00];
         null.extend_from_slice(&framed[14..]);
-        assert!(hash_connection(&framed).is_some());
-        assert_eq!(hash_connection(&null), hash_connection(&framed));
+        assert!(hash(&framed).is_some());
+        assert_eq!(hash_connection(&null, LinkType::Null), hash(&framed));
     }
 }
 
@@ -82,17 +88,17 @@ fn test_null_datalink_packet_hashes_like_the_ethernet_one() {
 fn test_packet_without_a_tcp_connection_has_no_hash() {
     let mut cut = ipv4(CLIENT, SERVER);
     cut.truncate(36); // TCP header cut off before the ports
-    assert_eq!(hash_connection(&cut), None);
+    assert_eq!(hash(&cut), None);
 
     let mut udp = ipv4(CLIENT, SERVER);
     udp[23] = 17;
-    assert_eq!(hash_connection(&udp), None);
+    assert_eq!(hash(&udp), None);
 
     let mut bad_version = ipv4(CLIENT, SERVER);
     bad_version[14] = 0x75;
-    assert_eq!(hash_connection(&bad_version), None);
+    assert_eq!(hash(&bad_version), None);
 
-    assert_eq!(hash_connection(&[0u8; 10]), None);
+    assert_eq!(hash(&[0u8; 10]), None);
 }
 
 /// Many connections, IPv4 and IPv6: none is split between two workers.
@@ -100,7 +106,7 @@ fn test_packet_without_a_tcp_connection_has_no_hash() {
 fn test_no_connection_is_split_between_workers() {
     const WORKERS: usize = 4;
     let worker = |packet: &[u8]| {
-        hash_connection(packet)
+        hash(packet)
             .unwrap_or_else(|| panic!("no connection"))
             .checked_rem(WORKERS)
     };

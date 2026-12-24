@@ -1,6 +1,7 @@
 //! Stopping an HTTP worker pool.
 
 use huginn_net_http::HttpPacketProcessor;
+use huginn_net_http::shared::link::{Frame, LinkType};
 use huginn_net_http::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_http::shared::stats::Counters;
 use pcap_file::pcap::PcapReader;
@@ -10,13 +11,13 @@ use std::time::Duration;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 
-fn pcap_packets() -> Vec<Vec<u8>> {
+fn pcap_packets() -> Vec<Frame> {
     let file = File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
     let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read pcap: {e}"));
     let mut packets = Vec::new();
     while let Some(packet) = reader.next_packet() {
         match packet {
-            Ok(packet) => packets.push(packet.data().to_vec()),
+            Ok(packet) => packets.push(Frame::new(LinkType::Ethernet, packet.data().to_vec())),
             Err(e) => panic!("bad packet in {SOURCE_PCAP}: {e}"),
         }
     }

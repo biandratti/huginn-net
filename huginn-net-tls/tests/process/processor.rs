@@ -1,4 +1,5 @@
 use huginn_net_tls::TlsPacketProcessor;
+use huginn_net_tls::shared::link::{Frame, LinkType};
 use huginn_net_tls::shared::pool::{Outcome, Processor};
 use huginn_net_tls::{FilterConfig, PortFilter};
 use pcap_file::pcap::PcapReader;
@@ -7,13 +8,13 @@ use std::sync::Arc;
 
 const SOURCE_PCAP: &str = "../pcap/sigalg-grease.pcap";
 
-fn pcap_packets() -> Vec<Vec<u8>> {
+fn pcap_packets() -> Vec<Frame> {
     let file = File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
     let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read pcap: {e}"));
     let mut packets = Vec::new();
     while let Some(packet) = reader.next_packet() {
         match packet {
-            Ok(packet) => packets.push(packet.data().to_vec()),
+            Ok(packet) => packets.push(Frame::new(LinkType::Ethernet, packet.data().to_vec())),
             Err(e) => panic!("bad packet in {SOURCE_PCAP}: {e}"),
         }
     }
@@ -64,7 +65,10 @@ fn test_non_ip_packet_is_nothing() {
     let mut arp = vec![0u8; 42];
     arp[12] = 0x08;
     arp[13] = 0x06;
-    assert!(matches!(processor(None).process(&arp), Ok(Outcome::Nothing)));
+    assert!(matches!(
+        processor(None).process(&Frame::new(LinkType::Ethernet, arp)),
+        Ok(Outcome::Nothing)
+    ));
 }
 
 #[test]
@@ -74,5 +78,8 @@ fn test_non_tcp_packet_is_nothing() {
     udp[14] = 0x45; // version 4, IHL 5
     udp[16..18].copy_from_slice(&28u16.to_be_bytes());
     udp[23] = 0x11; // protocol UDP
-    assert!(matches!(processor(None).process(&udp), Ok(Outcome::Nothing)));
+    assert!(matches!(
+        processor(None).process(&Frame::new(LinkType::Ethernet, udp)),
+        Ok(Outcome::Nothing)
+    ));
 }

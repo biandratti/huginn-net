@@ -1,9 +1,7 @@
-use huginn_net_tls::packet_parser::{
-    DatalinkFormat, IpPacket, detect_datalink_format, parse_packet,
-};
+use huginn_net_tls::packet_parser::{IpPacket, LinkType, parse_packet};
 
 #[test]
-fn test_detect_null_datalink() {
+fn test_null_carries_ip() {
     // NULL datalink: 4-byte header + IPv6 packet
     let null_packet = vec![
         0x1e, 0x00, 0x00, 0x00, // NULL header
@@ -16,12 +14,11 @@ fn test_detect_null_datalink() {
         0x02, // dst
     ];
 
-    let format = detect_datalink_format(&null_packet);
-    assert_eq!(format, Some(DatalinkFormat::Null));
+    assert!(LinkType::Null.ip_packet(&null_packet).is_some());
 }
 
 #[test]
-fn test_detect_raw_ipv4() {
+fn test_raw_carries_ipv4() {
     // Raw IPv4 packet (no Ethernet header)
     let raw_ipv4 = vec![
         0x45, 0x00, 0x00, 0x1c, // Version=4, IHL=5, TOS=0, Total Length=28
@@ -31,12 +28,11 @@ fn test_detect_raw_ipv4() {
         0xc0, 0xa8, 0x01, 0x02, // Dest IP: 192.168.1.2
     ];
 
-    let format = detect_datalink_format(&raw_ipv4);
-    assert_eq!(format, Some(DatalinkFormat::RawIp));
+    assert!(LinkType::RawIp.ip_packet(&raw_ipv4).is_some());
 }
 
 #[test]
-fn test_detect_raw_ipv6() {
+fn test_raw_carries_ipv6() {
     // Raw IPv6 packet (no Ethernet header)
     let raw_ipv6 = vec![
         0x60, 0x00, 0x00, 0x00, // Version=6, Traffic Class=0, Flow Label=0
@@ -48,12 +44,11 @@ fn test_detect_raw_ipv6() {
         0x02, // dst
     ];
 
-    let format = detect_datalink_format(&raw_ipv6);
-    assert_eq!(format, Some(DatalinkFormat::RawIp));
+    assert!(LinkType::RawIp.ip_packet(&raw_ipv6).is_some());
 }
 
 #[test]
-fn test_detect_ethernet_ipv4() {
+fn test_ethernet_carries_ipv4() {
     // Ethernet frame with IPv4
     let ethernet_ipv4 = vec![
         // Ethernet header (14 bytes)
@@ -68,8 +63,7 @@ fn test_detect_ethernet_ipv4() {
         0xc0, 0xa8, 0x01, 0x02, // Dest IP: 192.168.1.2
     ];
 
-    let format = detect_datalink_format(&ethernet_ipv4);
-    assert_eq!(format, Some(DatalinkFormat::Ethernet));
+    assert!(LinkType::Ethernet.ip_packet(&ethernet_ipv4).is_some());
 }
 
 #[test]
@@ -85,7 +79,7 @@ fn test_parse_null_datalink_packet() {
         0x00, 0x02,
     ];
 
-    let result = parse_packet(&null_packet);
+    let result = parse_packet(&null_packet, LinkType::Null);
     match result {
         IpPacket::Ipv6(ipv6) => {
             // Should have parsed IPv6 packet
@@ -103,7 +97,7 @@ fn test_parse_raw_ipv4_packet() {
         0xc0, 0xa8, 0x01, 0x02, // Dest IP
     ];
 
-    let result = parse_packet(&raw_ipv4);
+    let result = parse_packet(&raw_ipv4, LinkType::RawIp);
     match result {
         IpPacket::Ipv4(ipv4) => {
             assert_eq!(ipv4.get_version(), 4);
@@ -124,7 +118,7 @@ fn test_parse_ethernet_packet() {
         0x01, 0xc0, 0xa8, 0x01, 0x02,
     ];
 
-    let result = parse_packet(&ethernet_ipv4);
+    let result = parse_packet(&ethernet_ipv4, LinkType::Ethernet);
     match result {
         IpPacket::Ipv4(ipv4) => {
             // Should have parsed IPv4 packet
@@ -138,7 +132,7 @@ fn test_parse_ethernet_packet() {
 fn test_parse_invalid_packet() {
     let invalid_packet = vec![0x00, 0x01, 0x02]; // Too small
 
-    let result = parse_packet(&invalid_packet);
+    let result = parse_packet(&invalid_packet, LinkType::Ethernet);
     match result {
         IpPacket::None => {} // Expected
         _ => panic!("Expected None for invalid packet"),
@@ -155,7 +149,7 @@ fn test_parse_unknown_ethernet_type() {
         0x45, 0x00, 0x00, 0x1c, // Would be IPv4 but wrong EtherType
     ];
 
-    let result = parse_packet(&unknown_ethernet);
+    let result = parse_packet(&unknown_ethernet, LinkType::Ethernet);
     match result {
         IpPacket::None => {} // Expected - unknown EtherType
         _ => panic!("Expected None for unknown EtherType"),

@@ -44,6 +44,7 @@ pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
+use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
 use huginn_net_tcp::{FilterConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
@@ -307,12 +308,12 @@ impl<'a> HuginnNet<'a> {
         run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
             self.counters.processed();
             if let Some(ref filter) = self.filter_config {
-                if !huginn_net_tcp::raw_filter::apply(&packet, filter) {
+                if !huginn_net_tcp::raw_filter::apply(&packet.data, packet.link, filter) {
                     self.counters.filtered();
                     return true;
                 }
             }
-            match self.fingerprint(&packet) {
+            match self.fingerprint(&packet.data, packet.link) {
                 Ok((result, errors)) => {
                     self.counters.protocol_errors(&errors);
                     if result.is_empty() {
@@ -345,7 +346,8 @@ impl<'a> HuginnNet<'a> {
     /// - `cancel_signal`: Optional `Arc<AtomicBool>` to signal graceful shutdown.
     ///
     /// # Errors
-    /// - If the network interface cannot be found or a channel cannot be created.
+    /// - If the network interface cannot be found, its link type is not supported (see
+    ///   [`LinkType`]), or a channel cannot be created.
     pub fn analyze_network(
         &mut self,
         interface_name: &str,
@@ -363,6 +365,9 @@ impl<'a> HuginnNet<'a> {
             })?;
 
         debug!("Using network interface: {}", interface.name);
+
+        let link = LinkType::of_interface(&interface.name)
+            .map_err(|e| HuginnNetError::MissConfiguration(e.to_string()))?;
 
         // Read timeout so the cancel signal is seen on an idle link.
         let config = Config {
@@ -387,7 +392,7 @@ impl<'a> HuginnNet<'a> {
 
         self.process_with(
             move || match rx.next() {
-                Ok(packet) => Next::Packet(packet.to_vec()),
+                Ok(packet) => Next::Packet(Frame::new(link, packet.to_vec())),
                 Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
                 Err(e) => Next::Error(HuginnNetError::MissConfiguration(format!(
                     "Error receiving packet: {e}"
@@ -406,8 +411,9 @@ impl<'a> HuginnNet<'a> {
     /// - `cancel_signal`: Optional `Arc<AtomicBool>` to signal graceful shutdown.
     ///
     /// # Errors
-    /// - If the PCAP file cannot be opened, or a packet cannot be read (for example a truncated
-    ///   file). Packets read before the error are still processed.
+    /// - If the PCAP file cannot be opened, its link type is not supported (see [`LinkType`]), or a
+    ///   packet cannot be read (for example a truncated file). Packets read before the error are
+    ///   still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,
@@ -420,10 +426,12 @@ impl<'a> HuginnNet<'a> {
         let mut pcap_reader = PcapReader::new(file).map_err(|e| {
             HuginnNetError::MissConfiguration(format!("Failed to create PCAP reader: {e}"))
         })?;
+        let link = LinkType::from_pcap(pcap_reader.header().datalink.into())
+            .map_err(|e| HuginnNetError::MissConfiguration(e.to_string()))?;
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
+                Some(Ok(packet)) => Next::Packet(Frame::new(link, packet.data().to_vec())),
                 Some(Err(e)) => {
                     Next::Fatal(HuginnNetError::Parse(format!("Error reading PCAP packet: {e}")))
                 }
@@ -438,9 +446,10 @@ impl<'a> HuginnNet<'a> {
     /// only its own results empty. Not counted in [`Self::stats`].
     ///
     /// # Parameters
-    /// - `packet`: the raw frame (Ethernet, raw IP, ...).
-    pub fn analyze_tcp(&mut self, packet: &[u8]) -> FingerprintResult {
-        match self.fingerprint(packet) {
+    /// - `packet`: the raw frame.
+    /// - `link`: what precedes the IP packet in it, for example [`LinkType::Ethernet`].
+    pub fn analyze_tcp(&mut self, packet: &[u8], link: LinkType) -> FingerprintResult {
+        match self.fingerprint(packet, link) {
             Ok((result, _)) => result,
             Err((_, error)) => {
                 debug!("Packet not processed: {error}");
@@ -454,9 +463,11 @@ impl<'a> HuginnNet<'a> {
     fn fingerprint(
         &mut self,
         packet: &[u8],
+        link: LinkType,
     ) -> Result<(FingerprintResult, ProtocolErrors), StageError> {
         let observable_package = ObservablePackage::extract_staged(
             packet,
+            link,
             &mut self.connection_tracker,
             &mut self.http_flows,
             &self.http_processors,

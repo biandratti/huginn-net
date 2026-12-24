@@ -1,4 +1,5 @@
 use criterion::{Criterion, criterion_group, criterion_main};
+use huginn_net_tls::shared::link::{Frame, LinkType};
 use huginn_net_tls::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tls::shared::stats::Counters;
 use huginn_net_tls::{TlsFlows, TlsPacketProcessor};
@@ -12,6 +13,7 @@ use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::error::Error;
 use std::fs::File;
+use std::hint::black_box;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -313,25 +315,22 @@ fn generate_final_report(_c: &mut Criterion) {
     println!();
 }
 
-fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Frame>, Box<dyn Error>> {
     let file = File::open(pcap_path)?;
     let mut pcap_reader = PcapReader::new(file)?;
+    let link = LinkType::from_pcap(pcap_reader.header().datalink.into())?;
     let mut packets = Vec::new();
     while let Some(pkt) = pcap_reader.next_packet() {
-        packets.push(pkt?.data().into());
+        packets.push(Frame::new(link, pkt?.data().into()));
     }
     Ok(packets)
 }
 
 /// Load packets from PCAP and repeat them for stable benchmarks. Each repetition uses its own
 /// client port, otherwise it is a retransmission and its ClientHello is read only once.
-fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Frame>, Box<dyn Error>> {
     let packets = load_packets_from_pcap(pcap_path)?;
-    let Some(client_port) = packets
-        .first()
-        .and_then(|p| tcp_ports(p))
-        .map(|(src, _)| src)
-    else {
+    let Some(client_port) = packets.first().and_then(tcp_ports).map(|(src, _)| src) else {
         return Ok(packets);
     };
 
@@ -345,22 +344,23 @@ fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>,
 }
 
 /// Offset of the TCP header in a frame.
-fn tcp_offset(packet: &[u8]) -> Option<usize> {
-    let (ip, header_len) = match huginn_net_tls::packet_parser::parse_packet(packet) {
-        huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {
-            (ipv4.packet().as_ptr(), usize::from(ipv4.get_header_length()).checked_mul(4)?)
-        }
-        huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => (ipv6.packet().as_ptr(), 40),
-        huginn_net_tls::packet_parser::IpPacket::None => return None,
-    };
+fn tcp_offset(packet: &Frame) -> Option<usize> {
+    let (ip, header_len) =
+        match huginn_net_tls::packet_parser::parse_packet(&packet.data, packet.link) {
+            huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {
+                (ipv4.packet().as_ptr(), usize::from(ipv4.get_header_length()).checked_mul(4)?)
+            }
+            huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => (ipv6.packet().as_ptr(), 40),
+            huginn_net_tls::packet_parser::IpPacket::None => return None,
+        };
     (ip as usize)
-        .checked_sub(packet.as_ptr() as usize)?
+        .checked_sub(packet.data.as_ptr() as usize)?
         .checked_add(header_len)
 }
 
-fn tcp_ports(packet: &[u8]) -> Option<(u16, u16)> {
+fn tcp_ports(packet: &Frame) -> Option<(u16, u16)> {
     let at = tcp_offset(packet)?;
-    let ports = packet.get(at..at.checked_add(4)?)?;
+    let ports = packet.data.get(at..at.checked_add(4)?)?;
     Some((
         u16::from_be_bytes([ports[0], ports[1]]),
         u16::from_be_bytes([ports[2], ports[3]]),
@@ -368,11 +368,11 @@ fn tcp_ports(packet: &[u8]) -> Option<(u16, u16)> {
 }
 
 /// Copy of the frame with TCP port `from` (either side) replaced by `to`.
-fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
-    let mut out = packet.to_vec();
+fn with_port(packet: &Frame, from: u16, to: u16) -> Frame {
+    let mut out = packet.clone();
     if let Some(at) = tcp_offset(packet) {
         for field in [at, at.saturating_add(2)] {
-            if let Some(port) = out.get_mut(field..field.saturating_add(2)) {
+            if let Some(port) = out.data.get_mut(field..field.saturating_add(2)) {
                 if *port == from.to_be_bytes() {
                     port.copy_from_slice(&to.to_be_bytes());
                 }
@@ -383,8 +383,8 @@ fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
 }
 
 /// Detect if packet contains TLS traffic (using library function)
-fn detect_tls_in_packet(packet: &[u8]) -> bool {
-    let ethernet = match EthernetPacket::new(packet) {
+fn detect_tls_in_packet(packet: &Frame) -> bool {
+    let ethernet = match EthernetPacket::new(&packet.data) {
         Some(eth) => eth,
         None => return false,
     };
@@ -420,10 +420,10 @@ fn detect_tls_in_packet(packet: &[u8]) -> bool {
 
 /// Process a packet using the public TLS API
 fn process_tls_packet(
-    packet: &[u8],
+    packet: &Frame,
     tcp_flows: &mut TlsFlows,
 ) -> Option<huginn_net_tls::TlsClientOutput> {
-    match huginn_net_tls::packet_parser::parse_packet(packet) {
+    match huginn_net_tls::packet_parser::parse_packet(&packet.data, packet.link) {
         huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {
             process_ipv4_packet(&ipv4, tcp_flows, &[]).ok().flatten()
         }
@@ -502,7 +502,7 @@ fn bench_tls_ja4_fingerprinting_tls12(c: &mut Criterion) {
         b.iter(|| {
             for packet in packets.iter() {
                 // Just parse the packet structure without full analysis
-                let _ = huginn_net_tls::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tls::packet_parser::parse_packet(&packet.data, packet.link));
             }
         })
     });
@@ -532,7 +532,7 @@ fn bench_tls_ja4_fingerprinting_tls12(c: &mut Criterion) {
     let parsing_time = measure_average_time(
         || {
             for packet in packets.iter() {
-                let _ = huginn_net_tls::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tls::packet_parser::parse_packet(&packet.data, packet.link));
             }
         },
         10,
@@ -685,7 +685,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
     group.bench_function("raw_packet_parsing", |b| {
         b.iter(|| {
             for packet in packets.iter() {
-                let _ = huginn_net_tls::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tls::packet_parser::parse_packet(&packet.data, packet.link));
             }
         })
     });
@@ -721,7 +721,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
     let raw_parsing_time = measure_average_time(
         || {
             for packet in packets.iter() {
-                let _ = huginn_net_tls::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tls::packet_parser::parse_packet(&packet.data, packet.link));
             }
         },
         10,
@@ -914,7 +914,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
 
 /// Runs `packets` through a pool of `workers` until all are processed. Queues hold the whole
 /// set so nothing is dropped.
-fn run_parallel(workers: usize, packets: &[Vec<u8>]) {
+fn run_parallel(workers: usize, packets: &[Frame]) {
     let config =
         match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {
             Ok(config) => config,

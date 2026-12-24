@@ -1,8 +1,9 @@
 use super::config::FilterConfig;
+use crate::shared::link::LinkType;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use tracing::debug;
 
-/// Apply raw filter check on raw packet bytes
+/// Apply raw filter check on the bytes of a frame, from a capture of type `link`
 ///
 /// Extracts only IPs and ports without creating full packet structures.
 /// This is much faster than parsing the entire packet first.
@@ -11,8 +12,8 @@ use tracing::debug;
 ///
 /// - `true`: Packet should be processed (passed filter or no filter)
 /// - `false`: Packet should be dropped (failed filter)
-pub fn apply(packet: &[u8], filter: &FilterConfig) -> bool {
-    if let Some((src_ip, dst_ip, src_port, dst_port)) = extract_quick_info(packet) {
+pub fn apply(frame: &[u8], link: LinkType, filter: &FilterConfig) -> bool {
+    if let Some((src_ip, dst_ip, src_port, dst_port)) = extract_quick_info(frame, link) {
         filter.should_process(&src_ip, &dst_ip, src_port, dst_port)
     } else {
         debug!("Could not extract quick info from packet");
@@ -22,73 +23,12 @@ pub fn apply(packet: &[u8], filter: &FilterConfig) -> bool {
 
 /// Extract IPs and ports without full parsing
 ///
-/// Tries multiple datalink formats (Ethernet, Raw IP, NULL) to find IP header.
 /// Only extracts the minimum fields needed for filtering.
-fn extract_quick_info(packet: &[u8]) -> Option<(IpAddr, IpAddr, u16, u16)> {
-    // Try Ethernet (most common)
-    if let Some(info) = try_ethernet(packet) {
-        return Some(info);
-    }
-
-    // Try Raw IP
-    if let Some(info) = try_raw_ip(packet) {
-        return Some(info);
-    }
-
-    // Try NULL/Loopback
-    if let Some(info) = try_null_datalink(packet) {
-        return Some(info);
-    }
-
-    None
-}
-
-/// Try to extract from Ethernet frame
-fn try_ethernet(packet: &[u8]) -> Option<(IpAddr, IpAddr, u16, u16)> {
-    if packet.len() < 14 {
-        return None;
-    }
-
-    // EtherType at offset 12-13
-    let ethertype = u16::from_be_bytes([packet[12], packet[13]]);
-
-    match ethertype {
-        0x0800 => extract_ipv4_info(&packet[14..]), // IPv4
-        0x86DD => extract_ipv6_info(&packet[14..]), // IPv6
-        _ => None,
-    }
-}
-
-/// Try to extract from Raw IP
-fn try_raw_ip(packet: &[u8]) -> Option<(IpAddr, IpAddr, u16, u16)> {
-    if packet.is_empty() {
-        return None;
-    }
-
-    // Check IP version (first 4 bits)
-    let version = packet[0] >> 4;
-
-    match version {
+fn extract_quick_info(frame: &[u8], link: LinkType) -> Option<(IpAddr, IpAddr, u16, u16)> {
+    let packet = link.ip_packet(frame)?;
+    match packet.first()? >> 4 {
         4 => extract_ipv4_info(packet),
-        6 => extract_ipv6_info(packet),
-        _ => None,
-    }
-}
-
-/// Try to extract from NULL/Loopback datalink
-fn try_null_datalink(packet: &[u8]) -> Option<(IpAddr, IpAddr, u16, u16)> {
-    if packet.len() < 4 {
-        return None;
-    }
-
-    // NULL datalink has 4-byte header with address family
-    // AF_INET = 2, AF_INET6 = 30 (on most systems)
-    let family = u32::from_ne_bytes([packet[0], packet[1], packet[2], packet[3]]);
-
-    match family {
-        2 => extract_ipv4_info(&packet[4..]),       // AF_INET
-        30 | 28 => extract_ipv6_info(&packet[4..]), // AF_INET6 (varies by OS)
-        _ => None,
+        _ => extract_ipv6_info(packet),
     }
 }
 

@@ -4,6 +4,7 @@
 //! `crossbeam-channel`, `pnet` and `tracing` may be used here. Crates plug in via [`pool::Processor`].
 
 pub mod filter;
+pub mod link;
 pub mod pool;
 pub mod reassembly;
 pub mod shutdown;

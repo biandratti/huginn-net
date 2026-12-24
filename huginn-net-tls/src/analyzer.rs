@@ -2,6 +2,7 @@ use crate::error::HuginnNetTlsError;
 use crate::filter::FilterConfig;
 use crate::output::TlsClientOutput;
 use crate::process::TlsPacketProcessor;
+use crate::shared::link::{Frame, LinkType};
 use crate::shared::pool::{self, ParallelConfig};
 use crate::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig};
 use crate::shared::stats::{Counters, StatsHandle};
@@ -162,8 +163,8 @@ impl HuginnNetTls {
     ///
     /// # Errors
     ///
-    /// If the interface is not found or the capture channel cannot be created, or a worker
-    /// panicked in parallel mode.
+    /// If the interface is not found or its link type is not supported (see [`LinkType`]), the
+    /// capture channel cannot be created, or a worker panicked in parallel mode.
     pub fn analyze_network(
         &mut self,
         interface_name: &str,
@@ -182,6 +183,9 @@ impl HuginnNetTls {
 
         debug!("Using network interface: {}", interface.name);
 
+        let link = LinkType::of_interface(&interface.name)
+            .map_err(|e| HuginnNetTlsError::Parse(e.to_string()))?;
+
         // Timeout so the cancel signal is seen on an idle interface.
         let config = Config {
             promiscuous: true,
@@ -199,7 +203,7 @@ impl HuginnNetTls {
 
         self.process_with(
             move || match rx.next() {
-                Ok(packet) => Next::Packet(packet.to_vec()),
+                Ok(packet) => Next::Packet(Frame::new(link, packet.to_vec())),
                 Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
                 Err(e) => {
                     Next::Error(HuginnNetTlsError::Parse(format!("Error receiving packet: {e}")))
@@ -214,8 +218,9 @@ impl HuginnNetTls {
     ///
     /// # Errors
     ///
-    /// If the file cannot be opened, a packet cannot be read (for example a truncated file), or
-    /// a worker panicked in parallel mode. Packets read before the error are still processed.
+    /// If the file cannot be opened, its link type is not supported (see [`LinkType`]), a packet
+    /// cannot be read (for example a truncated file), or a worker panicked in parallel mode.
+    /// Packets read before the error are still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,
@@ -226,10 +231,12 @@ impl HuginnNetTls {
             .map_err(|e| HuginnNetTlsError::Parse(format!("Failed to open PCAP file: {e}")))?;
         let mut pcap_reader = PcapReader::new(file)
             .map_err(|e| HuginnNetTlsError::Parse(format!("Failed to create PCAP reader: {e}")))?;
+        let link = LinkType::from_pcap(pcap_reader.header().datalink.into())
+            .map_err(|e| HuginnNetTlsError::Parse(e.to_string()))?;
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
+                Some(Ok(packet)) => Next::Packet(Frame::new(link, packet.data().to_vec())),
                 Some(Err(e)) => {
                     Next::Fatal(HuginnNetTlsError::Parse(format!("Error reading PCAP packet: {e}")))
                 }
