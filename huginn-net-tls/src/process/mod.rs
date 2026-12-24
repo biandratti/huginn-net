@@ -42,10 +42,8 @@ pub fn process_ipv4_packet(
         return Err(HuginnNetTlsError::Parse("IPv4 fragment without a TCP header".to_string()));
     }
 
-    let tcp = match TcpPacket::new(ipv4.payload()) {
-        Some(tcp) => tcp,
-        None => return Ok(None),
-    };
+    let tcp = TcpPacket::new(ipv4.payload())
+        .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
 
     process_tcp_packet(
         tcp,
@@ -66,10 +64,8 @@ pub fn process_ipv6_packet(
         return Err(HuginnNetTlsError::UnsupportedProtocol("IPv6".to_string()));
     }
 
-    let tcp = match TcpPacket::new(ipv6.payload()) {
-        Some(tcp) => tcp,
-        None => return Ok(None),
-    };
+    let tcp = TcpPacket::new(ipv6.payload())
+        .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
 
     process_tcp_packet(
         tcp,

@@ -389,3 +389,12 @@ fn test_later_ip_fragment_is_an_error() {
     // The connection was not touched.
     assert!(flows.feed_packet(&client_hello_fragment(0)).is_some());
 }
+
+#[test]
+fn test_tcp_header_cut_short_is_an_error() {
+    let mut flows = Flows::new();
+    let mut bytes = packet(Dir::ToServer, CLIENT_ISN, TcpFlags::SYN, &[]);
+    bytes.truncate(28);
+    let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+    assert!(process_ipv4_packet(&ip, &mut flows.connections, &[]).is_err());
+}

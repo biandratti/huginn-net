@@ -283,3 +283,57 @@ fn test_later_ip_fragment_is_an_error_for_all() {
         assert_eq!((block.processed, block.errors), (1, 1), "{}", block.protocol);
     }
 }
+
+/// Each block is what that protocol's own analyzer counts, also for packets that are odd or broken.
+#[test]
+fn test_blocks_match_the_protocol_crates() {
+    let mut packets = read_pcap(PCAP);
+    packets.extend(read_pcap("../pcap/sigalg-grease.pcap"));
+    let Some((timestamp, first)) = packets.first().cloned() else {
+        panic!("{PCAP} is empty");
+    };
+    // Ethernet 14 + IPv4 20: IPv4 protocol at 23, fragment offset at 20, TCP flags at 47.
+    let variant = |change: fn(&mut Vec<u8>)| {
+        let mut data = first.clone();
+        change(&mut data);
+        (timestamp, data)
+    };
+    packets.extend([
+        variant(|data| data[23] = 17),                               // UDP
+        variant(|data| data.truncate(14 + 20 + 8)),                  // TCP header cut short
+        variant(|data| data.truncate(14 + 8)),                       // IPv4 header cut short
+        variant(|data| data[20..22].copy_from_slice(&[0x20, 0x00])), // first fragment
+        variant(|data| data[20..22].copy_from_slice(&[0x00, 0x10])), // later fragment
+        variant(|data| data[47] = 0x05),                             // FIN and RST
+        variant(|data| data[47] = 0),                                // no flags
+        variant(|data| data.fill(0)),                                // not IP
+    ]);
+    let file = write_pcap("crates", &packets);
+    let path = file.to_string_lossy();
+
+    let mut facade = analyzer(AnalysisConfig::default());
+    run(&mut facade, &path);
+    let stats = facade.stats().snapshot();
+
+    // Results are kept until the end: they only count if the receiver is there.
+    let (sender, _tcp_results) = mpsc::channel();
+    let mut tcp = huginn_net_tcp::HuginnNetTcp::new(1000);
+    tcp.analyze_pcap(&path, sender, None)
+        .unwrap_or_else(|e| panic!("TCP analysis failed: {e}"));
+    let (sender, _http_results) = mpsc::channel();
+    let mut http = huginn_net_http::HuginnNetHttp::new(1000);
+    http.analyze_pcap(&path, sender, None)
+        .unwrap_or_else(|e| panic!("HTTP analysis failed: {e}"));
+    let (sender, _tls_results) = mpsc::channel();
+    let mut tls = huginn_net_tls::HuginnNetTls::new(1000);
+    tls.analyze_pcap(&path, sender, None)
+        .unwrap_or_else(|e| panic!("TLS analysis failed: {e}"));
+    let _ = std::fs::remove_file(&file);
+
+    assert_eq!(block(&stats.http, "http").to_string(), http.stats().snapshot().to_string());
+    assert_eq!(block(&stats.tls, "tls").to_string(), tls.stats().snapshot().to_string());
+    // Not the results: uptime depends on the clock.
+    let counts =
+        |stats: &AnalyzerStats| (stats.packets, stats.processed, stats.filtered, stats.errors);
+    assert_eq!(counts(block(&stats.tcp, "tcp")), counts(&tcp.stats().snapshot()));
+}
