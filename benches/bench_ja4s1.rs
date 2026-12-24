@@ -16,14 +16,13 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_tls::{
-    FlowKey, Ja4Payload, S1_SESSION_EXTENSIONS, Signature, TlsFlow, packet_parser,
-    process_ipv4_packet, process_ipv6_packet,
+    Ja4Payload, S1_SESSION_EXTENSIONS, Signature, TlsFlows, packet_parser, process_ipv4_packet,
+    process_ipv6_packet,
 };
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
 use std::hint::black_box;
 use std::time::Duration;
-use ttl_cache::TtlCache;
 
 /// Captures holding a ClientHello, tried in order until one parses.
 /// Anchored at the crate manifest so the bench does not depend on cwd.
@@ -41,7 +40,7 @@ criterion_main!(ja4s1_benches);
 
 fn process_tls_packet(
     packet: &[u8],
-    tcp_flows: &mut TtlCache<FlowKey, TlsFlow>,
+    tcp_flows: &mut TlsFlows,
 ) -> Option<huginn_net_tls::TlsClientOutput> {
     match packet_parser::parse_packet(packet) {
         packet_parser::IpPacket::Ipv4(ipv4) => {
@@ -76,7 +75,7 @@ fn load_signature() -> Option<(Signature, &'static str)> {
         let Ok(mut reader) = PcapReader::new(file) else {
             continue;
         };
-        let mut tcp_flows = TtlCache::new(256);
+        let mut tcp_flows = TlsFlows::new(256);
         while let Some(Ok(pkt)) = reader.next_packet() {
             if let Some(out) = process_tls_packet(pkt.data(), &mut tcp_flows) {
                 return Some((signature_from_output(out), path));

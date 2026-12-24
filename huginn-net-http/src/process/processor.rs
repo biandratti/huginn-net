@@ -1,6 +1,6 @@
 //! HTTP implementation of the shared packet `Processor`.
 
-use super::flow::{FlowKey, HttpProcessors, TcpFlow};
+use super::flow::{HttpFlows, HttpProcessors};
 use super::{SharedHttpMatcher, SharedObservedOsSource, process_ipv4_packet, process_ipv6_packet};
 use crate::error::HuginnNetHttpError;
 use crate::filter::FilterConfig;
@@ -13,13 +13,12 @@ use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use std::num::NonZeroUsize;
-use ttl_cache::TtlCache;
 
 /// Processes HTTP packets: raw filter, parsing, flow reassembly and matching.
 ///
-/// Owns its flow cache: one per sequential run or per worker.
+/// Owns its connections: one per sequential run or per worker.
 pub struct HttpPacketProcessor {
-    flows: TtlCache<FlowKey, TcpFlow>,
+    flows: HttpFlows,
     processors: HttpProcessors,
     matcher: Option<SharedHttpMatcher>,
     os_source: Option<SharedObservedOsSource>,
@@ -35,7 +34,7 @@ impl HttpPacketProcessor {
         filter: Option<FilterConfig>,
     ) -> Self {
         Self {
-            flows: TtlCache::new(max_connections),
+            flows: HttpFlows::new(max_connections),
             processors: HttpProcessors::new(),
             matcher,
             os_source,

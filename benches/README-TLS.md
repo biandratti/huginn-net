@@ -65,7 +65,7 @@ Each iteration starts the pool, dispatches all 1,000 packets (queues large enoug
 
 ### Architectural Insights
 
-The pool routes both directions of a connection to the same worker (`packet_hash::hash_connection`): every segment of a ClientHello, and the connection's FIN or RST, reach the worker that tracks it. Each worker keeps its own `TtlCache<FlowKey, TlsFlow>` for in-flight handshakes; a packet without a TCP connection goes to worker 0, which processes it like any other.
+The pool routes both directions of a connection to the same worker (`packet_hash::hash_connection`): every segment of a ClientHello, and the connection's FIN or RST, reach the worker that tracks it. Each worker keeps its own `TlsFlows` for in-flight handshakes; a packet without a TCP connection goes to worker 0, which processes it like any other.
 
 Unlike TCP and HTTP, TLS cost is dominated by per-flow reassembly rather than dispatch overhead: more workers help only when there are more flows.
 

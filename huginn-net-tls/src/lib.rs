@@ -86,7 +86,7 @@ pub use process::TlsPacketProcessor;
 pub use process::tls::{
     parse_tls_client_hello, parse_tls_client_hello_ja4, process_tls_ipv4, process_tls_ipv6,
 };
-pub use process::{FlowKey, ObservablePackage, TlsFlow, process_ipv4_packet, process_ipv6_packet};
+pub use process::{FlowKey, ObservablePackage, TlsFlows, process_ipv4_packet, process_ipv6_packet};
 pub use shared::filter;
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;

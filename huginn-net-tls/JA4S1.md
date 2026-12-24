@@ -57,8 +57,8 @@ Sorted; lookup is a binary search.
 |----|-----------|-----------|----------|
 | `0015` padding | RFC 7685 | flips with ClientHello size | browsers |
 | `0023` session_ticket | RFC 5077 | present only with a cached ticket | browsers |
-| `0029` pre_shared_key | RFC 8446 | dominant resume splitter | browsers |
-| `002a` early_data | RFC 8446 §4.2.10 (only with PSK) | RFC: cannot appear on a fresh Hello | 0-RTT stacks |
+| `0029` pre_shared_key | RFC 9846 | dominant resume splitter | browsers |
+| `002a` early_data | RFC 9846 §4.3.10 (only with PSK) | RFC: cannot appear on a fresh Hello | 0-RTT stacks |
 
 `0015` / `0023` / `0029` are what nDPI strips
 (`tls,metadata.ja_ignore_ephemeral_tls_extn`) and what
@@ -125,7 +125,7 @@ Criterion noise. Packet TLS is ~5.6 µs; cost is not why the feature exists.
 
 - [JA4 specification, FoxIO LLC](https://github.com/FoxIO-LLC/ja4): official `JA4`/`JA4_r`/`JA4_o`/`JA4_ro`
 - [FoxIO-LLC/ja4#303](https://github.com/FoxIO-LLC/ja4/issues/303): ephemeral-extension-invariant proposal (`JA4E`); FoxIO keeps the split in official JA4
-- [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446) TLS 1.3: `pre_shared_key`, `early_data`, `cookie`, `psk_key_exchange_modes`
+- [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846) TLS 1.3: `pre_shared_key`, `early_data`, `cookie`, `psk_key_exchange_modes`
 - [RFC 5077](https://www.rfc-editor.org/rfc/rfc5077) session tickets, [RFC 7685](https://www.rfc-editor.org/rfc/rfc7685) padding, [RFC 8701](https://www.rfc-editor.org/rfc/rfc8701) GREASE
 - [IANA TLS ExtensionType values](https://www.iana.org/assignments/tls-extensiontype-values/tls-extensiontype-values.xhtml)
 - [Is JA4 Now Obsolete?](https://www.ntop.org/is-ja4-now-obsolete/): ntop, on JA4 instability

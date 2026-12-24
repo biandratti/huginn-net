@@ -6,16 +6,16 @@ pub const TLS_EXT_SERVER_NAME: u16 = TlsExtensionType::ServerName.0;
 pub const TLS_EXT_ALPN: u16 = TlsExtensionType::ApplicationLayerProtocolNegotiation.0;
 /// Padding extension (RFC 7685): covariant with ClientHello size
 pub const TLS_EXT_PADDING: u16 = TlsExtensionType::Padding.0;
-/// TLS Session Ticket extension (RFC 5077 / 8446)
+/// TLS Session Ticket extension (RFC 5077)
 pub const TLS_EXT_SESSION_TICKET: u16 = TlsExtensionType::SessionTicketTLS.0;
-/// Pre-Shared Key extension (RFC 8446): resumption
+/// Pre-Shared Key extension (RFC 9846): resumption
 pub const TLS_EXT_PRE_SHARED_KEY: u16 = TlsExtensionType::PreSharedKey.0;
-/// early_data (RFC 8446): 0-RTT, travels with PSK
+/// early_data (RFC 9846): 0-RTT, travels with PSK
 pub const TLS_EXT_EARLY_DATA: u16 = TlsExtensionType::EarlyData.0;
-/// cookie (RFC 8446): second Hello of a HelloRetryRequest only. `JA4_s1`
+/// cookie (RFC 9846): second Hello of a HelloRetryRequest only. `JA4_s1`
 /// candidate, not on [`S1_SESSION_EXTENSIONS`]
 pub const TLS_EXT_COOKIE: u16 = TlsExtensionType::Cookie.0;
-/// psk_key_exchange_modes (RFC 8446): mandatory when offering a PSK. `JA4_s1`
+/// psk_key_exchange_modes (RFC 9846): mandatory when offering a PSK. `JA4_s1`
 /// candidate, not on [`S1_SESSION_EXTENSIONS`]
 pub const TLS_EXT_PSK_KEY_EXCHANGE_MODES: u16 = TlsExtensionType::PskExchangeModes.0;
 

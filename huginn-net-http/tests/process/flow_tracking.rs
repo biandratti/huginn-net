@@ -1,13 +1,12 @@
 //! HTTP flow tracking and reassembly.
 
 use huginn_net_http::http_process::{
-    FlowKey, HttpProcessors, MAX_BUFFERED_BYTES, ObservableHttpPackage, TcpFlow, process_http_ipv4,
+    HttpFlows, HttpProcessors, MAX_BUFFERED_BYTES, ObservableHttpPackage, process_http_ipv4,
 };
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
 use std::net::Ipv4Addr;
-use ttl_cache::TtlCache;
 
 const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
 const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
@@ -59,24 +58,27 @@ fn packet(dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
 }
 
 struct Flows {
-    cache: TtlCache<FlowKey, TcpFlow>,
+    connections: HttpFlows,
     processors: HttpProcessors,
 }
 
 impl Flows {
     fn new() -> Self {
-        Self { cache: TtlCache::new(100), processors: HttpProcessors::new() }
+        Self { connections: HttpFlows::new(100), processors: HttpProcessors::new() }
     }
 
     fn feed(&mut self, dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> ObservableHttpPackage {
-        let bytes = packet(dir, seq, flags, payload);
-        let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
-        process_http_ipv4(&ip, &mut self.cache, &self.processors)
+        self.feed_packet(&packet(dir, seq, flags, payload))
+    }
+
+    fn feed_packet(&mut self, bytes: &[u8]) -> ObservableHttpPackage {
+        let ip = Ipv4Packet::new(bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        process_http_ipv4(&ip, &mut self.connections, &self.processors)
             .unwrap_or_else(|e| panic!("processing failed: {e}"))
     }
 
     fn tracked(&mut self) -> usize {
-        self.cache.iter().count()
+        self.connections.tracked()
     }
 
     fn handshake(&mut self) {
@@ -330,6 +332,86 @@ fn test_request_across_the_sequence_wrap_is_reassembled() {
     assert!(
         flows
             .feed(Dir::ToServer, head_seq, PSH_ACK, head)
+            .http_request
+            .is_some()
+    );
+}
+
+/// More connections than the limit: only opened, or carrying TLS.
+fn open_many(flows: &mut Flows, tls: bool) {
+    let client_hello = [0x16u8, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0x01, 0xfc, 0x03];
+    for port in 1000u16..1500 {
+        let mut packets = vec![packet(Dir::ToServer, 1, TcpFlags::SYN, &[])];
+        if tls {
+            packets.push(packet(Dir::ToServer, 2, PSH_ACK, &client_hello));
+        }
+        for mut bytes in packets {
+            bytes[20..22].copy_from_slice(&port.to_be_bytes());
+            flows.feed_packet(&bytes);
+        }
+    }
+}
+
+#[test]
+fn test_other_connections_do_not_evict_a_half_read_request() {
+    for tls in [false, true] {
+        let mut flows = Flows::new();
+        flows.handshake();
+        let (head, tail) = REQUEST.split_at(20);
+        assert!(
+            flows
+                .feed(Dir::ToServer, 1001, PSH_ACK, head)
+                .http_request
+                .is_none()
+        );
+        open_many(&mut flows, tls);
+        let out = flows.feed(Dir::ToServer, 1021, PSH_ACK, tail);
+        assert!(out.http_request.is_some(), "request lost, tls: {tls}");
+    }
+}
+
+#[test]
+fn test_other_connections_do_not_evict_a_request_waiting_for_its_response() {
+    for tls in [false, true] {
+        let mut flows = Flows::new();
+        flows.handshake();
+        flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+        open_many(&mut flows, tls);
+        let out = flows.feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE);
+        assert!(out.http_response.is_some(), "response lost, tls: {tls}");
+    }
+}
+
+/// A packet carrying [`REQUEST`], with the given IPv4 flags and fragment offset.
+fn request_fragment(flags_and_offset: u16) -> Vec<u8> {
+    let mut bytes = packet(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    bytes[6..8].copy_from_slice(&flags_and_offset.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn test_first_ip_fragment_is_read() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let out = flows.feed_packet(&request_fragment(0x2000));
+    assert!(out.http_request.is_some());
+}
+
+/// Only the first fragment has a TCP header: the data of the others may look like one.
+#[test]
+fn test_later_ip_fragment_is_an_error() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    // With more fragments to come, and the last one.
+    for flags_and_offset in [0x2010u16, 0x0010] {
+        let bytes = request_fragment(flags_and_offset);
+        let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        assert!(process_http_ipv4(&ip, &mut flows.connections, &flows.processors).is_err());
+    }
+    // The connection was not touched.
+    assert!(
+        flows
+            .feed(Dir::ToServer, 1001, PSH_ACK, REQUEST)
             .http_request
             .is_some()
     );

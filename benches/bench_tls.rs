@@ -1,10 +1,8 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_tls::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tls::shared::stats::Counters;
-use huginn_net_tls::{
-    FlowKey, process_ipv4_packet, process_ipv6_packet, tls_process::is_tls_traffic,
-};
-use huginn_net_tls::{TlsFlow, TlsPacketProcessor};
+use huginn_net_tls::{TlsFlows, TlsPacketProcessor};
+use huginn_net_tls::{process_ipv4_packet, process_ipv6_packet, tls_process::is_tls_traffic};
 use pcap_file::pcap::PcapReader;
 use pnet::packet::Packet;
 use pnet::packet::ethernet::{EtherTypes, EthernetPacket};
@@ -16,7 +14,6 @@ use std::error::Error;
 use std::fs::File;
 use std::sync::Mutex;
 use std::time::Duration;
-use ttl_cache::TtlCache;
 
 /// Number of times to repeat the PCAP dataset for stable benchmarks
 const REPEAT_COUNT: usize = 1000;
@@ -302,7 +299,7 @@ fn generate_final_report(_c: &mut Criterion) {
             }
 
             println!();
-            println!("Note: TLS uses hash-based flow dispatch (stateful per-worker TtlCache)");
+            println!("Note: TLS uses hash-based flow dispatch (stateful per-worker TlsFlows)");
             println!(
                 "      Same TCP flow always routes to the same worker (required for TCP reassembly)"
             );
@@ -424,7 +421,7 @@ fn detect_tls_in_packet(packet: &[u8]) -> bool {
 /// Process a packet using the public TLS API
 fn process_tls_packet(
     packet: &[u8],
-    tcp_flows: &mut TtlCache<FlowKey, TlsFlow>,
+    tcp_flows: &mut TlsFlows,
 ) -> Option<huginn_net_tls::TlsClientOutput> {
     match huginn_net_tls::packet_parser::parse_packet(packet) {
         huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {
@@ -457,7 +454,7 @@ fn bench_tls_ja4_fingerprinting_tls12(c: &mut Criterion) {
 
     // Count TLS packets for analysis
     let mut tls_packet_count: u32 = 0;
-    let mut tcp_flows = TtlCache::new(10000);
+    let mut tcp_flows = TlsFlows::new(10000);
 
     for packet in &packets {
         if process_tls_packet(packet, &mut tcp_flows).is_some() {
@@ -493,7 +490,7 @@ fn bench_tls_ja4_fingerprinting_tls12(c: &mut Criterion) {
     // Benchmark TLS processing
     group.bench_function("tls_processing", |b| {
         b.iter(|| {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -524,7 +521,7 @@ fn bench_tls_ja4_fingerprinting_tls12(c: &mut Criterion) {
 
     let tls_processing_time = measure_average_time(
         || {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -576,7 +573,7 @@ fn bench_tls_ja4_fingerprinting_alpn_h2(c: &mut Criterion) {
 
     // Count TLS packets for analysis
     let mut tls_packet_count: u32 = 0;
-    let mut tcp_flows = TtlCache::new(10000);
+    let mut tcp_flows = TlsFlows::new(10000);
 
     for packet in &packets {
         if process_tls_packet(packet, &mut tcp_flows).is_some() {
@@ -592,7 +589,7 @@ fn bench_tls_ja4_fingerprinting_alpn_h2(c: &mut Criterion) {
     // Benchmark TLS processing
     group.bench_function("tls_processing", |b| {
         b.iter(|| {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -602,7 +599,7 @@ fn bench_tls_ja4_fingerprinting_alpn_h2(c: &mut Criterion) {
     // Benchmark with TLS extensions analysis
     group.bench_function("tls_extensions_analysis", |b| {
         b.iter(|| {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     // Access JA4 fingerprint to ensure full processing
@@ -618,7 +615,7 @@ fn bench_tls_ja4_fingerprinting_alpn_h2(c: &mut Criterion) {
     // Measure and store ALPN H2 times
     let tls_alpn_processing_time = measure_average_time(
         || {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -628,7 +625,7 @@ fn bench_tls_ja4_fingerprinting_alpn_h2(c: &mut Criterion) {
 
     let tls_extensions_time = measure_average_time(
         || {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     let _ = &result.sig.ja4.full;
@@ -671,7 +668,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
 
     // Count TLS packets for analysis
     let mut tls_packet_count: u32 = 0;
-    let mut tcp_flows = TtlCache::new(10000);
+    let mut tcp_flows = TlsFlows::new(10000);
 
     for packet in &packets {
         if process_tls_packet(packet, &mut tcp_flows).is_some() {
@@ -696,7 +693,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
     // Benchmark full TLS processing with JA4 fingerprinting
     group.bench_function("full_tls_processing", |b| {
         b.iter(|| {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -706,7 +703,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
     // Benchmark TLS processing with result extraction
     group.bench_function("tls_with_result_extraction", |b| {
         b.iter(|| {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     // Force evaluation of JA4 fingerprints
@@ -732,7 +729,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
 
     let full_tls_time = measure_average_time(
         || {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -742,7 +739,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
 
     let extraction_time = measure_average_time(
         || {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     let _ = &result.sig.ja4.full;
@@ -791,7 +788,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     let mut tls_packet_count: u32 = 0;
     let mut ja4_count: u32 = 0;
 
-    let mut tcp_flows = TtlCache::new(10000);
+    let mut tcp_flows = TlsFlows::new(10000);
     for packet in &packets {
         if let Some(_result) = process_tls_packet(packet, &mut tcp_flows) {
             tls_packet_count = tls_packet_count.saturating_add(1);
@@ -809,7 +806,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     // Benchmark basic TLS processing
     group.bench_function("basic_tls_processing", |b| {
         b.iter(|| {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -819,7 +816,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     // Benchmark with JA4 fingerprint access (forces calculation)
     group.bench_function("ja4_fingerprint_access", |b| {
         b.iter(|| {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     // Access JA4 fingerprints to force calculation
@@ -834,7 +831,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     group.bench_function("full_result_analysis", |b| {
         b.iter(|| {
             let mut results = Vec::new();
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
 
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
@@ -859,7 +856,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     // Measure and store JA4 overhead times
     let basic_tls_time = measure_average_time(
         || {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_tls_packet(packet, &mut tcp_flows);
             }
@@ -869,7 +866,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
 
     let ja4_access_time = measure_average_time(
         || {
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     let _ = result.sig.ja4.full.to_string();
@@ -883,7 +880,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     let full_analysis_time = measure_average_time(
         || {
             let mut results = Vec::new();
-            let mut tcp_flows = TtlCache::new(10000);
+            let mut tcp_flows = TlsFlows::new(10000);
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     results.push((

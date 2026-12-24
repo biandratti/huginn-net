@@ -20,6 +20,10 @@ pub fn process_tls_ipv4(
         debug!("IPv4 packet with non-TCP protocol: {:?}", packet.get_next_level_protocol());
         return Ok(ObservableTlsPackage { tls_client: None });
     }
+    if packet.get_fragment_offset() > 0 {
+        debug!("IPv4 fragment without a TCP header");
+        return Ok(ObservableTlsPackage { tls_client: None });
+    }
 
     if let Some(tcp) = TcpPacket::new(packet.payload()) {
         process_tls_tcp(&tcp)

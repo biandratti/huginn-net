@@ -1,11 +1,10 @@
 //! TLS flow tracking and ClientHello reassembly.
 
-use huginn_net_tls::{FlowKey, TlsClientOutput, TlsFlow, process_ipv4_packet};
+use huginn_net_tls::{TlsClientOutput, TlsFlows, process_ipv4_packet};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
 use std::net::Ipv4Addr;
-use ttl_cache::TtlCache;
 
 const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
 const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
@@ -119,23 +118,26 @@ fn offset(seq: u32, len: usize) -> u32 {
 }
 
 struct Flows {
-    cache: TtlCache<FlowKey, TlsFlow>,
+    connections: TlsFlows,
 }
 
 impl Flows {
     fn new() -> Self {
-        Self { cache: TtlCache::new(100) }
+        Self { connections: TlsFlows::new(100) }
     }
 
     fn feed(&mut self, dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> Option<TlsClientOutput> {
-        let bytes = packet(dir, seq, flags, payload);
-        let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
-        process_ipv4_packet(&ip, &mut self.cache, &[])
+        self.feed_packet(&packet(dir, seq, flags, payload))
+    }
+
+    fn feed_packet(&mut self, bytes: &[u8]) -> Option<TlsClientOutput> {
+        let ip = Ipv4Packet::new(bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        process_ipv4_packet(&ip, &mut self.connections, &[])
             .unwrap_or_else(|e| panic!("processing failed: {e}"))
     }
 
     fn tracked(&mut self) -> usize {
-        self.cache.iter().count()
+        self.connections.tracked()
     }
 
     fn handshake(&mut self) {
@@ -314,4 +316,85 @@ fn test_client_hello_across_the_sequence_wrap_is_reassembled() {
 
     assert!(flows.feed(Dir::ToServer, tail_seq, PSH_ACK, tail).is_none());
     assert_eq!(sni(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head)), SNI);
+}
+
+/// `packet` to the server, sent from another client port.
+fn from_port(port: u16, seq: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
+    let mut bytes = packet(Dir::ToServer, seq, flags, payload);
+    bytes[20..22].copy_from_slice(&port.to_be_bytes());
+    bytes
+}
+
+/// More connections than the limit, opened while a ClientHello is half read, do not lose it.
+#[test]
+fn test_other_connections_do_not_evict_a_half_read_client_hello() {
+    let request: &[u8] = b"GET / HTTP/1.1\r\n\r\n";
+    for data in [None, Some(request)] {
+        let mut flows = Flows::new();
+        flows.handshake();
+        let hello = client_hello(1800);
+        let (head, tail) = hello.split_at(1460);
+        let head_seq = CLIENT_ISN.wrapping_add(1);
+        assert!(flows.feed(Dir::ToServer, head_seq, PSH_ACK, head).is_none());
+
+        for port in 1000..1500 {
+            flows.feed_packet(&from_port(port, 1, TcpFlags::SYN, &[]));
+            if let Some(data) = data {
+                flows.feed_packet(&from_port(port, 2, PSH_ACK, data));
+            }
+        }
+
+        let out = flows.feed(Dir::ToServer, offset(head_seq, head.len()), PSH_ACK, tail);
+        assert_eq!(sni(out), SNI);
+    }
+}
+
+/// A burst that pushes out the SYN of a connection does not lose its ClientHello.
+#[test]
+fn test_client_hello_is_read_after_its_syn_was_evicted() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    for port in 1000..1500 {
+        flows.feed_packet(&from_port(port, 1, TcpFlags::SYN, &[]));
+    }
+    let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
+    assert_eq!(sni(out), SNI);
+}
+
+/// A packet carrying a ClientHello, with the given IPv4 flags and fragment offset.
+fn client_hello_fragment(flags_and_offset: u16) -> Vec<u8> {
+    let mut bytes = packet(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
+    bytes[6..8].copy_from_slice(&flags_and_offset.to_be_bytes());
+    bytes
+}
+
+#[test]
+fn test_first_ip_fragment_is_read() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    assert!(flows.feed_packet(&client_hello_fragment(0x2000)).is_some());
+}
+
+/// Only the first fragment has a TCP header: the data of the others may look like one.
+#[test]
+fn test_later_ip_fragment_is_an_error() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    // With more fragments to come, and the last one.
+    for flags_and_offset in [0x2010u16, 0x0010] {
+        let bytes = client_hello_fragment(flags_and_offset);
+        let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        assert!(process_ipv4_packet(&ip, &mut flows.connections, &[]).is_err());
+    }
+    // The connection was not touched.
+    assert!(flows.feed_packet(&client_hello_fragment(0)).is_some());
+}
+
+#[test]
+fn test_tcp_header_cut_short_is_an_error() {
+    let mut flows = Flows::new();
+    let mut bytes = packet(Dir::ToServer, CLIENT_ISN, TcpFlags::SYN, &[]);
+    bytes.truncate(28);
+    let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+    assert!(process_ipv4_packet(&ip, &mut flows.connections, &[]).is_err());
 }

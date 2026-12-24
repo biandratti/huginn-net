@@ -10,9 +10,9 @@ use matchers::cache_sizes;
 
 use crate::error::HuginnNetError;
 use crate::output::FingerprintResult;
-use crate::process::{ObservablePackage, StageError};
+use crate::process::{ObservablePackage, ProtocolErrors, StageError};
 use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultKinds};
-use huginn_net_http::http_process::{FlowKey, HttpProcessors, TcpFlow};
+use huginn_net_http::http_process::{HttpFlows, HttpProcessors};
 #[cfg(feature = "http-p0f-request")]
 use huginn_net_http::output::HttpRequestOutput;
 #[cfg(feature = "http-p0f-response")]
@@ -35,7 +35,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use tracing::debug;
-use ttl_cache::TtlCache;
 
 #[cfg(feature = "db")]
 use huginn_net_db::Database;
@@ -136,9 +135,9 @@ pub struct HuginnNet<'a> {
     #[cfg(feature = "db")]
     pub http_matcher: Option<huginn_net_db::HttpSignatureMatcher<'a>>,
     connection_tracker: ConnectionTracker,
-    http_flows: TtlCache<FlowKey, TcpFlow>,
+    http_flows: HttpFlows,
     http_processors: HttpProcessors,
-    tls_flows: TtlCache<huginn_net_tls::FlowKey, huginn_net_tls::TlsFlow>,
+    tls_flows: huginn_net_tls::TlsFlows,
     #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
     observed_os: observed_os::ObservedOsCache,
     pub(crate) config: AnalysisConfig,
@@ -206,8 +205,8 @@ impl<'a> HuginnNet<'a> {
             tcp_matcher,
             http_matcher,
             connection_tracker: ConnectionTracker::new(connection_tracker_size),
-            http_flows: TtlCache::new(http_flows_size),
-            tls_flows: TtlCache::new(tls_flows_size),
+            http_flows: HttpFlows::new(http_flows_size),
+            tls_flows: huginn_net_tls::TlsFlows::new(tls_flows_size),
             http_processors: HttpProcessors::new(),
             #[cfg(all(feature = "tcp-syn", feature = "http-p0f-request"))]
             observed_os: observed_os::ObservedOsCache::new(connection_tracker_size),
@@ -241,8 +240,8 @@ impl<'a> HuginnNet<'a> {
 
         Ok(Self {
             connection_tracker: ConnectionTracker::new(connection_tracker_size),
-            http_flows: TtlCache::new(http_flows_size),
-            tls_flows: TtlCache::new(tls_flows_size),
+            http_flows: HttpFlows::new(http_flows_size),
+            tls_flows: huginn_net_tls::TlsFlows::new(tls_flows_size),
             http_processors: HttpProcessors::new(),
             counters: ProtocolCounters::new(&config),
             config,
@@ -286,8 +285,8 @@ impl<'a> HuginnNet<'a> {
         let (connection_tracker_size, http_flows_size, tls_flows_size) =
             cache_sizes(&self.config, self.max_connections);
         self.connection_tracker = ConnectionTracker::new(connection_tracker_size);
-        self.http_flows = TtlCache::new(http_flows_size);
-        self.tls_flows = TtlCache::new(tls_flows_size);
+        self.http_flows = HttpFlows::new(http_flows_size);
+        self.tls_flows = huginn_net_tls::TlsFlows::new(tls_flows_size);
         #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
         {
             self.observed_os = observed_os::ObservedOsCache::new(connection_tracker_size);
@@ -314,8 +313,11 @@ impl<'a> HuginnNet<'a> {
                 }
             }
             match self.fingerprint(&packet) {
-                Ok(result) if result.is_empty() => true,
-                Ok(result) => {
+                Ok((result, errors)) => {
+                    self.counters.protocol_errors(&errors);
+                    if result.is_empty() {
+                        return true;
+                    }
                     // Counted once sent: `send` takes the result.
                     let kinds = ResultKinds::of(&result);
                     let sent = sender.send(result).is_ok();
@@ -432,20 +434,27 @@ impl<'a> HuginnNet<'a> {
         )
     }
 
-    /// Analyzes one packet. Empty on error or for non-TCP packets. Not counted in
-    /// [`Self::stats`].
+    /// Analyzes one packet. Empty for unreadable or non-TCP packets; a protocol that fails leaves
+    /// only its own results empty. Not counted in [`Self::stats`].
     ///
     /// # Parameters
     /// - `packet`: the raw frame (Ethernet, raw IP, ...).
     pub fn analyze_tcp(&mut self, packet: &[u8]) -> FingerprintResult {
-        self.fingerprint(packet).unwrap_or_else(|(_, error)| {
-            debug!("Fail to process signature: {}", error);
-            FingerprintResult::default()
-        })
+        match self.fingerprint(packet) {
+            Ok((result, _)) => result,
+            Err((_, error)) => {
+                debug!("Packet not processed: {error}");
+                FingerprintResult::default()
+            }
+        }
     }
 
-    /// Analyzes one packet. The error carries the failed stage, for the statistics.
-    fn fingerprint(&mut self, packet: &[u8]) -> Result<FingerprintResult, StageError> {
+    /// Analyzes one packet. The errors, of one protocol or of the whole packet, are for the
+    /// statistics.
+    fn fingerprint(
+        &mut self,
+        packet: &[u8],
+    ) -> Result<(FingerprintResult, ProtocolErrors), StageError> {
         let observable_package = ObservablePackage::extract_staged(
             packet,
             &mut self.connection_tracker,
@@ -454,6 +463,9 @@ impl<'a> HuginnNet<'a> {
             &mut self.tls_flows,
             &self.config,
         )?;
+        for error in observable_package.errors.iter() {
+            debug!("Protocol failed on a packet: {error}");
+        }
 
         #[cfg(feature = "tcp-mtu")]
         let mtu: Option<MTUOutput> = observable_package.mtu.map(|observable_mtu| {
@@ -655,7 +667,7 @@ impl<'a> HuginnNet<'a> {
                     sig: observable_tls,
                 });
 
-        Ok(FingerprintResult {
+        let result = FingerprintResult {
             #[cfg(feature = "tcp-syn")]
             tcp_syn: syn,
             #[cfg(feature = "tcp-syn-ack")]
@@ -671,6 +683,7 @@ impl<'a> HuginnNet<'a> {
             #[cfg(feature = "http-p0f-response")]
             http_response,
             tls_client,
-        })
+        };
+        Ok((result, observable_package.errors))
     }
 }
