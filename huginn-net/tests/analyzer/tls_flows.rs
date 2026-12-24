@@ -145,3 +145,28 @@ fn test_client_hello_in_one_segment_is_fingerprinted_once() {
     let hello = client_hello(0);
     assert_eq!(read_snis(&[(0, &hello), (0, &hello)]), [SNI]);
 }
+
+/// No SYN, ACK, FIN or RST: TCP rejects these flags.
+#[test]
+fn test_client_hello_is_read_from_a_packet_tcp_rejects() {
+    let db = Database::load_default().unwrap_or_else(|e| panic!("load p0f database: {e}"));
+    let mut analyzer = analyzer(&db);
+    analyzer.analyze_tcp(&packet(Dir::ToServer, 1000, TcpFlags::SYN, &[]));
+    let hello = packet(Dir::ToServer, 1001, TcpFlags::PSH, &client_hello(0));
+    assert!(analyzer.analyze_tcp(&hello).tls_client.is_some());
+}
+
+/// FIN with RST: TCP rejects these flags, TLS still forgets the connection.
+#[test]
+fn test_connection_is_closed_by_a_packet_tcp_rejects() {
+    let db = Database::load_default().unwrap_or_else(|e| panic!("load p0f database: {e}"));
+    let mut analyzer = analyzer(&db);
+    let hello = client_hello(1800);
+    let (head, tail) = hello.split_at(1460);
+    let tail_seq = offset(1001, head.len());
+    analyzer.analyze_tcp(&packet(Dir::ToServer, 1000, TcpFlags::SYN, &[]));
+    analyzer.analyze_tcp(&packet(Dir::ToServer, 1001, PSH_ACK, head));
+    analyzer.analyze_tcp(&packet(Dir::ToClient, 5001, TcpFlags::FIN | TcpFlags::RST, &[]));
+    let result = analyzer.analyze_tcp(&packet(Dir::ToServer, tail_seq, PSH_ACK, tail));
+    assert!(result.tls_client.is_none());
+}

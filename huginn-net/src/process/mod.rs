@@ -22,22 +22,36 @@ use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::{Packet, ipv4::Ipv4Packet, ipv6::Ipv6Packet, tcp::TcpPacket};
 use std::net::IpAddr;
 
-/// Where processing a packet stopped, for the statistics.
+/// Why no protocol could process a packet, for the statistics.
 ///
 /// - `NotTcp`: not IP or not TCP. Not an error.
 /// - `Packet`: unreadable IP or TCP header. An error for every protocol.
-/// - `Tcp`, `Http`, `Tls`: that protocol failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
     NotTcp,
     Packet,
-    Tcp,
-    Http,
-    Tls,
 }
 
 /// A processing error and its stage.
 pub(crate) type StageError = (Stage, HuginnNetError);
+
+/// Errors of one packet, per protocol. A failing protocol does not stop the others.
+#[derive(Debug, Default)]
+pub struct ProtocolErrors {
+    /// TCP error, e.g. invalid flags.
+    pub tcp: Option<HuginnNetError>,
+    /// HTTP error.
+    pub http: Option<HuginnNetError>,
+    /// TLS error.
+    pub tls: Option<HuginnNetError>,
+}
+
+impl ProtocolErrors {
+    /// The errors present: TCP, HTTP, TLS.
+    pub fn iter(&self) -> impl Iterator<Item = &HuginnNetError> {
+        self.tcp.iter().chain(&self.http).chain(&self.tls)
+    }
+}
 
 #[derive(Clone)]
 pub struct IpPort {
@@ -63,9 +77,16 @@ pub struct ObservablePackage {
     #[cfg(feature = "http-p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
     pub tls_client: Option<ObservableTlsClient>,
+    /// Protocols that failed on this packet. Their results are empty.
+    pub errors: ProtocolErrors,
 }
 
 impl ObservablePackage {
+    /// Processes one packet with every enabled protocol.
+    ///
+    /// # Errors
+    /// Only if no protocol can process the packet: not IP, not TCP, or an unreadable header.
+    /// The error of a single protocol is in [`Self::errors`].
     pub fn extract(
         packet: &[u8],
         connection_tracker: &mut ConnectionTracker,
@@ -85,7 +106,7 @@ impl ObservablePackage {
         .map_err(|(_, error)| error)
     }
 
-    /// [`Self::extract`], with the failed stage.
+    /// [`Self::extract`], with the reason for the statistics.
     pub(crate) fn extract_staged(
         packet: &[u8],
         connection_tracker: &mut ConnectionTracker,
@@ -373,29 +394,69 @@ fn process_ip<P: IpPacketProcessor>(
 
     let packet_data = packet.packet();
 
-    let http_response = if config.http_enabled {
-        P::process_http_with_data(packet_data, http_flows, http_processors)
-            .map_err(|e| (Stage::Http, e))?
+    // Each protocol on its own: one that fails must not lose the results of the others, nor keep
+    // them from seeing a FIN or RST.
+    let mut errors = ProtocolErrors::default();
+
+    let http_package = if config.http_enabled {
+        P::process_http_with_data(packet_data, http_flows, http_processors).unwrap_or_else(|e| {
+            errors.http = Some(e);
+            ObservableHttpPackage::empty()
+        })
     } else {
         ObservableHttpPackage::empty()
     };
 
-    let tcp_response: ObservableTCPPackage = if config.tcp_enabled {
-        P::process_tcp_with_data(packet_data, connection_tracker).map_err(|e| (Stage::Tcp, e))?
+    let tcp_package = if config.tcp_enabled {
+        P::process_tcp_with_data(packet_data, connection_tracker).unwrap_or_else(|e| {
+            errors.tcp = Some(e);
+            ObservableTCPPackage::empty()
+        })
     } else {
         ObservableTCPPackage::empty()
     };
 
-    let tls_response = if config.tls_enabled {
-        P::process_tls_with_data(packet_data, tls_flows).map_err(|e| (Stage::Tls, e))?
+    let tls_package = if config.tls_enabled {
+        P::process_tls_with_data(packet_data, tls_flows).unwrap_or_else(|e| {
+            errors.tls = Some(e);
+            ObservableTlsPackage { tls_client: None }
+        })
     } else {
         ObservableTlsPackage { tls_client: None }
     };
 
-    handle_http_tcp_tlc(Ok(http_response), Ok(tcp_response), Ok(tls_response), source, destination)
-        .map_err(|e| (Stage::Packet, e))
+    #[cfg(not(any(
+        feature = "tcp-syn",
+        feature = "tcp-syn-ack",
+        feature = "tcp-mtu",
+        feature = "tcp-uptime"
+    )))]
+    let _ = &tcp_package;
+    #[cfg(not(any(feature = "http-p0f-request", feature = "http-p0f-response")))]
+    let _ = &http_package;
+    Ok(ObservablePackage {
+        source,
+        destination,
+        #[cfg(feature = "tcp-syn")]
+        tcp_request: tcp_package.tcp_request,
+        #[cfg(feature = "tcp-syn-ack")]
+        tcp_response: tcp_package.tcp_response,
+        #[cfg(feature = "tcp-mtu")]
+        mtu: tcp_package.mtu,
+        #[cfg(feature = "tcp-uptime")]
+        client_uptime: tcp_package.client_uptime,
+        #[cfg(feature = "tcp-uptime")]
+        server_uptime: tcp_package.server_uptime,
+        #[cfg(feature = "http-p0f-request")]
+        http_request: http_package.http_request,
+        #[cfg(feature = "http-p0f-response")]
+        http_response: http_package.http_response,
+        tls_client: tls_package.tls_client,
+        errors,
+    })
 }
 
+/// Processes one IPv4 packet. Errors as in [`ObservablePackage::extract`].
 pub fn process_ipv4(
     connection_tracker: &mut ConnectionTracker,
     http_flows: &mut HttpFlows,
@@ -408,6 +469,7 @@ pub fn process_ipv4(
         .map_err(|(_, error)| error)
 }
 
+/// Processes one IPv6 packet. Errors as in [`ObservablePackage::extract`].
 pub fn process_ipv6(
     connection_tracker: &mut ConnectionTracker,
     http_flows: &mut HttpFlows,
@@ -418,48 +480,4 @@ pub fn process_ipv6(
 ) -> Result<ObservablePackage, HuginnNetError> {
     process_ip(connection_tracker, http_flows, http_processors, tls_flows, packet, config)
         .map_err(|(_, error)| error)
-}
-
-fn handle_http_tcp_tlc(
-    http_response: Result<ObservableHttpPackage, HuginnNetError>,
-    tcp_response: Result<ObservableTCPPackage, HuginnNetError>,
-    tls_response: Result<ObservableTlsPackage, HuginnNetError>,
-    source: IpPort,
-    destination: IpPort,
-) -> Result<ObservablePackage, HuginnNetError> {
-    match (http_response, tcp_response, tls_response) {
-        (Ok(http_package), Ok(tcp_package), Ok(tls_package)) => {
-            #[cfg(not(any(
-                feature = "tcp-syn",
-                feature = "tcp-syn-ack",
-                feature = "tcp-mtu",
-                feature = "tcp-uptime"
-            )))]
-            let _ = &tcp_package;
-            #[cfg(not(any(feature = "http-p0f-request", feature = "http-p0f-response")))]
-            let _ = &http_package;
-            Ok(ObservablePackage {
-                source,
-                destination,
-                #[cfg(feature = "tcp-syn")]
-                tcp_request: tcp_package.tcp_request,
-                #[cfg(feature = "tcp-syn-ack")]
-                tcp_response: tcp_package.tcp_response,
-                #[cfg(feature = "tcp-mtu")]
-                mtu: tcp_package.mtu,
-                #[cfg(feature = "tcp-uptime")]
-                client_uptime: tcp_package.client_uptime,
-                #[cfg(feature = "tcp-uptime")]
-                server_uptime: tcp_package.server_uptime,
-                #[cfg(feature = "http-p0f-request")]
-                http_request: http_package.http_request,
-                #[cfg(feature = "http-p0f-response")]
-                http_response: http_package.http_response,
-                tls_client: tls_package.tls_client,
-            })
-        }
-        (Err(http_err), _, _) => Err(http_err),
-        (_, Err(tcp_err), _) => Err(tcp_err),
-        (_, _, Err(tls_err)) => Err(tls_err),
-    }
 }

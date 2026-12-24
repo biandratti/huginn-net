@@ -9,7 +9,7 @@
 
 use crate::analyzer::AnalysisConfig;
 use crate::output::FingerprintResult;
-use crate::process::Stage;
+use crate::process::{ProtocolErrors, Stage};
 use huginn_net_tcp::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
 use huginn_net_tcp::{AnalyzerStats, Metric, StatsHandle};
 use std::fmt;
@@ -19,8 +19,8 @@ use std::sync::Arc;
 /// a protocol disabled in [`AnalysisConfig`].
 ///
 /// An unreadable IP or TCP header is an error for every protocol. A non-TCP packet is processed
-/// and produces nothing. A failing protocol stops the packet for the ones after it (order:
-/// HTTP, TCP, TLS).
+/// and produces nothing. An error in one protocol counts for that protocol only: the others still
+/// process the packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HuginnNetStats {
@@ -136,9 +136,17 @@ impl ProtocolCounters {
         match stage {
             Stage::NotTcp => {}
             Stage::Packet => self.each(|work| work.errors.incr()),
-            Stage::Tcp => with_work(&self.tcp, |work| work.errors.incr()),
-            Stage::Http => with_work(&self.http, |work| work.errors.incr()),
-            Stage::Tls => with_work(&self.tls, |work| work.errors.incr()),
+        }
+    }
+
+    /// Counts each error under its protocol.
+    pub(crate) fn protocol_errors(&self, errors: &ProtocolErrors) {
+        for (counters, error) in
+            [(&self.tcp, &errors.tcp), (&self.http, &errors.http), (&self.tls, &errors.tls)]
+        {
+            if error.is_some() {
+                with_work(counters, |work| work.errors.incr());
+            }
         }
     }
 

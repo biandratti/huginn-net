@@ -10,7 +10,7 @@ use matchers::cache_sizes;
 
 use crate::error::HuginnNetError;
 use crate::output::FingerprintResult;
-use crate::process::{ObservablePackage, StageError};
+use crate::process::{ObservablePackage, ProtocolErrors, StageError};
 use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultKinds};
 use huginn_net_http::http_process::{HttpFlows, HttpProcessors};
 #[cfg(feature = "http-p0f-request")]
@@ -313,8 +313,11 @@ impl<'a> HuginnNet<'a> {
                 }
             }
             match self.fingerprint(&packet) {
-                Ok(result) if result.is_empty() => true,
-                Ok(result) => {
+                Ok((result, errors)) => {
+                    self.counters.protocol_errors(&errors);
+                    if result.is_empty() {
+                        return true;
+                    }
                     // Counted once sent: `send` takes the result.
                     let kinds = ResultKinds::of(&result);
                     let sent = sender.send(result).is_ok();
@@ -431,20 +434,27 @@ impl<'a> HuginnNet<'a> {
         )
     }
 
-    /// Analyzes one packet. Empty on error or for non-TCP packets. Not counted in
-    /// [`Self::stats`].
+    /// Analyzes one packet. Empty for unreadable or non-TCP packets; a protocol that fails leaves
+    /// only its own results empty. Not counted in [`Self::stats`].
     ///
     /// # Parameters
     /// - `packet`: the raw frame (Ethernet, raw IP, ...).
     pub fn analyze_tcp(&mut self, packet: &[u8]) -> FingerprintResult {
-        self.fingerprint(packet).unwrap_or_else(|(_, error)| {
-            debug!("Fail to process signature: {}", error);
-            FingerprintResult::default()
-        })
+        match self.fingerprint(packet) {
+            Ok((result, _)) => result,
+            Err((_, error)) => {
+                debug!("Packet not processed: {error}");
+                FingerprintResult::default()
+            }
+        }
     }
 
-    /// Analyzes one packet. The error carries the failed stage, for the statistics.
-    fn fingerprint(&mut self, packet: &[u8]) -> Result<FingerprintResult, StageError> {
+    /// Analyzes one packet. The errors, of one protocol or of the whole packet, are for the
+    /// statistics.
+    fn fingerprint(
+        &mut self,
+        packet: &[u8],
+    ) -> Result<(FingerprintResult, ProtocolErrors), StageError> {
         let observable_package = ObservablePackage::extract_staged(
             packet,
             &mut self.connection_tracker,
@@ -453,6 +463,9 @@ impl<'a> HuginnNet<'a> {
             &mut self.tls_flows,
             &self.config,
         )?;
+        for error in observable_package.errors.iter() {
+            debug!("Protocol failed on a packet: {error}");
+        }
 
         #[cfg(feature = "tcp-mtu")]
         let mtu: Option<MTUOutput> = observable_package.mtu.map(|observable_mtu| {
@@ -654,7 +667,7 @@ impl<'a> HuginnNet<'a> {
                     sig: observable_tls,
                 });
 
-        Ok(FingerprintResult {
+        let result = FingerprintResult {
             #[cfg(feature = "tcp-syn")]
             tcp_syn: syn,
             #[cfg(feature = "tcp-syn-ack")]
@@ -670,6 +683,7 @@ impl<'a> HuginnNet<'a> {
             #[cfg(feature = "http-p0f-response")]
             http_response,
             tls_client,
-        })
+        };
+        Ok((result, observable_package.errors))
     }
 }

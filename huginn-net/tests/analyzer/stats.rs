@@ -233,3 +233,29 @@ fn test_stats_handle_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<huginn_net::HuginnNetStatsHandle>();
 }
+
+/// The request comes with flags TCP rejects: an error for TCP only, and HTTP still reads it.
+#[test]
+fn test_failing_protocol_does_not_stop_the_others() {
+    let mut packets = read_pcap(PCAP);
+    // Ethernet 14 + IPv4 20 + TCP flags offset 13.
+    let Some((_, request)) = packets
+        .iter_mut()
+        .find(|(_, data)| data.windows(4).any(|bytes| bytes == b"GET "))
+    else {
+        panic!("{PCAP} has no request");
+    };
+    request[47] = 0x08; // PSH alone
+    let path = write_pcap("independent", &packets);
+
+    let mut analyzer = analyzer(AnalysisConfig::default());
+    let results = run(&mut analyzer, &path.to_string_lossy());
+    let stats = analyzer.stats().snapshot();
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(sent(&results, |r| r.http_request.is_some()), 1);
+    assert_results_match(&stats, &results);
+    assert_eq!(block(&stats.tcp, "tcp").errors, 1);
+    assert_eq!(block(&stats.http, "http").errors, 0);
+    assert_eq!(block(&stats.tls, "tls").errors, 0);
+}
