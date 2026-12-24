@@ -85,16 +85,25 @@ impl Http2Frame {
     }
 }
 
-/// HEADERS / CONTINUATION flag: last fragment of the header block.
-const FLAG_END_HEADERS: u8 = 0x04;
-const FLAG_PADDED: u8 = 0x08;
-const FLAG_PRIORITY: u8 = 0x20;
+/// Frame flags this crate reads (RFC 9113 section 6). A bit only has meaning together with the
+/// frame type: 0x01 is ACK on SETTINGS and END_STREAM on HEADERS.
+pub(crate) mod flag {
+    /// SETTINGS: acknowledges the peer's settings and carries no parameters.
+    #[cfg(feature = "akamai")]
+    pub(crate) const ACK: u8 = 0x01;
+    /// HEADERS, CONTINUATION: last fragment of the header block.
+    pub(crate) const END_HEADERS: u8 = 0x04;
+    /// HEADERS: the payload starts with a pad length and ends with that much padding.
+    pub(crate) const PADDED: u8 = 0x08;
+    /// HEADERS: 5 bytes of priority fields come before the header block.
+    pub(crate) const PRIORITY: u8 = 0x20;
+}
 
 /// Header block fragment of a HEADERS payload, without padding and priority fields
 /// (RFC 9113 section 6.2).
 pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
     let mut fragment = payload;
-    if flags & FLAG_PADDED != 0 {
+    if flags & flag::PADDED != 0 {
         let Some((&pad_len, rest)) = fragment.split_first() else {
             return Err("PADDED flag set but payload is empty".into());
         };
@@ -104,7 +113,7 @@ pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], Strin
         })?;
         fragment = &rest[..end];
     }
-    if flags & FLAG_PRIORITY != 0 {
+    if flags & flag::PRIORITY != 0 {
         fragment = fragment.get(5..).ok_or_else(|| {
             format!("PRIORITY flag set but only {} bytes remain (need 5)", fragment.len())
         })?;
@@ -135,7 +144,7 @@ pub(crate) fn header_blocks(
             }
             _ => continue,
         }
-        open = frame.flags & FLAG_END_HEADERS == 0;
+        open = frame.flags & flag::END_HEADERS == 0;
     }
     Ok((!open).then_some(blocks))
 }
@@ -153,7 +162,7 @@ pub(crate) fn first_request_end(frames: &[Http2Frame]) -> Option<usize> {
     let last = frames.iter().enumerate().skip(start).find(|(_, f)| {
         f.stream_id == stream_id
             && matches!(f.frame_type, Http2FrameType::Headers | Http2FrameType::Continuation)
-            && f.flags & FLAG_END_HEADERS != 0
+            && f.flags & flag::END_HEADERS != 0
     })?;
     last.0.checked_add(1)
 }

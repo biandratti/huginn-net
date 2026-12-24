@@ -1,7 +1,7 @@
 use super::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
 use crate::http2::frames::{
-    Http2Frame, Http2FrameType, first_request_end, header_blocks, settings_pairs,
+    Http2Frame, Http2FrameType, first_request_end, flag, header_blocks, settings_pairs,
 };
 use crate::http2::parser::Http2Parser;
 use loona_hpack::Decoder;
@@ -119,9 +119,6 @@ pub fn extract_akamai_fingerprint(
     ))
 }
 
-/// ACK flag of a SETTINGS frame (RFC 9113 section 6.5).
-const FLAG_ACK: u8 = 0x1;
-
 fn malformed_frame(frame: &Http2Frame, name: &str) -> HuginnNetHttpError {
     HuginnNetHttpError::MalformedFrame(format!(
         "{name} frame on stream {} with a payload of {} bytes",
@@ -140,7 +137,7 @@ fn extract_settings_parameters(
     let frame = frames
         .iter()
         .find(|f| {
-            f.frame_type == Http2FrameType::Settings && f.stream_id == 0 && f.flags & FLAG_ACK == 0
+            f.frame_type == Http2FrameType::Settings && f.stream_id == 0 && f.flags & flag::ACK == 0
         })
         .ok_or(HuginnNetHttpError::NoSettingsFrame)?;
     parse_settings_payload(&frame.payload).ok_or_else(|| malformed_frame(frame, "SETTINGS"))
