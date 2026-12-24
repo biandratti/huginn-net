@@ -61,6 +61,16 @@ impl ConnectionTracker {
             flows: flow_state::FlowTracker::new(_max_connections),
         }
     }
+
+    /// The timestamp kept as reference for one side of a connection.
+    #[cfg(feature = "uptime")]
+    #[doc(hidden)]
+    pub fn timestamp(
+        &self,
+        key: &crate::uptime::ConnectionKey,
+    ) -> Option<&crate::uptime::TcpTimestamp> {
+        self.inner.get(key)
+    }
 }
 
 pub struct ObservablePackage {

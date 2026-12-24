@@ -8,7 +8,7 @@ use std::time::Duration;
 use tracing::debug;
 use ttl_cache::TtlCache;
 
-/// Max plaintext record, header included (RFC 8446, 5.1). Also the per-flow buffer limit.
+/// Max plaintext record, header included (RFC 9846, 5.1). Also the per-flow buffer limit.
 const MAX_CLIENT_HELLO_RECORD: usize = 16_389;
 
 /// TLS record header length.

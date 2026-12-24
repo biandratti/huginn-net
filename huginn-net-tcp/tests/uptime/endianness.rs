@@ -1,88 +1,123 @@
-#[test]
-fn test_tcp_timestamp_endianness() {
-    // Simulate TCP timestamp option data in big-endian format
-    // Option 8 (TIMESTAMPS), length 10, TSval=0x12345678, TSecr=0x87654321
-    let tcp_option_data = [
-        8, 10, // Kind=8, Length=10
-        0x12, 0x34, 0x56, 0x78, // TSval = 0x12345678 (big-endian)
-        0x87, 0x65, 0x43, 0x21, // TSecr = 0x87654321 (big-endian)
-    ];
+//! TCP timestamps read from packets: big-endian (RFC 7323, 3.2).
 
-    // Extract TSval using big-endian (correct according to RFC 1323)
-    let ts_val_bytes: [u8; 4] =
-        [tcp_option_data[2], tcp_option_data[3], tcp_option_data[4], tcp_option_data[5]];
-    let ts_val_be = u32::from_be_bytes(ts_val_bytes);
+use huginn_net_tcp::tcp_process::{ObservableTCPPackage, process_tcp_ipv4};
+use huginn_net_tcp::uptime::check_ts_tcp;
+use huginn_net_tcp::{Connection, ConnectionKey, ConnectionTracker, TcpTimestamp};
+use pnet::packet::ip::IpNextHeaderProtocols;
+use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
+use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
+use std::net::{IpAddr, Ipv4Addr};
+use std::time::Duration;
+use ttl_cache::TtlCache;
 
-    // Extract TSval using native-endian (incorrect)
-    let ts_val_ne = u32::from_ne_bytes(ts_val_bytes);
+const CLIENT: (Ipv4Addr, u16) = (Ipv4Addr::new(10, 0, 0, 1), 50000);
+const SERVER: (Ipv4Addr, u16) = (Ipv4Addr::new(10, 0, 0, 2), 80);
+const SYN_ACK: u8 = TcpFlags::SYN | TcpFlags::ACK;
 
-    // On little-endian systems, these should be different
-    println!("Big-endian TSval: 0x{ts_val_be:08x} ({ts_val_be})",);
-    println!("Native-endian TSval: 0x{ts_val_ne:08x} ({ts_val_ne})");
-
-    // The correct value should be 0x12345678
-    assert_eq!(ts_val_be, 0x12345678);
-
-    // On little-endian systems, native-endian would give 0x78563412
-    #[cfg(target_endian = "little")]
+/// IPv4 + TCP with a timestamps option holding `ts` (TSval, then TSecr) as sent on the wire.
+fn packet(from: (Ipv4Addr, u16), to: (Ipv4Addr, u16), flags: u8, ts: [u8; 8]) -> Vec<u8> {
+    let mut buffer = vec![0u8; 52];
     {
-        assert_eq!(ts_val_ne, 0x78563412);
-        assert_ne!(
-            ts_val_be, ts_val_ne,
-            "Big-endian and native-endian should be different on little-endian systems"
-        );
+        let mut ip = MutableIpv4Packet::new(&mut buffer)
+            .unwrap_or_else(|| panic!("buffer too small for IPv4"));
+        ip.set_version(4);
+        ip.set_header_length(5);
+        ip.set_total_length(52);
+        ip.set_ttl(64);
+        ip.set_next_level_protocol(IpNextHeaderProtocols::Tcp);
+        ip.set_source(from.0);
+        ip.set_destination(to.0);
     }
-
-    // On big-endian systems, they would be equal
-    #[cfg(target_endian = "big")]
     {
-        assert_eq!(
-            ts_val_be, ts_val_ne,
-            "Big-endian and native-endian should be equal on big-endian systems"
-        );
+        let mut tcp = MutableTcpPacket::new(&mut buffer[20..])
+            .unwrap_or_else(|| panic!("buffer too small for TCP"));
+        tcp.set_source(from.1);
+        tcp.set_destination(to.1);
+        tcp.set_sequence(1000);
+        tcp.set_data_offset(8);
+        tcp.set_flags(flags);
+        tcp.set_window(65535);
+    }
+    // NOP, NOP, kind 8, length 10.
+    buffer[40..44].copy_from_slice(&[1, 1, 8, 10]);
+    buffer[44..].copy_from_slice(&ts);
+    buffer
+}
+
+fn process(tracker: &mut ConnectionTracker, bytes: &[u8]) -> ObservableTCPPackage {
+    let ip = Ipv4Packet::new(bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+    process_tcp_ipv4(&ip, tracker).unwrap_or_else(|e| panic!("processing failed: {e}"))
+}
+
+fn connection(from: (Ipv4Addr, u16), to: (Ipv4Addr, u16)) -> Connection {
+    Connection {
+        src_ip: IpAddr::V4(from.0),
+        src_port: from.1,
+        dst_ip: IpAddr::V4(to.0),
+        dst_port: to.1,
     }
 }
 
-#[test]
-fn test_timestamp_zero_detection() {
-    // Test to verify that zero timestamp detection works correctly
-    let zero_timestamp = [
-        8, 10, // Kind=8, Length=10
-        0x00, 0x00, 0x00, 0x00, // TSval = 0 (big-endian)
-        0x00, 0x00, 0x00, 0x00, // TSecr = 0 (big-endian)
-    ];
-
-    let ts_val_bytes: [u8; 4] =
-        [zero_timestamp[2], zero_timestamp[3], zero_timestamp[4], zero_timestamp[5]];
-    let ts_val = u32::from_be_bytes(ts_val_bytes);
-
-    assert_eq!(ts_val, 0, "Zero timestamp should be detected correctly");
+/// The TSval the library read from the SYN or SYN+ACK of one side.
+fn read_ts_val(tracker: &ConnectionTracker, connection: Connection, is_client: bool) -> u32 {
+    tracker
+        .timestamp(&ConnectionKey { connection, is_client })
+        .map(|timestamp| timestamp.ts_val)
+        .unwrap_or_else(|| panic!("no timestamp kept, client: {is_client}"))
 }
 
 #[test]
-fn test_realistic_timestamp_values() {
-    // Test with realistic timestamp values
-    // Simulate a Linux system with 1000 Hz that has been up for ~1 hour
-    // 1 hour = 3600 seconds = 3,600,000 ticks at 1000 Hz
-    let realistic_timestamp = [
-        8, 10, // Kind=8, Length=10
-        0x00, 0x36, 0xEE, 0x80, // TSval = 3,600,000 (big-endian)
-        0x00, 0x00, 0x00, 0x00, // TSecr = 0 (big-endian)
-    ];
+fn test_ts_val_is_read_as_big_endian() {
+    let mut tracker = ConnectionTracker::new(100);
+    let syn = [0x12, 0x34, 0x56, 0x78, 0, 0, 0, 0];
+    let syn_ack = [0x87, 0x65, 0x43, 0x21, 0x12, 0x34, 0x56, 0x78];
+    process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, syn));
+    process(&mut tracker, &packet(SERVER, CLIENT, SYN_ACK, syn_ack));
 
-    let ts_val_bytes: [u8; 4] = [
-        realistic_timestamp[2],
-        realistic_timestamp[3],
-        realistic_timestamp[4],
-        realistic_timestamp[5],
-    ];
-    let ts_val = u32::from_be_bytes(ts_val_bytes);
+    assert_eq!(read_ts_val(&tracker, connection(CLIENT, SERVER), true), 0x1234_5678);
+    assert_eq!(read_ts_val(&tracker, connection(SERVER, CLIENT), false), 0x8765_4321);
+}
 
-    assert_eq!(ts_val, 3_600_000);
+/// `ts1-` and `ts2+` in p0f: TSval zero, and TSecr not zero in a SYN.
+#[cfg(feature = "syn")]
+#[test]
+fn test_zero_ts_val_and_non_zero_ts_ecr_are_quirks() {
+    use huginn_net_tcp::tcp::Quirk;
 
-    // Calculate estimated uptime at 1000 Hz
-    let estimated_uptime_seconds = ts_val / 1000;
-    let estimated_uptime_hours = estimated_uptime_seconds / 3600;
+    let quirks = |ts: [u8; 8]| {
+        let mut tracker = ConnectionTracker::new(100);
+        let observed = process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, ts))
+            .tcp_request
+            .unwrap_or_else(|| panic!("SYN not observed"));
+        let quirks = observed.matching.quirks;
+        (
+            quirks.contains(Quirk::OwnTimestampZero),
+            quirks.contains(Quirk::PeerTimestampNonZero),
+        )
+    };
+    assert_eq!(quirks([0, 0, 0, 0, 0, 0, 0, 0]), (true, false));
+    assert_eq!(quirks([0, 0, 0, 1, 0, 0, 0, 0]), (false, false));
+    assert_eq!(quirks([0, 0, 0, 1, 0, 0, 0, 1]), (false, true));
+}
 
-    assert_eq!(estimated_uptime_hours, 1, "Should estimate ~1 hour of uptime");
+/// 1 h 1 min at 1000 Hz, with the reference sent 10 s before.
+#[test]
+fn test_uptime_from_the_ts_val_of_a_packet() {
+    let mut tracker = ConnectionTracker::new(100);
+    let syn = [0x00, 0x37, 0xd8, 0xe0, 0, 0, 0, 0];
+    process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, syn));
+    let ts_val = read_ts_val(&tracker, connection(CLIENT, SERVER), true);
+    assert_eq!(ts_val, 3_660_000);
+
+    let connection = connection(CLIENT, SERVER);
+    let mut references = TtlCache::new(100);
+    let sent = TcpTimestamp::now(0).recv_time_ms.saturating_sub(10_000);
+    references.insert(
+        ConnectionKey { connection: connection.clone(), is_client: true },
+        TcpTimestamp::new(ts_val.saturating_sub(10_000), sent),
+        Duration::from_secs(60),
+    );
+    let (uptime, _) = check_ts_tcp(&mut references, &connection, true, ts_val);
+    let uptime = uptime.unwrap_or_else(|| panic!("no uptime"));
+    assert_eq!((uptime.days, uptime.hours, uptime.min), (0, 1, 1));
 }
