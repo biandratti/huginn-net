@@ -100,7 +100,7 @@ pub use matcher_api::{HttpMatcher, HttpRequestMatch, HttpResponseMatch, UaOsMatc
 pub use output::*;
 #[doc(hidden)]
 pub use process::HttpPacketProcessor;
-pub use process::{FlowKey, HttpProcessors, TcpFlow};
+pub use process::{HttpFlows, HttpProcessors};
 pub use process::{SharedHttpMatcher, SharedObservedOsSource};
 pub use process::{process_ipv4_packet, process_ipv6_packet};
 pub use shared::filter;

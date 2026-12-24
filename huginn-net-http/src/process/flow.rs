@@ -15,8 +15,11 @@ use std::net::IpAddr;
 use std::time::Duration;
 use ttl_cache::TtlCache;
 
-/// FlowKey: (Client IP, Server IP, Client Port, Server Port)
-pub type FlowKey = (IpAddr, IpAddr, u16, u16);
+/// Address and port of one side of a connection.
+type Endpoint = (IpAddr, u16);
+
+/// Both sides of a connection, the lower one first: the same for packets in both directions.
+type ConnectionKey = (Endpoint, Endpoint);
 
 /// Minimum payload size we attempt to parse. Below this we treat the data as
 /// incomplete and wait for more TCP segments; avoids paying the trait-dispatch
@@ -155,7 +158,10 @@ fn is_not_http_response(data: &[u8]) -> bool {
 }
 
 /// A TCP connection tracked for HTTP, from the client's SYN.
-pub struct TcpFlow {
+struct TcpFlow {
+    /// The side that sent the SYN.
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    opener: Endpoint,
     #[cfg(feature = "p0f-request")]
     client: StreamHead,
     #[cfg(feature = "p0f-response")]
@@ -192,10 +198,68 @@ impl TcpFlow {
     }
 }
 
+/// The connections of one analyzer, or of one worker in parallel mode.
+///
+/// Connections where no HTTP was seen are kept apart. Every port opens connections, so in a single
+/// cache a burst of them would evict a request that is half read or waits for its response.
+pub struct HttpFlows {
+    /// Only opened, or with data that is not HTTP so far.
+    waiting: TtlCache<ConnectionKey, TcpFlow>,
+    /// With a request or response read, or being read.
+    reading: TtlCache<ConnectionKey, TcpFlow>,
+}
+
+impl HttpFlows {
+    /// Tracks at most `max_connections` connections without HTTP, and as many with it.
+    #[must_use]
+    pub fn new(max_connections: usize) -> Self {
+        Self { waiting: TtlCache::new(max_connections), reading: TtlCache::new(max_connections) }
+    }
+
+    /// Connections tracked, with and without HTTP.
+    #[doc(hidden)]
+    pub fn tracked(&mut self) -> usize {
+        self.waiting
+            .iter()
+            .count()
+            .saturating_add(self.reading.iter().count())
+    }
+}
+
+/// A connection is in one of the two caches.
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+impl HttpFlows {
+    /// Starts a connection, over again if the ports are reused.
+    fn open(&mut self, key: ConnectionKey, flow: TcpFlow) {
+        self.reading.remove(&key);
+        self.waiting.insert(key, flow, FLOW_TTL);
+    }
+
+    fn get_mut(&mut self, key: &ConnectionKey) -> Option<&mut TcpFlow> {
+        match self.reading.get_mut(key) {
+            Some(flow) => Some(flow),
+            None => self.waiting.get_mut(key),
+        }
+    }
+
+    /// Marks a connection as carrying HTTP.
+    fn read(&mut self, key: ConnectionKey) {
+        if let Some(flow) = self.waiting.remove(&key) {
+            self.reading.insert(key, flow, FLOW_TTL);
+        }
+    }
+
+    fn remove(&mut self, key: &ConnectionKey) {
+        if self.reading.remove(key).is_none() {
+            self.waiting.remove(key);
+        }
+    }
+}
+
 #[inline]
 pub fn process_http_ipv4(
     packet: &Ipv4Packet<'_>,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     processors: &HttpProcessors,
 ) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
     if packet.get_next_level_protocol() != IpNextHeaderProtocols::Tcp {
@@ -217,7 +281,7 @@ pub fn process_http_ipv4(
 #[inline]
 pub fn process_http_ipv6(
     packet: &Ipv6Packet<'_>,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     processors: &HttpProcessors,
 ) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
     if packet.get_next_header() != IpNextHeaderProtocols::Tcp {
@@ -243,7 +307,7 @@ const FLOW_TTL: Duration = Duration::from_secs(60);
 /// Without `p0f-request` or `p0f-response` there is no HTTP head to read.
 #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
 fn process_tcp_packet(
-    _: &mut TtlCache<FlowKey, TcpFlow>,
+    _: &mut HttpFlows,
     _: TcpPacket<'_>,
     _: IpAddr,
     _: IpAddr,
@@ -254,7 +318,7 @@ fn process_tcp_packet(
 
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 fn process_tcp_packet(
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     tcp: TcpPacket<'_>,
     src_ip: IpAddr,
     dst_ip: IpAddr,
@@ -262,40 +326,42 @@ fn process_tcp_packet(
 ) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
     use pnet::packet::tcp::TcpFlags;
 
-    let src_port: u16 = tcp.get_source();
-    let dst_port: u16 = tcp.get_destination();
+    let source: Endpoint = (src_ip, tcp.get_source());
+    let destination: Endpoint = (dst_ip, tcp.get_destination());
+    let key = if source <= destination {
+        (source, destination)
+    } else {
+        (destination, source)
+    };
     let flags = tcp.get_flags();
+    let syn = flags & TcpFlags::SYN != 0;
     let mut observable_http_package = ObservableHttpPackage::empty();
 
     // Only a client SYN starts a flow, so client and server are never swapped.
     // A new SYN on the same ports starts it over.
-    let client_key: FlowKey = (src_ip, dst_ip, src_port, dst_port);
-    let syn = flags & TcpFlags::SYN != 0;
     if syn && flags & TcpFlags::ACK == 0 {
         let flow = TcpFlow {
+            opener: source,
             #[cfg(feature = "p0f-request")]
             client: StreamHead::from_syn(tcp.get_sequence()),
             #[cfg(feature = "p0f-response")]
             server: StreamHead::new(),
         };
-        http_flows.insert(client_key, flow, FLOW_TTL);
+        http_flows.open(key, flow);
     }
 
-    let from_client = http_flows.contains_key(&client_key);
-    let key: FlowKey = if from_client {
-        client_key
-    } else {
-        (dst_ip, src_ip, dst_port, src_port)
-    };
     let Some(flow) = http_flows.get_mut(&key) else {
         return Ok(observable_http_package);
     };
+    let from_client = flow.opener == source;
 
     #[cfg(feature = "p0f-response")]
     if syn && !from_client {
         flow.server.begin(tcp.get_sequence());
     }
 
+    // Whether this packet's data is, or may still become, a request or response.
+    let mut is_http = false;
     let payload = tcp.payload();
     if !payload.is_empty() {
         // SYN consumes one sequence number (TCP Fast Open data starts after it).
@@ -303,20 +369,24 @@ fn process_tcp_packet(
         if from_client {
             #[cfg(feature = "p0f-request")]
             {
-                observable_http_package.http_request =
-                    flow.client
-                        .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
-                            read_head(data, is_not_http_request, |d| processors.parse_request(d))
-                        });
+                let request = flow
+                    .client
+                    .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                        read_head(data, is_not_http_request, |d| processors.parse_request(d))
+                    });
+                is_http = request.is_some() || !flow.client.is_done();
+                observable_http_package.http_request = request;
             }
         } else {
             #[cfg(feature = "p0f-response")]
             {
-                observable_http_package.http_response =
-                    flow.server
-                        .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
-                            read_head(data, is_not_http_response, |d| processors.parse_response(d))
-                        });
+                let response = flow
+                    .server
+                    .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
+                        read_head(data, is_not_http_response, |d| processors.parse_response(d))
+                    });
+                is_http = response.is_some() || !flow.server.is_done();
+                observable_http_package.http_response = response;
             }
         }
     }
@@ -326,6 +396,8 @@ fn process_tcp_packet(
     }
     if flow.is_done() || flags & TcpFlags::RST != 0 {
         http_flows.remove(&key);
+    } else if is_http {
+        http_flows.read(key);
     }
 
     Ok(observable_http_package)

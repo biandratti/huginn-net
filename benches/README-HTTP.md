@@ -92,7 +92,7 @@ Each iteration starts the pool, dispatches all 16,000 packets (queues large enou
 
 ### Architectural Insights
 
-HTTP processing relies on stateful flow tracking (per-connection `TtlCache`); the pool routes both directions of a connection to the same worker, which is required to pair a request with its response.
+HTTP processing relies on stateful flow tracking (`HttpFlows`); the pool routes both directions of a connection to the same worker, which is required to pair a request with its response.
 
 ## Running Benchmarks
 

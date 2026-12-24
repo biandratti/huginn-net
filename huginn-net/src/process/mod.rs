@@ -2,7 +2,7 @@ use crate::AnalysisConfig;
 use crate::error::HuginnNetError;
 use crate::parser::packet::{IpPacket, parse_packet};
 use huginn_net_http::error::HuginnNetHttpError;
-use huginn_net_http::http_process::{FlowKey, HttpProcessors, ObservableHttpPackage, TcpFlow};
+use huginn_net_http::http_process::{HttpFlows, HttpProcessors, ObservableHttpPackage};
 #[cfg(feature = "http-p0f-request")]
 use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
@@ -21,7 +21,6 @@ use huginn_net_tls::{ObservableTlsClient, ObservableTlsPackage, TlsFlows};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::{Packet, ipv4::Ipv4Packet, ipv6::Ipv6Packet, tcp::TcpPacket};
 use std::net::IpAddr;
-use ttl_cache::TtlCache;
 
 /// Where processing a packet stopped, for the statistics.
 ///
@@ -70,7 +69,7 @@ impl ObservablePackage {
     pub fn extract(
         packet: &[u8],
         connection_tracker: &mut ConnectionTracker,
-        http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+        http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
         tls_flows: &mut TlsFlows,
         config: &AnalysisConfig,
@@ -90,7 +89,7 @@ impl ObservablePackage {
     pub(crate) fn extract_staged(
         packet: &[u8],
         connection_tracker: &mut ConnectionTracker,
-        http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+        http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
         tls_flows: &mut TlsFlows,
         config: &AnalysisConfig,
@@ -138,7 +137,7 @@ trait IpPacketProcessor: Packet {
     fn get_addresses(&self) -> (IpAddr, IpAddr);
     fn process_http_with_data(
         data: &[u8],
-        http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+        http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
     ) -> Result<ObservableHttpPackage, HuginnNetError>;
     fn process_tcp_with_data(
@@ -169,7 +168,7 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
 
     fn process_http_with_data(
         data: &[u8],
-        http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+        http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
     ) -> Result<ObservableHttpPackage, HuginnNetError> {
         if let Some(packet) = Ipv4Packet::new(data) {
@@ -263,7 +262,7 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
 
     fn process_http_with_data(
         data: &[u8],
-        http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+        http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
     ) -> Result<ObservableHttpPackage, HuginnNetError> {
         if let Some(packet) = Ipv6Packet::new(data) {
@@ -348,7 +347,7 @@ fn tls_package(output: Option<huginn_net_tls::TlsClientOutput>) -> ObservableTls
 
 fn process_ip<P: IpPacketProcessor>(
     connection_tracker: &mut ConnectionTracker,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     tls_flows: &mut TlsFlows,
     packet: P,
@@ -399,7 +398,7 @@ fn process_ip<P: IpPacketProcessor>(
 
 pub fn process_ipv4(
     connection_tracker: &mut ConnectionTracker,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     tls_flows: &mut TlsFlows,
     packet: Ipv4Packet<'_>,
@@ -411,7 +410,7 @@ pub fn process_ipv4(
 
 pub fn process_ipv6(
     connection_tracker: &mut ConnectionTracker,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     tls_flows: &mut TlsFlows,
     packet: Ipv6Packet<'_>,

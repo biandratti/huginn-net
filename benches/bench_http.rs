@@ -4,14 +4,13 @@ use huginn_net_http::matcher_api::HttpMatcher;
 use huginn_net_http::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_http::shared::stats::Counters;
 use huginn_net_http::{
-    FlowKey, HttpPacketProcessor, HttpProcessors, TcpFlow, process_ipv4_packet, process_ipv6_packet,
+    HttpFlows, HttpPacketProcessor, HttpProcessors, process_ipv4_packet, process_ipv6_packet,
 };
 use pcap_file::pcap::PcapReader;
 use std::error::Error;
 use std::fs::File;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use ttl_cache::TtlCache;
 
 fn shared_matcher(db: Arc<Database>) -> Arc<dyn HttpMatcher + Send + Sync> {
     Arc::new(SharedHttpSignatureMatcher::from_database(&db))
@@ -345,7 +344,7 @@ fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>,
 /// Process a packet using the public HTTP API
 fn process_http_packet(
     packet: &[u8],
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
 ) -> Option<huginn_net_http::HttpAnalysisResult> {
@@ -390,7 +389,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
     println!("  Total packets: {} (repeated {}x)", packets.len(), REPEAT_COUNT);
 
     // Count HTTP analysis results
-    let mut http_flows = TtlCache::new(1000);
+    let mut http_flows = HttpFlows::new(1000);
     let mut request_count: u32 = 0;
     let mut response_count: u32 = 0;
     let mut browser_detections: u32 = 0;
@@ -453,7 +452,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
         b.iter(|| {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, Some(&matcher));
             }
@@ -464,7 +463,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
     group.bench_function("http_without_browser_matching", |b| {
         b.iter(|| {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, None);
             }
@@ -487,7 +486,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
         || {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, Some(&matcher));
             }
@@ -498,7 +497,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
     let http_without_match_time = measure_average_time(
         || {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, None);
             }
@@ -559,7 +558,7 @@ fn bench_http_server_detection(c: &mut Criterion) {
     // Count server detections
     let matcher = HttpSignatureMatcher::new(&db.http);
     let http_processors = HttpProcessors::new();
-    let mut http_flows = TtlCache::new(1000);
+    let mut http_flows = HttpFlows::new(1000);
     let mut server_detections: u32 = 0;
 
     for packet in &packets {
@@ -584,7 +583,7 @@ fn bench_http_server_detection(c: &mut Criterion) {
         b.iter(|| {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) =
                     process_http_packet(packet, &mut flows, &processors, Some(&matcher))
@@ -603,7 +602,7 @@ fn bench_http_server_detection(c: &mut Criterion) {
     group.bench_function("server_without_matching", |b| {
         b.iter(|| {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     if let Some(response) = result.http_response {
@@ -622,7 +621,7 @@ fn bench_http_server_detection(c: &mut Criterion) {
         || {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) =
                     process_http_packet(packet, &mut flows, &processors, Some(&matcher))
@@ -640,7 +639,7 @@ fn bench_http_server_detection(c: &mut Criterion) {
     let server_without_match_time = measure_average_time(
         || {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     if let Some(response) = result.http_response {
@@ -684,7 +683,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
 
     // Count HTTP protocol versions
     let http_processors = HttpProcessors::new();
-    let mut http_flows = TtlCache::new(1000);
+    let mut http_flows = HttpFlows::new(1000);
     let mut http1_requests: u32 = 0;
     let mut http2_requests: u32 = 0;
 
@@ -714,7 +713,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     group.bench_function("protocol_detection", |b| {
         b.iter(|| {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     // Access protocol version information
@@ -733,7 +732,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     group.bench_function("header_analysis", |b| {
         b.iter(|| {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     if let Some(request) = &result.http_request {
@@ -753,7 +752,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     group.bench_function("small_flow_cache", |b| {
         b.iter(|| {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(100); // Smaller cache
+            let mut flows = HttpFlows::new(100); // Smaller cache
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, None);
             }
@@ -763,7 +762,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     group.bench_function("large_flow_cache", |b| {
         b.iter(|| {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(10000); // Larger cache
+            let mut flows = HttpFlows::new(10000); // Larger cache
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, None);
             }
@@ -776,7 +775,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     let protocol_detection_time = measure_average_time(
         || {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     if let Some(request) = &result.http_request {
@@ -794,7 +793,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     let header_analysis_time = measure_average_time(
         || {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     if let Some(request) = &result.http_request {
@@ -813,7 +812,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     let small_cache_time = measure_average_time(
         || {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(100);
+            let mut flows = HttpFlows::new(100);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, None);
             }
@@ -824,7 +823,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     let large_cache_time = measure_average_time(
         || {
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(10000);
+            let mut flows = HttpFlows::new(10000);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, None);
             }
@@ -870,7 +869,7 @@ fn bench_http2_requests(c: &mut Criterion) {
         };
 
         let processors = HttpProcessors::new();
-        let mut flows = TtlCache::new(1000);
+        let mut flows = HttpFlows::new(1000);
         let requests = packets
             .iter()
             .filter_map(|p| process_http_packet(p, &mut flows, &processors, None))
@@ -881,7 +880,7 @@ fn bench_http2_requests(c: &mut Criterion) {
         group.bench_function(client, |b| {
             b.iter(|| {
                 let processors = HttpProcessors::new();
-                let mut flows = TtlCache::new(1000);
+                let mut flows = HttpFlows::new(1000);
                 for packet in packets.iter() {
                     let _ = process_http_packet(packet, &mut flows, &processors, None);
                 }
@@ -934,7 +933,7 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
         b.iter(|| {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, Some(&matcher));
             }
@@ -946,7 +945,7 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
         b.iter(|| {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             let mut results = Vec::new();
 
             for packet in packets.iter() {
@@ -991,7 +990,7 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
         || {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 let _ = process_http_packet(packet, &mut flows, &processors, Some(&matcher));
             }
@@ -1003,7 +1002,7 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
         || {
             let matcher = HttpSignatureMatcher::new(&db.http);
             let processors = HttpProcessors::new();
-            let mut flows = TtlCache::new(1000);
+            let mut flows = HttpFlows::new(1000);
             let mut results = Vec::new();
             for packet in packets.iter() {
                 if let Some(result) =

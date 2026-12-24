@@ -1,7 +1,7 @@
 pub mod flow;
 pub mod processor;
 
-pub use flow::{FlowKey, HttpProcessors, ObservableHttpPackage, TcpFlow};
+pub use flow::{HttpFlows, HttpProcessors, ObservableHttpPackage};
 pub use processor::HttpPacketProcessor;
 
 use self::flow as http_process;
@@ -29,7 +29,6 @@ use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 use std::sync::Arc;
-use ttl_cache::TtlCache;
 
 /// Thread-safe HTTP matcher, e.g. `huginn_net_db::SharedHttpSignatureMatcher`.
 pub type SharedHttpMatcher = Arc<dyn HttpMatcher + Send + Sync>;
@@ -47,7 +46,7 @@ pub struct ObservablePackage {
 #[inline]
 pub fn process_ipv4_packet(
     ipv4: &Ipv4Packet<'_>,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
@@ -59,7 +58,7 @@ pub fn process_ipv4_packet(
 
 fn create_observable_package_ipv4(
     ipv4: &Ipv4Packet<'_>,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
@@ -82,7 +81,7 @@ fn create_observable_package_ipv4(
 #[inline]
 pub fn process_ipv6_packet(
     ipv6: &Ipv6Packet<'_>,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
@@ -94,7 +93,7 @@ pub fn process_ipv6_packet(
 
 fn create_observable_package_ipv6(
     ipv6: &Ipv6Packet<'_>,
-    http_flows: &mut TtlCache<FlowKey, TcpFlow>,
+    http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,

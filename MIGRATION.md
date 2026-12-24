@@ -80,7 +80,8 @@ Only if you call these directly:
 |---|---|
 | `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet) -> Option<usize>`: a hash, take it modulo the workers |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |
-| `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | one more argument after the HTTP processors: `&mut huginn_net_tls::TlsFlows` |
+| `huginn_net_http`: `process_ipv4_packet`, `process_ipv6_packet`, `process_http_ipv4`, `process_http_ipv6` with `TtlCache<FlowKey, TcpFlow>`; types `FlowKey`, `TcpFlow` | `HttpFlows::new(max_connections)`; the types are removed |
+| `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | `&mut huginn_net_http::HttpFlows` instead of `TtlCache<FlowKey, TcpFlow>`, and one more argument after the HTTP processors: `&mut huginn_net_tls::TlsFlows` |
 | `has_complete_data` (processors), `http1_process::has_complete_headers`, `http2_process::has_complete_data` | removed: `process_request` / `process_response` return `Ok(None)` while the data is incomplete |
 | `http1_process::looks_like_http1_response` | removed: `Http1Processor::can_process_response` |
 | `Http2Parser<'a>`, e.g. `Http2Parser<'static>` | `Http2Parser` |
