@@ -18,20 +18,14 @@ const GUESS_TOLERANCE: f64 = 0.10; // Tolerance for frequency guessing
 // Connection tracking cache TTL
 const CONNECTION_CACHE_TTL_SECS: u64 = 30; // Time-to-live for cached connection data (seconds)
 
-fn guess_frequency(raw_freq: f64, base_guess: f64, tolerance: f64) -> Option<f64> {
-    if raw_freq <= 0.0 || base_guess <= 0.0 || !raw_freq.is_finite() {
-        return None;
-    }
-    let multiplier = (raw_freq / base_guess).round();
-    if multiplier <= 0.0 {
-        return None;
-    }
-    let normalized = raw_freq / multiplier;
-    if (normalized - base_guess).abs() <= base_guess * tolerance {
-        Some(base_guess)
-    } else {
-        None
-    }
+/// The clock frequency of the host, from the measured one.
+///
+/// Close to 1000 or 100 Hz, the common clocks, it is that one. Any other is rounded as p0f does.
+fn clock_frequency(measured: f64) -> f64 {
+    [GUESS_HZ_1K, GUESS_HZ_100]
+        .into_iter()
+        .find(|guess| (measured - guess).abs() <= guess * GUESS_TOLERANCE)
+        .unwrap_or_else(|| f64::from(round_frequency_p0f_style(measured)))
 }
 
 /// Smart frequency rounding following p0f methodology
@@ -161,18 +155,8 @@ pub fn calculate_uptime_improved(
             // Try to calculate new frequency
             match calculate_frequency_p0f_style(&current_ts, syn_ts) {
                 Ok(raw_freq) => {
-                    // Apply intelligent rounding
-                    let final_freq = if let Some(freq) =
-                        guess_frequency(raw_freq, GUESS_HZ_1K, GUESS_TOLERANCE)
-                    {
-                        freq
-                    } else if let Some(freq) =
-                        guess_frequency(raw_freq, GUESS_HZ_100, GUESS_TOLERANCE)
-                    {
-                        freq
-                    } else {
-                        round_frequency_p0f_style(raw_freq) as f64
-                    };
+                    // Round to the clock of the host
+                    let final_freq = clock_frequency(raw_freq);
 
                     // Store the calculated frequency
                     tracker.cli_freq = FrequencyState::Valid(final_freq as u32);
@@ -248,18 +232,8 @@ pub fn check_ts_tcp(
 
             match calculate_frequency_p0f_style(&current_ts, reference_ts) {
                 Ok(raw_freq) => {
-                    // Apply intelligent rounding
-                    let final_freq = if let Some(freq) =
-                        guess_frequency(raw_freq, GUESS_HZ_1K, GUESS_TOLERANCE)
-                    {
-                        freq
-                    } else if let Some(freq) =
-                        guess_frequency(raw_freq, GUESS_HZ_100, GUESS_TOLERANCE)
-                    {
-                        freq
-                    } else {
-                        round_frequency_p0f_style(raw_freq) as f64
-                    };
+                    // Round to the clock of the host
+                    let final_freq = clock_frequency(raw_freq);
 
                     // Calculate uptime using the improved method
                     let uptime_info = calculate_uptime_from_frequency(ts_val, final_freq);
@@ -331,18 +305,8 @@ pub fn check_ts_tcp(
 
             match calculate_frequency_p0f_style(&current_ts, reference_ts) {
                 Ok(raw_freq) => {
-                    // Apply intelligent rounding
-                    let final_freq = if let Some(freq) =
-                        guess_frequency(raw_freq, GUESS_HZ_1K, GUESS_TOLERANCE)
-                    {
-                        freq
-                    } else if let Some(freq) =
-                        guess_frequency(raw_freq, GUESS_HZ_100, GUESS_TOLERANCE)
-                    {
-                        freq
-                    } else {
-                        round_frequency_p0f_style(raw_freq) as f64
-                    };
+                    // Round to the clock of the host
+                    let final_freq = clock_frequency(raw_freq);
 
                     // Calculate uptime using the improved method
                     let uptime_info = calculate_uptime_from_frequency(ts_val, final_freq);

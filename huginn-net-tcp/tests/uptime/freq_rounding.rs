@@ -76,7 +76,11 @@ fn test_rounding_follows_p0f() {
 
 #[test]
 fn test_common_clocks_are_reported_exactly() {
-    for hz in [10.0, 50.0, 100.0, 250.0, 1000.0] {
+    let clocks = [
+        10.0, 50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 1000.0,
+        1200.0,
+    ];
+    for hz in clocks {
         assert_eq!(reported_frequency(hz), Some(hz), "{hz} Hz");
     }
 }
@@ -84,7 +88,14 @@ fn test_common_clocks_are_reported_exactly() {
 /// Network jitter moves the measured frequency away from the real one.
 #[test]
 fn test_jitter_does_not_change_the_reported_frequency() {
-    let cases = [(100.0, 0.08), (100.0, 0.05), (1000.0, 0.08), (1000.0, 0.05), (250.0, 0.05)];
+    let cases = [
+        (100.0, 0.08),
+        (100.0, 0.05),
+        (1000.0, 0.08),
+        (1000.0, 0.05),
+        (250.0, 0.05),
+        (500.0, 0.05),
+    ];
     for (hz, jitter) in cases {
         for measured in [hz * (1.0 - jitter), hz * (1.0 + jitter)] {
             assert_eq!(reported_frequency(measured), Some(hz), "{measured} Hz");
