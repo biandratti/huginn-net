@@ -36,7 +36,8 @@ fn guess_frequency(raw_freq: f64, base_guess: f64, tolerance: f64) -> Option<f64
 
 /// Smart frequency rounding following p0f methodology
 /// This function rounds frequencies to common OS values based on ranges
-fn round_frequency_p0f_style(freq: f64) -> u32 {
+#[doc(hidden)]
+pub fn round_frequency_p0f_style(freq: f64) -> u32 {
     let freq = freq as u32;
 
     match freq {
