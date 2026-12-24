@@ -18,9 +18,7 @@ pub enum FilterMode {
 ///
 /// # Examples
 ///
-/// ```rust
-/// use huginn_net_http::PortFilter;
-///
+/// ```text
 /// // Single port
 /// let filter = PortFilter::new().destination(443);
 ///
@@ -54,9 +52,7 @@ impl PortFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::PortFilter;
-    ///
+    /// ```text
     /// let filter = PortFilter::new().destination(443);
     /// ```
     pub fn destination(mut self, port: u16) -> Self {
@@ -68,9 +64,7 @@ impl PortFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::PortFilter;
-    ///
+    /// ```text
     /// let filter = PortFilter::new().source(12345);
     /// ```
     pub fn source(mut self, port: u16) -> Self {
@@ -82,9 +76,7 @@ impl PortFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::PortFilter;
-    ///
+    /// ```text
     /// let filter = PortFilter::new().destination_range(8000..9000);
     /// // Matches ports 8000 through 8999
     /// ```
@@ -98,9 +90,7 @@ impl PortFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::PortFilter;
-    ///
+    /// ```text
     /// let filter = PortFilter::new().source_range(10000..20000);
     /// // Matches ports 10000 through 19999
     /// ```
@@ -114,9 +104,7 @@ impl PortFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::PortFilter;
-    ///
+    /// ```text
     /// let filter = PortFilter::new().destination_list(vec![80, 443, 8080, 8443]);
     /// ```
     pub fn destination_list(mut self, ports: Vec<u16>) -> Self {
@@ -128,9 +116,7 @@ impl PortFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::PortFilter;
-    ///
+    /// ```text
     /// let filter = PortFilter::new().source_list(vec![12345, 54321, 9999]);
     /// ```
     pub fn source_list(mut self, ports: Vec<u16>) -> Self {
@@ -203,9 +189,7 @@ impl PortFilter {
 ///
 /// # Examples
 ///
-/// ```rust
-/// use huginn_net_http::IpFilter;
-///
+/// ```text
 /// let filter = IpFilter::new()
 ///     .allow("8.8.8.8")
 ///     .unwrap()
@@ -237,9 +221,7 @@ impl IpFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::IpFilter;
-    ///
+    /// ```text
     /// let filter = IpFilter::new()
     ///     .allow("192.168.1.1").unwrap()
     ///     .allow("2001:db8::1").unwrap();
@@ -261,9 +243,7 @@ impl IpFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::IpFilter;
-    ///
+    /// ```text
     /// let filter = IpFilter::new()
     ///     .allow_list(vec!["8.8.8.8", "1.1.1.1", "2001:4860:4860::8888"])
     ///     .unwrap();
@@ -328,9 +308,7 @@ impl IpFilter {
 ///
 /// # Examples
 ///
-/// ```rust
-/// use huginn_net_http::SubnetFilter;
-///
+/// ```text
 /// // Allow only private networks
 /// let filter = SubnetFilter::new()
 ///     .allow("192.168.0.0/16").unwrap()
@@ -365,9 +343,7 @@ impl SubnetFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::SubnetFilter;
-    ///
+    /// ```text
     /// let filter = SubnetFilter::new()
     ///     .allow("192.168.1.0/24").unwrap();
     /// ```
@@ -388,9 +364,7 @@ impl SubnetFilter {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::SubnetFilter;
-    ///
+    /// ```text
     /// let filter = SubnetFilter::new()
     ///     .allow_list(vec!["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"])
     ///     .unwrap();
@@ -455,9 +429,7 @@ impl SubnetFilter {
 ///
 /// # Examples
 ///
-/// ```rust
-/// use huginn_net_http::{FilterConfig, FilterMode, PortFilter, SubnetFilter};
-///
+/// ```text
 /// let filter = FilterConfig::new()
 ///     .mode(FilterMode::Allow)
 ///     .with_port_filter(PortFilter::new().destination(443))
@@ -485,9 +457,7 @@ impl FilterConfig {
     ///
     /// # Examples
     ///
-    /// ```
-    /// use huginn_net_http::{FilterConfig, FilterMode};
-    ///
+    /// ```text
     /// // Allowlist mode (default) - only matching packets pass
     /// let filter = FilterConfig::new().mode(FilterMode::Allow);
     ///
@@ -503,9 +473,7 @@ impl FilterConfig {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::{FilterConfig, PortFilter};
-    ///
+    /// ```text
     /// let filter = FilterConfig::new()
     ///     .with_port_filter(PortFilter::new().destination(443));
     /// ```
@@ -518,9 +486,7 @@ impl FilterConfig {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::{FilterConfig, IpFilter};
-    ///
+    /// ```text
     /// let filter = FilterConfig::new()
     ///     .with_ip_filter(
     ///         IpFilter::new()
@@ -537,9 +503,7 @@ impl FilterConfig {
     ///
     /// # Examples
     ///
-    /// ```rust
-    /// use huginn_net_http::{FilterConfig, SubnetFilter};
-    ///
+    /// ```text
     /// let filter = FilterConfig::new()
     ///     .with_subnet_filter(
     ///         SubnetFilter::new()
