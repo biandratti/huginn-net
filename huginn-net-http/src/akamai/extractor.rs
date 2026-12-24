@@ -41,50 +41,18 @@ pub fn extract_akamai_fingerprint_from_bytes(
     extract_akamai_fingerprint(&frames)
 }
 
-/// Builds the Akamai fingerprint of an HTTP/2 client from the frames it sent
+/// Builds the [`AkamaiFingerprint`] of an HTTP/2 client from the frames it sent, starting at the
+/// beginning of the connection.
 ///
-/// The fingerprint describes how a client opens an HTTP/2 connection, which differs between
-/// browsers and tools (Blackhat EU 2017, "Passive Fingerprinting of HTTP/2 Clients"). It has
-/// four parts, separated by `|`:
-///
-/// ```text
-/// 1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p
-/// ```
-///
-/// | Part | Taken from |
-/// |------|------------|
-/// | `1:65536;2:0;...` | the parameters of the SETTINGS frame, in the order sent |
-/// | `15663105` | the connection WINDOW_UPDATE (`00` if the client sent none) |
-/// | `0` | the PRIORITY frames (`0` if the client sent none) |
-/// | `m,a,s,p` | the order of the pseudo-headers (`:method`, `:authority`, `:scheme`, `:path`) in the first request |
-///
-/// # Which frames are used
-///
-/// A client sends these frames at the start of the connection, and the first request (a
-/// HEADERS frame, plus CONTINUATION frames when the headers are large) comes last. Only the
-/// frames from the start up to the end of that first request are used. Anything after it is
-/// ignored, so a client gets the same fingerprint whether the caller had read just the request
-/// or more of the connection.
-///
-/// A fingerprint is complete or there is none: while `frames` holds no complete first request,
-/// the result is `Err(NoRequestHeaders)`, never a fingerprint without its last part. To wait
-/// for the request while the bytes arrive, use
+/// Only the frames up to the end of the first request count, so reading more of the connection
+/// does not change the result. To feed bytes as they arrive, use
 /// [`Http2FingerprintExtractor`](crate::http2_fingerprint_extractor::Http2FingerprintExtractor).
 ///
-/// # Parameters
-/// - `frames`: the frames the client sent, from the start of the connection
-///
-/// # Returns
-/// - `Ok(AkamaiFingerprint)` when there is a SETTINGS frame and a complete first request. A
-///   SETTINGS frame without parameters counts: the first part of the fingerprint is then empty
-/// - `Err(NoSettingsFrame)` when there is no SETTINGS frame: the frames are not the start of a
-///   connection, or not enough of it has arrived
-/// - `Err(NoRequestHeaders)` when the first request has not fully arrived: more data is needed
-/// - `Err(MalformedFrame)` when a SETTINGS, WINDOW_UPDATE or PRIORITY frame has a size its type
-///   does not allow: nothing is guessed from a broken frame
-/// - `Err(MalformedPseudoHeaders)` when the first request is there but its header block cannot
-///   be decoded or holds no pseudo-header, a strong indicator of spoofed or bot-generated
-///   traffic
+/// # Errors
+/// - `NoSettingsFrame`: there is no SETTINGS frame
+/// - `NoRequestHeaders`: the first request has not fully arrived, more data is needed
+/// - `MalformedFrame`: a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size
+/// - `MalformedPseudoHeaders`: the request headers cannot be decoded or have no pseudo-header
 ///
 /// # Example
 /// ```no_run

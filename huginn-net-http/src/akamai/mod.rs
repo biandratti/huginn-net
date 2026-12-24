@@ -106,7 +106,7 @@ impl fmt::Display for Http2Priority {
 /// Common orders observed in practice:
 /// - Chrome/Edge: `:method`, `:authority`, `:scheme`, `:path`  → `m,a,s,p`
 /// - Firefox:     `:method`, `:path`, `:authority`, `:scheme`  → `m,p,a,s`
-/// - curl (no FLAG_PRIORITY): `:method`, `:scheme`, `:authority`, `:path` → `m,s,a,p`
+/// - curl (no PRIORITY flag): `:method`, `:scheme`, `:authority`, `:path` → `m,s,a,p`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PseudoHeader {
     Method,
