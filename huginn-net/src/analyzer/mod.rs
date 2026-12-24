@@ -344,7 +344,7 @@ impl<'a> HuginnNet<'a> {
     /// - `cancel_signal`: Optional `Arc<AtomicBool>` to signal graceful shutdown.
     ///
     /// # Errors
-    /// - If the network interface cannot be found or opened.
+    /// - If the network interface cannot be found or opened, or disappears while capturing.
     pub fn analyze_network(
         &mut self,
         interface_name: &str,
@@ -359,7 +359,7 @@ impl<'a> HuginnNet<'a> {
             move || match capture.next_frame() {
                 Ok(Some(frame)) => Next::Packet(frame),
                 Ok(None) => Next::Idle,
-                Err(e) => Next::Error(HuginnNetError::MissConfiguration(format!(
+                Err(e) => Next::Fatal(HuginnNetError::MissConfiguration(format!(
                     "Error receiving packet: {e}"
                 ))),
             },

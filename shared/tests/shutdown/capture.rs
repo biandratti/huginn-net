@@ -29,16 +29,10 @@ fn test_run_capture_stops_at_end_of_input() {
 }
 
 #[test]
-fn test_run_capture_continues_after_read_errors() {
-    let mut steps = vec![
-        Next::Error("bad packet".to_string()),
-        Next::Packet(frame(1)),
-        Next::Idle,
-        Next::Packet(frame(2)),
-    ]
-    .into_iter();
+fn test_run_capture_continues_after_idle() {
+    let mut steps = vec![Next::Packet(frame(1)), Next::Idle, Next::Packet(frame(2))].into_iter();
     let mut seen = 0usize;
-    let read = run_capture(
+    let read = run_capture::<String>(
         || steps.next().unwrap_or(Next::End),
         None,
         Duration::ZERO,

@@ -161,7 +161,8 @@ impl HuginnNetTls {
     ///
     /// # Errors
     ///
-    /// If the interface is not found or cannot be opened, or a worker panicked in parallel mode.
+    /// If the interface is not found or cannot be opened, disappears while
+    /// capturing, or a worker panicked in parallel mode.
     pub fn analyze_network(
         &mut self,
         interface_name: &str,
@@ -177,7 +178,7 @@ impl HuginnNetTls {
                 Ok(Some(frame)) => Next::Packet(frame),
                 Ok(None) => Next::Idle,
                 Err(e) => {
-                    Next::Error(HuginnNetTlsError::Parse(format!("Error receiving packet: {e}")))
+                    Next::Fatal(HuginnNetTlsError::Parse(format!("Error receiving packet: {e}")))
                 }
             },
             sender,

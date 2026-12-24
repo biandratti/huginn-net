@@ -1,8 +1,12 @@
 //! Link layer tests: where each capture type places the IP packet.
 
 use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, parse_packet};
+use crate::lib::shared::shutdown::CAPTURE_POLL_INTERVAL;
 use pcap_file::DataLink;
+use pnet::datalink::{DataLinkReceiver, NetworkInterface};
+use std::collections::VecDeque;
 use std::io;
+use std::time::Instant;
 
 /// IPv4 + TCP ports, from `src`.
 fn ipv4(src: [u8; 4]) -> Vec<u8> {
@@ -67,6 +71,63 @@ fn test_live_capture_of_an_unknown_interface_is_an_error() {
     match LiveCapture::open("no-such-interface") {
         Err(e) => assert_eq!(e.kind(), io::ErrorKind::NotFound),
         Ok(_) => panic!("opened"),
+    }
+}
+
+/// Gives what a read of the interface returned, one at a time.
+struct Reads {
+    reads: VecDeque<io::Result<Vec<u8>>>,
+    last: Vec<u8>,
+}
+
+impl DataLinkReceiver for Reads {
+    fn next(&mut self) -> io::Result<&[u8]> {
+        self.last = self
+            .reads
+            .pop_front()
+            .unwrap_or_else(|| panic!("read too often"))?;
+        Ok(&self.last)
+    }
+}
+
+fn capture(reads: Vec<io::Result<Vec<u8>>>, exists: bool) -> LiveCapture {
+    let interface = NetworkInterface {
+        name: "test0".to_string(),
+        description: String::new(),
+        index: 1,
+        mac: None,
+        ips: Vec::new(),
+        flags: 0,
+    };
+    let receiver = Reads { reads: reads.into(), last: Vec::new() };
+    LiveCapture::from_parts(Box::new(receiver), &interface, Box::new(move || exists))
+}
+
+/// The error of `pnet` while an interface is down, at once in each read.
+fn down() -> io::Result<Vec<u8>> {
+    Err(io::Error::other("Unexpected poll event"))
+}
+
+#[test]
+fn test_live_capture_waits_while_the_interface_is_down() {
+    let packet = ipv4([10, 0, 0, 1]);
+    let mut capture = capture(vec![down(), down(), Ok(packet.clone())], true);
+    for _ in 0..2 {
+        let start = Instant::now();
+        assert!(matches!(capture.next_frame(), Ok(None)));
+        assert!(start.elapsed() >= CAPTURE_POLL_INTERVAL, "no pause before the next read");
+    }
+    match capture.next_frame() {
+        Ok(Some(frame)) => assert_eq!(*frame.data, *packet),
+        other => panic!("no frame once it is up: {other:?}"),
+    }
+}
+
+#[test]
+fn test_live_capture_ends_when_the_interface_is_gone() {
+    match capture(vec![down()], false).next_frame() {
+        Err(e) => assert_eq!(e.to_string(), "the interface is gone: Unexpected poll event"),
+        Ok(_) => panic!("goes on"),
     }
 }
 
