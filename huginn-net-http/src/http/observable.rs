@@ -55,6 +55,9 @@ pub struct ObservableHttpRequest {
     pub referer: Option<String>,
     pub method: Option<String>,
     pub uri: Option<String>,
+    /// Value of `:authority`, the host of an HTTP/2 request (RFC 9113, 8.3.1). `None` in HTTP/1,
+    /// where the host is the `Host` header in `headers`.
+    pub authority: Option<String>,
 }
 
 #[derive(Debug, Clone)]

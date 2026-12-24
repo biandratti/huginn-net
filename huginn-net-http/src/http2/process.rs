@@ -54,11 +54,17 @@ pub fn convert_http2_request_to_observable(
     let lang = http_common::header_value(&req.headers, "accept-language")
         .and_then(http_languages::get_highest_quality_language);
 
+    let mut habsent = http_common::absent_headers(&req.headers, true);
+    // `:authority` carries the host in HTTP/2 (RFC 9113, 8.3.1).
+    if req.authority.is_some() {
+        habsent.retain(|header| header.name != "Host");
+    }
+
     ObservableHttpRequest {
         matching: crate::observable::HttpRequestObservation {
             version: req.version,
             horder: http_common::signature_headers(&req.headers, true, str::eq_ignore_ascii_case),
-            habsent: http_common::absent_headers(&req.headers, true),
+            habsent,
             expsw: extract_traffic_classification(user_agent.as_deref()),
         },
         lang,
@@ -69,6 +75,7 @@ pub fn convert_http2_request_to_observable(
         referer: req.referer,
         method: Some(req.method),
         uri: Some(req.path),
+        authority: req.authority,
     }
 }
 

@@ -78,6 +78,7 @@ fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> Obser
         referer: req.referer,
         method: Some(req.method),
         uri: Some(req.uri),
+        authority: None,
     }
 }
 

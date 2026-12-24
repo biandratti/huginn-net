@@ -29,6 +29,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed HTTP headers, header ordering, language preferences, and other observable signals for custom fingerprinting and analysis
 - **Anomalies kept** - HTTP/1 header lines that are not valid headers (`Host : a`, a line without a colon) are left out of the signature but reported in `malformed_lines`, with their place among the headers
+- **Host in HTTP/1 and HTTP/2** - `ObservableHttpRequest` has the `Host` header in `headers` (HTTP/1) and the `:authority` value in `authority` (HTTP/2)
 - **Extensible fingerprinting** - Build custom fingerprints using typed observable data (`ObservableHttpRequest`, `ObservableHttpResponse`) without being limited to predefined p0f signatures
 
 ## Features
@@ -42,6 +43,13 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
 - **Sequential Mode** - Single-threaded processing (for PCAP files and low-resource environments)
 - **Akamai HTTP/2 Fingerprinting** - Extract Akamai fingerprints from HTTP/2 ClientHello frames (see [Akamai Fingerprinting](#akamai-http2-fingerprinting) section)
+
+### What is read of each connection
+
+- **The first request and the first response.** Later ones on the same connection (keep-alive, HTTP/2 streams) are not reported.
+- **Only if the capture sees the client's SYN.** It tells the client from the server and where the data starts, so connections already open when the capture starts are not read.
+
+This applies to `HuginnNetHttp` and to HTTP in `huginn-net`. If you reassemble the data yourself, `Http1Processor` parses any message, passed from its start.
 
 ### What works on HTTPS
 

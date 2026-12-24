@@ -28,6 +28,7 @@ fn test_http2_request_conversion() {
     assert_eq!(observable.matching.version, http::Version::V20);
     assert_eq!(observable.method, Some("GET".to_string()));
     assert_eq!(observable.uri, Some("/test".to_string()));
+    assert_eq!(observable.authority.as_deref(), Some("example.com"));
 }
 
 #[test]
@@ -346,4 +347,47 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     };
     assert!(cache_control.optional, "cache-control must be optional");
     assert_eq!(cache_control.value, None);
+}
+
+/// The signature of a request with the given `:authority` and headers.
+fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> String {
+    let headers = headers
+        .iter()
+        .enumerate()
+        .map(|(position, (name, value))| {
+            http_common::HttpHeader::new(
+                name,
+                Some(value),
+                position,
+                http_common::HeaderSource::Http2Header,
+            )
+        })
+        .collect();
+    convert_http2_request_to_observable(http2_parser::Http2Request {
+        method: "GET".to_string(),
+        path: "/".to_string(),
+        authority: authority.map(str::to_string),
+        scheme: Some("https".to_string()),
+        version: http::Version::V20,
+        headers,
+        cookies: vec![],
+        referer: None,
+        stream_id: 1,
+        frame_sequence: vec![],
+        settings: http2_parser::Http2Settings::default(),
+    })
+    .matching
+    .to_string()
+}
+
+/// `:authority` carries the host in HTTP/2 (RFC 9113, 8.3.1).
+#[test]
+fn host_is_absent_only_without_authority_and_host() {
+    let absent = "User-Agent,Connection,Accept,Accept-Encoding,Accept-Language,Accept-Charset,\
+                  Keep-Alive";
+    let host = [("host", "example.com")];
+    assert_eq!(request_signature(Some("example.com"), &[]), format!("2::{absent}:???"));
+    assert_eq!(request_signature(None, &host), format!("2:host:{absent}:???"));
+    assert_eq!(request_signature(Some("example.com"), &host), format!("2:host:{absent}:???"));
+    assert_eq!(request_signature(None, &[]), format!("2::Host,{absent}:???"));
 }
