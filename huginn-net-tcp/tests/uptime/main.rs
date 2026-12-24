@@ -7,4 +7,9 @@ mod endianness;
 #[cfg(feature = "uptime")]
 mod freq_rounding;
 #[cfg(feature = "uptime")]
+mod support;
+#[cfg(feature = "uptime")]
 mod tracker_flow;
+
+#[cfg(feature = "uptime")]
+use support::uptime_between;

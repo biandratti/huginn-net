@@ -1,9 +1,18 @@
 //! Link types and where each one places the IP packet.
 
+use pcap_file::DataLink;
+use pnet::packet::ethernet::{EtherTypes, EthernetPacket};
+use pnet::packet::sll::SLLPacket;
+use pnet::packet::sll2::SLL2Packet;
 use std::fmt;
 
-/// EtherType of IPv4 and IPv6.
-const IP_ETHERTYPES: [[u8; 2]; 2] = [[0x08, 0x00], [0x86, 0xDD]];
+/// Size of the address family before the IP packet in [`LinkType::Null`] frames.
+const ADDRESS_FAMILY_SIZE: usize = size_of::<u32>();
+
+/// Header sizes of `tcpdump -i any`. Checked here because `pnet` leaves the 8-byte address out of
+/// its minimum sizes, and `SLLPacket` panics on a header cut there.
+const SLL_HEADER_SIZE: usize = 16;
+const SLL2_HEADER_SIZE: usize = 20;
 
 /// What precedes the IP packet in the frames of a capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,20 +31,22 @@ pub enum LinkType {
 }
 
 impl LinkType {
-    /// From the link type number in the header of a pcap file
-    /// (<https://www.tcpdump.org/linktypes.html>).
+    /// From the link type in the header of a pcap file.
     ///
     /// # Errors
     ///
     /// If frames of that type cannot be read.
-    pub fn from_pcap(number: u32) -> Result<Self, UnsupportedLinkType> {
-        match number {
-            0 | 108 => Ok(Self::Null),
-            1 => Ok(Self::Ethernet),
-            101 | 228 | 229 => Ok(Self::RawIp),
-            113 => Ok(Self::LinuxSll),
-            276 => Ok(Self::LinuxSll2),
-            _ => Err(UnsupportedLinkType(format!("unsupported pcap link type {number}"))),
+    pub fn from_pcap(datalink: DataLink) -> Result<Self, UnsupportedLinkType> {
+        match datalink {
+            DataLink::ETHERNET => Ok(Self::Ethernet),
+            DataLink::RAW | DataLink::IPV4 | DataLink::IPV6 => Ok(Self::RawIp),
+            DataLink::NULL | DataLink::LOOP => Ok(Self::Null),
+            DataLink::LINUX_SLL => Ok(Self::LinuxSll),
+            DataLink::LINUX_SLL2 => Ok(Self::LinuxSll2),
+            other => Err(UnsupportedLinkType(format!(
+                "unsupported pcap link type {} ({other:?})",
+                u32::from(other)
+            ))),
         }
     }
 
@@ -64,14 +75,19 @@ impl LinkType {
         Ok(Self::Ethernet)
     }
 
-    /// From an `ARPHRD_*` number of `linux/if_arp.h`.
+    /// From the number of the interface type.
     #[cfg(target_os = "linux")]
     fn from_arphrd(number: &str) -> Option<Self> {
-        match number {
-            // Ethernet (also Wi-Fi, bridges, veth) and loopback.
-            "1" | "772" => Some(Self::Ethernet),
-            // PPP, raw IP, IPIP, IP6 tunnel, SIT, GRE, GRE over IPv6, none (`tun`, WireGuard).
-            "512" | "519" | "768" | "769" | "776" | "778" | "823" | "65534" => Some(Self::RawIp),
+        match number.parse().ok()? {
+            arphrd::ETHER | arphrd::LOOPBACK => Some(Self::Ethernet),
+            arphrd::PPP
+            | arphrd::RAWIP
+            | arphrd::TUNNEL
+            | arphrd::TUNNEL6
+            | arphrd::SIT
+            | arphrd::IPGRE
+            | arphrd::IP6GRE
+            | arphrd::NONE => Some(Self::RawIp),
             _ => None,
         }
     }
@@ -79,21 +95,27 @@ impl LinkType {
     /// The IP packet in `frame`. `None` if it carries something else, such as ARP, or is cut off.
     #[inline]
     pub fn ip_packet(self, frame: &[u8]) -> Option<&[u8]> {
-        // Where the EtherType is, if any, and where the IP packet starts.
-        let (ethertype, start) = match self {
-            Self::Ethernet => (Some(12..14), 14),
-            Self::RawIp => (None, 0),
-            Self::Null => (None, 4),
-            Self::LinuxSll => (Some(14..16), 16),
-            Self::LinuxSll2 => (Some(0..2), 20),
-        };
-        if let Some(range) = ethertype {
-            let ethertype = frame.get(range)?;
-            if !IP_ETHERTYPES.iter().any(|ip| ip == ethertype) {
-                return None;
+        // The EtherType, if the header has one, and the size of the header.
+        let (ethertype, header_size) = match self {
+            Self::Ethernet => (
+                Some(EthernetPacket::new(frame)?.get_ethertype()),
+                EthernetPacket::minimum_packet_size(),
+            ),
+            Self::LinuxSll => {
+                let header = SLLPacket::new(frame.get(..SLL_HEADER_SIZE)?)?;
+                (Some(header.get_protocol()), SLL_HEADER_SIZE)
             }
+            Self::LinuxSll2 => {
+                let header = SLL2Packet::new(frame.get(..SLL2_HEADER_SIZE)?)?;
+                (Some(header.get_protocol_type()), SLL2_HEADER_SIZE)
+            }
+            Self::Null => (None, ADDRESS_FAMILY_SIZE),
+            Self::RawIp => (None, 0),
+        };
+        if !matches!(ethertype, None | Some(EtherTypes::Ipv4 | EtherTypes::Ipv6)) {
+            return None;
         }
-        let packet = frame.get(start..)?;
+        let packet = frame.get(header_size..)?;
         matches!(packet.first()? >> 4, 4 | 6).then_some(packet)
     }
 }
@@ -109,3 +131,23 @@ impl fmt::Display for UnsupportedLinkType {
 }
 
 impl std::error::Error for UnsupportedLinkType {}
+
+/// Interface types of `linux/if_arp.h`.
+#[cfg(target_os = "linux")]
+mod arphrd {
+    /// Ethernet, and what looks like it: Wi-Fi, bridges, veth.
+    pub(super) const ETHER: u16 = 1;
+    pub(super) const PPP: u16 = 512;
+    pub(super) const RAWIP: u16 = 519;
+    /// IPIP.
+    pub(super) const TUNNEL: u16 = 768;
+    pub(super) const TUNNEL6: u16 = 769;
+    /// Its frames have an Ethernet header.
+    pub(super) const LOOPBACK: u16 = 772;
+    /// IPv6 in IPv4.
+    pub(super) const SIT: u16 = 776;
+    pub(super) const IPGRE: u16 = 778;
+    pub(super) const IP6GRE: u16 = 823;
+    /// No link header: `tun`, WireGuard.
+    pub(super) const NONE: u16 = 0xFFFE;
+}

@@ -1,36 +1,17 @@
 //! Timestamp clock frequency, measured from two packets and rounded.
 
+use crate::uptime_between;
 use huginn_net_tcp::uptime::calculator::round_frequency_p0f_style;
-use huginn_net_tcp::uptime::check_ts_tcp;
-use huginn_net_tcp::{Connection, ConnectionKey, TcpTimestamp};
-use std::net::{IpAddr, Ipv4Addr};
-use std::time::Duration;
-use ttl_cache::TtlCache;
 
-/// Long enough that the time the test itself takes does not change the result.
+/// Long enough to hold a whole number of ticks of every clock tested.
 const ELAPSED_MS: u32 = 100_000;
 
 /// The frequency reported for a clock that ticks at `hz`. `None`: no uptime.
 fn reported_frequency(hz: f64) -> Option<f64> {
-    let connection = Connection {
-        src_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
-        src_port: 50000,
-        dst_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
-        dst_port: 80,
-    };
     let first = 1_000_000u32;
     let ticks = (hz * f64::from(ELAPSED_MS) / 1000.0).round() as u32;
-    let sent = TcpTimestamp::now(0)
-        .recv_time_ms
-        .saturating_sub(u64::from(ELAPSED_MS));
-    let mut references = TtlCache::new(10);
-    references.insert(
-        ConnectionKey { connection: connection.clone(), is_client: true },
-        TcpTimestamp::new(first, sent),
-        Duration::from_secs(60),
-    );
-    let (uptime, _) = check_ts_tcp(&mut references, &connection, true, first.saturating_add(ticks));
-    uptime.map(|uptime| uptime.freq)
+    uptime_between((first, 0), (first.saturating_add(ticks), u64::from(ELAPSED_MS)))
+        .map(|uptime| uptime.freq)
 }
 
 /// The ranges of p0f, with their limits.

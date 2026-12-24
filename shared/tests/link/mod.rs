@@ -1,6 +1,7 @@
 //! Link layer tests: where each capture type places the IP packet.
 
 use crate::lib::shared::link::{IpPacket, LinkType, parse_packet};
+use pcap_file::DataLink;
 
 /// IPv4 + TCP ports, from `src`.
 fn ipv4(src: [u8; 4]) -> Vec<u8> {
@@ -47,15 +48,15 @@ fn test_link_types_of_a_pcap() {
         (276, LinkType::LinuxSll2),
     ];
     for (number, link) in known {
-        assert_eq!(LinkType::from_pcap(number), Ok(link), "{number}");
+        assert_eq!(LinkType::from_pcap(DataLink::from(number)), Ok(link), "{number}");
     }
 }
 
 /// 802.11 with radiotap: an error, not a capture without results.
 #[test]
 fn test_unsupported_link_type_is_an_error() {
-    match LinkType::from_pcap(127) {
-        Err(e) => assert_eq!(e.to_string(), "unsupported pcap link type 127"),
+    match LinkType::from_pcap(DataLink::from(127)) {
+        Err(e) => assert_eq!(e.to_string(), "unsupported pcap link type 127 (IEEE802_11_RADIOTAP)"),
         Ok(link) => panic!("read as {link:?}"),
     }
 }

@@ -426,7 +426,7 @@ impl<'a> HuginnNet<'a> {
         let mut pcap_reader = PcapReader::new(file).map_err(|e| {
             HuginnNetError::MissConfiguration(format!("Failed to create PCAP reader: {e}"))
         })?;
-        let link = LinkType::from_pcap(pcap_reader.header().datalink.into())
+        let link = LinkType::from_pcap(pcap_reader.header().datalink)
             .map_err(|e| HuginnNetError::MissConfiguration(e.to_string()))?;
 
         self.process_with(

@@ -5,7 +5,6 @@ use crate::cases::support::{GATE, NOTHING, PANIC, RESULT_A, TestProcessor, packe
 use crate::lib::shared::pool::WorkerPool;
 use crate::lib::shared::stats::Counters;
 use std::sync::mpsc;
-use std::thread;
 use std::time::Duration;
 
 /// A route past the last worker wraps around instead of being lost.
@@ -101,14 +100,12 @@ fn test_deadline_discards_queued_packets() {
     for _ in 0..5 {
         pool.dispatch(packet(0, RESULT_A));
     }
-    // Deadline passes while the worker is blocked; it then discards the rest.
-    let opener = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(20));
-        drop(open);
-    });
-    pool.finish(Duration::ZERO)
+    // The deadline passes while the worker is blocked; it then discards the rest.
+    let closed = pool.close(Duration::ZERO);
+    drop(open);
+    closed
+        .join()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
-    let _ = opener.join();
 
     let stats = counters.snapshot();
     assert_accounted(&stats);

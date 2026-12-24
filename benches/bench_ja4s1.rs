@@ -76,7 +76,7 @@ fn load_signature() -> Option<(Signature, &'static str)> {
         let Ok(mut reader) = PcapReader::new(file) else {
             continue;
         };
-        let Ok(link) = LinkType::from_pcap(reader.header().datalink.into()) else {
+        let Ok(link) = LinkType::from_pcap(reader.header().datalink) else {
             continue;
         };
         let mut tcp_flows = TlsFlows::new(256);

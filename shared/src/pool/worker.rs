@@ -111,12 +111,38 @@ impl<P: Processor> WorkerPool<P> {
     ///
     /// If a worker panicked. The packets left in its queue are counted as discarded.
     pub fn finish(self, timeout: Duration) -> io::Result<()> {
+        self.close(timeout).join()
+    }
+
+    /// The first half of [`WorkerPool::finish`]: sets the deadline and closes the queues, without
+    /// waiting for the workers.
+    #[doc(hidden)]
+    pub fn close(self, timeout: Duration) -> ClosedPool<P> {
         let Self { senders, handles, stop, .. } = self;
         if let Some(at) = Instant::now().checked_add(timeout) {
             let _ = stop.deadline.set(at);
         }
         drop(senders);
-        let panicked = handles
+        ClosedPool { handles, processor: PhantomData }
+    }
+}
+
+/// A pool that takes no more packets and whose workers are stopping.
+#[doc(hidden)]
+pub struct ClosedPool<P: Processor> {
+    handles: Vec<JoinHandle<()>>,
+    processor: PhantomData<fn() -> P>,
+}
+
+impl<P: Processor> ClosedPool<P> {
+    /// Waits for the workers.
+    ///
+    /// # Errors
+    ///
+    /// If a worker panicked.
+    pub fn join(self) -> io::Result<()> {
+        let panicked = self
+            .handles
             .into_iter()
             .map(JoinHandle::join)
             .filter(Result::is_err)

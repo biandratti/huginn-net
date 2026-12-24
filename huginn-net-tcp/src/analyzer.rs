@@ -244,7 +244,7 @@ impl HuginnNetTcp {
             .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to open PCAP file: {e}")))?;
         let mut pcap_reader = PcapReader::new(file)
             .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to create PCAP reader: {e}")))?;
-        let link = LinkType::from_pcap(pcap_reader.header().datalink.into())
+        let link = LinkType::from_pcap(pcap_reader.header().datalink)
             .map_err(|e| HuginnNetTcpError::Parse(e.to_string()))?;
 
         self.process_with(
