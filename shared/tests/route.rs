@@ -1,6 +1,6 @@
 //! `hash_connection` tests.
 
-use crate::lib::shared::route::hash_connection;
+use crate::lib::shared::pool::hash_connection;
 
 /// Ethernet + IPv4 + TCP (ports only matter).
 fn ipv4(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {

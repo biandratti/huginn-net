@@ -1,0 +1,88 @@
+//! The trait each protocol crate implements, and the counting around it.
+
+use super::config::ParallelConfig;
+use crate::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
+use std::fmt;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, mpsc};
+use tracing::debug;
+
+/// What processing one packet produced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome<T> {
+    /// The raw filter rejected the packet.
+    Filtered,
+    /// Processed, nothing to report.
+    Nothing,
+    /// A result to send.
+    Result(T),
+}
+
+/// Protocol-specific packet processing, used in sequential mode and by every worker.
+pub trait Processor: Send + 'static {
+    /// Result sent to the result channel.
+    type Output: Send + 'static;
+    /// Processing error. Counted and logged; processing continues.
+    type Error: fmt::Display;
+    /// Protocol label (`tcp`, `http`, `tls`).
+    const PROTOCOL: &'static str;
+    /// Result kind names, indexed like the `results` counters.
+    const RESULT_KINDS: &'static [&'static str];
+
+    /// Processes one packet.
+    fn process(&mut self, packet: &[u8]) -> Result<Outcome<Self::Output>, Self::Error>;
+
+    /// Calls `kind` with the [`Self::RESULT_KINDS`] index of each kind in `output`.
+    fn kinds(output: &Self::Output, kind: impl FnMut(usize));
+
+    /// Worker for `packet`, taken modulo `workers`. Must be the same for every packet of a flow.
+    fn route(packet: &[u8], workers: NonZeroUsize) -> usize;
+}
+
+impl Counters {
+    /// Counters for `P`; `parallel` is `None` in sequential mode.
+    pub fn for_processor<P: Processor>(parallel: Option<&ParallelConfig>) -> Arc<Self> {
+        Self::new(P::PROTOCOL, P::RESULT_KINDS, parallel.map(|config| config.workers))
+    }
+}
+
+/// Processes one packet, updates `counters` and sends the result. Returns `false` once the
+/// result receiver is gone.
+pub fn process_one<P: Processor>(
+    processor: &mut P,
+    packet: &[u8],
+    results: &mpsc::Sender<P::Output>,
+    counters: &WorkSide,
+) -> bool {
+    counters.processed.incr();
+    match processor.process(packet) {
+        Ok(Outcome::Result(output)) => {
+            // Counted once sent: `send` takes the output.
+            let mut kinds = [0u64; MAX_RESULT_KINDS];
+            P::kinds(&output, |kind| {
+                if let Some(n) = kinds.get_mut(kind) {
+                    *n = n.saturating_add(1);
+                }
+            });
+            if results.send(output).is_err() {
+                return false;
+            }
+            for (count, n) in counters.results.iter().zip(kinds) {
+                if n > 0 {
+                    count.add(n);
+                }
+            }
+            true
+        }
+        Ok(Outcome::Nothing) => true,
+        Ok(Outcome::Filtered) => {
+            counters.filtered.incr();
+            true
+        }
+        Err(e) => {
+            counters.errors.incr();
+            debug!("{} packet not processed: {e}", P::PROTOCOL);
+            true
+        }
+    }
+}

@@ -1,0 +1,208 @@
+//! Live counters, written while packets are processed, and the handle that reads them.
+
+use super::snapshot::{AnalyzerStats, PoolStats, ResultCount, WorkerStats};
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Max result kinds per crate; extra kinds are not counted.
+pub const MAX_RESULT_KINDS: usize = 8;
+
+/// A monotonic counter with a single writer.
+///
+/// One writer means an increment can be a plain load and store, not an atomic read-modify-write.
+#[derive(Debug, Default)]
+pub struct Counter(AtomicU64);
+
+impl Counter {
+    /// Adds `n`. Single writer only.
+    #[inline]
+    pub fn add(&self, n: u64) {
+        let value = self.0.load(Ordering::Relaxed).saturating_add(n);
+        self.0.store(value, Ordering::Relaxed);
+    }
+
+    /// Adds one. Single writer only.
+    #[inline]
+    pub fn incr(&self) {
+        self.add(1);
+    }
+
+    /// Current value.
+    #[inline]
+    pub fn get(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Per-worker counters written by the capture thread. Cache-line aligned to avoid false sharing.
+#[derive(Debug, Default)]
+#[repr(align(128))]
+pub struct DispatchSide {
+    /// Packets queued to the worker.
+    pub dispatched: Counter,
+    /// Packets not queued because the queue was full or the worker stopped.
+    pub dropped: Counter,
+}
+
+/// Per-worker counters written by the worker (the capture thread in sequential mode).
+/// Cache-line aligned.
+#[derive(Debug, Default)]
+#[repr(align(128))]
+pub struct WorkSide {
+    /// Packets that went through processing.
+    pub processed: Counter,
+    /// Processed packets rejected by the raw filter.
+    pub filtered: Counter,
+    /// Processed packets whose processing failed.
+    pub errors: Counter,
+    /// Packets left unprocessed at the shutdown deadline.
+    pub discarded: Counter,
+    /// Results sent, one counter per result kind.
+    pub results: [Counter; MAX_RESULT_KINDS],
+}
+
+/// Counters of one worker (or of the whole analyzer in sequential mode).
+#[derive(Debug, Default)]
+pub struct WorkerCounters {
+    /// Written by the capture thread.
+    pub dispatch: DispatchSide,
+    /// Written by the worker.
+    pub work: WorkSide,
+}
+
+/// All counters of one analyzer: one [`WorkerCounters`] per worker, or one in sequential mode.
+#[derive(Debug)]
+pub struct Counters {
+    protocol: &'static str,
+    result_kinds: &'static [&'static str],
+    parallel: bool,
+    workers: Box<[WorkerCounters]>,
+}
+
+impl Counters {
+    /// Counters for `protocol` with `result_kinds`. `workers` is `None` in sequential mode.
+    pub fn new(
+        protocol: &'static str,
+        result_kinds: &'static [&'static str],
+        workers: Option<NonZeroUsize>,
+    ) -> Arc<Self> {
+        let blocks = workers.map_or(1, NonZeroUsize::get);
+        Arc::new(Self {
+            protocol,
+            result_kinds: result_kinds.get(..MAX_RESULT_KINDS).unwrap_or(result_kinds),
+            parallel: workers.is_some(),
+            workers: (0..blocks).map(|_| WorkerCounters::default()).collect(),
+        })
+    }
+
+    /// Protocol label (`tcp`, `http`, `tls`).
+    pub fn protocol(&self) -> &'static str {
+        self.protocol
+    }
+
+    /// Whether these counters belong to a worker pool.
+    pub fn is_parallel(&self) -> bool {
+        self.parallel
+    }
+
+    /// Number of counter blocks (workers, or 1 in sequential mode).
+    pub fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+
+    /// Counters of worker `id` (block 0 in sequential mode).
+    pub fn worker(&self, id: usize) -> Option<&WorkerCounters> {
+        self.workers.get(id)
+    }
+
+    /// Reads every counter.
+    pub fn snapshot(&self) -> AnalyzerStats {
+        let workers: Vec<WorkerStats> = self
+            .workers
+            .iter()
+            .enumerate()
+            .map(|(id, counters)| read_worker(id, counters, self.result_kinds))
+            .collect();
+        let total = |count: fn(&WorkerStats) -> u64| {
+            workers
+                .iter()
+                .fold(0u64, |total, w| total.saturating_add(count(w)))
+        };
+        let processed = total(|w| w.processed);
+        let filtered = total(|w| w.filtered);
+        let errors = total(|w| w.errors);
+        let dispatched = total(|w| w.dispatched);
+        let dropped = total(|w| w.dropped);
+        let discarded = total(|w| w.discarded);
+        let results = self
+            .result_kinds
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| ResultCount {
+                kind,
+                count: workers.iter().fold(0u64, |total, w| {
+                    total.saturating_add(w.results.get(index).map_or(0, |r| r.count))
+                }),
+            })
+            .collect();
+        let (packets, pool) = if self.parallel {
+            let pool = PoolStats { dispatched, dropped, discarded, workers };
+            (dispatched.saturating_add(dropped), Some(pool))
+        } else {
+            (processed, None)
+        };
+        AnalyzerStats {
+            protocol: self.protocol,
+            packets,
+            processed,
+            filtered,
+            errors,
+            results,
+            pool,
+        }
+    }
+}
+
+fn read_worker(
+    id: usize,
+    counters: &WorkerCounters,
+    kinds: &'static [&'static str],
+) -> WorkerStats {
+    let dispatched = counters.dispatch.dispatched.get();
+    let processed = counters.work.processed.get();
+    let discarded = counters.work.discarded.get();
+    WorkerStats {
+        id,
+        queued: dispatched
+            .saturating_sub(processed)
+            .saturating_sub(discarded),
+        dispatched,
+        dropped: counters.dispatch.dropped.get(),
+        discarded,
+        processed,
+        filtered: counters.work.filtered.get(),
+        errors: counters.work.errors.get(),
+        results: kinds
+            .iter()
+            .zip(counters.work.results.iter())
+            .map(|(kind, count)| ResultCount { kind, count: count.get() })
+            .collect(),
+    }
+}
+
+/// Read access to an analyzer's statistics, from any thread. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct StatsHandle(Arc<Counters>);
+
+impl StatsHandle {
+    /// Handle on `counters`.
+    pub fn new(counters: Arc<Counters>) -> Self {
+        Self(counters)
+    }
+
+    /// Reads the current values. Exact once `analyze_*` has returned.
+    pub fn snapshot(&self) -> AnalyzerStats {
+        self.0.snapshot()
+    }
+}

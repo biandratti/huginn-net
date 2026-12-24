@@ -1,28 +1,4 @@
-//! How an analyzer stops, in sequential and parallel mode.
-//!
-//! ```text
-//!   RUNNING      capture and process packets
-//!      |
-//!      | cancel signal                    end of input or read error (pcap)
-//!      v                                                    |
-//!   DRAINING     keep capturing and processing              |
-//!      |         for drain_delay                            |
-//!      |                                                    |
-//!      | drain_delay elapsed, end of input or read error    |
-//!      v                                                    |
-//!   FINISHING    capture stopped; workers finish the  <-----+
-//!      |         packets already in their queues
-//!      |
-//!      | queues empty, or shutdown_timeout elapsed
-//!      | (packets still queued are discarded)
-//!      v
-//!   STOPPED      analyze_network / analyze_pcap returns
-//! ```
-//!
-//! - DRAINING is skipped when `drain_delay` is zero.
-//! - FINISHING is immediate in sequential mode (no queue).
-//! - Packets cut at the `shutdown_timeout` deadline are counted as `discarded`.
-//! - After a pcap read error, `analyze_pcap` returns that error once STOPPED.
+//! The capture loop: reads packets until the end of input or the cancel signal.
 
 use std::fmt::Display;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,22 +7,6 @@ use tracing::{debug, error};
 
 /// Live capture read timeout, so the cancel signal is checked when idle.
 pub const CAPTURE_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How an analyzer stops. Set with `with_shutdown` on the analyzer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShutdownConfig {
-    /// Time to keep capturing after the cancel signal. Default: zero.
-    pub drain_delay: Duration,
-    /// Time for parallel workers to finish queued packets after capture stops; the rest are
-    /// counted as `discarded`. Default: 5 seconds.
-    pub shutdown_timeout: Duration,
-}
-
-impl Default for ShutdownConfig {
-    fn default() -> Self {
-        Self { drain_delay: Duration::ZERO, shutdown_timeout: Duration::from_secs(5) }
-    }
-}
 
 /// What a packet source returned.
 pub enum Next<E> {
