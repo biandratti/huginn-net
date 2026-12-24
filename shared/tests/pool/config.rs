@@ -1,13 +1,6 @@
-use crate::lib::shared::pool::{InvalidConfig, ParallelConfig};
-use crate::lib::shared::shutdown::ShutdownConfig;
-use std::time::Duration;
+//! `ParallelConfig` tests.
 
-#[test]
-fn test_shutdown_config_defaults() {
-    let config = ShutdownConfig::default();
-    assert_eq!(config.drain_delay, Duration::ZERO);
-    assert_eq!(config.shutdown_timeout, Duration::from_secs(5));
-}
+use crate::lib::shared::pool::{InvalidConfig, ParallelConfig};
 
 #[test]
 fn test_parallel_config_defaults() {

@@ -93,9 +93,10 @@ jobs:
         with:
           toolchain: nightly
       - name: Check documentation for ${{ matrix.crate }}
+        # Private and hidden items too: `shared` is doc(hidden), so its links are skipped otherwise.
         env:
-          RUSTDOCFLAGS: "-D warnings --cfg docsrs"
-        run: cargo +nightly doc --no-deps -p ${{ matrix.crate }} --all-features
+          RUSTDOCFLAGS: "-D warnings --cfg docsrs -Z unstable-options --document-hidden-items"
+        run: cargo +nightly doc --no-deps -p ${{ matrix.crate }} --all-features --document-private-items
 
   test-individual-crates:
     name: Test individual crates

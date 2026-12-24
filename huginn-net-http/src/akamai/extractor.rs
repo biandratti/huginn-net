@@ -98,7 +98,7 @@ fn malformed_frame(frame: &Http2Frame, name: &str) -> HuginnNetHttpError {
 /// Parameters of the client's SETTINGS frame: the first one that is not an acknowledgement.
 ///
 /// SETTINGS frame format (RFC 9113 section 6.5.1):
-/// Each setting is 6 bytes: [id:16][value:32]
+/// Each setting is 6 bytes: `[id:16][value:32]`
 fn extract_settings_parameters(
     frames: &[Http2Frame],
 ) -> Result<Vec<SettingParameter>, HuginnNetHttpError> {
@@ -153,7 +153,7 @@ pub fn parse_window_update_payload(payload: &[u8]) -> Option<u32> {
 /// Extract PRIORITY frames
 ///
 /// PRIORITY frame format (RFC 9113 section 6.3):
-/// [E:1][Stream Dependency:31][Weight:8]
+/// `[E:1][Stream Dependency:31][Weight:8]`
 ///
 /// RFC 9113 deprecates the priority scheme, but the frame still exists and clients that
 /// send it are telling: the Akamai fingerprint keeps it.
