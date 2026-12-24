@@ -44,6 +44,13 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **Sequential Mode** - Single-threaded processing (for PCAP files and low-resource environments)
 - **Akamai HTTP/2 Fingerprinting** - Extract Akamai fingerprints from HTTP/2 ClientHello frames (see [Akamai Fingerprinting](#akamai-http2-fingerprinting) section)
 
+### What is read of each connection
+
+- **The first request and the first response.** Later ones on the same connection (keep-alive, HTTP/2 streams) are not reported.
+- **Only if the capture sees the client's SYN.** It tells the client from the server and where the data starts, so connections already open when the capture starts are not read.
+
+This applies to `HuginnNetHttp` and to HTTP in `huginn-net`. If you reassemble the data yourself, `Http1Processor` parses any message, passed from its start.
+
 ### What works on HTTPS
 
 | Traffic | TCP (p0f) | HTTP (p0f) | Akamai HTTP/2 | TLS (JA4) |
