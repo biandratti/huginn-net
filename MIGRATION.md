@@ -79,7 +79,7 @@ Only if you call these directly:
 | Before | After |
 |---|---|
 | `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet, link) -> Option<usize>`: a hash, take it modulo the workers |
-| `parse_packet(packet)`, `raw_filter::apply(packet, &filter)`, `HuginnNet::analyze_tcp(packet)`, `ObservablePackage::extract(packet, ..)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_pcap(datalink)`, with the `datalink` of the `pcap-file` header, and `LinkType::of_interface(name)` give it |
+| `parse_packet(packet)`, `raw_filter::apply(packet, &filter)`, `HuginnNet::analyze_tcp(packet)`, `ObservablePackage::extract(packet, ..)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_pcap(datalink)`, with the `datalink` of the `pcap-file` header, gives it |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |

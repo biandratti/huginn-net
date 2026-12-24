@@ -28,9 +28,7 @@ use huginn_net_tcp::output::SynTCPOutput;
 use huginn_net_tcp::output::{UptimeOutput, UptimeRole};
 use huginn_net_tls::output::TlsClientOutput;
 use pcap_file::pcap::PcapReader;
-use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
-use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -44,8 +42,8 @@ pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
-use huginn_net_tcp::shared::link::{Frame, LinkType};
-use huginn_net_tcp::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, run_capture};
+use huginn_net_tcp::shared::link::{Frame, LinkType, LiveCapture};
+use huginn_net_tcp::shared::shutdown::{Next, run_capture};
 use huginn_net_tcp::{FilterConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
 
@@ -346,54 +344,21 @@ impl<'a> HuginnNet<'a> {
     /// - `cancel_signal`: Optional `Arc<AtomicBool>` to signal graceful shutdown.
     ///
     /// # Errors
-    /// - If the network interface cannot be found, its link type is not supported (see
-    ///   [`LinkType`]), or a channel cannot be created.
+    /// - If the network interface cannot be found or opened.
     pub fn analyze_network(
         &mut self,
         interface_name: &str,
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError> {
-        let interfaces = datalink::interfaces();
-        let interface = interfaces
-            .into_iter()
-            .find(|iface| iface.name == interface_name)
-            .ok_or_else(|| {
-                HuginnNetError::MissConfiguration(format!(
-                    "Could not find network interface: {interface_name}"
-                ))
-            })?;
-
-        debug!("Using network interface: {}", interface.name);
-
-        let link = LinkType::of_interface(&interface.name)
+        let mut capture = LiveCapture::open(interface_name)
             .map_err(|e| HuginnNetError::MissConfiguration(e.to_string()))?;
-
-        // Read timeout so the cancel signal is seen on an idle link.
-        let config = Config {
-            promiscuous: true,
-            read_timeout: Some(CAPTURE_POLL_INTERVAL),
-            ..Config::default()
-        };
-
-        let (_tx, mut rx) = match datalink::channel(&interface, config) {
-            Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
-            Ok(_) => {
-                return Err(HuginnNetError::MissConfiguration(
-                    "Unhandled channel type".to_string(),
-                ));
-            }
-            Err(e) => {
-                return Err(HuginnNetError::MissConfiguration(format!(
-                    "Unable to create channel: {e}"
-                )));
-            }
-        };
+        debug!("Using network interface: {interface_name}");
 
         self.process_with(
-            move || match rx.next() {
-                Ok(packet) => Next::Packet(Frame::new(link, packet.to_vec())),
-                Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
+            move || match capture.next_frame() {
+                Ok(Some(frame)) => Next::Packet(frame),
+                Ok(None) => Next::Idle,
                 Err(e) => Next::Error(HuginnNetError::MissConfiguration(format!(
                     "Error receiving packet: {e}"
                 ))),

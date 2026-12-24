@@ -258,7 +258,7 @@ For a complete working example with signal handling, error management, and CLI o
 
 ### Capture formats
 
-The pcap header, or the interface, says what comes before each IP packet: Ethernet, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_pcap` and `analyze_network` return an error for any other, such as Wi-Fi in monitor mode.
+The pcap header says what comes before each IP packet: Ethernet, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_pcap` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` does not depend on it on Linux: the system removes the link header.
 
 ### Filtering
 

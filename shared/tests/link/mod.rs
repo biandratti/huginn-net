@@ -1,7 +1,8 @@
 //! Link layer tests: where each capture type places the IP packet.
 
-use crate::lib::shared::link::{IpPacket, LinkType, parse_packet};
+use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, parse_packet};
 use pcap_file::DataLink;
+use std::io;
 
 /// IPv4 + TCP ports, from `src`.
 fn ipv4(src: [u8; 4]) -> Vec<u8> {
@@ -61,11 +62,18 @@ fn test_unsupported_link_type_is_an_error() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn test_link_type_of_an_interface() {
-    assert_eq!(LinkType::of_interface("lo"), Ok(LinkType::Ethernet));
-    assert!(LinkType::of_interface("no-such-interface").is_err());
+fn test_live_capture_of_an_unknown_interface_is_an_error() {
+    match LiveCapture::open("no-such-interface") {
+        Err(e) => assert_eq!(e.kind(), io::ErrorKind::NotFound),
+        Ok(_) => panic!("opened"),
+    }
+}
+
+/// `pnet` cuts off what does not fit in its buffer, 4096 bytes by default.
+#[test]
+fn test_live_capture_reads_the_largest_ip_packet() {
+    assert!(LiveCapture::config().read_buffer_size >= usize::from(u16::MAX));
 }
 
 #[test]

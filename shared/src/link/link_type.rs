@@ -50,48 +50,6 @@ impl LinkType {
         }
     }
 
-    /// Of a network interface, as the kernel reports it.
-    ///
-    /// # Errors
-    ///
-    /// If its type cannot be read, or its frames cannot (for example Wi-Fi in monitor mode).
-    #[cfg(target_os = "linux")]
-    pub fn of_interface(name: &str) -> Result<Self, UnsupportedLinkType> {
-        let path = format!("/sys/class/net/{name}/type");
-        let number = std::fs::read_to_string(&path)
-            .map_err(|e| UnsupportedLinkType(format!("cannot read {path}: {e}")))?;
-        Self::from_arphrd(number.trim()).ok_or_else(|| {
-            UnsupportedLinkType(format!("unsupported type {} of {name}", number.trim()))
-        })
-    }
-
-    /// Of a network interface. Always Ethernet: `pnet` gives every frame an Ethernet header.
-    ///
-    /// # Errors
-    ///
-    /// None on this system.
-    #[cfg(not(target_os = "linux"))]
-    pub const fn of_interface(_name: &str) -> Result<Self, UnsupportedLinkType> {
-        Ok(Self::Ethernet)
-    }
-
-    /// From the number of the interface type.
-    #[cfg(target_os = "linux")]
-    fn from_arphrd(number: &str) -> Option<Self> {
-        match number.parse().ok()? {
-            arphrd::ETHER | arphrd::LOOPBACK => Some(Self::Ethernet),
-            arphrd::PPP
-            | arphrd::RAWIP
-            | arphrd::TUNNEL
-            | arphrd::TUNNEL6
-            | arphrd::SIT
-            | arphrd::IPGRE
-            | arphrd::IP6GRE
-            | arphrd::NONE => Some(Self::RawIp),
-            _ => None,
-        }
-    }
-
     /// The IP packet in `frame`. `None` if it carries something else, such as ARP, or is cut off.
     #[inline]
     pub fn ip_packet(self, frame: &[u8]) -> Option<&[u8]> {
@@ -120,7 +78,7 @@ impl LinkType {
     }
 }
 
-/// The frames of a capture cannot be read: its link type is unsupported or cannot be read.
+/// The frames of a capture cannot be read: its link type is not supported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedLinkType(String);
 
@@ -131,23 +89,3 @@ impl fmt::Display for UnsupportedLinkType {
 }
 
 impl std::error::Error for UnsupportedLinkType {}
-
-/// Interface types of `linux/if_arp.h`.
-#[cfg(target_os = "linux")]
-mod arphrd {
-    /// Ethernet, and what looks like it: Wi-Fi, bridges, veth.
-    pub(super) const ETHER: u16 = 1;
-    pub(super) const PPP: u16 = 512;
-    pub(super) const RAWIP: u16 = 519;
-    /// IPIP.
-    pub(super) const TUNNEL: u16 = 768;
-    pub(super) const TUNNEL6: u16 = 769;
-    /// Its frames have an Ethernet header.
-    pub(super) const LOOPBACK: u16 = 772;
-    /// IPv6 in IPv4.
-    pub(super) const SIT: u16 = 776;
-    pub(super) const IPGRE: u16 = 778;
-    pub(super) const IP6GRE: u16 = 823;
-    /// No link header: `tun`, WireGuard.
-    pub(super) const NONE: u16 = 0xFFFE;
-}
