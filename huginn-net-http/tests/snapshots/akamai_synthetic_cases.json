@@ -1,7 +1,7 @@
 [
   {
-    "name": "Chrome 120 Windows",
-    "description": "Google Chrome 120 on Windows 11 - typical settings",
+    "name": "Two settings, window update, one priority",
+    "description": "Hand-made frames, not a capture of a real client",
     "frames": [
       {
         "frame_type": 4,
@@ -20,20 +20,25 @@
         "flags": 0,
         "stream_id": 3,
         "payload": [0, 0, 0, 0, 200]
+      },
+      {
+        "frame_type": 1,
+        "flags": 5,
+        "stream_id": 1,
+        "payload": [130, 134, 132]
       }
     ],
     "expected_fingerprint": {
-      "signature": "3:100;4:6291456|15662849|3:0:0:201|",
-      "hash": "615d5e7e5f5dec88cdda5886e78b5964",
+      "signature": "3:100;4:6291456|15662849|3:0:0:201|m,s,p",
       "settings_count": 2,
       "window_update": 15662849,
       "priority_frames_count": 1,
-      "pseudo_headers_count": 0
+      "pseudo_headers_count": 3
     }
   },
   {
-    "name": "Firefox 121 Linux",
-    "description": "Mozilla Firefox 121 on Linux - typical settings",
+    "name": "Three settings, window update, no priority",
+    "description": "Hand-made frames, not a capture of a real client",
     "frames": [
       {
         "frame_type": 4,
@@ -46,20 +51,25 @@
         "flags": 0,
         "stream_id": 0,
         "payload": [0, 190, 255, 1]
+      },
+      {
+        "frame_type": 1,
+        "flags": 5,
+        "stream_id": 1,
+        "payload": [130, 134, 132]
       }
     ],
     "expected_fingerprint": {
-      "signature": "3:4096;4:100;1:0|12517121|0|",
-      "hash": "642695b88c2e83c7c1bf82408c040641",
+      "signature": "3:4096;4:100;1:0|12517121|0|m,s,p",
       "settings_count": 3,
       "window_update": 12517121,
       "priority_frames_count": 0,
-      "pseudo_headers_count": 0
+      "pseudo_headers_count": 3
     }
   },
   {
-    "name": "Safari 17 macOS",
-    "description": "Safari 17 on macOS Sonoma - typical settings",
+    "name": "Three settings, window update, two exclusive priorities",
+    "description": "Hand-made frames, not a capture of a real client; a PRIORITY frame with a short payload is ignored",
     "frames": [
       {
         "frame_type": 4,
@@ -84,20 +94,25 @@
         "flags": 0,
         "stream_id": 5,
         "payload": [128, 0, 0, 3, 255]
+      },
+      {
+        "frame_type": 1,
+        "flags": 5,
+        "stream_id": 1,
+        "payload": [130, 134, 132]
       }
     ],
     "expected_fingerprint": {
-      "signature": "3:100;4:65535;2:1|16711681|3:1:0:256,5:1:3:256|",
-      "hash": "0e0a2b0b7e83c46b825fab0157498da5",
+      "signature": "3:100;4:65535;2:1|16711681|3:1:0:256,5:1:3:256|m,s,p",
       "settings_count": 3,
       "window_update": 16711681,
       "priority_frames_count": 2,
-      "pseudo_headers_count": 0
+      "pseudo_headers_count": 3
     }
   },
   {
-    "name": "Edge 120 Windows",
-    "description": "Microsoft Edge 120 on Windows 11 (Chromium-based, similar to Chrome)",
+    "name": "Same frames as the first case",
+    "description": "Hand-made frames: the same frames give the same fingerprint",
     "frames": [
       {
         "frame_type": 4,
@@ -116,20 +131,25 @@
         "flags": 0,
         "stream_id": 3,
         "payload": [0, 0, 0, 0, 200]
+      },
+      {
+        "frame_type": 1,
+        "flags": 5,
+        "stream_id": 1,
+        "payload": [130, 134, 132]
       }
     ],
     "expected_fingerprint": {
-      "signature": "3:100;4:6291456|15662849|3:0:0:201|",
-      "hash": "615d5e7e5f5dec88cdda5886e78b5964",
+      "signature": "3:100;4:6291456|15662849|3:0:0:201|m,s,p",
       "settings_count": 2,
       "window_update": 15662849,
       "priority_frames_count": 1,
-      "pseudo_headers_count": 0
+      "pseudo_headers_count": 3
     }
   },
   {
-    "name": "curl 8.5",
-    "description": "curl command-line tool with HTTP/2 support",
+    "name": "Two settings, small window update",
+    "description": "Hand-made frames, not a capture of a real client",
     "frames": [
       {
         "frame_type": 4,
@@ -142,21 +162,45 @@
         "flags": 0,
         "stream_id": 0,
         "payload": [0, 15, 0, 0]
+      },
+      {
+        "frame_type": 1,
+        "flags": 5,
+        "stream_id": 1,
+        "payload": [130, 134, 132]
       }
     ],
     "expected_fingerprint": {
-      "signature": "3:4096;4:65536|983040|0|",
-      "hash": "a4c74a86c4145ef5208b7d3c191ef84e",
+      "signature": "3:4096;4:65536|983040|0|m,s,p",
       "settings_count": 2,
       "window_update": 983040,
       "priority_frames_count": 0,
-      "pseudo_headers_count": 0
+      "pseudo_headers_count": 3
     }
   },
   {
     "name": "No SETTINGS frame",
-    "description": "Invalid HTTP/2 - no SETTINGS frame (should return None)",
+    "description": "Not the start of a connection: no fingerprint",
     "frames": [
+      {
+        "frame_type": 8,
+        "flags": 0,
+        "stream_id": 0,
+        "payload": [0, 238, 255, 1]
+      }
+    ],
+    "expected_fingerprint": null
+  },
+  {
+    "name": "SETTINGS without a request",
+    "description": "The first request has not arrived: no fingerprint, not one without its pseudo-header order",
+    "frames": [
+      {
+        "frame_type": 4,
+        "flags": 0,
+        "stream_id": 0,
+        "payload": [0, 3, 0, 0, 0, 100]
+      },
       {
         "frame_type": 8,
         "flags": 0,
@@ -167,4 +211,3 @@
     "expected_fingerprint": null
   }
 ]
-

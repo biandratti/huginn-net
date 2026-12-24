@@ -1,463 +1,355 @@
+use huginn_net_http::HuginnNetHttpError;
 use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 
-/// Helper function to create an HTTP/2 frame
-///
-/// Creates a valid HTTP/2 frame with the specified type, stream ID, and payload.
-/// Frame format: [length:24][type:8][flags:8][stream_id:32][payload]
-fn create_http2_frame(frame_type: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::new();
+const SETTINGS: u8 = 0x04;
+const HEADERS: u8 = 0x01;
+const PRIORITY: u8 = 0x02;
+const PING: u8 = 0x06;
+const WINDOW_UPDATE: u8 = 0x08;
+const CONTINUATION: u8 = 0x09;
+const END_HEADERS: u8 = 0x04;
 
-    // Length (24 bits, big-endian)
-    let length = payload.len() as u32;
-    frame.push(((length >> 16) & 0xFF) as u8);
-    frame.push(((length >> 8) & 0xFF) as u8);
-    frame.push((length & 0xFF) as u8);
-
-    // Type (8 bits)
+/// An HTTP/2 frame: [length:24][type:8][flags:8][stream_id:32][payload]
+fn frame(frame_type: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(payload.len()).unwrap_or_else(|e| panic!("payload length: {e}"));
+    let mut frame = length.to_be_bytes()[1..].to_vec();
     frame.push(frame_type);
-
-    // Flags (8 bits)
-    frame.push(0x00);
-
-    // Stream ID (32 bits, big-endian, with reserved bit cleared)
+    frame.push(flags);
     frame.extend_from_slice(&(stream_id & 0x7FFF_FFFF).to_be_bytes());
-
-    // Payload
     frame.extend_from_slice(payload);
-
     frame
 }
 
-/// Create a SETTINGS frame payload with the given settings
-///
-/// Each setting is 6 bytes: [id:16][value:32]
-fn create_settings_payload(settings: &[(u16, u32)]) -> Vec<u8> {
+/// A SETTINGS frame: each setting is [id:16][value:32]
+fn settings_frame(settings: &[(u16, u32)]) -> Vec<u8> {
     let mut payload = Vec::new();
     for (id, value) in settings {
         payload.extend_from_slice(&id.to_be_bytes());
         payload.extend_from_slice(&value.to_be_bytes());
     }
-    payload
+    frame(SETTINGS, 0, 0, &payload)
 }
 
-/// Create a WINDOW_UPDATE frame payload
-fn create_window_update_payload(increment: u32) -> Vec<u8> {
-    // WINDOW_UPDATE payload is 4 bytes: [increment:32]
-    // The increment must have the reserved bit cleared
-    (increment & 0x7FFF_FFFF).to_be_bytes().to_vec()
+fn window_update_frame(increment: u32) -> Vec<u8> {
+    frame(WINDOW_UPDATE, 0, 0, &(increment & 0x7FFF_FFFF).to_be_bytes())
 }
 
-#[test]
-fn test_new() {
-    let extractor = Http2FingerprintExtractor::new();
-    assert!(!extractor.fingerprint_extracted());
-    assert!(extractor.get_fingerprint().is_none());
+/// A PRIORITY frame: [E:1][stream dependency:31][weight:8]
+fn priority_frame(stream_id: u32, depends_on: u32, weight: u8) -> Vec<u8> {
+    let mut payload = depends_on.to_be_bytes().to_vec();
+    payload.push(weight);
+    frame(PRIORITY, 0, stream_id, &payload)
 }
 
-#[test]
-fn test_default() {
-    let extractor = Http2FingerprintExtractor::default();
-    assert!(!extractor.fingerprint_extracted());
-    assert!(extractor.get_fingerprint().is_none());
+/// HPACK block of `:method GET`, `:scheme http`, `:path /` (static table indexes 2, 6, 4).
+const REQUEST_BLOCK: &[u8] = &[0x82, 0x86, 0x84];
+
+/// The first request of stream 1, as one HEADERS frame.
+fn headers_frame() -> Vec<u8> {
+    frame(HEADERS, END_HEADERS, 1, REQUEST_BLOCK)
 }
 
-#[test]
-fn test_add_bytes_empty() {
-    let mut extractor = Http2FingerprintExtractor::new();
-    let result = extractor.add_bytes(&[]);
-    assert!(result.is_ok());
-    if let Ok(value) = result {
-        assert!(value.is_none());
-    }
-    assert!(!extractor.fingerprint_extracted());
+/// Preface, SETTINGS, WINDOW_UPDATE and the first request.
+fn connection_start() -> Vec<u8> {
+    [
+        HTTP2_CONNECTION_PREFACE,
+        &settings_frame(&[(1, 65536), (2, 0), (4, 6_291_456)]),
+        &window_update_frame(15_663_105),
+        &headers_frame(),
+    ]
+    .concat()
 }
 
-#[test]
-fn test_add_bytes_insufficient_data() {
-    let mut extractor = Http2FingerprintExtractor::new();
-    // Less than 9 bytes (minimum frame header size)
-    let result = extractor.add_bytes(&[0x00, 0x00, 0x00, 0x04, 0x00]);
-    assert!(result.is_ok());
-    if let Ok(value) = &result {
-        assert!(value.is_none());
-    }
-    assert!(!extractor.fingerprint_extracted());
-}
+const CONNECTION_START_FINGERPRINT: &str = "1:65536;2:0;4:6291456|15663105|0|m,s,p";
 
-#[test]
-fn test_add_bytes_with_preface() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Create a SETTINGS frame (required for fingerprint)
-    let settings_payload = create_settings_payload(&[(1, 65536), (2, 0)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-
-    // Add preface + frame
-    let mut data = Vec::from(HTTP2_CONNECTION_PREFACE);
-    data.extend_from_slice(&settings_frame);
-
-    let result = extractor.add_bytes(&data);
-    assert!(result.is_ok());
-    // Should extract fingerprint since we have SETTINGS frame
-    if let Ok(fingerprint_result) = &result {
-        assert!(fingerprint_result.is_some());
-    }
-    assert!(extractor.fingerprint_extracted());
-    assert!(extractor.get_fingerprint().is_some());
-}
-
-#[test]
-fn test_add_bytes_without_preface() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Create a SETTINGS frame without preface
-    let settings_payload = create_settings_payload(&[(1, 65536), (2, 0)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-
-    let result = extractor.add_bytes(&settings_frame);
-    assert!(result.is_ok());
-    // Should extract fingerprint since we have SETTINGS frame
-    if let Ok(fingerprint_result) = &result {
-        assert!(fingerprint_result.is_some());
-    }
-    assert!(extractor.fingerprint_extracted());
-}
-
-#[test]
-fn test_add_bytes_incremental() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // First add preface
-    let result1 = extractor.add_bytes(HTTP2_CONNECTION_PREFACE);
-    assert!(result1.is_ok());
-    if let Ok(value) = &result1 {
-        assert!(value.is_none());
-    }
-    assert!(!extractor.fingerprint_extracted());
-
-    // Then add partial frame header
-    let partial_header = &[0x00, 0x00, 0x06, 0x04, 0x00, 0x00, 0x00, 0x00];
-    let result2 = extractor.add_bytes(partial_header);
-    assert!(result2.is_ok());
-    if let Ok(value) = &result2 {
-        assert!(value.is_none());
-    }
-    assert!(!extractor.fingerprint_extracted());
-
-    // Then add the rest of the frame (settings payload)
-    let settings_payload = create_settings_payload(&[(1, 65536)]);
-    let result3 = extractor.add_bytes(&settings_payload);
-    assert!(result3.is_ok());
-    if let Ok(fingerprint_result) = result3 {
-        // The fingerprint may or may not be extracted depending on frame completeness
-        // But parsing should succeed
-        if fingerprint_result.is_some() {
-            assert!(extractor.fingerprint_extracted());
+/// Feeds the pieces in order and returns the fingerprint string, if one came out.
+fn feed(extractor: &mut Http2FingerprintExtractor, pieces: &[&[u8]]) -> Option<String> {
+    let mut found = None;
+    for piece in pieces {
+        match extractor.add_bytes(piece) {
+            Ok(Some(fingerprint)) => {
+                assert!(found.is_none(), "the fingerprint is returned once");
+                found = Some(fingerprint.fingerprint);
+            }
+            Ok(None) => {}
+            Err(e) => panic!("add_bytes failed: {e}"),
         }
     }
+    found
 }
 
 #[test]
-fn test_add_bytes_no_settings_frame() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Create a frame that's not SETTINGS (e.g., PING)
-    let ping_frame = create_http2_frame(0x06, 0, &[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-
-    let result = extractor.add_bytes(&ping_frame);
-    assert!(result.is_ok());
-    // Should not extract fingerprint (no SETTINGS frame)
-    if let Ok(value) = &result {
-        assert!(value.is_none());
+fn test_new_and_default_have_no_fingerprint() {
+    for extractor in [Http2FingerprintExtractor::new(), Http2FingerprintExtractor::default()] {
+        assert!(!extractor.fingerprint_extracted());
+        assert!(extractor.get_fingerprint().is_none());
     }
-    assert!(!extractor.fingerprint_extracted());
 }
 
 #[test]
-fn test_add_bytes_after_fingerprint_extracted() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // First extract a fingerprint
-    let settings_payload = create_settings_payload(&[(1, 65536)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-    let result1 = extractor.add_bytes(&settings_frame);
-    assert!(result1.is_ok());
-    if let Ok(value) = &result1 {
-        assert!(value.is_some());
-    }
-    assert!(extractor.fingerprint_extracted());
-
-    // Try to add more data after fingerprint is extracted
-    let more_data = create_http2_frame(0x06, 0, &[0x00]);
-    let result2 = extractor.add_bytes(&more_data);
-    assert!(result2.is_ok());
-    // Should return None and not process the new data
-    if let Ok(value) = &result2 {
-        assert!(value.is_none());
-    }
-    // Fingerprint should still be the same
-    assert!(extractor.fingerprint_extracted());
-}
-
-#[test]
-fn test_add_bytes_invalid_frame() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Create invalid frame data (frame header says length is 1000 but we only provide 9 bytes)
-    let invalid_frame = vec![
-        0x00, 0x03, 0xE8, // Length: 1000
-        0x04, // Type: SETTINGS
-        0x00, // Flags
-        0x00, 0x00, 0x00,
-        0x00, // Stream ID: 0
-              // Missing payload (should have 1000 bytes)
+fn test_no_fingerprint_without_enough_data() {
+    let cases: [(&str, Vec<u8>); 5] = [
+        ("nothing", Vec::new()),
+        ("part of a frame header", vec![0x00, 0x00, 0x00, 0x04, 0x00]),
+        ("preface only", HTTP2_CONNECTION_PREFACE.to_vec()),
+        (
+            "frame without its payload",
+            vec![0x00, 0x03, 0xE8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00],
+        ),
+        ("a frame that is not part of the fingerprint", frame(PING, 0, 0, &[0; 8])),
     ];
+    for (what, data) in cases {
+        let mut extractor = Http2FingerprintExtractor::new();
+        assert_eq!(feed(&mut extractor, &[&data]), None, "{what}");
+        assert!(!extractor.fingerprint_extracted(), "{what}");
+    }
+}
 
-    let result = extractor.add_bytes(&invalid_frame);
-    // Should return an error (IncompleteFrame) or Ok(None) if more data is needed
-    // The parser may handle incomplete frames differently
-    match result {
-        Err(err) => {
-            // If it's an error, it must be a Parse error (wrapping the Http2ParseError)
-            assert!(matches!(err, huginn_net_http::HuginnNetHttpError::Parse(_)));
+#[test]
+fn test_settings_alone_are_not_a_fingerprint() {
+    // The pseudo-header order is part of the fingerprint: it waits for the first request.
+    let mut extractor = Http2FingerprintExtractor::new();
+    let start = [HTTP2_CONNECTION_PREFACE, &settings_frame(&[(1, 65536)])].concat();
+    assert_eq!(feed(&mut extractor, &[&start, &window_update_frame(1000)]), None);
+    assert!(!extractor.fingerprint_extracted());
+
+    assert_eq!(
+        feed(&mut extractor, &[&headers_frame()]).as_deref(),
+        Some("1:65536|1000|0|m,s,p")
+    );
+    assert!(extractor.fingerprint_extracted());
+}
+
+#[test]
+fn test_fingerprint_in_one_read() {
+    let mut extractor = Http2FingerprintExtractor::new();
+    assert_eq!(
+        feed(&mut extractor, &[&connection_start()]).as_deref(),
+        Some(CONNECTION_START_FINGERPRINT)
+    );
+    let Some(fingerprint) = extractor.get_fingerprint() else {
+        panic!("fingerprint must be kept");
+    };
+    assert_eq!(fingerprint.fingerprint, CONNECTION_START_FINGERPRINT);
+    assert_eq!(fingerprint.settings.len(), 3);
+    assert_eq!(fingerprint.window_update, Some(15_663_105));
+}
+
+#[test]
+fn test_fingerprint_without_preface() {
+    let mut extractor = Http2FingerprintExtractor::new();
+    let data = connection_start();
+    assert_eq!(
+        feed(&mut extractor, &[&data[HTTP2_CONNECTION_PREFACE.len()..]]).as_deref(),
+        Some(CONNECTION_START_FINGERPRINT)
+    );
+}
+
+#[test]
+fn test_fingerprint_is_the_same_for_every_split_of_the_bytes() {
+    let data = connection_start();
+
+    // Two reads, cut at every byte: inside the preface, inside a frame header, between frames.
+    for cut in 1..data.len() {
+        let mut extractor = Http2FingerprintExtractor::new();
+        assert_eq!(
+            feed(&mut extractor, &[&data[..cut], &data[cut..]]).as_deref(),
+            Some(CONNECTION_START_FINGERPRINT),
+            "cut at {cut}"
+        );
+    }
+
+    // One byte per read.
+    let mut extractor = Http2FingerprintExtractor::new();
+    let bytes: Vec<&[u8]> = data.chunks(1).collect();
+    assert_eq!(feed(&mut extractor, &bytes).as_deref(), Some(CONNECTION_START_FINGERPRINT));
+}
+
+#[test]
+fn test_priority_frames_before_the_request_are_kept_across_reads() {
+    let mut extractor = Http2FingerprintExtractor::new();
+    let fingerprint = feed(
+        &mut extractor,
+        &[
+            HTTP2_CONNECTION_PREFACE,
+            &settings_frame(&[(1, 65536)]),
+            &window_update_frame(1000),
+            &priority_frame(3, 0, 200),
+            &priority_frame(5, 0, 100),
+            &headers_frame(),
+        ],
+    );
+    assert_eq!(fingerprint.as_deref(), Some("1:65536|1000|3:0:0:201,5:0:0:101|m,s,p"));
+}
+
+#[test]
+fn test_frames_after_the_first_request_do_not_change_the_fingerprint() {
+    // A PRIORITY frame after the request, in the same read as the request or in a later one.
+    let later = priority_frame(3, 0, 200);
+    let same_read = [connection_start(), later.clone()].concat();
+
+    let mut extractor = Http2FingerprintExtractor::new();
+    assert_eq!(
+        feed(&mut extractor, &[&same_read]).as_deref(),
+        Some(CONNECTION_START_FINGERPRINT)
+    );
+
+    let mut extractor = Http2FingerprintExtractor::new();
+    assert_eq!(
+        feed(&mut extractor, &[&connection_start(), &later]).as_deref(),
+        Some(CONNECTION_START_FINGERPRINT)
+    );
+}
+
+#[test]
+fn test_header_block_split_over_continuation_waits_for_its_end() {
+    let mut extractor = Http2FingerprintExtractor::new();
+    let start = [
+        HTTP2_CONNECTION_PREFACE,
+        &settings_frame(&[(1, 65536)]),
+        // HEADERS without END_HEADERS: the block goes on in CONTINUATION.
+        &frame(HEADERS, 0, 1, &REQUEST_BLOCK[..1]),
+    ]
+    .concat();
+    assert_eq!(feed(&mut extractor, &[&start]), None);
+
+    let end = frame(CONTINUATION, END_HEADERS, 1, &REQUEST_BLOCK[1..]);
+    assert_eq!(feed(&mut extractor, &[&end]).as_deref(), Some("1:65536|00|0|m,s,p"));
+}
+
+#[test]
+fn test_bytes_after_the_fingerprint_are_ignored() {
+    let mut extractor = Http2FingerprintExtractor::new();
+    assert!(feed(&mut extractor, &[&connection_start()]).is_some());
+
+    let more = [settings_frame(&[(3, 100)]), frame(HEADERS, END_HEADERS, 3, REQUEST_BLOCK)];
+    assert_eq!(feed(&mut extractor, &[&more[0], &more[1]]), None);
+    assert_eq!(
+        extractor.get_fingerprint().map(|f| f.fingerprint.as_str()),
+        Some(CONNECTION_START_FINGERPRINT)
+    );
+}
+
+#[test]
+fn test_request_without_settings_is_an_error() {
+    // SETTINGS is the first frame a client sends (RFC 9113 section 3.4). A request with no
+    // SETTINGS before it is not the start of a connection.
+    let mut extractor = Http2FingerprintExtractor::new();
+    let result = extractor.add_bytes(&headers_frame());
+    assert!(matches!(result, Err(HuginnNetHttpError::NoSettingsFrame)), "{result:?}");
+
+    // The capture is over: later bytes give nothing, not the error again.
+    assert_eq!(feed(&mut extractor, &[&connection_start()]), None);
+    assert!(!extractor.fingerprint_extracted());
+}
+
+#[test]
+fn test_settings_frame_without_parameters_gives_a_fingerprint() {
+    // A client that keeps every default sends an empty SETTINGS frame. It is still the start
+    // of a connection: the first part of the fingerprint is empty.
+    let mut extractor = Http2FingerprintExtractor::new();
+    let data = [frame(SETTINGS, 0, 0, &[]), headers_frame()].concat();
+    assert_eq!(feed(&mut extractor, &[&data]).as_deref(), Some("|00|0|m,s,p"));
+}
+
+#[test]
+fn test_corrupt_header_block_is_an_error() {
+    let mut extractor = Http2FingerprintExtractor::new();
+    // Index 0 is not a valid HPACK index.
+    let data = [settings_frame(&[(1, 65536)]), frame(HEADERS, END_HEADERS, 1, &[0x80])].concat();
+    let result = extractor.add_bytes(&data);
+    assert!(
+        matches!(result, Err(HuginnNetHttpError::MalformedPseudoHeaders(_))),
+        "{result:?}"
+    );
+    assert!(!extractor.fingerprint_extracted());
+}
+
+#[test]
+fn test_capture_without_a_request_ends_at_the_limit() {
+    let limit = Http2FingerprintExtractor::DEFAULT_MAX_CAPTURED_BYTES;
+    let ping = frame(PING, 0, 0, &[0; 8]);
+    let mut extractor = Http2FingerprintExtractor::new();
+    assert_eq!(feed(&mut extractor, &[&settings_frame(&[(1, 65536)])]), None);
+
+    let mut fed = settings_frame(&[(1, 65536)]).len();
+    let error = loop {
+        match extractor.add_bytes(&ping) {
+            Ok(None) => fed = fed.saturating_add(ping.len()),
+            Ok(Some(fingerprint)) => panic!("no request was sent: {fingerprint:?}"),
+            Err(error) => break error,
         }
-        Ok(value) => {
-            // If it's Ok, it should be None (need more data)
-            assert!(value.is_none(), "Incomplete frame should return None, not Some");
-        }
-    }
+        assert!(fed <= limit, "the capture must end at the limit");
+    };
+    assert!(matches!(error, HuginnNetHttpError::NoRequestHeaders), "{error:?}");
+
+    // Over: a request that arrives now is not read.
+    assert_eq!(feed(&mut extractor, &[&headers_frame()]), None);
 }
 
 #[test]
-fn test_get_fingerprint_before_extraction() {
-    let extractor = Http2FingerprintExtractor::new();
-    assert!(extractor.get_fingerprint().is_none());
-}
+fn test_request_that_ends_exactly_at_the_limit_is_read() {
+    let limit = Http2FingerprintExtractor::DEFAULT_MAX_CAPTURED_BYTES;
+    let start = settings_frame(&[(1, 65536)]);
+    let request = headers_frame();
+    let ping = frame(PING, 0, 0, &[0; 8]);
+    let room = limit
+        .saturating_sub(start.len())
+        .saturating_sub(request.len());
+    // PING frames and one frame with a shorter payload fill the room to the byte.
+    let pings = room / ping.len();
+    let rest = room % ping.len();
+    let filler = if rest == 0 {
+        ping.repeat(pings)
+    } else {
+        let short = rest.saturating_add(ping.len()).saturating_sub(9);
+        [ping.repeat(pings.saturating_sub(1)), frame(PING, 0, 0, &vec![0; short])].concat()
+    };
+    let data = [start, filler, request].concat();
+    assert_eq!(data.len(), limit);
 
-#[test]
-fn test_get_fingerprint_after_extraction() {
     let mut extractor = Http2FingerprintExtractor::new();
+    assert_eq!(feed(&mut extractor, &[&data]).as_deref(), Some("1:65536|00|0|m,s,p"));
 
-    let settings_payload = create_settings_payload(&[(1, 65536), (2, 0)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-
-    let _ = extractor.add_bytes(&settings_frame);
-
-    let fingerprint = extractor.get_fingerprint();
-    assert!(fingerprint.is_some());
-    if let Some(fp) = fingerprint {
-        assert_eq!(fp.settings.len(), 2);
-        assert!(!fp.fingerprint.is_empty());
-        assert!(!fp.hash.is_empty());
-    }
+    // One byte more before the request and it does not fit.
+    let mut extractor = Http2FingerprintExtractor::new();
+    let late = [&[0u8, 0, 0, PING, 0, 0, 0, 0, 0][..], &data].concat();
+    let result = extractor.add_bytes(&late);
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
 }
 
 #[test]
-fn test_fingerprint_extracted() {
+fn test_reset_starts_a_new_connection() {
     let mut extractor = Http2FingerprintExtractor::new();
-    assert!(!extractor.fingerprint_extracted());
+    assert!(feed(&mut extractor, &[&connection_start()]).is_some());
 
-    let settings_payload = create_settings_payload(&[(1, 65536)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-
-    let _ = extractor.add_bytes(&settings_frame);
-    assert!(extractor.fingerprint_extracted());
-}
-
-#[test]
-fn test_reset() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Extract a fingerprint first
-    let settings_payload = create_settings_payload(&[(1, 65536)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-    let _ = extractor.add_bytes(&settings_frame);
-    assert!(extractor.fingerprint_extracted());
-
-    // Reset
     extractor.reset();
-
-    // Should be back to initial state
     assert!(!extractor.fingerprint_extracted());
     assert!(extractor.get_fingerprint().is_none());
 
-    // Should be able to extract again
-    let _ = extractor.add_bytes(&settings_frame);
-    assert!(extractor.fingerprint_extracted());
-}
-
-#[test]
-fn test_complete_fingerprint_with_all_components() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Create SETTINGS frame
-    let settings_payload = create_settings_payload(&[
-        (1, 65536), // HEADER_TABLE_SIZE
-        (2, 0),     // ENABLE_PUSH
-        (3, 1000),  // MAX_CONCURRENT_STREAMS
-    ]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-
-    // Create WINDOW_UPDATE frame
-    let window_update_payload = create_window_update_payload(15663105);
-    let window_update_frame = create_http2_frame(0x08, 0, &window_update_payload);
-
-    // Create PRIORITY frame
-    let priority_payload = vec![
-        0x00, 0x00, 0x00, 0x03, // depends_on: 3 (no exclusive bit)
-        220,  // weight: 220
-    ];
-    let priority_frame = create_http2_frame(0x02, 1, &priority_payload);
-
-    // Combine all frames
-    let mut data = Vec::from(HTTP2_CONNECTION_PREFACE);
-    data.extend_from_slice(&settings_frame);
-    data.extend_from_slice(&window_update_frame);
-    data.extend_from_slice(&priority_frame);
-
-    let result = extractor.add_bytes(&data);
-    assert!(result.is_ok());
-    if let Ok(fingerprint_result) = &result {
-        assert!(fingerprint_result.is_some());
-    }
-
-    if let Some(fingerprint) = extractor.get_fingerprint() {
-        assert_eq!(fingerprint.settings.len(), 3);
-        assert_eq!(fingerprint.window_update, 15663105);
-        assert_eq!(fingerprint.priority_frames.len(), 1);
-    }
-}
-
-#[test]
-fn test_multiple_add_bytes_calls() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Split data across multiple calls
-    let settings_payload = create_settings_payload(&[(1, 65536), (2, 0), (3, 1000)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-
-    // Split the frame into parts
-    let mid_point = settings_frame.len() / 2;
-    let part1 = &settings_frame[..mid_point];
-    let part2 = &settings_frame[mid_point..];
-
-    let result1 = extractor.add_bytes(part1);
-    assert!(result1.is_ok());
-    if let Ok(value) = &result1 {
-        assert!(value.is_none());
-    }
-
-    let result2 = extractor.add_bytes(part2);
-    assert!(result2.is_ok());
-    if let Ok(fingerprint_result) = &result2 {
-        assert!(fingerprint_result.is_some());
-    }
-    assert!(extractor.fingerprint_extracted());
-}
-
-#[test]
-fn test_parsed_offset_tracking() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Add preface
-    let _ = extractor.add_bytes(HTTP2_CONNECTION_PREFACE);
-
-    // Add a SETTINGS frame
-    let settings_payload = create_settings_payload(&[(1, 65536)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-    let _ = extractor.add_bytes(&settings_frame);
-
-    // Add another frame after fingerprint is extracted
-    // This should be ignored since fingerprint is already extracted
-    let ping_frame = create_http2_frame(0x06, 0, &[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
-    let result = extractor.add_bytes(&ping_frame);
-    assert!(result.is_ok());
-    if let Ok(value) = &result {
-        assert!(value.is_none());
-    }
-}
-
-#[test]
-fn test_preface_detection_only_on_first_call() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Add data without preface first
-    let settings_payload = create_settings_payload(&[(1, 65536)]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-    let _ = extractor.add_bytes(&settings_frame);
-
-    // Reset and add preface + frame
+    // Reset in the middle of a connection drops what was read.
+    let start = [HTTP2_CONNECTION_PREFACE, &settings_frame(&[(1, 1)])].concat();
+    assert_eq!(feed(&mut extractor, &[&start]), None);
     extractor.reset();
-    let mut data = Vec::from(HTTP2_CONNECTION_PREFACE);
-    data.extend_from_slice(&settings_frame);
+    assert_eq!(
+        feed(&mut extractor, &[&connection_start()]).as_deref(),
+        Some(CONNECTION_START_FINGERPRINT)
+    );
+}
 
+#[test]
+fn test_capture_limit_is_configurable_and_kept_by_reset() {
+    let data = connection_start();
+    // One byte short of the connection start: the request does not fit.
+    let mut extractor = Http2FingerprintExtractor::with_max_captured_bytes(data.len() - 1);
     let result = extractor.add_bytes(&data);
-    assert!(result.is_ok());
-    if let Ok(value) = &result {
-        assert!(value.is_some());
-    }
-}
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
 
-#[test]
-fn test_empty_settings_frame() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Create SETTINGS frame with empty payload
-    let settings_frame = create_http2_frame(0x04, 0, &[]);
-
-    let result = extractor.add_bytes(&settings_frame);
-    assert!(result.is_ok());
-    // Empty SETTINGS frame should not produce a fingerprint
-    // (extract_akamai_fingerprint requires at least one setting)
-    if let Ok(value) = &result {
-        assert!(value.is_none());
-    }
-    assert!(!extractor.fingerprint_extracted());
-}
-
-#[test]
-fn test_frame_too_small_for_parsing() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Add preface
-    let _ = extractor.add_bytes(HTTP2_CONNECTION_PREFACE);
-
-    // Add data that's less than 9 bytes (minimum frame header)
-    let small_data = &[0x00, 0x00, 0x04];
-    let result = extractor.add_bytes(small_data);
-    assert!(result.is_ok());
-    if let Ok(value) = &result {
-        assert!(value.is_none());
-    }
-    assert!(!extractor.fingerprint_extracted());
-}
-
-#[test]
-fn test_chrome_like_fingerprint() {
-    let mut extractor = Http2FingerprintExtractor::new();
-
-    // Chrome-like SETTINGS frame
-    let settings_payload = create_settings_payload(&[
-        (1, 65536),   // HEADER_TABLE_SIZE: 65536
-        (2, 0),       // ENABLE_PUSH: 0
-        (3, 1000),    // MAX_CONCURRENT_STREAMS: 1000
-        (4, 6291456), // INITIAL_WINDOW_SIZE: 6291456
-        (5, 16384),   // MAX_FRAME_SIZE: 16384
-        (6, 262144),  // MAX_HEADER_LIST_SIZE: 262144
-    ]);
-    let settings_frame = create_http2_frame(0x04, 0, &settings_payload);
-
-    let mut data = Vec::from(HTTP2_CONNECTION_PREFACE);
-    data.extend_from_slice(&settings_frame);
-
+    extractor.reset();
     let result = extractor.add_bytes(&data);
-    assert!(result.is_ok());
-    if let Ok(Some(ref fingerprint)) = result {
-        assert_eq!(fingerprint.settings.len(), 6);
-        // Verify fingerprint string contains expected values
-        assert!(fingerprint.fingerprint.contains("1:65536"));
-        assert!(fingerprint.fingerprint.contains("2:0"));
-        assert!(fingerprint.fingerprint.contains("3:1000"));
-    }
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
+
+    let mut extractor = Http2FingerprintExtractor::with_max_captured_bytes(data.len());
+    assert_eq!(feed(&mut extractor, &[&data]).as_deref(), Some(CONNECTION_START_FINGERPRINT));
 }

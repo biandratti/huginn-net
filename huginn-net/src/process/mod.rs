@@ -179,13 +179,14 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
                     HuginnNetHttpError::UnsupportedProtocol(msg) => {
                         HuginnNetError::UnsupportedProtocol(msg)
                     }
-                    e @ (HuginnNetHttpError::InvalidConfig(_) | HuginnNetHttpError::Io(_)) => {
-                        HuginnNetError::Parse(e.to_string())
-                    }
+                    e @ (HuginnNetHttpError::InvalidConfig(_)
+                    | HuginnNetHttpError::Io(_)
+                    | HuginnNetHttpError::NoRequestHeaders) => HuginnNetError::Parse(e.to_string()),
                     HuginnNetHttpError::NoSettingsFrame => {
                         HuginnNetError::Parse("No SETTINGS frame found".to_string())
                     }
-                    HuginnNetHttpError::MalformedPseudoHeaders(msg) => HuginnNetError::Parse(msg),
+                    HuginnNetHttpError::MalformedPseudoHeaders(msg)
+                    | HuginnNetHttpError::MalformedFrame(msg) => HuginnNetError::Parse(msg),
                 })
         } else {
             Err(HuginnNetError::UnexpectedPackage("Invalid IPv4 packet data".to_string()))
@@ -272,13 +273,14 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
                     HuginnNetHttpError::UnsupportedProtocol(msg) => {
                         HuginnNetError::UnsupportedProtocol(msg)
                     }
-                    e @ (HuginnNetHttpError::InvalidConfig(_) | HuginnNetHttpError::Io(_)) => {
-                        HuginnNetError::Parse(e.to_string())
-                    }
+                    e @ (HuginnNetHttpError::InvalidConfig(_)
+                    | HuginnNetHttpError::Io(_)
+                    | HuginnNetHttpError::NoRequestHeaders) => HuginnNetError::Parse(e.to_string()),
                     HuginnNetHttpError::NoSettingsFrame => {
                         HuginnNetError::Parse("No SETTINGS frame found".to_string())
                     }
-                    HuginnNetHttpError::MalformedPseudoHeaders(msg) => HuginnNetError::Parse(msg),
+                    HuginnNetHttpError::MalformedPseudoHeaders(msg)
+                    | HuginnNetHttpError::MalformedFrame(msg) => HuginnNetError::Parse(msg),
                 })
         } else {
             Err(HuginnNetError::UnexpectedPackage("Invalid IPv6 packet data".to_string()))

@@ -80,14 +80,17 @@ use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
 
 let mut extractor = Http2FingerprintExtractor::new();
 
-// Add HTTP/2 data incrementally (handles connection preface automatically)
+// Add the client bytes as they arrive, from the start of the connection (the preface is
+// skipped). The fingerprint is ready once the first request HEADERS has arrived, however
+// the bytes were split.
 extractor.add_bytes(&http2_data)?;
 
-if let Some(fingerprint) = extractor.get_fingerprint() {
-    println!("Akamai fingerprint: {}", fingerprint.fingerprint);
-    println!("Fingerprint hash: {}", fingerprint.hash);
+if let Some(akamai_http) = extractor.get_fingerprint() {
+    println!("Akamai fingerprint: {}", akamai_http.fingerprint);
 }
 ```
+
+A fingerprint is complete or there is none: without the first request there is no pseudo-header order, so `add_bytes` keeps returning `None` and `extract_akamai_fingerprint` returns `NoRequestHeaders`. `Http2FingerprintExtractor::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB).
 
 This design allows you to extract Akamai fingerprints **before TLS termination** or in scenarios where you need to preserve the exact original frame structure, while still using the main pipeline for standard HTTP/1.x and HTTP/2 analysis with p0f-style fingerprinting.
 

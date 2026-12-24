@@ -19,13 +19,11 @@ fn test_akamai_fingerprint_chrome() {
         PseudoHeader::Authority,
         PseudoHeader::Scheme,
     ];
-    let fp = AkamaiFingerprint::new(settings, 15663105, vec![], pseudo_headers);
+    let fp = AkamaiFingerprint::new(settings, Some(15663105), vec![], pseudo_headers);
     assert_eq!(
         fp.fingerprint,
         "1:65536;2:0;3:1000;4:6291456;5:16384;6:262144|15663105|0|m,p,a,s"
     );
-    assert!(!fp.hash.is_empty());
-    assert_eq!(fp.hash.len(), 32);
 }
 
 #[test]
@@ -41,7 +39,7 @@ fn test_akamai_fingerprint_firefox() {
         PseudoHeader::Authority,
         PseudoHeader::Scheme,
     ];
-    let fp = AkamaiFingerprint::new(settings, 12517377, vec![], pseudo_headers);
+    let fp = AkamaiFingerprint::new(settings, Some(12517377), vec![], pseudo_headers);
     assert_eq!(fp.fingerprint, "1:65536;4:131072;5:16384|12517377|0|m,p,a,s");
 }
 
@@ -61,33 +59,23 @@ fn test_akamai_fingerprint_with_priorities() {
         PseudoHeader::Authority,
         PseudoHeader::Scheme,
     ];
-    let fp = AkamaiFingerprint::new(settings, 15663105, priorities, pseudo_headers);
+    let fp = AkamaiFingerprint::new(settings, Some(15663105), priorities, pseudo_headers);
     assert_eq!(fp.fingerprint, "1:65536;2:1|15663105|1:0:0:221,3:0:0:201|m,p,a,s");
 }
 
 #[test]
 fn test_empty_fingerprint() {
-    let fp = AkamaiFingerprint::new(vec![], 0, vec![], vec![]);
+    let fp = AkamaiFingerprint::new(vec![], None, vec![], vec![]);
     assert_eq!(fp.fingerprint, "|00|0|");
 }
 
 #[test]
-fn test_fingerprint_hash_consistency() {
-    let settings = vec![SettingParameter { id: SettingId::HeaderTableSize, value: 65536 }];
-    let pseudo_headers = vec![PseudoHeader::Method];
-    let fp1 = AkamaiFingerprint::new(settings.clone(), 1000, vec![], pseudo_headers.clone());
-    let fp2 = AkamaiFingerprint::new(settings, 1000, vec![], pseudo_headers);
-    assert_eq!(fp1.hash, fp2.hash);
-}
-
-#[test]
-fn test_fingerprint_hash_differs_for_different_fingerprints() {
-    let settings1 = vec![SettingParameter { id: SettingId::HeaderTableSize, value: 65536 }];
-    let settings2 = vec![SettingParameter { id: SettingId::HeaderTableSize, value: 4096 }];
-    let pseudo_headers = vec![PseudoHeader::Method];
-    let fp1 = AkamaiFingerprint::new(settings1, 1000, vec![], pseudo_headers.clone());
-    let fp2 = AkamaiFingerprint::new(settings2, 1000, vec![], pseudo_headers);
-    assert_ne!(fp1.hash, fp2.hash);
+fn test_window_update_of_zero_is_not_written_as_absent() {
+    // `00` means no WINDOW_UPDATE frame. A frame with an increment of 0 is written as sent.
+    let absent = AkamaiFingerprint::new(vec![], None, vec![], vec![]);
+    let zero = AkamaiFingerprint::new(vec![], Some(0), vec![], vec![]);
+    assert_eq!(absent.fingerprint, "|00|0|");
+    assert_eq!(zero.fingerprint, "|0|0|");
 }
 
 #[test]
@@ -101,7 +89,7 @@ fn test_priority_max_weight_display() {
     // The wire byte is the weight - 1: 255 is weight 256 (RFC 9113 section 6.3).
     let priority = Http2Priority { stream_id: 1, exclusive: false, depends_on: 0, weight: 255 };
     assert!(format!("{priority}").contains("weight=256"));
-    let fp = AkamaiFingerprint::new(vec![], 0, vec![priority], vec![]);
+    let fp = AkamaiFingerprint::new(vec![], None, vec![priority], vec![]);
     assert_eq!(fp.fingerprint, "|00|1:0:0:256|");
 }
 
@@ -140,8 +128,8 @@ fn test_no_settings_returns_error() {
 fn test_malformed_headers_returns_error() {
     use huginn_net_http::HuginnNetHttpError;
     let settings = Http2Frame::new(0x4, 0x00, 0, vec![0x00, 0x01, 0x00, 0x01, 0x00, 0x00]);
-    // HEADERS frame with FLAG_PRIORITY (0x20) but only 2 bytes, truncated, needs 5
-    let bad_headers = Http2Frame::new(0x1, 0x20, 1, vec![0x00, 0x00]);
+    // HEADERS frame with PRIORITY and END_HEADERS (0x24) but only 2 bytes, truncated, needs 5
+    let bad_headers = Http2Frame::new(0x1, 0x24, 1, vec![0x00, 0x00]);
     let result = extract_akamai_fingerprint(&[settings, bad_headers]);
     assert!(matches!(result, Err(HuginnNetHttpError::MalformedPseudoHeaders(_))));
 }
