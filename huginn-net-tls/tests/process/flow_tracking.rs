@@ -398,3 +398,93 @@ fn test_tcp_header_cut_short_is_an_error() {
     let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
     assert!(process_ipv4_packet(&ip, &mut flows.connections, &[]).is_err());
 }
+
+/// Sent before the second ClientHello in middlebox compatibility mode.
+const CHANGE_CIPHER_SPEC: [u8; 6] = [0x14, 0x03, 0x03, 0x00, 0x01, 0x01];
+
+/// Reads `client_hello(0)` on a new connection. Returns the sequence number of what follows it.
+fn read_first_hello(flows: &mut Flows) -> u32 {
+    flows.handshake();
+    let hello = client_hello(0);
+    let start = CLIENT_ISN.wrapping_add(1);
+    assert_eq!(sni(flows.feed(Dir::ToServer, start, PSH_ACK, &hello)), SNI);
+    offset(start, hello.len())
+}
+
+/// The server can ask for another ClientHello (HelloRetryRequest): one more fingerprint.
+#[test]
+fn test_second_client_hello_of_a_connection_is_read() {
+    let second = client_hello(100);
+    let after_ccs = [&CHANGE_CIPHER_SPEC, second.as_slice()].concat();
+    for data in [&second, &after_ccs] {
+        let mut flows = Flows::new();
+        let mut seq = read_first_hello(&mut flows);
+        // Early data does not hide it.
+        let early_data = [0x17u8, 0x03, 0x03, 0x00, 0x03, 1, 2, 3];
+        assert!(
+            flows
+                .feed(Dir::ToServer, seq, PSH_ACK, &early_data)
+                .is_none()
+        );
+        seq = offset(seq, early_data.len());
+        assert_eq!(sni(flows.feed(Dir::ToServer, seq, PSH_ACK, data)), SNI);
+    }
+}
+
+#[test]
+fn test_split_second_client_hello_is_reassembled() {
+    let mut flows = Flows::new();
+    let seq = read_first_hello(&mut flows);
+    let second = client_hello(1800);
+    let (head, tail) = second.split_at(1460);
+    assert!(flows.feed(Dir::ToServer, seq, PSH_ACK, head).is_none());
+    let tail_seq = offset(seq, head.len());
+    assert_eq!(sni(flows.feed(Dir::ToServer, tail_seq, PSH_ACK, tail)), SNI);
+}
+
+/// TCP sends a lost packet again, with the same sequence number: the client sent one ClientHello.
+#[test]
+fn test_copies_of_a_client_hello_are_not_read_again() {
+    let mut flows = Flows::new();
+    let first = client_hello(0);
+    let first_seq = CLIENT_ISN.wrapping_add(1);
+    let second_seq = read_first_hello(&mut flows);
+    assert!(
+        flows
+            .feed(Dir::ToServer, first_seq, PSH_ACK, &first)
+            .is_none()
+    );
+
+    let second = client_hello(100);
+    assert!(
+        flows
+            .feed(Dir::ToServer, second_seq, PSH_ACK, &second)
+            .is_some()
+    );
+    assert!(
+        flows
+            .feed(Dir::ToServer, second_seq, PSH_ACK, &second)
+            .is_none()
+    );
+    assert!(
+        flows
+            .feed(Dir::ToServer, first_seq, PSH_ACK, &first)
+            .is_none()
+    );
+}
+
+/// Same ClientHello, other connections: a fingerprint each.
+#[test]
+fn test_every_connection_has_its_fingerprint() {
+    let mut flows = Flows::new();
+    let hello = client_hello(0);
+    let read = (1000u16..1010)
+        .filter(|&port| {
+            flows.feed_packet(&from_port(port, 1, TcpFlags::SYN, &[]));
+            flows
+                .feed_packet(&from_port(port, 2, PSH_ACK, &hello))
+                .is_some()
+        })
+        .count();
+    assert_eq!(read, 10);
+}
