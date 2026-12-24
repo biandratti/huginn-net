@@ -17,7 +17,8 @@
         "user_agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36",
         "method": "GET",
         "uri": "/",
-        "raw_signature": "2:sec-ch-ua=[\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"],sec-ch-ua-mobile=[?0],sec-ch-ua-platform=[\"Linux\"],upgrade-insecure-requests=[1],user-agent,accept=[text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7],sec-fetch-site=[none],sec-fetch-mode=[navigate],sec-fetch-user=[?1],sec-fetch-dest=[document],accept-encoding=[gzip, deflate, br, zstd],accept-language=[en-US,en;q=0.9],priority=[u=0, i]:Host,Connection,Accept-Charset,Keep-Alive:Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36"
+        "authority": "localhost:8443",
+        "raw_signature": "2:sec-ch-ua=[\"Not:A-Brand\";v=\"8\", \"Chromium\";v=\"156\"],sec-ch-ua-mobile=[?0],sec-ch-ua-platform=[\"Linux\"],upgrade-insecure-requests=[1],user-agent,accept=[text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7],sec-fetch-site=[none],sec-fetch-mode=[navigate],sec-fetch-user=[?1],sec-fetch-dest=[document],accept-encoding=[gzip, deflate, br, zstd],accept-language=[en-US,en;q=0.9],priority=[u=0, i]:Connection,Accept-Charset,Keep-Alive:Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.0.0 Safari/537.36"
       },
       "http_response": null
     }

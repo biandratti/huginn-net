@@ -32,6 +32,9 @@ struct HttpRequestSnapshot {
     user_agent: Option<String>,
     method: Option<String>,
     uri: Option<String>,
+    /// HTTP/2 only.
+    #[serde(default)]
+    authority: Option<String>,
     raw_signature: Option<String>,
 }
 
@@ -138,6 +141,11 @@ fn assert_connection_matches_snapshot(
                 "Connection {connection_index}: HTTP method mismatch"
             );
         }
+
+        assert_eq!(
+            actual_request.sig.authority, expected_request.authority,
+            "Connection {connection_index}: HTTP authority mismatch"
+        );
 
         if let Some(expected_uri) = &expected_request.uri {
             assert_eq!(
