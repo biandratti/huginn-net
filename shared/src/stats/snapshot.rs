@@ -10,7 +10,8 @@ pub struct AnalyzerStats {
     pub protocol: &'static str,
     /// Packets read. After a run, equals `ignored + processed + dropped + discarded`.
     pub packets: u64,
-    /// Packets that are not TCP, such as UDP: neither processed nor queued to a worker.
+    /// Packets of a protocol that the analyzer does not read: today, all but TCP. Neither processed
+    /// nor queued to a worker.
     pub ignored: u64,
     /// Packets that went through processing.
     pub processed: u64,

@@ -46,6 +46,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 
 ### What is read of each connection
 
+- **Only TCP.** HTTP/3 runs over QUIC (UDP): its packets are counted as `ignored`.
 - **The first request and the first response.** Later ones on the same connection (keep-alive, HTTP/2 streams) are not reported.
 - **Only if the capture sees the client's SYN.** It tells the client from the server and where the data starts, so connections already open when the capture starts are not read.
 

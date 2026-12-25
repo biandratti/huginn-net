@@ -23,7 +23,7 @@ const fn counter(name: &'static str, description: &'static str, unit: &'static s
 /// `huginn_net.packets.ignored`
 pub const PACKETS_IGNORED: Descriptor = counter(
     "huginn_net.packets.ignored",
-    "Packets that are not TCP, not processed",
+    "Packets of a protocol that is not read",
     "{packet}",
 );
 /// `huginn_net.packets.processed`

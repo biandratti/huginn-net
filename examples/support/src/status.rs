@@ -160,7 +160,6 @@ where
 /// One row: a protocol total or one worker.
 #[derive(Default)]
 struct Counts {
-    /// Of the protocol: ignored packets reach no worker.
     ignored: u64,
     processed: u64,
     filtered: u64,

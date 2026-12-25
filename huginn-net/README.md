@@ -17,6 +17,8 @@
 
 This is the main orchestrator crate that combines all protocol analyzers into a unified interface.
 
+Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored`.
+
 ## Why choose huginn-net?
 
 - **No third-party tools** - No tshark, wireshark, or external tools required
