@@ -15,6 +15,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Any warning fails, also those of the linker, which `-D warnings` leaves out.
+  CARGO_BUILD_WARNINGS: deny
   rust_min: '1.85'
 
 jobs:
@@ -161,14 +163,14 @@ jobs:
       - name: Check lint
         run: cargo clippy --workspace --all-features --all-targets -- -D warnings
       # pnet links to Packet.lib. The driver itself cannot be installed unattended, so its DLL is
-      # loaded only when capturing.
+      # loaded only when capturing. LNK4199: a binary does not use that DLL.
       - name: Install Npcap SDK
         shell: bash
         run: |
           curl -sSfL "https://npcap.com/dist/npcap-sdk-$NPCAP_SDK_VERSION.zip" -o "$RUNNER_TEMP/sdk.zip"
           echo "$NPCAP_SDK_SHA256 *$RUNNER_TEMP/sdk.zip" | sha256sum --check
           7z x -y -o"$RUNNER_TEMP/npcap-sdk" "$RUNNER_TEMP/sdk.zip"
-          flags="-L native=$RUNNER_TEMP/npcap-sdk/Lib/x64 -C link-arg=delayimp.lib -C link-arg=/DELAYLOAD:Packet.dll"
+          flags="-L native=$RUNNER_TEMP/npcap-sdk/Lib/x64 -C link-arg=delayimp.lib -C link-arg=/DELAYLOAD:Packet.dll -C link-arg=/IGNORE:4199"
           echo "RUSTFLAGS=$flags" >> "$GITHUB_ENV"
           echo "RUSTDOCFLAGS=$flags" >> "$GITHUB_ENV"
       # The skipped test lists the interfaces, which needs the driver.
@@ -204,6 +206,9 @@ jobs:
         with:
           toolchain: ${{ env.rust_min }}
       - name: Check MSRV
+        # This cargo is too old for CARGO_BUILD_WARNINGS.
+        env:
+          RUSTFLAGS: "-D warnings"
         run: cargo check --workspace --all-features --locked
 
   examples-and-benchmarks:

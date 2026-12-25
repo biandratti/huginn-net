@@ -18,6 +18,8 @@ case "$(uname -s)" in
     *) INTERFACE=lo ;;
 esac
 
+echo "Capturing on $INTERFACE with $CLI"
+
 DIR="$(mktemp -d "${TMPDIR:-/tmp}/huginn-live.XXXXXX")"
 CLI_PID=""
 cleanup() {
@@ -75,12 +77,15 @@ while time.monotonic() < deadline:
         client.close()
         server.close()
     time.sleep(0.3)
-    text = open(out, errors="replace").read()
-    missing = [name for name in expected if name not in text]
+    lines = open(out, encoding="utf-8", errors="replace").read().splitlines()
+    first = {name: next((line for line in lines if name in line), None) for name in expected}
+    missing = [name for name in expected if first[name] is None]
     if not missing:
-        print("seen:", ", ".join(name.strip() for name in expected))
+        sys.stdout.reconfigure(encoding="utf-8")
+        print("\n".join(first.values()))
+        print("OK: live capture reported every expected fingerprint")
         sys.exit(0)
-print("not seen after 30 s:", ", ".join(name.strip() for name in missing))
+print("FAILED, not reported after 30 s:", ", ".join(name.strip() for name in missing))
 sys.exit(1)
 PY
 
