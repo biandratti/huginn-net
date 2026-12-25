@@ -193,8 +193,8 @@ pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Option<String> {
 ///
 /// # Errors
 /// If the list of extensions, or one that JA4 uses (`application_layer_protocol_negotiation`,
-/// `signature_algorithms`, `supported_versions`), cannot be read. The content of the others does not
-/// change the fingerprint.
+/// `signature_algorithms`, `supported_versions`), cannot be read or is repeated, which RFC 9846 (4.3)
+/// forbids. The content of the others does not change the fingerprint.
 pub fn extract_tls_signature_from_client_hello(
     client_hello: &TlsClientHelloContents<'_>,
 ) -> Result<Signature, HuginnNetTlsError> {
@@ -213,8 +213,19 @@ pub fn extract_tls_signature_from_client_hello(
         let (next, (kind, content)) =
             pair(be_u16, length_data(be_u16))(remaining).map_err(|e| broken("extensions", e))?;
         remaining = next;
+        let kind_id = TlsExtensionType(kind);
+        // Two of these are two different JA4, and nothing says which one is right.
+        if matches!(
+            kind_id,
+            TlsExtensionType::ApplicationLayerProtocolNegotiation
+                | TlsExtensionType::SignatureAlgorithms
+                | TlsExtensionType::SupportedVersions
+        ) && extensions.contains(&kind)
+        {
+            return Err(HuginnNetTlsError::Parse(format!("repeated extension {kind_id}")));
+        }
         extensions.push(kind);
-        match TlsExtensionType(kind) {
+        match kind_id {
             TlsExtensionType::ServerName => sni = server_name(content).map(readable),
             TlsExtensionType::ApplicationLayerProtocolNegotiation => {
                 let (_, names) =

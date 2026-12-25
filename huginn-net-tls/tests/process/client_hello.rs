@@ -231,6 +231,25 @@ fn test_broken_client_hello_is_an_error() {
     }
 }
 
+/// RFC 9846 (4.3) forbids it. For the ones that JA4 uses there is no way to know which one counts.
+/// The others are counted, each time.
+#[test]
+fn test_repeated_extension() {
+    let usual = [
+        server_name(b"example.com"),
+        supported_groups(),
+        signature_algorithms(),
+        alpn(&[b"h2"]),
+        supported_versions(),
+    ];
+    for again in [signature_algorithms(), alpn(&[b"http/1.1"]), supported_versions()] {
+        let record = client_hello(&[&usual[..], &[again]].concat());
+        assert!(matches!(parse_tls_client_hello(&record), Err(HuginnNetTlsError::Parse(_))));
+    }
+    let record = client_hello(&[&usual[..], &[supported_groups()]].concat());
+    assert_eq!(ja4(&record), "t13d0306h2_5559582ccdc4_21179845aa70");
+}
+
 /// A ClientHello without extensions is valid in TLS 1.2 (RFC 5246, 7.4.1.2). For the last part of
 /// the JA4 tshark gives the hash of nothing.
 #[test]
