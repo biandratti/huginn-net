@@ -1,103 +1,217 @@
-//! Per-flow state the SYN+ACK fingerprint and its MTU need from the handshake.
+//! The connections being followed, with the rules of p0f (`flow_dispatch` in `process.c`).
 //!
-//! `syn_mss` is the last window divisor on a response. `acked` stops a
-//! repeated SYN+ACK from being reported twice.
+//! Two differences on purpose. A SYN+ACK whose SYN was not seen is still reported, once: a capture
+//! may only have one direction. And a connection is followed whatever it carries, while p0f stops
+//! when its data is read as HTTP or is not HTTP.
 
+#[cfg(feature = "uptime")]
+use crate::output::HostRole;
+#[cfg(feature = "uptime")]
+use crate::uptime::{Clock, ObservableUptime, TcpTimestamp};
+use pnet::packet::tcp::TcpFlags;
 use std::net::IpAddr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use ttl_cache::TtlCache;
 
-/// How long a handshake's flow state is kept after the last update.
-const FLOW_CACHE_TTL_SECS: u64 = 30;
+/// How long a connection is followed since it started (`CONN_MAX_AGE`).
+const CONNECTION_MAX_AGE: Duration = Duration::from_secs(30);
 
-/// Canonical client→server key for a TCP handshake.
-#[derive(Debug, Clone, Hash, Eq, PartialEq)]
-pub struct FlowKey {
-    pub client_ip: IpAddr,
-    pub client_port: u16,
-    pub server_ip: IpAddr,
-    pub server_port: u16,
-}
+const SYN: u8 = TcpFlags::SYN;
+const SYN_ACK: u8 = TcpFlags::SYN | TcpFlags::ACK;
+const ACK: u8 = TcpFlags::ACK;
+
+type Endpoint = (IpAddr, u16);
+
+/// The two ends of a connection, in the same order for the packets of both.
+#[derive(PartialEq, Eq, Hash)]
+struct FlowKey(Endpoint, Endpoint);
 
 impl FlowKey {
-    pub fn from_syn(
-        client_ip: IpAddr,
-        client_port: u16,
-        server_ip: IpAddr,
-        server_port: u16,
-    ) -> Self {
-        Self { client_ip, client_port, server_ip, server_port }
-    }
-
-    /// SYN+ACK is server→client; flip it back to the SYN's orientation.
-    pub fn from_syn_ack(
-        server_ip: IpAddr,
-        server_port: u16,
-        client_ip: IpAddr,
-        client_port: u16,
-    ) -> Self {
-        Self { client_ip, client_port, server_ip, server_port }
+    fn new(a: Endpoint, b: Endpoint) -> Self {
+        if a <= b { Self(a, b) } else { Self(b, a) }
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct FlowState {
-    /// MSS advertised on the client's SYN, when the option was present.
-    pub syn_mss: Option<u16>,
-    /// A fingerprinted SYN+ACK has already been seen for this flow.
-    pub acked: bool,
+/// What a packet tells about its connection.
+pub(super) struct Segment {
+    pub(super) sender: Endpoint,
+    pub(super) receiver: Endpoint,
+    /// The SYN, ACK, FIN and RST flags.
+    pub(super) tcp_type: u8,
+    pub(super) sequence: u32,
+    /// Bytes of data on the wire.
+    pub(super) payload_len: u32,
+    pub(super) mss: Option<u16>,
+    /// The TSval of the timestamps option.
+    #[cfg(feature = "uptime")]
+    pub(super) timestamp: Option<u32>,
+    pub(super) received: SystemTime,
 }
 
-/// What to do with a SYN+ACK once flow state has been consulted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SynAckDisposition {
-    /// A previous SYN+ACK of this flow was already fingerprinted.
-    Duplicate,
-    /// First SYN+ACK; carry the peer MSS the window divisors may need.
-    First { peer_mss: Option<u16> },
+/// What there is to report of a packet.
+pub(super) enum Event {
+    /// The SYN of a new connection.
+    Syn,
+    /// The first SYN+ACK of a connection, with the MSS of the client if its SYN had one.
+    SynAck { peer_mss: Option<u16> },
+    /// The uptime of the host that sent the packet.
+    #[cfg(feature = "uptime")]
+    Uptime(HostRole, ObservableUptime),
+    /// Nothing new: a copy, or a packet that no rule uses.
+    Nothing,
 }
 
-pub struct FlowTracker {
-    cache: TtlCache<FlowKey, FlowState>,
+/// One end of a connection.
+#[derive(Default)]
+struct Side {
+    /// The sequence number of its next packet. `None` until its SYN or SYN+ACK is seen.
+    next_sequence: Option<u32>,
+    #[cfg(feature = "uptime")]
+    clock: Clock,
 }
 
-impl FlowTracker {
-    pub fn new(max_connections: usize) -> Self {
-        Self { cache: TtlCache::new(max_connections) }
+impl Side {
+    /// After its SYN or SYN+ACK, that takes one sequence number.
+    fn new(handshake: &Segment) -> Self {
+        Self {
+            next_sequence: Some(handshake.sequence.wrapping_add(1)),
+            #[cfg(feature = "uptime")]
+            clock: Clock::new(handshake.tcp_timestamp()),
+        }
+    }
+}
+
+struct Flow {
+    client: Endpoint,
+    started: SystemTime,
+    syn_mss: Option<u16>,
+    /// The SYN+ACK was seen.
+    acked: bool,
+    client_side: Side,
+    server_side: Side,
+}
+
+impl Flow {
+    fn is_old(&self, now: SystemTime) -> bool {
+        // A clock set back does not end a connection.
+        now.duration_since(self.started)
+            .is_ok_and(|age| age > CONNECTION_MAX_AGE)
     }
 
-    /// Record the client's MSS from a SYN. Resets `acked` so a new handshake
-    /// on the same 4-tuple can be fingerprinted again.
-    pub fn note_syn(&mut self, key: FlowKey, syn_mss: Option<u16>) {
-        self.cache.insert(
-            key,
-            FlowState { syn_mss, acked: false },
-            Duration::new(FLOW_CACHE_TTL_SECS, 0),
-        );
+    fn sender(&mut self, segment: &Segment) -> &mut Side {
+        if self.client == segment.sender {
+            &mut self.client_side
+        } else {
+            &mut self.server_side
+        }
+    }
+}
+
+/// The uptime of the sender, the first time it can be measured.
+#[cfg(feature = "uptime")]
+fn measure(flow: &mut Flow, segment: &Segment) -> Event {
+    let role = if flow.client == segment.sender {
+        HostRole::Client
+    } else {
+        HostRole::Server
+    };
+    segment
+        .tcp_timestamp()
+        .and_then(|timestamp| flow.sender(segment).clock.measure(timestamp))
+        .map_or(Event::Nothing, |uptime| Event::Uptime(role, uptime))
+}
+
+#[cfg(not(feature = "uptime"))]
+fn measure(_flow: &mut Flow, _segment: &Segment) -> Event {
+    Event::Nothing
+}
+
+impl Segment {
+    #[cfg(feature = "uptime")]
+    fn tcp_timestamp(&self) -> Option<TcpTimestamp> {
+        self.timestamp
+            .map(|ts_val| TcpTimestamp { ts_val, received: self.received })
+    }
+}
+
+pub(crate) struct FlowTable {
+    flows: TtlCache<FlowKey, Flow>,
+}
+
+impl FlowTable {
+    pub(super) fn new(max_connections: usize) -> Self {
+        Self { flows: TtlCache::new(max_connections) }
     }
 
-    /// Consume a SYN+ACK against the flow: either reject it as a duplicate or
-    /// mark the flow acked and hand back the peer MSS.
-    pub fn begin_syn_ack(&mut self, key: FlowKey) -> SynAckDisposition {
-        let state = self.cache.get(&key).copied();
-        match state {
-            Some(FlowState { acked: true, .. }) => SynAckDisposition::Duplicate,
-            Some(FlowState { syn_mss, .. }) => {
-                self.cache.insert(
-                    key,
-                    FlowState { syn_mss, acked: true },
-                    Duration::new(FLOW_CACHE_TTL_SECS, 0),
-                );
-                SynAckDisposition::First { peer_mss: syn_mss.filter(|&m| m != 0) }
+    /// Follows one packet of a connection.
+    pub(super) fn follow(&mut self, segment: &Segment) -> Event {
+        let key = FlowKey::new(segment.sender, segment.receiver);
+        let flow = self
+            .flows
+            .get_mut(&key)
+            .filter(|flow| !flow.is_old(segment.received));
+
+        match (segment.tcp_type, flow) {
+            (SYN, Some(flow))
+                if flow.client == segment.sender
+                    && flow.client_side.next_sequence == Some(segment.sequence.wrapping_add(1)) =>
+            {
+                // The same SYN sent again.
+                Event::Nothing
             }
-            None => {
-                // No SYN seen; still fingerprint once, without a peer MSS.
-                self.cache.insert(
-                    key,
-                    FlowState { syn_mss: None, acked: true },
-                    Duration::new(FLOW_CACHE_TTL_SECS, 0),
-                );
-                SynAckDisposition::First { peer_mss: None }
+            (SYN, _) => {
+                let flow = Flow {
+                    client: segment.sender,
+                    started: segment.received,
+                    syn_mss: segment.mss.filter(|&mss| mss != 0),
+                    acked: false,
+                    client_side: Side::new(segment),
+                    server_side: Side::default(),
+                };
+                self.flows.insert(key, flow, CONNECTION_MAX_AGE);
+                Event::Syn
+            }
+            (SYN_ACK, Some(flow)) => {
+                if flow.acked || flow.client == segment.sender {
+                    return Event::Nothing;
+                }
+                flow.acked = true;
+                flow.server_side = Side::new(segment);
+                Event::SynAck { peer_mss: flow.syn_mss }
+            }
+            (SYN_ACK, None) => {
+                // Kept only to report its copies once: without the SYN there is no uptime.
+                let flow = Flow {
+                    client: segment.receiver,
+                    started: segment.received,
+                    syn_mss: None,
+                    acked: true,
+                    client_side: Side::default(),
+                    server_side: Side::default(),
+                };
+                self.flows.insert(key, flow, CONNECTION_MAX_AGE);
+                Event::SynAck { peer_mss: None }
+            }
+            (_, None) => Event::Nothing,
+            (ACK, Some(flow)) => {
+                if !flow.acked {
+                    // The SYN+ACK is missing: the handshake cannot be trusted.
+                    self.flows.remove(&key);
+                    return Event::Nothing;
+                }
+                let side = flow.sender(segment);
+                if side.next_sequence != Some(segment.sequence) {
+                    // Sent again, out of order, or after a packet that was lost.
+                    return Event::Nothing;
+                }
+                side.next_sequence = Some(segment.sequence.wrapping_add(segment.payload_len));
+                measure(flow, segment)
+            }
+            (_, Some(flow)) => {
+                // FIN or RST: the last packet that counts.
+                let event = measure(flow, segment);
+                self.flows.remove(&key);
+                event
             }
         }
     }

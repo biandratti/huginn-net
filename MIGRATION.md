@@ -102,7 +102,7 @@ Only if you call these directly:
 | `tcp_process::is_packet_from_client(flags, src_port, dst_port)` | removed: the ports do not tell the client. In a handshake use `tcp_process::from_client(flags)` |
 | `huginn_net_tcp`: `process_ipv4_packet`, `process_ipv6_packet`, `tcp_process::process_tcp_ipv4`, `process_tcp_ipv6`; `huginn_net`: `process::process_ipv4`, `process_ipv6` | one more argument after the packet, the `SystemTime` when it was captured |
 | `TcpTimestamp::now(ts_val)`, `TcpTimestamp::new(ts_val, recv_time_ms)` | `TcpTimestamp { ts_val, received }`, with the `SystemTime` when the packet was captured |
-| `UptimeTracker`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved` | `TimestampTracker`: `syn` and `syn_ack` keep the timestamps of the handshake, `uptime` gives the uptime of a later packet |
+| `UptimeTracker`, `Connection`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved`; `process::flow_state` | removed: `process_ipv4_packet` and `process_ipv6_packet` give the uptime, and `ConnectionTracker` keeps what it needs |
 | `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f; `malformed` is still `true`. Also `true` if an option declares a wrong length |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |

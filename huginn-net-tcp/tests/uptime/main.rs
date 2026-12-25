@@ -8,6 +8,8 @@ mod captures;
 mod endianness;
 #[cfg(feature = "uptime")]
 mod freq_rounding;
+#[cfg(feature = "syn")]
+mod quirks;
 #[cfg(feature = "uptime")]
 mod sides;
 #[cfg(feature = "uptime")]

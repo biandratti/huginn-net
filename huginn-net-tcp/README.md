@@ -66,22 +66,21 @@ huginn-net-db = { version = "2.2.2", features = ["tcp"] }
 
 All features are **opt-in** (default = `[]`). Pick the analyses you actually
 consume, or use `full` to opt into everything this version offers. Disabling
-a feature strips the matching code paths, the corresponding field on
-`TcpAnalysisResult`, and (for all but `syn`) the `ttl_cache` dependency.
+a feature strips the matching code paths and the corresponding field on
+`TcpAnalysisResult`.
 
-| Feature   | Default | What it enables                                                              | Extra dependency |
-|-----------|---------|------------------------------------------------------------------------------|------------------|
-| `full`    | No      | Convenience alias for "everything this version offers" (currently `syn` + `syn-ack` + `mtu` + `uptime`). Stable across version upgrades; additions land here automatically. | depends on the included features |
-| `syn`     | No      | TCP SYN OS fingerprinting (client → server, request side)                    | none             |
-| `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side)               | `ttl_cache`      |
-| `mtu`     | No      | MTU of **both client and server**, from the TCP MSS option of SYN and SYN+ACK | `ttl_cache`     |
-| `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides   | `ttl_cache`      |
-| `json`    | No      | Derives `serde::Serialize` on all output types (`TcpAnalysisResult` and its fields). Opt in explicitly: `features = ["full", "json"]`.           | —                |
+| Feature   | Default | What it enables                                                              |
+|-----------|---------|------------------------------------------------------------------------------|
+| `full`    | No      | Convenience alias for "everything this version offers" (currently `syn` + `syn-ack` + `mtu` + `uptime`). Stable across version upgrades; additions land here automatically. |
+| `syn`     | No      | TCP SYN OS fingerprinting (client → server, request side)                    |
+| `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side)               |
+| `mtu`     | No      | MTU of **both client and server**, from the TCP MSS option of SYN and SYN+ACK |
+| `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides   |
+| `json`    | No      | Derives `serde::Serialize` on all output types (`TcpAnalysisResult` and its fields). Opt in explicitly: `features = ["full", "json"]`.           |
 
-When a build disables every feature that would consume a packet's side
-(request or response), the TCP options parser short-circuits: SYN-only
-builds pay zero per-packet cost for SYN+ACK traffic, and SYN+ACK-only
-builds skip the request-side work entirely.
+Whatever the features are, connections are followed as p0f does: a SYN or
+SYN+ACK sent again is reported once. The uptime needs the whole handshake, and
+is measured until a FIN, a RST, a missing packet or 30 seconds.
 
 Common opt-in patterns:
 
@@ -89,7 +88,7 @@ Common opt-in patterns:
 # Everything this version offers (forward-compatible with future axes).
 huginn-net-tcp = { version = "2.2.2", features = ["full"] }
 
-# Fingerprint only clients connecting to you, no MTU/uptime, no ttl_cache.
+# Fingerprint only clients connecting to you, no MTU/uptime.
 huginn-net-tcp = { version = "2.2.2", features = ["syn"] }
 
 # Recon: fingerprint only servers you connect to, with MTU detection.

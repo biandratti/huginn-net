@@ -114,7 +114,7 @@ fn test_mtu_does_not_depend_on_the_options_of_the_syn() {
     assert_eq!(reported([packet(IpVersion::V4, SYN, &[])]), [None], "no MSS");
 }
 
-/// Each side has its own MTU, and a SYN+ACK sent again tells nothing new.
+/// Each side has its own MTU, and a SYN or SYN+ACK sent again tells nothing new.
 #[test]
 fn test_mtu_of_the_server_is_reported_once_per_connection() {
     let syn = || packet(IpVersion::V4, SYN, MSS_1460);
@@ -124,6 +124,6 @@ fn test_mtu_of_the_server_is_reported_once_per_connection() {
     let server = Some((SERVER, 1400));
     assert_eq!(
         reported([syn(), syn_ack(), syn_ack(), ack, syn(), syn_ack()]),
-        [client, server, None, None, client, server]
+        [client, server, None, None, None, None]
     );
 }

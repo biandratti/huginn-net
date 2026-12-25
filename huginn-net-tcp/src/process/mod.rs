@@ -1,6 +1,5 @@
 pub mod flow;
-#[cfg(any(feature = "syn-ack", feature = "mtu"))]
-pub mod flow_state;
+mod flow_state;
 pub mod processor;
 
 use self::flow as tcp_process;
@@ -35,45 +34,15 @@ use std::time::SystemTime;
 
 pub use processor::TcpPacketProcessor;
 
-/// Per-flow connection state used by uptime tracking, SYN+ACK fingerprinting and MTU.
-///
-/// - With `uptime`: the timestamp each side sent in the handshake.
-/// - With `syn-ack` or `mtu`: a `TtlCache` of handshake state (`syn_mss`, `acked`) so the
-///   response can use the peer's MSS as a window divisor and a repeated SYN+ACK
-///   is not reported twice.
-///
-/// When none of them is enabled this is a zero-sized stub and all operations
-/// are no-ops, so builds without those features drop the `ttl_cache` dependency
-/// without changing public function signatures.
+/// The connections being followed, to report each SYN, SYN+ACK, MTU and uptime once.
 pub struct ConnectionTracker {
-    #[cfg(feature = "uptime")]
-    pub(crate) timestamps: crate::uptime::TimestampTracker,
-    #[cfg(any(feature = "syn-ack", feature = "mtu"))]
-    pub(crate) flows: flow_state::FlowTracker,
+    pub(crate) flows: flow_state::FlowTable,
 }
 
 impl ConnectionTracker {
-    /// Creates a new connection tracker.
-    ///
-    /// `max_connections` is the upper bound on tracked flows. Ignored when
-    /// none of `uptime`, `syn-ack` and `mtu` is enabled.
-    pub fn new(_max_connections: usize) -> Self {
-        Self {
-            #[cfg(feature = "uptime")]
-            timestamps: crate::uptime::TimestampTracker::new(_max_connections),
-            #[cfg(any(feature = "syn-ack", feature = "mtu"))]
-            flows: flow_state::FlowTracker::new(_max_connections),
-        }
-    }
-
-    /// The side a sender is and the timestamp of its handshake.
-    #[cfg(feature = "uptime")]
-    #[doc(hidden)]
-    pub fn handshake(
-        &self,
-        sender: &crate::uptime::Connection,
-    ) -> Option<(HostRole, crate::uptime::TcpTimestamp)> {
-        self.timestamps.handshake(sender)
+    /// Follows at most `max_connections` connections: a new one takes the place of the oldest.
+    pub fn new(max_connections: usize) -> Self {
+        Self { flows: flow_state::FlowTable::new(max_connections) }
     }
 }
 

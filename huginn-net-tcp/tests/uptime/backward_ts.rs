@@ -23,6 +23,7 @@ fn test_timestamp_wraparound() {
 fn test_a_bit_older_timestamp_is_ignored() {
     let mut flow = Flow::new();
     flow.syn((1_000_000, 0));
+    flow.syn_ack((0, 0));
     assert!(flow.client((999_990, 30)).is_none());
     assert_eq!(flow.client((1_000_100, 100)).map(|uptime| uptime.freq), Some(1000.0));
 }
@@ -33,6 +34,7 @@ fn test_timestamps_that_go_back_are_not_a_clock() {
     for older in [(999_900, 100), (100_000, 50)] {
         let mut flow = Flow::new();
         flow.syn((1_000_000, 0));
+        flow.syn_ack((0, 0));
         assert!(flow.client(older).is_none(), "{older:?}");
         assert!(flow.client((1_000_200, 200)).is_none(), "{older:?}");
     }

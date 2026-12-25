@@ -1,17 +1,18 @@
 //! The clock of a host, from two of its timestamps. Limits and rounding are the ones of p0f.
 
+use super::clock::TcpTimestamp;
 use super::observable::ObservableUptime;
-use super::tracker::{CONNECTION_MAX_AGE, TcpTimestamp};
 use std::num::NonZeroU32;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Closer packets are not measured: the delays of the network would weigh too much (`MIN_TWAIT`).
-const MIN_WAIT: Duration = Duration::from_millis(25);
+/// Closer packets are not measured, in ms: the delays of the network would weigh too much
+/// (`MIN_TWAIT`).
+const MIN_WAIT: u32 = 25;
 /// Fewer ticks are not measured.
 const MIN_TICKS: u32 = 5;
-/// Within this time a timestamp may be a bit older than the one before: packets out of order
-/// (`TSTAMP_GRACE`).
-const GRACE: Duration = Duration::from_millis(100);
+/// Within this time, in ms, a timestamp may be a bit older than the one before: packets out of
+/// order (`TSTAMP_GRACE`).
+const GRACE: u32 = 100;
 /// How much older, in thousands of ticks (`MAX_TSCALE / TSTAMP_GRACE`).
 const GRACE_KILOTICKS: u32 = 15;
 /// Slowest clock in Hz (`MIN_TSCALE`). RFC 7323, section 5.4: from 1 to 1000 Hz.
@@ -43,8 +44,9 @@ pub fn measure(
     let elapsed = whole_millis(current.received)
         .zip(whole_millis(reference.received))
         .and_then(|(current, reference)| current.checked_sub(reference))
+        .and_then(|elapsed| u32::try_from(elapsed).ok())
         .ok_or(NoFrequency::NotYet)?;
-    if elapsed < MIN_WAIT || elapsed > CONNECTION_MAX_AGE {
+    if elapsed < MIN_WAIT {
         return Err(NoFrequency::NotYet);
     }
 
@@ -56,7 +58,7 @@ pub fn measure(
     if ticks > ticks_back {
         return Err(NoFrequency::NotAClock);
     }
-    let freq = f64::from(ticks) / elapsed.as_secs_f64();
+    let freq = f64::from(ticks) * 1000.0 / f64::from(elapsed);
     if !(MIN_HZ..=MAX_HZ).contains(&freq) {
         return Err(NoFrequency::NotAClock);
     }
@@ -74,9 +76,8 @@ pub fn measure(
 }
 
 /// The time in whole milliseconds, as p0f counts it. `None` before 1970.
-fn whole_millis(time: SystemTime) -> Option<Duration> {
-    let millis = time.duration_since(UNIX_EPOCH).ok()?.as_millis();
-    u64::try_from(millis).ok().map(Duration::from_millis)
+fn whole_millis(time: SystemTime) -> Option<u128> {
+    Some(time.duration_since(UNIX_EPOCH).ok()?.as_millis())
 }
 
 /// The clock closest to a measured frequency, in Hz.

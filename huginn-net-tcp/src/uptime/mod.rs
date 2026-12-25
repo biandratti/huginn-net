@@ -8,8 +8,9 @@
 //! uptime is a random number. For the same reason packets of different connections are not compared.
 
 pub mod calculator;
+pub(crate) mod clock;
 pub mod observable;
-pub mod tracker;
 
+pub(crate) use clock::Clock;
+pub use clock::TcpTimestamp;
 pub use observable::ObservableUptime;
-pub use tracker::{Connection, TcpTimestamp, TimestampTracker};

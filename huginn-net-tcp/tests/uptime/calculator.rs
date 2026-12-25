@@ -54,3 +54,11 @@ fn test_the_uptime_uses_the_rounded_frequency() {
     assert_eq!((uptime.days, uptime.hours, uptime.min), (1, 0, 0));
     assert_eq!(uptime.up_mod_days, 49);
 }
+
+/// The fastest clock is valid whatever the time is: 129 ticks in 86 ms is exactly 1500 Hz.
+#[test]
+fn test_exactly_the_highest_frequency() {
+    for (ticks, elapsed_ms) in [(39, 26), (129, 86), (213, 142), (258, 172), (15_000, 10_000)] {
+        assert_eq!(frequency(ticks, elapsed_ms), Some(1500.0), "{ticks} in {elapsed_ms} ms");
+    }
+}
