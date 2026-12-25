@@ -64,8 +64,8 @@ fn e2e_tcp_syn_and_mtu_are_identified() {
 
     let first_mtu = results
         .iter()
-        .find(|r| r.tcp_mtu.is_some())
-        .and_then(|r| r.tcp_mtu.as_ref())
+        .find(|r| r.tcp_client_mtu.is_some())
+        .and_then(|r| r.tcp_client_mtu.as_ref())
         .unwrap_or_else(|| panic!("expected at least one MTU observation"));
 
     assert_eq!(first_mtu.mtu, 1500, "first MTU value");

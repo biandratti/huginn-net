@@ -1,8 +1,9 @@
-use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::mtu::mtu_from_mss;
+use huginn_net_tcp::output::{HostRole, MTUOutput};
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::tcp::IpVersion;
+use huginn_net_tcp::{TcpAnalysisResult, TcpPacketProcessor};
 
 fn mtu(version: IpVersion, mss: u16) -> Option<u16> {
     mtu_from_mss(version, mss).map(|mtu| mtu.value)
@@ -57,11 +58,31 @@ fn packet(version: IpVersion, flags: u8, options: &[u8]) -> Frame {
     Frame::new(LinkType::RawIp, packet)
 }
 
+/// The MTU of a result, checking that it is in the field of its side only.
+fn mtu_of(result: TcpAnalysisResult) -> Option<MTUOutput> {
+    match (result.client_mtu, result.server_mtu) {
+        (Some(mtu), None) => {
+            assert_eq!(mtu.role, HostRole::Client);
+            assert_eq!((mtu.source.port, mtu.destination.port), (CLIENT, SERVER));
+            assert!(mtu.to_string().starts_with("[TCP MTU - Client] "), "{mtu}");
+            Some(mtu)
+        }
+        (None, Some(mtu)) => {
+            assert_eq!(mtu.role, HostRole::Server);
+            assert_eq!((mtu.source.port, mtu.destination.port), (SERVER, CLIENT));
+            assert!(mtu.to_string().starts_with("[TCP MTU - Server] "), "{mtu}");
+            Some(mtu)
+        }
+        (None, None) => None,
+        (Some(_), Some(_)) => panic!("one packet, two sides"),
+    }
+}
+
 /// Host and MTU reported for each of the packets of one connection.
 fn reported<const N: usize>(packets: [Frame; N]) -> [Option<(u16, u16)>; N] {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     packets.map(|packet| match processor.process(&packet) {
-        Ok(Outcome::Result(result)) => result.mtu.map(|mtu| (mtu.source.port, mtu.mtu)),
+        Ok(Outcome::Result(result)) => mtu_of(result).map(|mtu| (mtu.source.port, mtu.mtu)),
         Ok(_) => None,
         Err(e) => panic!("packet failed: {e}"),
     })

@@ -7,6 +7,10 @@ use self::flow as tcp_process;
 use self::flow::ObservableTCPPackage;
 use crate::error::HuginnNetTcpError;
 use crate::matcher_api::TcpMatcher;
+#[cfg(feature = "mtu")]
+use crate::mtu::ObservableMtu;
+#[cfg(any(feature = "mtu", feature = "uptime"))]
+use crate::output::HostRole;
 #[cfg(any(feature = "syn", feature = "syn-ack", feature = "mtu"))]
 use crate::output::MatchQuality;
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
@@ -15,11 +19,11 @@ use crate::output::OSQualityMatched;
 use crate::output::SynAckTCPOutput;
 #[cfg(feature = "syn")]
 use crate::output::SynTCPOutput;
+#[cfg(feature = "uptime")]
+use crate::output::UptimeOutput;
 use crate::output::{IpPort, TcpAnalysisResult};
 #[cfg(feature = "mtu")]
 use crate::output::{MTUOutput, MTUQualityMatched, MatchRank};
-#[cfg(feature = "uptime")]
-use crate::output::{UptimeOutput, UptimeRole};
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
 use pnet::packet::Packet;
@@ -68,7 +72,7 @@ impl ConnectionTracker {
     pub fn handshake(
         &self,
         sender: &crate::uptime::Connection,
-    ) -> Option<(UptimeRole, crate::uptime::TcpTimestamp)> {
+    ) -> Option<(HostRole, crate::uptime::TcpTimestamp)> {
         self.timestamps.handshake(sender)
     }
 }
@@ -183,27 +187,45 @@ fn analysis_result(
             sig,
         }),
         #[cfg(feature = "mtu")]
-        mtu: package.mtu.map(|mtu| MTUOutput {
-            source: source.clone(),
-            destination: destination.clone(),
-            link: classify_mtu_match(matcher, mtu.value),
-            mtu: mtu.value,
-        }),
+        client_mtu: package
+            .client_mtu
+            .map(|mtu| mtu_output(mtu, HostRole::Client, source, destination, matcher)),
+        #[cfg(feature = "mtu")]
+        server_mtu: package
+            .server_mtu
+            .map(|mtu| mtu_output(mtu, HostRole::Server, source, destination, matcher)),
         #[cfg(feature = "uptime")]
         client_uptime: package
             .client_uptime
-            .map(|uptime| uptime_output(uptime, UptimeRole::Client, source, destination)),
+            .map(|uptime| uptime_output(uptime, HostRole::Client, source, destination)),
         #[cfg(feature = "uptime")]
         server_uptime: package
             .server_uptime
-            .map(|uptime| uptime_output(uptime, UptimeRole::Server, source, destination)),
+            .map(|uptime| uptime_output(uptime, HostRole::Server, source, destination)),
+    }
+}
+
+#[cfg(feature = "mtu")]
+fn mtu_output(
+    mtu: ObservableMtu,
+    role: HostRole,
+    source: &IpPort,
+    destination: &IpPort,
+    matcher: Option<&dyn TcpMatcher>,
+) -> MTUOutput {
+    MTUOutput {
+        source: source.clone(),
+        destination: destination.clone(),
+        role,
+        link: classify_mtu_match(matcher, mtu.value),
+        mtu: mtu.value,
     }
 }
 
 #[cfg(feature = "uptime")]
 fn uptime_output(
     uptime: ObservableUptime,
-    role: UptimeRole,
+    role: HostRole,
     source: &IpPort,
     destination: &IpPort,
 ) -> UptimeOutput {

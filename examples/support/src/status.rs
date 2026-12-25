@@ -383,7 +383,7 @@ fn result_style(kind: &str) -> (&'static str, &'static str) {
     let kind = match kind {
         "syn" => Kind::Syn,
         "syn_ack" => Kind::SynAck,
-        "mtu" => Kind::Mtu,
+        "mtu" => Kind::MtuClient,
         "uptime" => Kind::UptimeClient,
         "request" => Kind::HttpRequest,
         "response" => Kind::HttpResponse,
@@ -391,6 +391,7 @@ fn result_style(kind: &str) -> (&'static str, &'static str) {
         _ => return ("?", "1"),
     };
     let label = match kind {
+        Kind::MtuClient => "MTU",
         Kind::UptimeClient => "UPTIME",
         _ => kind.label(),
     };

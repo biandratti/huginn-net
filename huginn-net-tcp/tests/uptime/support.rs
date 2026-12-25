@@ -1,7 +1,7 @@
 //! Packets with a fixed reception time, so no test depends on the clock.
 
 use huginn_net_tcp::uptime::ObservableUptime;
-use huginn_net_tcp::{Connection, TcpTimestamp, TimestampTracker, UptimeRole};
+use huginn_net_tcp::{Connection, HostRole, TcpTimestamp, TimestampTracker};
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
@@ -36,18 +36,18 @@ impl Flow {
 
     /// The uptime after a packet of the client.
     pub(crate) fn client(&mut self, packet: Packet) -> Option<ObservableUptime> {
-        self.receive(connection(1, 2), UptimeRole::Client, packet)
+        self.receive(connection(1, 2), HostRole::Client, packet)
     }
 
     /// The uptime after a packet of the server.
     pub(crate) fn server(&mut self, packet: Packet) -> Option<ObservableUptime> {
-        self.receive(connection(2, 1), UptimeRole::Server, packet)
+        self.receive(connection(2, 1), HostRole::Server, packet)
     }
 
     fn receive(
         &mut self,
         sender: Connection,
-        expected: UptimeRole,
+        expected: HostRole,
         packet: Packet,
     ) -> Option<ObservableUptime> {
         let (role, uptime) = self.0.uptime(&sender, timestamp(packet))?;

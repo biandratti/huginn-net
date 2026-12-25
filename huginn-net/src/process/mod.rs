@@ -68,7 +68,9 @@ pub struct ObservablePackage {
     #[cfg(feature = "tcp-syn-ack")]
     pub tcp_response: Option<ObservableTcp>,
     #[cfg(feature = "tcp-mtu")]
-    pub mtu: Option<ObservableMtu>,
+    pub client_mtu: Option<ObservableMtu>,
+    #[cfg(feature = "tcp-mtu")]
+    pub server_mtu: Option<ObservableMtu>,
     #[cfg(feature = "tcp-uptime")]
     pub client_uptime: Option<ObservableUptime>,
     #[cfg(feature = "tcp-uptime")]
@@ -464,7 +466,9 @@ fn process_ip<P: IpPacketProcessor>(
         #[cfg(feature = "tcp-syn-ack")]
         tcp_response: tcp_package.tcp_response,
         #[cfg(feature = "tcp-mtu")]
-        mtu: tcp_package.mtu,
+        client_mtu: tcp_package.client_mtu,
+        #[cfg(feature = "tcp-mtu")]
+        server_mtu: tcp_package.server_mtu,
         #[cfg(feature = "tcp-uptime")]
         client_uptime: tcp_package.client_uptime,
         #[cfg(feature = "tcp-uptime")]

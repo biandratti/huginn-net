@@ -1,4 +1,4 @@
-use super::common::{IpPort, MatchQuality};
+use super::common::{HostRole, IpPort, MatchQuality};
 use std::fmt;
 use std::fmt::Formatter;
 
@@ -21,6 +21,8 @@ pub struct MTUOutput {
     pub source: IpPort,
     /// The other host.
     pub destination: IpPort,
+    /// The side of the connection `source` is.
+    pub role: HostRole,
     /// An estimated link type (e.g., "Ethernet", "PPPoE") based on the calculated MTU.
     pub link: MTUQualityMatched,
     /// The calculated Maximum Transmission Unit (MTU) value in bytes.
@@ -31,9 +33,10 @@ impl fmt::Display for MTUOutput {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "[TCP MTU] {}:{} → {}:{}\n\
+            "[TCP MTU - {}] {}:{} → {}:{}\n\
               Link:   {}\n\
               MTU:    {}\n",
+            self.role.title(),
             self.source.ip,
             self.source.port,
             self.destination.ip,

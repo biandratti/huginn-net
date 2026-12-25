@@ -19,13 +19,17 @@ use huginn_net_http::output::HttpRequestOutput;
 use huginn_net_http::output::HttpResponseOutput;
 use huginn_net_tcp::ConnectionTracker;
 #[cfg(feature = "tcp-mtu")]
+use huginn_net_tcp::observable::ObservableMtu;
+#[cfg(any(feature = "tcp-mtu", feature = "tcp-uptime"))]
+use huginn_net_tcp::output::HostRole;
+#[cfg(feature = "tcp-mtu")]
 use huginn_net_tcp::output::MTUOutput;
 #[cfg(feature = "tcp-syn-ack")]
 use huginn_net_tcp::output::SynAckTCPOutput;
 #[cfg(feature = "tcp-syn")]
 use huginn_net_tcp::output::SynTCPOutput;
 #[cfg(feature = "tcp-uptime")]
-use huginn_net_tcp::output::{UptimeOutput, UptimeRole};
+use huginn_net_tcp::output::UptimeOutput;
 use huginn_net_tls::output::TlsClientOutput;
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
@@ -454,7 +458,7 @@ impl<'a> HuginnNet<'a> {
         }
 
         #[cfg(feature = "tcp-mtu")]
-        let mtu: Option<MTUOutput> = observable_package.mtu.map(|observable_mtu| {
+        let mtu_output = |observable_mtu: ObservableMtu, role: HostRole| {
             #[cfg(feature = "db")]
             let link_quality = self.match_mtu(&observable_mtu.value);
             #[cfg(not(feature = "db"))]
@@ -469,10 +473,19 @@ impl<'a> HuginnNet<'a> {
                     observable_package.destination.ip,
                     observable_package.destination.port,
                 ),
+                role,
                 link: link_quality,
                 mtu: observable_mtu.value,
             }
-        });
+        };
+        #[cfg(feature = "tcp-mtu")]
+        let client_mtu: Option<MTUOutput> = observable_package
+            .client_mtu
+            .map(|mtu| mtu_output(mtu, HostRole::Client));
+        #[cfg(feature = "tcp-mtu")]
+        let server_mtu: Option<MTUOutput> = observable_package
+            .server_mtu
+            .map(|mtu| mtu_output(mtu, HostRole::Server));
 
         #[cfg(feature = "tcp-syn")]
         let syn: Option<SynTCPOutput> = observable_package.tcp_request.map(|observable_tcp| {
@@ -536,7 +549,7 @@ impl<'a> HuginnNet<'a> {
                     observable_package.destination.ip,
                     observable_package.destination.port,
                 ),
-                role: UptimeRole::Client,
+                role: HostRole::Client,
                 days: update.days,
                 hours: update.hours,
                 min: update.min,
@@ -555,7 +568,7 @@ impl<'a> HuginnNet<'a> {
                     observable_package.destination.ip,
                     observable_package.destination.port,
                 ),
-                role: UptimeRole::Server,
+                role: HostRole::Server,
                 days: update.days,
                 hours: update.hours,
                 min: update.min,
@@ -659,7 +672,9 @@ impl<'a> HuginnNet<'a> {
             #[cfg(feature = "tcp-syn-ack")]
             tcp_syn_ack: syn_ack,
             #[cfg(feature = "tcp-mtu")]
-            tcp_mtu: mtu,
+            tcp_client_mtu: client_mtu,
+            #[cfg(feature = "tcp-mtu")]
+            tcp_server_mtu: server_mtu,
             #[cfg(feature = "tcp-uptime")]
             tcp_client_uptime: client_uptime,
             #[cfg(feature = "tcp-uptime")]

@@ -2,7 +2,7 @@
 
 use super::calculator::{NoFrequency, measure};
 use super::observable::ObservableUptime;
-use crate::output::UptimeRole;
+use crate::output::HostRole;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 use tracing::debug;
@@ -43,7 +43,7 @@ pub struct TcpTimestamp {
 
 /// One side of a connection.
 struct Side {
-    role: UptimeRole,
+    role: HostRole,
     handshake: TcpTimestamp,
     /// The clock was measured, or is not one: p0f does it once per connection.
     measured: bool,
@@ -66,17 +66,17 @@ impl TimestampTracker {
         // Of a connection before, on the same ports.
         self.sides.remove(&sender.reversed());
         self.sides.remove(&sender);
-        self.insert(sender, UptimeRole::Client, timestamp);
+        self.insert(sender, HostRole::Client, timestamp);
     }
 
     /// Keeps the timestamp of a SYN+ACK. Only of the first one: the next are copies.
     pub fn syn_ack(&mut self, sender: Connection, timestamp: TcpTimestamp) {
         if !self.sides.contains_key(&sender) {
-            self.insert(sender, UptimeRole::Server, timestamp);
+            self.insert(sender, HostRole::Server, timestamp);
         }
     }
 
-    fn insert(&mut self, sender: Connection, role: UptimeRole, handshake: TcpTimestamp) {
+    fn insert(&mut self, sender: Connection, role: HostRole, handshake: TcpTimestamp) {
         // Zero is a host that hides its clock.
         if handshake.ts_val != 0 {
             let side = Side { role, handshake, measured: false };
@@ -91,7 +91,7 @@ impl TimestampTracker {
         &mut self,
         sender: &Connection,
         timestamp: TcpTimestamp,
-    ) -> Option<(UptimeRole, ObservableUptime)> {
+    ) -> Option<(HostRole, ObservableUptime)> {
         if timestamp.ts_val == 0 {
             return None;
         }
@@ -112,7 +112,7 @@ impl TimestampTracker {
 
     /// The side a sender is and the timestamp of its handshake.
     #[doc(hidden)]
-    pub fn handshake(&self, sender: &Connection) -> Option<(UptimeRole, TcpTimestamp)> {
+    pub fn handshake(&self, sender: &Connection) -> Option<(HostRole, TcpTimestamp)> {
         self.sides
             .get(sender)
             .map(|side| (side.role, side.handshake))

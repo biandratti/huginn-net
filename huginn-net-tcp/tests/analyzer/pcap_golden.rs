@@ -31,7 +31,8 @@ struct EndpointSnapshot {
 struct TcpAnalysisSnapshot {
     syn: Option<SynSnapshot>,
     syn_ack: Option<SynAckSnapshot>,
-    mtu: Option<MtuSnapshot>,
+    client_mtu: Option<MtuSnapshot>,
+    server_mtu: Option<MtuSnapshot>,
     client_uptime: Option<UptimeSnapshot>,
     server_uptime: Option<UptimeSnapshot>,
 }
@@ -133,11 +134,16 @@ fn assert_connection_matches_snapshot(
     }
 
     #[cfg(feature = "mtu")]
-    assert_eq!(
-        actual.mtu.as_ref().map(|mtu| mtu.mtu),
-        expected.tcp_analysis.mtu.as_ref().map(|mtu| mtu.raw_mtu),
-        "Connection {connection_index}: MTU raw value mismatch"
-    );
+    for (side, actual, expected) in [
+        ("client", &actual.client_mtu, &expected.tcp_analysis.client_mtu),
+        ("server", &actual.server_mtu, &expected.tcp_analysis.server_mtu),
+    ] {
+        assert_eq!(
+            actual.as_ref().map(|mtu| mtu.mtu),
+            expected.as_ref().map(|mtu| mtu.raw_mtu),
+            "Connection {connection_index}: {side} MTU raw value mismatch"
+        );
+    }
 
     #[cfg(feature = "uptime")]
     for (side, actual, expected) in [

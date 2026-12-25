@@ -87,7 +87,9 @@ fn assert_results_match(stats: &HuginnNetStats, results: &[FingerprintResult]) {
     let tcp = block(&stats.tcp, "tcp");
     assert_eq!(kind(tcp, "syn"), sent(results, |r| r.tcp_syn.is_some()));
     assert_eq!(kind(tcp, "syn_ack"), sent(results, |r| r.tcp_syn_ack.is_some()));
-    assert_eq!(kind(tcp, "mtu"), sent(results, |r| r.tcp_mtu.is_some()));
+    let mtu = sent(results, |r| r.tcp_client_mtu.is_some())
+        .saturating_add(sent(results, |r| r.tcp_server_mtu.is_some()));
+    assert_eq!(kind(tcp, "mtu"), mtu);
     let uptime = sent(results, |r| r.tcp_client_uptime.is_some())
         .saturating_add(sent(results, |r| r.tcp_server_uptime.is_some()));
     assert_eq!(kind(tcp, "uptime"), uptime);

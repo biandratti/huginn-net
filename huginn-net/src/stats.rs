@@ -197,8 +197,10 @@ impl ResultKinds {
             note(&mut kinds.tcp, TCP, "syn_ack");
         }
         #[cfg(feature = "tcp-mtu")]
-        if result.tcp_mtu.is_some() {
-            note(&mut kinds.tcp, TCP, "mtu");
+        for mtu in [&result.tcp_client_mtu, &result.tcp_server_mtu] {
+            if mtu.is_some() {
+                note(&mut kinds.tcp, TCP, "mtu");
+            }
         }
         #[cfg(feature = "tcp-uptime")]
         for uptime in [&result.tcp_client_uptime, &result.tcp_server_uptime] {

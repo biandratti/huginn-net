@@ -418,7 +418,7 @@ fn bench_tcp_os_fingerprinting(c: &mut Criterion) {
             if result.syn_ack.is_some() {
                 syn_ack_count = syn_ack_count.saturating_add(1);
             }
-            if result.mtu.is_some() {
+            if result.client_mtu.is_some() || result.server_mtu.is_some() {
                 mtu_count = mtu_count.saturating_add(1);
             }
             if result.client_uptime.is_some() || result.server_uptime.is_some() {
@@ -558,7 +558,7 @@ fn bench_tcp_mtu_detection(c: &mut Criterion) {
 
     for packet in &packets {
         if let Some(result) = process_tcp_packet(packet, &mut connection_tracker, Some(&matcher)) {
-            if result.mtu.is_some() {
+            if result.client_mtu.is_some() || result.server_mtu.is_some() {
                 mtu_detections = mtu_detections.saturating_add(1);
             }
         }
@@ -576,7 +576,7 @@ fn bench_tcp_mtu_detection(c: &mut Criterion) {
             let mut tracker = ConnectionTracker::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_tcp_packet(packet, &mut tracker, Some(&matcher)) {
-                    if let Some(mtu_output) = result.mtu {
+                    if let Some(mtu_output) = result.client_mtu.or(result.server_mtu) {
                         // Access MTU information to ensure full processing
                         let _ = mtu_output.mtu;
                         let _ = &mtu_output.link;
@@ -592,7 +592,7 @@ fn bench_tcp_mtu_detection(c: &mut Criterion) {
             let mut tracker = ConnectionTracker::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_tcp_packet(packet, &mut tracker, None) {
-                    if let Some(mtu_output) = result.mtu {
+                    if let Some(mtu_output) = result.client_mtu.or(result.server_mtu) {
                         // Access MTU value only
                         let _ = mtu_output.mtu;
                     }
@@ -610,7 +610,7 @@ fn bench_tcp_mtu_detection(c: &mut Criterion) {
             let mut tracker = ConnectionTracker::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_tcp_packet(packet, &mut tracker, Some(&matcher)) {
-                    if let Some(mtu_output) = result.mtu {
+                    if let Some(mtu_output) = result.client_mtu.or(result.server_mtu) {
                         let _ = mtu_output.mtu;
                         let _ = &mtu_output.link;
                     }
@@ -625,7 +625,7 @@ fn bench_tcp_mtu_detection(c: &mut Criterion) {
             let mut tracker = ConnectionTracker::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_tcp_packet(packet, &mut tracker, None) {
-                    if let Some(mtu_output) = result.mtu {
+                    if let Some(mtu_output) = result.client_mtu.or(result.server_mtu) {
                         let _ = mtu_output.mtu;
                     }
                 }
@@ -846,7 +846,7 @@ fn bench_tcp_processing_overhead(c: &mut Criterion) {
                     results.push((
                         result.syn.is_some(),
                         result.syn_ack.is_some(),
-                        result.mtu.map(|m| m.mtu),
+                        result.client_mtu.or(result.server_mtu).map(|m| m.mtu),
                         result
                             .client_uptime
                             .map(|u| u.days)
@@ -893,7 +893,7 @@ fn bench_tcp_processing_overhead(c: &mut Criterion) {
                     results.push((
                         result.syn.is_some(),
                         result.syn_ack.is_some(),
-                        result.mtu.map(|m| m.mtu),
+                        result.client_mtu.or(result.server_mtu).map(|m| m.mtu),
                         result
                             .client_uptime
                             .map(|u| u.days)

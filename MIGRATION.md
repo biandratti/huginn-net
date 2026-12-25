@@ -63,8 +63,14 @@ one result per packet, mostly empty: drop the `is_empty()` checks, and count pac
 
 ### MTU of servers
 
-`mtu` (`tcp_mtu` in `HuginnNet`) is also reported for the server, from its SYN+ACK. `source` is the
-host it belongs to: if you took it for the client, keep only the results with a `syn`.
+The MTU of the server is reported too, from its SYN+ACK, so there is one field per side, as for the
+uptime:
+
+| Before | After |
+|---|---|
+| `mtu` (`tcp_mtu` in `HuginnNet`) | `client_mtu` (`tcp_client_mtu`), and `server_mtu` (`tcp_server_mtu`) for the server |
+| `UptimeRole` | `HostRole`, also in `MTUOutput::role` |
+| `[TCP MTU] ...` as text | `[TCP MTU - Client] ...` or `[TCP MTU - Server] ...` |
 
 ### Uptime
 

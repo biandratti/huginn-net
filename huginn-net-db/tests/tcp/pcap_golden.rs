@@ -31,7 +31,8 @@ struct EndpointSnapshot {
 struct TcpAnalysisSnapshot {
     syn: Option<TcpSignalSnapshot>,
     syn_ack: Option<TcpSignalSnapshot>,
-    mtu: Option<MtuSnapshot>,
+    client_mtu: Option<MtuSnapshot>,
+    server_mtu: Option<MtuSnapshot>,
     client_uptime: Option<UptimeSnapshot>,
     server_uptime: Option<UptimeSnapshot>,
 }
@@ -241,18 +242,23 @@ fn assert_connection(actual: &TcpAnalysisResult, expected: &ConnectionSnapshot, 
         }
     }
 
-    assert_eq!(
-        actual.mtu.as_ref().map(|mtu| mtu.mtu),
-        expected.tcp_analysis.mtu.as_ref().map(|mtu| mtu.raw_mtu),
-        "connection {idx}: MTU raw value"
-    );
-    if let (Some(actual_mtu), Some(exp_mtu)) = (&actual.mtu, &expected.tcp_analysis.mtu) {
-        if let Some(expected_link_type) = &exp_mtu.link_type {
-            assert_eq!(
-                format!("{:?}", actual_mtu.link),
-                *expected_link_type,
-                "connection {idx}: MTU link_type"
-            );
+    for (side, actual, expected) in [
+        ("client", &actual.client_mtu, &expected.tcp_analysis.client_mtu),
+        ("server", &actual.server_mtu, &expected.tcp_analysis.server_mtu),
+    ] {
+        assert_eq!(
+            actual.as_ref().map(|mtu| mtu.mtu),
+            expected.as_ref().map(|mtu| mtu.raw_mtu),
+            "connection {idx}: {side} MTU raw value"
+        );
+        if let (Some(actual_mtu), Some(exp_mtu)) = (actual, expected) {
+            if let Some(expected_link_type) = &exp_mtu.link_type {
+                assert_eq!(
+                    format!("{:?}", actual_mtu.link),
+                    *expected_link_type,
+                    "connection {idx}: {side} MTU link_type"
+                );
+            }
         }
     }
 

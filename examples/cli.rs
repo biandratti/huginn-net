@@ -217,12 +217,13 @@ fn print_human(output: &FingerprintResult) {
             .emit();
     }
     #[cfg(feature = "tcp-mtu")]
-    if let Some(mtu) = &output.tcp_mtu {
-        support::Event::new(support::Kind::Mtu)
-            .between(&mtu.source.ip, mtu.source.port, &mtu.destination.ip, mtu.destination.port)
-            .signature(mtu.mtu.to_string())
-            .matched(support::link(mtu.link.link.as_deref()))
-            .emit();
+    {
+        if let Some(mtu) = &output.tcp_client_mtu {
+            emit_mtu(mtu);
+        }
+        if let Some(mtu) = &output.tcp_server_mtu {
+            emit_mtu(mtu);
+        }
     }
     #[cfg(feature = "tcp-uptime")]
     {
@@ -287,11 +288,24 @@ fn print_human(output: &FingerprintResult) {
     }
 }
 
+#[cfg(feature = "tcp-mtu")]
+fn emit_mtu(mtu: &huginn_net::MTUOutput) {
+    let kind = match mtu.role {
+        huginn_net::HostRole::Client => support::Kind::MtuClient,
+        huginn_net::HostRole::Server => support::Kind::MtuServer,
+    };
+    support::Event::new(kind)
+        .between(&mtu.source.ip, mtu.source.port, &mtu.destination.ip, mtu.destination.port)
+        .signature(mtu.mtu.to_string())
+        .matched(support::link(mtu.link.link.as_deref()))
+        .emit();
+}
+
 #[cfg(feature = "tcp-uptime")]
 fn emit_uptime(uptime: &huginn_net::UptimeOutput) {
     let kind = match uptime.role {
-        huginn_net::UptimeRole::Client => support::Kind::UptimeClient,
-        huginn_net::UptimeRole::Server => support::Kind::UptimeServer,
+        huginn_net::HostRole::Client => support::Kind::UptimeClient,
+        huginn_net::HostRole::Server => support::Kind::UptimeServer,
     };
     support::Event::new(kind)
         .between(

@@ -98,7 +98,8 @@ impl Processor for TcpPacketProcessor {
             #[cfg(feature = "syn-ack")]
             usize::from(output.syn_ack.is_some()),
             #[cfg(feature = "mtu")]
-            usize::from(output.mtu.is_some()),
+            usize::from(output.client_mtu.is_some())
+                .saturating_add(usize::from(output.server_mtu.is_some())),
             #[cfg(feature = "uptime")]
             usize::from(output.client_uptime.is_some())
                 .saturating_add(usize::from(output.server_uptime.is_some())),

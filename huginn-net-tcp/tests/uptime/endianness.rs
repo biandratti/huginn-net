@@ -2,7 +2,7 @@
 
 use crate::uptime_between;
 use huginn_net_tcp::tcp_process::{ObservableTCPPackage, process_tcp_ipv4};
-use huginn_net_tcp::{Connection, ConnectionTracker, UptimeRole};
+use huginn_net_tcp::{Connection, ConnectionTracker, HostRole};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
@@ -59,7 +59,7 @@ fn connection(from: (Ipv4Addr, u16), to: (Ipv4Addr, u16)) -> Connection {
 }
 
 /// The TSval the library read from the SYN or SYN+ACK of one side.
-fn read_ts_val(tracker: &ConnectionTracker, sender: Connection, expected: UptimeRole) -> u32 {
+fn read_ts_val(tracker: &ConnectionTracker, sender: Connection, expected: HostRole) -> u32 {
     let (role, timestamp) = tracker
         .handshake(&sender)
         .unwrap_or_else(|| panic!("no timestamp kept of the {expected}"));
@@ -75,14 +75,8 @@ fn test_ts_val_is_read_as_big_endian() {
     process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, syn));
     process(&mut tracker, &packet(SERVER, CLIENT, SYN_ACK, syn_ack));
 
-    assert_eq!(
-        read_ts_val(&tracker, connection(CLIENT, SERVER), UptimeRole::Client),
-        0x1234_5678
-    );
-    assert_eq!(
-        read_ts_val(&tracker, connection(SERVER, CLIENT), UptimeRole::Server),
-        0x8765_4321
-    );
+    assert_eq!(read_ts_val(&tracker, connection(CLIENT, SERVER), HostRole::Client), 0x1234_5678);
+    assert_eq!(read_ts_val(&tracker, connection(SERVER, CLIENT), HostRole::Server), 0x8765_4321);
 }
 
 /// `ts1-` and `ts2+` in p0f: TSval zero, and TSecr not zero in a SYN.
@@ -113,7 +107,7 @@ fn test_uptime_from_the_ts_val_of_a_packet() {
     let mut tracker = ConnectionTracker::new(100);
     let syn = [0x00, 0x37, 0xd8, 0xe0, 0, 0, 0, 0];
     process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, syn));
-    let ts_val = read_ts_val(&tracker, connection(CLIENT, SERVER), UptimeRole::Client);
+    let ts_val = read_ts_val(&tracker, connection(CLIENT, SERVER), HostRole::Client);
     assert_eq!(ts_val, 3_660_000);
 
     let uptime = uptime_between((ts_val.saturating_sub(10_000), 0), (ts_val, 10_000));

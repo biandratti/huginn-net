@@ -63,7 +63,7 @@ consume, or use `full` to opt into everything this version offers:
 | `db` | No | Pulls in `huginn-net-db` and enables p0f signature matching for TCP and HTTP. Combine with any `tcp-*` / `http-*` for labelled output; omit for an observation-only build (raw signatures + JA4, no database). |
 | `tcp-syn` | No | Pass-through for `huginn-net-tcp/syn`: TCP SYN fingerprinting (`FingerprintResult::tcp_syn`). |
 | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
-| `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU detection (`FingerprintResult::tcp_mtu`). |
+| `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU of both client and server (`FingerprintResult::tcp_client_mtu` / `tcp_server_mtu`). |
 | `tcp-uptime` | No | Pass-through for `huginn-net-tcp/uptime`: uptime estimation for both client and server (`FingerprintResult::tcp_client_uptime` / `tcp_server_uptime`). |
 | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_request`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
 | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, `HttpResponseOutput`, `WebServer`, `WebServerQualityMatched`). |
@@ -184,7 +184,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for result in receiver {
         if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
         if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
-        if let Some(tcp_mtu)            = result.tcp_mtu            { println!("{tcp_mtu}"); }
+        if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
+        if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
         if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
         if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
         if let Some(http_request)       = result.http_request       { println!("{http_request}"); }
@@ -288,11 +289,11 @@ after the cancel signal, so open connections can finish. This analyzer is sequen
   Params: none
   Sig:    4:64+0:0:1460:mss*10,0:mss,nop,nop,sok:df:0
 
-[TCP MTU] 1.2.3.4:1524 → 4.3.2.1:80
+[TCP MTU - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Link:   DSL
   MTU:    1492
 
-[TCP MTU] 4.3.2.1:80 → 1.2.3.4:1524
+[TCP MTU - Server] 4.3.2.1:80 → 1.2.3.4:1524
   Link:   Ethernet or modem
   MTU:    1500
 

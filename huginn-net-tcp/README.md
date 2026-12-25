@@ -99,8 +99,8 @@ huginn-net-tcp = { version = "2.2.2", features = ["syn-ack", "mtu"] }
 huginn-net-tcp = { version = "2.2.2", features = ["syn", "syn-ack"] }
 ```
 
-> Fields on `TcpAnalysisResult` (`syn`, `syn_ack`, `mtu`, `client_uptime`,
-> `server_uptime`) are **gated by their respective features**; disabling a
+> Fields on `TcpAnalysisResult` (`syn`, `syn_ack`, `client_mtu`, `server_mtu`,
+> `client_uptime`, `server_uptime`) are **gated by their respective features**; disabling a
 > feature removes the field from the struct entirely (rather than setting it
 > to `None`). Consumers that construct `TcpAnalysisResult` literals or
 > destructure exhaustively must `#[cfg]` their code to match the enabled
@@ -153,7 +153,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for result in receiver {
         if let Some(syn) = result.syn { println!("{syn}"); }
         if let Some(syn_ack) = result.syn_ack { println!("{syn_ack}"); }
-        if let Some(mtu) = result.mtu { println!("{mtu}"); }
+        if let Some(client_mtu) = result.client_mtu { println!("{client_mtu}"); }
+        if let Some(server_mtu) = result.server_mtu { println!("{server_mtu}"); }
         if let Some(client_uptime) = result.client_uptime { println!("{client_uptime}"); }
         if let Some(server_uptime) = result.server_uptime { println!("{server_uptime}"); }
     }
@@ -187,7 +188,8 @@ fn main() -> Result<(), HuginnNetTcpError> {
     for result in receiver {
         if let Some(syn) = result.syn { println!("{syn}"); }
         if let Some(syn_ack) = result.syn_ack { println!("{syn_ack}"); }
-        if let Some(mtu) = result.mtu { println!("{mtu}"); }
+        if let Some(client_mtu) = result.client_mtu { println!("{client_mtu}"); }
+        if let Some(server_mtu) = result.server_mtu { println!("{server_mtu}"); }
         if let Some(client_uptime) = result.client_uptime { println!("{client_uptime}"); }
         if let Some(server_uptime) = result.server_uptime { println!("{server_uptime}"); }
     }
@@ -281,11 +283,11 @@ let analyzer = HuginnNetTcp::new(1000)
   Params: none
   Sig:    4:64+0:0:1460:mss*10,0:mss,nop,nop,sok:df:0
 
-[TCP MTU] 1.2.3.4:1524 → 4.3.2.1:80
+[TCP MTU - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Link:   DSL
   MTU:    1492
 
-[TCP MTU] 4.3.2.1:80 → 1.2.3.4:1524
+[TCP MTU - Server] 4.3.2.1:80 → 1.2.3.4:1524
   Link:   Ethernet or modem
   MTU:    1500
 

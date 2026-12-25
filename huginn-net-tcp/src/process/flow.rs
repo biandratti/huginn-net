@@ -4,7 +4,7 @@ use crate::mtu;
 #[cfg(feature = "mtu")]
 use crate::mtu::ObservableMtu;
 #[cfg(feature = "uptime")]
-use crate::output::UptimeRole;
+use crate::output::HostRole;
 use crate::process::ConnectionTracker;
 #[cfg(any(feature = "syn-ack", feature = "mtu"))]
 use crate::process::flow_state::{FlowKey, SynAckDisposition};
@@ -43,7 +43,9 @@ pub struct ObservableTCPPackage {
     #[cfg(feature = "syn-ack")]
     pub tcp_response: Option<ObservableTcp>,
     #[cfg(feature = "mtu")]
-    pub mtu: Option<ObservableMtu>,
+    pub client_mtu: Option<ObservableMtu>,
+    #[cfg(feature = "mtu")]
+    pub server_mtu: Option<ObservableMtu>,
     #[cfg(feature = "uptime")]
     pub client_uptime: Option<ObservableUptime>,
     #[cfg(feature = "uptime")]
@@ -59,7 +61,9 @@ impl ObservableTCPPackage {
             #[cfg(feature = "syn-ack")]
             tcp_response: None,
             #[cfg(feature = "mtu")]
-            mtu: None,
+            client_mtu: None,
+            #[cfg(feature = "mtu")]
+            server_mtu: None,
             #[cfg(feature = "uptime")]
             client_uptime: None,
             #[cfg(feature = "uptime")]
@@ -344,8 +348,8 @@ fn visit_tcp(
                 _ => timestamps.uptime(&sender, timestamp),
             };
             match uptime {
-                Some((UptimeRole::Client, uptime)) => (Some(uptime), None),
-                Some((UptimeRole::Server, uptime)) => (None, Some(uptime)),
+                Some((HostRole::Client, uptime)) => (Some(uptime), None),
+                Some((HostRole::Server, uptime)) => (None, Some(uptime)),
                 None => (None, None),
             }
         }
@@ -382,10 +386,16 @@ fn visit_tcp(
 
     // Each side announces its MSS once, in the handshake.
     #[cfg(feature = "mtu")]
-    let mtu = options
-        .mss
-        .filter(|_| tcp_type == SYN || matches!(syn_ack, Some(SynAckDisposition::First { .. })))
-        .and_then(|mss| mtu::mtu_from_mss(ip.version, mss));
+    let (client_mtu, server_mtu) = {
+        let mtu = options
+            .mss
+            .and_then(|mss| mtu::mtu_from_mss(ip.version, mss));
+        match (tcp_type, &syn_ack) {
+            (SYN, _) => (mtu, None),
+            (_, Some(SynAckDisposition::First { .. })) => (None, mtu),
+            _ => (None, None),
+        }
+    };
 
     // (request, response): a SYN fills the first, a SYN+ACK the second.
     #[cfg(any(feature = "syn", feature = "syn-ack"))]
@@ -426,7 +436,9 @@ fn visit_tcp(
         #[cfg(feature = "syn-ack")]
         tcp_response: fingerprint.1,
         #[cfg(feature = "mtu")]
-        mtu,
+        client_mtu,
+        #[cfg(feature = "mtu")]
+        server_mtu,
         #[cfg(feature = "uptime")]
         client_uptime,
         #[cfg(feature = "uptime")]

@@ -16,7 +16,7 @@
 //! | `db` | No | Pulls in [`huginn_net_db`] and enables p0f signature matching for TCP and HTTP. Combine with any `tcp-*` / `http-*` for label-producing builds; omit for an observation-only build (e.g. JA4-only or downstream consumers that bring their own matcher implementation). |
 //! | `tcp-syn` | No | Pass-through for `huginn-net-tcp/syn`: TCP SYN fingerprinting (`FingerprintResult::tcp_syn`). |
 //! | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
-//! | `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU detection (`FingerprintResult::tcp_mtu`). |
+//! | `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU of both client and server (`FingerprintResult::tcp_client_mtu` / `tcp_server_mtu`). |
 //! | `tcp-uptime` | No | Pass-through for `huginn-net-tcp/uptime`: uptime estimation for both client and server (`FingerprintResult::tcp_client_uptime` / `tcp_server_uptime`). |
 //! | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_request`, [`HttpRequestOutput`], [`Browser`], [`BrowserQualityMatched`], [`UaOsAgreement`]). |
 //! | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, [`HttpResponseOutput`], [`WebServer`], [`WebServerQualityMatched`]). |
@@ -72,20 +72,22 @@ pub use stats::{HuginnNetStats, HuginnNetStatsHandle};
 #[cfg(feature = "db")]
 pub use huginn_net_db::{Database, Label, db_matching_trait};
 
+#[cfg(any(feature = "tcp-mtu", feature = "tcp-uptime"))]
+pub use huginn_net_tcp::output::HostRole;
 #[cfg(any(feature = "tcp-syn", feature = "tcp-syn-ack"))]
 pub use huginn_net_tcp::output::OSQualityMatched;
 #[cfg(feature = "tcp-syn-ack")]
 pub use huginn_net_tcp::output::SynAckTCPOutput;
 #[cfg(feature = "tcp-syn")]
 pub use huginn_net_tcp::output::SynTCPOutput;
+#[cfg(feature = "tcp-uptime")]
+pub use huginn_net_tcp::output::UptimeOutput;
 #[cfg(feature = "tcp-mtu")]
 pub use huginn_net_tcp::output::{MTUOutput, MTUQualityMatched};
 pub use huginn_net_tcp::output::{
     MatchQuality as TcpMatchQuality, MatchRank as TcpMatchRank, OperativeSystem,
     OsKind as TcpOsKind,
 };
-#[cfg(feature = "tcp-uptime")]
-pub use huginn_net_tcp::output::{UptimeOutput, UptimeRole};
 pub use huginn_net_tcp::tcp;
 pub use huginn_net_tcp::tcp::Ttl;
 

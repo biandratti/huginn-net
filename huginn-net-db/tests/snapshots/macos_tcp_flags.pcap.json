@@ -22,10 +22,11 @@
           "raw_signature": "4:64+0:0:1460:65535,6:mss,nop,ws,nop,nop,ts,sok,eol+1:df,ecn:0"
         },
         "syn_ack": null,
-        "mtu": {
+        "client_mtu": {
           "link_type": "MTUQualityMatched { link: Some(\"Ethernet or modem\"), quality: Matched(Specific) }",
           "raw_mtu": 1500
         },
+        "server_mtu": null,
         "client_uptime": null,
         "server_uptime": null
       }
@@ -48,7 +49,8 @@
           "quality": "NotMatched",
           "raw_signature": "4:63+1:0:1134:mss*45,8:mss,sok,ts,nop,ws:df,ecn:0"
         },
-        "mtu": {
+        "client_mtu": null,
+        "server_mtu": {
           "link_type": "MTUQualityMatched { link: None, quality: NotMatched }",
           "raw_mtu": 1174
         },
@@ -68,7 +70,8 @@
       "tcp_analysis": {
         "syn": null,
         "syn_ack": null,
-        "mtu": null,
+        "client_mtu": null,
+        "server_mtu": null,
         "client_uptime": {
           "uptime_days": 23,
           "uptime_hours": 7,
@@ -91,7 +94,8 @@
       "tcp_analysis": {
         "syn": null,
         "syn_ack": null,
-        "mtu": null,
+        "client_mtu": null,
+        "server_mtu": null,
         "client_uptime": null,
         "server_uptime": {
           "uptime_days": 23,
