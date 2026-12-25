@@ -10,11 +10,16 @@ struct PcapSnapshot {
     pcap_file: String,
     pcap_path: String,
     expected_connections: usize,
+    /// ClientHellos that cannot be read. None, if the snapshot does not say it.
+    #[serde(default)]
+    expected_errors: u64,
     connections: Vec<ConnectionSnapshot>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 struct ConnectionSnapshot {
+    /// What is special in it.
+    case: Option<String>,
     source: EndpointSnapshot,
     destination: EndpointSnapshot,
     tls: TlsSnapshot,
@@ -29,8 +34,8 @@ struct EndpointSnapshot {
 #[derive(Debug, Deserialize, Serialize)]
 struct TlsSnapshot {
     version: String,
-    sni: String,
-    alpn: String,
+    sni: Option<String>,
+    alpn: Option<String>,
     cipher_suites_count: usize,
     extensions_count: usize,
     has_signature_algorithms: bool,
@@ -59,10 +64,12 @@ fn load_snapshot(pcap_file: &str) -> PcapSnapshot {
         .unwrap_or_else(|e| panic!("Failed to parse snapshot JSON: {e}"))
 }
 
-fn analyze_pcap_file(pcap_path: &str) -> Vec<TlsClientOutput> {
+/// The results of a capture, and how many packets gave an error.
+fn analyze_pcap_file(pcap_path: &str) -> (Vec<TlsClientOutput>, u64) {
     assert!(Path::new(pcap_path).exists(), "PCAP file must exist: {pcap_path}");
 
     let mut analyzer = HuginnNetTls::new(10000);
+    let stats = analyzer.stats();
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
 
     let pcap_file = pcap_path.to_string();
@@ -83,7 +90,7 @@ fn analyze_pcap_file(pcap_path: &str) -> Vec<TlsClientOutput> {
         }
     }
 
-    results
+    (results, stats.snapshot().errors)
 }
 
 fn assert_connection_matches_snapshot(
@@ -125,15 +132,10 @@ fn assert_connection_matches_snapshot(
         "Connection {connection_index}: TLS version mismatch"
     );
 
-    assert_eq!(
-        actual.sig.sni,
-        Some(expected.tls.sni.clone()),
-        "Connection {connection_index}: SNI mismatch"
-    );
+    assert_eq!(actual.sig.sni, expected.tls.sni, "Connection {connection_index}: SNI mismatch");
 
     assert_eq!(
-        actual.sig.alpn,
-        Some(expected.tls.alpn.clone()),
+        actual.sig.alpn, expected.tls.alpn,
         "Connection {connection_index}: ALPN mismatch"
     );
 
@@ -252,7 +254,8 @@ fn assert_connection_matches_snapshot(
 /// Golden test: compares PCAP analysis output against known-good JSON snapshots
 fn test_pcap_with_snapshot(pcap_file: &str) {
     let snapshot = load_snapshot(pcap_file);
-    let results = analyze_pcap_file(&snapshot.pcap_path);
+    let (results, errors) = analyze_pcap_file(&snapshot.pcap_path);
+    assert_eq!(errors, snapshot.expected_errors, "Errors in {pcap_file}");
 
     assert_eq!(
         results.len(),
@@ -264,6 +267,9 @@ fn test_pcap_with_snapshot(pcap_file: &str) {
     );
 
     for (i, (actual, expected)) in results.iter().zip(snapshot.connections.iter()).enumerate() {
+        if let Some(case) = &expected.case {
+            println!("Connection {i}: {case}");
+        }
         assert_connection_matches_snapshot(actual, expected, i);
     }
 }
@@ -271,6 +277,23 @@ fn test_pcap_with_snapshot(pcap_file: &str) {
 #[test]
 fn test_golden_sigalg_grease_pcap() {
     test_pcap_with_snapshot("sigalg-grease.pcap");
+}
+
+/// From the captures of the JA4 repository of FoxIO, converted from pcapng. The first ALPN value is
+/// the bytes `ba ad`, so JA4 takes it in hexadecimal: `bd`, as the specification says and tshark
+/// gives. The tools of FoxIO still give `99`.
+#[test]
+fn test_golden_non_ascii_alpn_pcap() {
+    test_pcap_with_snapshot("tls-non-ascii-alpn.pcap");
+}
+
+/// Not real traffic: ClientHellos made by hand, one connection for each case (`case` in the
+/// snapshot), and the last three are broken. The expected values are computed from the text of the
+/// JA4 specification, not copied from our output. tshark 4.2.2 gives the same JA4, but for the ALPN
+/// `h2-`, where it does not follow the specification.
+#[test]
+fn test_golden_rare_client_hellos_pcap() {
+    test_pcap_with_snapshot("tls-rare-client-hellos.pcap");
 }
 
 #[test]
@@ -298,7 +321,7 @@ fn test_pcap_group_yields_single_ja4_s1() {
     use std::collections::{BTreeMap, BTreeSet};
 
     let snapshot = load_snapshot("macos_safari_tls_extensions.pcap");
-    let results = analyze_pcap_file(&snapshot.pcap_path);
+    let (results, _) = analyze_pcap_file(&snapshot.pcap_path);
     assert!(results.len() > 1, "need several hellos to group");
 
     let mut groups: BTreeMap<(String, String, String), Vec<&TlsClientOutput>> = BTreeMap::new();
@@ -360,7 +383,7 @@ fn analyze_pcap_with(pcap_path: &str, analyzer: HuginnNetTls) -> Vec<TlsClientOu
 #[test]
 fn test_analyzer_s1_excluded_extensions_widens_denylist() {
     let snapshot = load_snapshot("macos_safari_tls_extensions.pcap");
-    let canonical = analyze_pcap_file(&snapshot.pcap_path);
+    let (canonical, _) = analyze_pcap_file(&snapshot.pcap_path);
     let empty_excluded = analyze_pcap_with(
         &snapshot.pcap_path,
         HuginnNetTls::new(10000).with_s1_excluded_extensions([]),
