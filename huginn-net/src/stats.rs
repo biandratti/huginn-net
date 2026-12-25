@@ -24,7 +24,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HuginnNetStats {
-    /// TCP statistics; results `syn`, `syn_ack`, `mtu`, `uptime`.
+    /// TCP statistics; results `syn`, `syn_ack`, `client_mtu`, `server_mtu`, `client_uptime`,
+    /// `server_uptime`.
     pub tcp: Option<AnalyzerStats>,
     /// HTTP statistics; results `request`, `response`.
     pub http: Option<AnalyzerStats>,
@@ -197,16 +198,20 @@ impl ResultKinds {
             note(&mut kinds.tcp, TCP, "syn_ack");
         }
         #[cfg(feature = "tcp-mtu")]
-        for mtu in [&result.tcp_client_mtu, &result.tcp_server_mtu] {
-            if mtu.is_some() {
-                note(&mut kinds.tcp, TCP, "mtu");
-            }
+        if result.tcp_client_mtu.is_some() {
+            note(&mut kinds.tcp, TCP, "client_mtu");
+        }
+        #[cfg(feature = "tcp-mtu")]
+        if result.tcp_server_mtu.is_some() {
+            note(&mut kinds.tcp, TCP, "server_mtu");
         }
         #[cfg(feature = "tcp-uptime")]
-        for uptime in [&result.tcp_client_uptime, &result.tcp_server_uptime] {
-            if uptime.is_some() {
-                note(&mut kinds.tcp, TCP, "uptime");
-            }
+        if result.tcp_client_uptime.is_some() {
+            note(&mut kinds.tcp, TCP, "client_uptime");
+        }
+        #[cfg(feature = "tcp-uptime")]
+        if result.tcp_server_uptime.is_some() {
+            note(&mut kinds.tcp, TCP, "server_uptime");
         }
         #[cfg(feature = "http-p0f-request")]
         if result.http_request.is_some() {

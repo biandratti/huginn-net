@@ -178,7 +178,7 @@ The table, built from `stats().snapshot().metrics()` (the same values a Promethe
 ```
 ── stats · 00:00:31 · parallel, 4 workers ──────────────────────────────────────────────
         PROCESSED     RATE    IGNORED  FILTERED  ERRORS  DROPPED  DISCARDED  QUEUED   RESULTS
-TCP        48,000  16.0K/s      9,000         0       3       12          0       6   SYN 600  SYNACK 132  MTU 732  UPTIME 1,440
+TCP        48,000  16.0K/s      9,000         0       3       12          0       6   SYN 600  SYNACK 132  MTU-CLIENT 600  MTU-SERVER 132  UPTIME-CLIENT 410  UPTIME-SERVER 98
   w0        4,800   1.6K/s          0         0       0        0          0       0
   w1        9,600   3.2K/s          0         0       0        0          0       1
   w2       14,400   4.8K/s          0         0       3        0          0       2
@@ -194,7 +194,7 @@ TCP        48,000  16.0K/s      9,000         0       3       12          0     
 The log lines keep the text form:
 
 ```
-tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=2 uptime=2]
+tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 In parallel mode the line goes on with the pool (`dispatched`, `dropped`, `discarded`) and one line per worker (`queued`, ...).

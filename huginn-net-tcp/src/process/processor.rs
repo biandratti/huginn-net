@@ -44,9 +44,13 @@ impl Processor for TcpPacketProcessor {
         #[cfg(feature = "syn-ack")]
         "syn_ack",
         #[cfg(feature = "mtu")]
-        "mtu",
+        "client_mtu",
+        #[cfg(feature = "mtu")]
+        "server_mtu",
         #[cfg(feature = "uptime")]
-        "uptime",
+        "client_uptime",
+        #[cfg(feature = "uptime")]
+        "server_uptime",
     ];
 
     fn process(&mut self, packet: &Frame) -> Result<Outcome<TcpAnalysisResult>, HuginnNetTcpError> {
@@ -91,21 +95,23 @@ impl Processor for TcpPacketProcessor {
             feature = "uptime"
         )))]
         let _ = output;
-        // One count per `RESULT_KINDS` entry, in the same order.
-        let counts = [
+        // One per `RESULT_KINDS` entry, in the same order.
+        let present = [
             #[cfg(feature = "syn")]
-            usize::from(output.syn.is_some()),
+            output.syn.is_some(),
             #[cfg(feature = "syn-ack")]
-            usize::from(output.syn_ack.is_some()),
+            output.syn_ack.is_some(),
             #[cfg(feature = "mtu")]
-            usize::from(output.client_mtu.is_some())
-                .saturating_add(usize::from(output.server_mtu.is_some())),
+            output.client_mtu.is_some(),
+            #[cfg(feature = "mtu")]
+            output.server_mtu.is_some(),
             #[cfg(feature = "uptime")]
-            usize::from(output.client_uptime.is_some())
-                .saturating_add(usize::from(output.server_uptime.is_some())),
+            output.client_uptime.is_some(),
+            #[cfg(feature = "uptime")]
+            output.server_uptime.is_some(),
         ];
-        for (index, count) in counts.into_iter().enumerate() {
-            for _ in 0..count {
+        for (index, present) in present.into_iter().enumerate() {
+            if present {
                 kind(index);
             }
         }

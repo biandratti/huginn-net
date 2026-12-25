@@ -87,12 +87,10 @@ fn assert_results_match(stats: &HuginnNetStats, results: &[FingerprintResult]) {
     let tcp = block(&stats.tcp, "tcp");
     assert_eq!(kind(tcp, "syn"), sent(results, |r| r.tcp_syn.is_some()));
     assert_eq!(kind(tcp, "syn_ack"), sent(results, |r| r.tcp_syn_ack.is_some()));
-    let mtu = sent(results, |r| r.tcp_client_mtu.is_some())
-        .saturating_add(sent(results, |r| r.tcp_server_mtu.is_some()));
-    assert_eq!(kind(tcp, "mtu"), mtu);
-    let uptime = sent(results, |r| r.tcp_client_uptime.is_some())
-        .saturating_add(sent(results, |r| r.tcp_server_uptime.is_some()));
-    assert_eq!(kind(tcp, "uptime"), uptime);
+    assert_eq!(kind(tcp, "client_mtu"), sent(results, |r| r.tcp_client_mtu.is_some()));
+    assert_eq!(kind(tcp, "server_mtu"), sent(results, |r| r.tcp_server_mtu.is_some()));
+    assert_eq!(kind(tcp, "client_uptime"), sent(results, |r| r.tcp_client_uptime.is_some()));
+    assert_eq!(kind(tcp, "server_uptime"), sent(results, |r| r.tcp_server_uptime.is_some()));
     let http = block(&stats.http, "http");
     assert_eq!(kind(http, "request"), sent(results, |r| r.http_request.is_some()));
     assert_eq!(kind(http, "response"), sent(results, |r| r.http_response.is_some()));

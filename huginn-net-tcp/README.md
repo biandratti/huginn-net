@@ -241,7 +241,7 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=2 uptime=2]
+// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
