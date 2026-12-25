@@ -4,7 +4,6 @@ use super::config::ParallelConfig;
 use crate::shared::link::Frame;
 use crate::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
 use std::fmt;
-use std::num::NonZeroUsize;
 use std::sync::{Arc, mpsc};
 use tracing::debug;
 
@@ -36,8 +35,13 @@ pub trait Processor: Send + 'static {
     /// Calls `kind` with the [`Self::RESULT_KINDS`] index of each kind in `output`.
     fn kinds(output: &Self::Output, kind: impl FnMut(usize));
 
-    /// Worker for `packet`, taken modulo `workers`. Must be the same for every packet of a flow.
-    fn route(packet: &Frame, workers: NonZeroUsize) -> usize;
+    /// Whether `packet` can give a result. The others, such as UDP, are ignored: counted, but not
+    /// processed.
+    fn accepts(packet: &Frame) -> bool;
+
+    /// Number that picks the worker, taken modulo the workers. The same for every packet of a
+    /// flow. `None` exactly for the packets that [`Self::accepts`] rejects.
+    fn route(packet: &Frame) -> Option<usize>;
 }
 
 impl Counters {

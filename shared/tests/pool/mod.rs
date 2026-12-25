@@ -29,10 +29,14 @@ fn assert_accounted(stats: &AnalyzerStats) {
         .as_ref()
         .map_or((0, 0), |p| (p.dropped, p.discarded));
     let accounted = stats
-        .processed
+        .ignored
+        .saturating_add(stats.processed)
         .saturating_add(dropped)
         .saturating_add(discarded);
-    assert_eq!(stats.packets, accounted, "packets != processed + dropped + discarded: {stats}");
+    assert_eq!(
+        stats.packets, accounted,
+        "packets != ignored + processed + dropped + discarded: {stats}"
+    );
     if let Some(pool) = &stats.pool {
         for w in &pool.workers {
             assert_eq!(w.queued, 0, "worker {} still has queued packets", w.id);

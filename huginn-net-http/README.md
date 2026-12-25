@@ -46,6 +46,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 
 ### What is read of each connection
 
+- **Only TCP.** HTTP/3 runs over QUIC (UDP): its packets are counted as `ignored`.
 - **The first request and the first response.** Later ones on the same connection (keep-alive, HTTP/2 streams) are not reported.
 - **Only if the capture sees the client's SYN.** It tells the client from the server and where the data starts, so connections already open when the capture starts are not read.
 
@@ -298,12 +299,12 @@ connections, and nothing more with the single connection of the benchmark pcap
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// http: packets=16 processed=16 filtered=0 errors=0 results[request=1 response=1]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[request=1 response=1]
 ```
 
-The snapshot counts packets (`processed`, `filtered`, `errors`) and the results sent, per kind. In
-parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and `discarded` (left in
-the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
+The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
+sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
+`discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
 ### Stopping

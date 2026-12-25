@@ -2,7 +2,7 @@
 
 use super::{LONG, assert_accounted, assert_invalid_input, counts, parallel};
 use crate::cases::support::{
-    ERROR, FILTERED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet, source,
+    ERROR, FILTERED, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet, source,
 };
 use crate::lib::shared::link::Frame;
 use crate::lib::shared::pool::run;
@@ -79,6 +79,34 @@ fn test_parallel_run_processes_every_packet() {
         assert_eq!(counts(&w.results), vec![("a", 200), ("b", 100)], "worker {}", w.id);
     }
     assert_eq!(rx.try_iter().count(), 400);
+}
+
+/// Ignored packets are counted the same in both modes, and never reach a worker.
+#[test]
+fn test_ignored_packets_are_counted_but_not_processed() {
+    for parallel_config in [None, Some(parallel(2, 1000))] {
+        let (tx, rx) = mpsc::channel();
+        let counters = Counters::for_processor::<TestProcessor>(parallel_config.as_ref());
+        let packets = vec![packet(IGNORED, RESULT_A), packet(0, RESULT_A), packet(IGNORED, ERROR)];
+        run(
+            source(packets),
+            None,
+            &shutdown(LONG),
+            parallel_config.as_ref(),
+            TestProcessor::new,
+            &tx,
+            &counters,
+        )
+        .unwrap_or_else(|e| panic!("run failed: {e}"));
+
+        let stats = counters.snapshot();
+        assert_accounted(&stats);
+        assert_eq!((stats.packets, stats.ignored, stats.processed, stats.errors), (3, 2, 1, 0));
+        if let Some(pool) = &stats.pool {
+            assert_eq!((pool.dispatched, pool.dropped), (1, 0));
+        }
+        assert_eq!(rx.try_iter().count(), 1);
+    }
 }
 
 /// A worker panic makes the run fail instead of returning `Ok` with packets missing.

@@ -186,12 +186,12 @@ one
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tls: packets=37 processed=37 filtered=0 errors=0 results[client_hello=1]
+// tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 results[client_hello=1]
 ```
 
-The snapshot counts packets (`processed`, `filtered`, `errors`) and the results sent, per kind. In
-parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and `discarded` (left in
-the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
+The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
+sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
+`discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
 ### Stopping

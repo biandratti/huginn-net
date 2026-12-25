@@ -28,10 +28,9 @@ fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Frame {
     Frame::new(LinkType::Ethernet, packet)
 }
 
+/// Worker index of a TCP packet.
 fn route(packet: &Frame) -> usize {
-    HttpPacketProcessor::route(packet, WORKERS)
-        .checked_rem(WORKERS.get())
-        .unwrap_or(0)
+    HttpPacketProcessor::route(packet).unwrap_or_else(|| panic!("no route")) % WORKERS
 }
 
 #[test]

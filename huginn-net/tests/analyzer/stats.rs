@@ -192,7 +192,8 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
 
     assert!(results.is_empty());
     for block in stats.protocols() {
-        assert_eq!(block.processed, 2, "{}", block.protocol);
+        assert_eq!((block.packets, block.ignored), (2, 1), "{}", block.protocol);
+        assert_eq!(block.processed, 1, "{}", block.protocol);
         assert_eq!(block.errors, 1, "{}", block.protocol);
     }
 }
@@ -333,7 +334,6 @@ fn test_blocks_match_the_protocol_crates() {
     assert_eq!(block(&stats.http, "http").to_string(), http.stats().snapshot().to_string());
     assert_eq!(block(&stats.tls, "tls").to_string(), tls.stats().snapshot().to_string());
     // Not the results: uptime depends on the clock.
-    let counts =
-        |stats: &AnalyzerStats| (stats.packets, stats.processed, stats.filtered, stats.errors);
+    let counts = |s: &AnalyzerStats| (s.packets, s.ignored, s.processed, s.filtered, s.errors);
     assert_eq!(counts(block(&stats.tcp, "tcp")), counts(&tcp.stats().snapshot()));
 }

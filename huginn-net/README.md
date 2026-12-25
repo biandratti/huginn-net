@@ -17,6 +17,8 @@
 
 This is the main orchestrator crate that combines all protocol analyzers into a unified interface.
 
+Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored`.
+
 ## Why choose huginn-net?
 
 - **No third-party tools** - No tshark, wireshark, or external tools required
@@ -255,9 +257,9 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=16 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
-// http: packets=16 processed=16 filtered=0 errors=0 results[request=1 response=1]
-// tls: packets=16 processed=16 filtered=0 errors=0 results[client_hello=0]
+// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[request=1 response=1]
+// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[client_hello=0]
 ```
 
 One block per enabled protocol, with the same counters as that protocol's crate. To export them,

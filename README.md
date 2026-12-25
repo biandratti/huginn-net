@@ -39,6 +39,8 @@ Passive fingerprinting infers information about remote hosts without sending any
 | **HTTP** | HTTP/1 headers (User-Agent, language) and HTTP/2 (Akamai) |
 | **TCP** | OS fingerprint, p0f-style |
 
+Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored`.
+
 
 ## Crates
 

@@ -20,6 +20,12 @@ const fn counter(name: &'static str, description: &'static str, unit: &'static s
     Descriptor { name, description, unit, monotonic: true }
 }
 
+/// `huginn_net.packets.ignored`
+pub const PACKETS_IGNORED: Descriptor = counter(
+    "huginn_net.packets.ignored",
+    "Packets of a protocol that is not read",
+    "{packet}",
+);
 /// `huginn_net.packets.processed`
 pub const PACKETS_PROCESSED: Descriptor = counter(
     "huginn_net.packets.processed",
@@ -60,6 +66,7 @@ pub const RESULTS: Descriptor =
 
 /// Every metric [`AnalyzerStats::metrics`] can report.
 pub const CATALOG: &[Descriptor] = &[
+    PACKETS_IGNORED,
     PACKETS_PROCESSED,
     PACKETS_FILTERED,
     PACKETS_ERRORS,
@@ -84,7 +91,7 @@ pub struct Metric {
     pub monotonic: bool,
     /// Attribute: `tcp`, `http` or `tls`.
     pub protocol: &'static str,
-    /// Attribute: worker index, `None` in sequential mode.
+    /// Attribute: worker index, `None` in sequential mode and for `huginn_net.packets.ignored`.
     pub worker: Option<usize>,
     /// Attribute: result kind, only for `huginn_net.results`.
     pub result: Option<&'static str>,
@@ -94,6 +101,7 @@ pub struct Metric {
 
 impl AnalyzerStats {
     /// Every catalog value: per worker in parallel mode, analyzer totals in sequential mode.
+    /// Ignored packets reach no worker, so they are always a total.
     /// Pool totals are left to the backend.
     pub fn metrics(&self) -> impl Iterator<Item = Metric> {
         let protocol = self.protocol;
@@ -110,6 +118,7 @@ impl AnalyzerStats {
                 value,
             });
         };
+        push(&PACKETS_IGNORED, None, None, self.ignored);
         match &self.pool {
             Some(pool) => {
                 for w in &pool.workers {

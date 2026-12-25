@@ -35,7 +35,7 @@ pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
             read
         }
         None => {
-            let counters = match counters.worker(0) {
+            let work = match counters.worker(0) {
                 Some(block) if !counters.is_parallel() => &block.work,
                 _ => {
                     return Err(io::Error::new(
@@ -47,7 +47,11 @@ pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
             };
             let mut processor = make();
             run_capture(source, cancel, shutdown.drain_delay, |packet| {
-                process_one(&mut processor, &packet, results, counters)
+                if !P::accepts(&packet) {
+                    counters.ignored().incr();
+                    return true;
+                }
+                process_one(&mut processor, &packet, results, work)
             })
         }
     }

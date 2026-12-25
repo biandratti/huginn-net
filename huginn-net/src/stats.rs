@@ -1,7 +1,7 @@
 //! Analyzer statistics, one block per protocol.
 //!
-//! Each enabled protocol is counted as its own crate's analyzer would count it: every packet is
-//! `processed` once per protocol, and each result counts under its protocol. Blocks are
+//! Each enabled protocol is counted as its own crate's analyzer would count it: every TCP packet
+//! is `processed` once per protocol, and each result counts under its protocol. Blocks are
 //! [`AnalyzerStats`] with `pool` always `None` (sequential).
 //!
 //! Same counters as the protocol crates (catalog in [`huginn_net_tcp::metrics`]): monotonic and
@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// Statistics of a [`HuginnNet`](crate::HuginnNet) analyzer, one block per protocol. `None` for
 /// a protocol disabled in [`AnalysisConfig`].
 ///
-/// An unreadable IP or TCP header is an error for every protocol. A non-TCP packet is processed
-/// and produces nothing. An error in one protocol counts for that protocol only: the others still
+/// An unreadable IP or TCP header is an error for every protocol. A non-TCP packet is
+/// ignored. An error in one protocol counts for that protocol only: the others still
 /// process the packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -121,6 +121,12 @@ impl ProtocolCounters {
             tcp: handle(&self.tcp),
             http: handle(&self.http),
             tls: handle(&self.tls),
+        }
+    }
+
+    pub(crate) fn ignored(&self) {
+        for counters in [&self.tcp, &self.http, &self.tls].into_iter().flatten() {
+            counters.ignored().incr();
         }
     }
 

@@ -8,8 +8,11 @@ use std::fmt;
 pub struct AnalyzerStats {
     /// `tcp`, `http` or `tls`.
     pub protocol: &'static str,
-    /// Packets read. After a run, equals `processed + dropped + discarded`.
+    /// Packets read. After a run, equals `ignored + processed + dropped + discarded`.
     pub packets: u64,
+    /// Packets of a protocol that the analyzer does not read: today, all but TCP. Neither processed
+    /// nor queued to a worker.
+    pub ignored: u64,
     /// Packets that went through processing.
     pub processed: u64,
     /// Processed packets rejected by the raw filter.
@@ -84,8 +87,8 @@ impl fmt::Display for AnalyzerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: packets={} processed={} filtered={} errors={}",
-            self.protocol, self.packets, self.processed, self.filtered, self.errors
+            "{}: packets={} ignored={} processed={} filtered={} errors={}",
+            self.protocol, self.packets, self.ignored, self.processed, self.filtered, self.errors
         )?;
         write_results(f, &self.results)?;
         if let Some(pool) = &self.pool {

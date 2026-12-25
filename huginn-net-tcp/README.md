@@ -239,12 +239,12 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=43 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
 ```
 
-The snapshot counts packets (`processed`, `filtered`, `errors`) and the results sent, per kind. In
-parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and `discarded` (left in
-the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
+The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
+sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
+`discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
 ### Stopping
