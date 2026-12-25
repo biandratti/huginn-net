@@ -1,11 +1,13 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_db::{Database, SharedTcpSignatureMatcher, TcpSignatureMatcher};
 use huginn_net_tcp::matcher_api::TcpMatcher;
+use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
 use huginn_net_tcp::{
     ConnectionTracker, TcpPacketProcessor, process_ipv4_packet, process_ipv6_packet,
 };
+use std::hint::black_box;
 use std::sync::Arc;
 
 fn shared_matcher(db: Arc<Database>) -> Arc<dyn TcpMatcher + Send + Sync> {
@@ -329,18 +331,19 @@ fn generate_final_report(_c: &mut Criterion) {
     println!();
 }
 
-fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Frame>, Box<dyn Error>> {
     let file = File::open(pcap_path)?;
     let mut pcap_reader = PcapReader::new(file)?;
+    let link = LinkType::from_pcap(pcap_reader.header().datalink)?;
     let mut packets = Vec::new();
     while let Some(pkt) = pcap_reader.next_packet() {
-        packets.push(pkt?.data().into());
+        packets.push(Frame::new(link, pkt?.data().into()));
     }
     Ok(packets)
 }
 
 /// Load packets from PCAP and repeat them for stable benchmarking
-fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Frame>, Box<dyn Error>> {
     let packets = load_packets_from_pcap(pcap_path)?;
     if packets.is_empty() {
         return Ok(packets);
@@ -357,11 +360,11 @@ fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Vec<u8>>,
 
 /// Process a packet using the public TCP API
 fn process_tcp_packet(
-    packet: &[u8],
+    packet: &Frame,
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Option<huginn_net_tcp::TcpAnalysisResult> {
-    match huginn_net_tcp::packet_parser::parse_packet(packet) {
+    match huginn_net_tcp::packet_parser::parse_packet(&packet.data, packet.link) {
         huginn_net_tcp::packet_parser::IpPacket::Ipv4(ipv4) => {
             process_ipv4_packet(&ipv4, connection_tracker, matcher).ok()
         }
@@ -469,7 +472,7 @@ fn bench_tcp_os_fingerprinting(c: &mut Criterion) {
     group.bench_function("tcp_packet_parsing", |b| {
         b.iter(|| {
             for packet in packets.iter() {
-                let _ = huginn_net_tcp::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tcp::packet_parser::parse_packet(&packet.data, packet.link));
             }
         })
     });
@@ -501,7 +504,7 @@ fn bench_tcp_os_fingerprinting(c: &mut Criterion) {
     let parsing_time = measure_average_time(
         || {
             for packet in packets.iter() {
-                let _ = huginn_net_tcp::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tcp::packet_parser::parse_packet(&packet.data, packet.link));
             }
         },
         10,
@@ -814,7 +817,7 @@ fn bench_tcp_processing_overhead(c: &mut Criterion) {
     group.bench_function("minimal_processing", |b| {
         b.iter(|| {
             for packet in packets.iter() {
-                let _ = huginn_net_tcp::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tcp::packet_parser::parse_packet(&packet.data, packet.link));
             }
         })
     });
@@ -863,7 +866,7 @@ fn bench_tcp_processing_overhead(c: &mut Criterion) {
     let minimal_processing_time = measure_average_time(
         || {
             for packet in packets.iter() {
-                let _ = huginn_net_tcp::packet_parser::parse_packet(packet);
+                black_box(huginn_net_tcp::packet_parser::parse_packet(&packet.data, packet.link));
             }
         },
         10,
@@ -921,7 +924,7 @@ fn bench_tcp_processing_overhead(c: &mut Criterion) {
 
 /// Runs `packets` through a pool of `workers` until all are processed. Queues hold the whole
 /// set so nothing is dropped.
-fn run_parallel(workers: usize, packets: &[Vec<u8>], matcher: &Arc<dyn TcpMatcher + Send + Sync>) {
+fn run_parallel(workers: usize, packets: &[Frame], matcher: &Arc<dyn TcpMatcher + Send + Sync>) {
     let config =
         match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {
             Ok(config) => config,

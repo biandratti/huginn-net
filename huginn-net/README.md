@@ -234,6 +234,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](../examples/cli.rs).
 
+### Capture formats
+
+The pcap header says what comes before each IP packet: Ethernet, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_pcap` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
+
 ### Filtering
 
 The library supports packet filtering to reduce processing overhead and focus on specific traffic. Filters can be combined using AND logic (all conditions must match):

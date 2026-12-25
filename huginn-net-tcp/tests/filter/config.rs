@@ -42,6 +42,24 @@ fn test_port_filter_any_port() {
     assert!(!filter.matches(12345, 80));
 }
 
+/// Every port and range counts for both ends, whichever end it was given for.
+#[test]
+fn test_port_filter_any_port_mixes_lists_and_ranges() {
+    let filter = PortFilter::new()
+        .source(53)
+        .destination(443)
+        .source_range(1000..1010)
+        .destination_range(8000..8010)
+        .any_port();
+    for port in [53, 443, 1000, 1009, 8000, 8009] {
+        assert!(filter.matches(port, 9), "source {port}");
+        assert!(filter.matches(9, port), "destination {port}");
+    }
+    for port in [52, 444, 999, 1010, 7999, 8010] {
+        assert!(!filter.matches(port, port), "{port}");
+    }
+}
+
 #[test]
 fn test_port_filter_combined() {
     let filter = PortFilter::new().source(12345).destination(443);

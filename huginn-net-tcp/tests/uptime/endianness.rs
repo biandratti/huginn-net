@@ -1,14 +1,12 @@
 //! TCP timestamps read from packets: big-endian (RFC 7323, 3.2).
 
+use crate::uptime_between;
 use huginn_net_tcp::tcp_process::{ObservableTCPPackage, process_tcp_ipv4};
-use huginn_net_tcp::uptime::check_ts_tcp;
-use huginn_net_tcp::{Connection, ConnectionKey, ConnectionTracker, TcpTimestamp};
+use huginn_net_tcp::{Connection, ConnectionKey, ConnectionTracker};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
 use std::net::{IpAddr, Ipv4Addr};
-use std::time::Duration;
-use ttl_cache::TtlCache;
 
 const CLIENT: (Ipv4Addr, u16) = (Ipv4Addr::new(10, 0, 0, 1), 50000);
 const SERVER: (Ipv4Addr, u16) = (Ipv4Addr::new(10, 0, 0, 2), 80);
@@ -109,15 +107,7 @@ fn test_uptime_from_the_ts_val_of_a_packet() {
     let ts_val = read_ts_val(&tracker, connection(CLIENT, SERVER), true);
     assert_eq!(ts_val, 3_660_000);
 
-    let connection = connection(CLIENT, SERVER);
-    let mut references = TtlCache::new(100);
-    let sent = TcpTimestamp::now(0).recv_time_ms.saturating_sub(10_000);
-    references.insert(
-        ConnectionKey { connection: connection.clone(), is_client: true },
-        TcpTimestamp::new(ts_val.saturating_sub(10_000), sent),
-        Duration::from_secs(60),
-    );
-    let (uptime, _) = check_ts_tcp(&mut references, &connection, true, ts_val);
+    let uptime = uptime_between((ts_val.saturating_sub(10_000), 0), (ts_val, 10_000));
     let uptime = uptime.unwrap_or_else(|| panic!("no uptime"));
     assert_eq!((uptime.days, uptime.hours, uptime.min), (0, 1, 1));
 }

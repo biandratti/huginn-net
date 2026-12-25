@@ -1,6 +1,7 @@
 //! TLS routing through the worker pool.
 
 use huginn_net_tls::TlsPacketProcessor;
+use huginn_net_tls::shared::link::{Frame, LinkType};
 use huginn_net_tls::shared::pool::{ParallelConfig, Processor, WorkerPool};
 use huginn_net_tls::shared::stats::Counters;
 use std::num::NonZeroUsize;
@@ -13,7 +14,7 @@ const WORKERS: NonZeroUsize = match NonZeroUsize::new(4) {
 };
 
 /// Ethernet + IPv4 + TCP packet with no payload.
-fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {
+fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Frame {
     let mut packet = vec![0u8; 54];
     packet[12] = 0x08; // EtherType IPv4
     packet[14] = 0x45; // version 4, IHL 5
@@ -24,10 +25,10 @@ fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {
     packet[34..36].copy_from_slice(&src.1.to_be_bytes());
     packet[36..38].copy_from_slice(&dst.1.to_be_bytes());
     packet[46] = 0x50; // data offset 5
-    packet
+    Frame::new(LinkType::Ethernet, packet)
 }
 
-fn route(packet: &[u8]) -> usize {
+fn route(packet: &Frame) -> usize {
     TlsPacketProcessor::route(packet, WORKERS)
         .checked_rem(WORKERS.get())
         .unwrap_or(0)
@@ -55,7 +56,7 @@ fn test_flows_spread_over_workers() {
 
 #[test]
 fn test_packet_without_flow_goes_to_worker_zero() {
-    assert_eq!(route(&[0u8; 10]), 0);
+    assert_eq!(route(&Frame::new(LinkType::Ethernet, vec![0u8; 10])), 0);
 
     let config = ParallelConfig::new(WORKERS.get()).unwrap_or_else(|e| panic!("config: {e}"));
     let counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
@@ -63,7 +64,7 @@ fn test_packet_without_flow_goes_to_worker_zero() {
     let make = || TlsPacketProcessor::new(1_000, None, Arc::from([]));
     let mut pool =
         WorkerPool::new(&config, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
-    pool.dispatch(vec![0u8; 10]);
+    pool.dispatch(Frame::new(LinkType::Ethernet, vec![0u8; 10]));
     pool.finish(Duration::from_secs(60))
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
 

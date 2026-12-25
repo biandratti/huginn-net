@@ -85,6 +85,7 @@ pub use output::*;
 pub use process::TcpPacketProcessor;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
 pub use shared::filter;
+pub use shared::link::{LinkType, UnsupportedLinkType};
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};

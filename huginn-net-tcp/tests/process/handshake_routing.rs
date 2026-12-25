@@ -1,6 +1,7 @@
 //! The SYN+ACK window can be in units of the client MSS, so the SYN must reach the same worker.
 
 use huginn_net_tcp::TcpPacketProcessor;
+use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, ParallelConfig, Processor, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
 use std::num::NonZeroUsize;
@@ -18,7 +19,7 @@ const SERVER_MSS: u16 = 1460;
 const WINDOW: u16 = 7000;
 
 /// Ethernet + IPv4 + TCP with an MSS option.
-fn frame(src: ([u8; 4], u16), dst: ([u8; 4], u16), flags: u8, window: u16, mss: u16) -> Vec<u8> {
+fn frame(src: ([u8; 4], u16), dst: ([u8; 4], u16), flags: u8, window: u16, mss: u16) -> Frame {
     let mut f = vec![0u8; 58];
     f[12] = 0x08; // EtherType IPv4
     f[14] = 0x45;
@@ -38,10 +39,10 @@ fn frame(src: ([u8; 4], u16), dst: ([u8; 4], u16), flags: u8, window: u16, mss: 
     f[48..50].copy_from_slice(&window.to_be_bytes());
     f[54..56].copy_from_slice(&[2, 4]);
     f[56..58].copy_from_slice(&mss.to_be_bytes());
-    f
+    Frame::new(LinkType::Ethernet, f)
 }
 
-fn handshake(client: [u8; 4]) -> [Vec<u8>; 2] {
+fn handshake(client: [u8; 4]) -> [Frame; 2] {
     [
         frame((client, CLIENT_PORT), (SERVER, SERVER_PORT), SYN, 64240, CLIENT_MSS),
         frame((SERVER, SERVER_PORT), (client, CLIENT_PORT), SYN_ACK, WINDOW, SERVER_MSS),
@@ -58,7 +59,7 @@ fn syn_ack_signature(
         .unwrap_or_else(|| panic!("no SYN+ACK fingerprint"))
 }
 
-fn sequential(packets: &[Vec<u8>]) -> String {
+fn sequential(packets: &[Frame]) -> String {
     let mut processor = TcpPacketProcessor::new(1000, None, None);
     let results = packets.iter().filter_map(|p| match processor.process(p) {
         Ok(Outcome::Result(r)) => Some(r),
@@ -67,7 +68,7 @@ fn sequential(packets: &[Vec<u8>]) -> String {
     syn_ack_signature(results.collect::<Vec<_>>())
 }
 
-fn parallel(packets: &[Vec<u8>], workers: usize) -> String {
+fn parallel(packets: &[Frame], workers: usize) -> String {
     let config = ParallelConfig::new(workers).unwrap_or_else(|e| panic!("invalid config: {e}"));
     let counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
     let (tx, rx) = mpsc::channel();

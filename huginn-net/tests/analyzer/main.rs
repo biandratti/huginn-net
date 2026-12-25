@@ -7,6 +7,7 @@
     feature = "http-p0f-response"
 ))]
 
+mod link_type;
 mod observed_os;
 mod pcap_golden;
 mod runs;

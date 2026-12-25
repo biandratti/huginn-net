@@ -1,6 +1,7 @@
 //! HTTP routing through the worker pool.
 
 use huginn_net_http::HttpPacketProcessor;
+use huginn_net_http::shared::link::{Frame, LinkType};
 use huginn_net_http::shared::pool::{ParallelConfig, Processor, WorkerPool};
 use huginn_net_http::shared::stats::Counters;
 use std::num::NonZeroUsize;
@@ -13,7 +14,7 @@ const WORKERS: NonZeroUsize = match NonZeroUsize::new(4) {
 };
 
 /// Ethernet + IPv4 + TCP packet with no payload.
-fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {
+fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Frame {
     let mut packet = vec![0u8; 54];
     packet[12] = 0x08; // EtherType IPv4
     packet[14] = 0x45; // version 4, IHL 5
@@ -24,10 +25,10 @@ fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {
     packet[34..36].copy_from_slice(&src.1.to_be_bytes());
     packet[36..38].copy_from_slice(&dst.1.to_be_bytes());
     packet[46] = 0x50; // data offset 5
-    packet
+    Frame::new(LinkType::Ethernet, packet)
 }
 
-fn route(packet: &[u8]) -> usize {
+fn route(packet: &Frame) -> usize {
     HttpPacketProcessor::route(packet, WORKERS)
         .checked_rem(WORKERS.get())
         .unwrap_or(0)

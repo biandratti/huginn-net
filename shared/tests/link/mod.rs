@@ -1,0 +1,244 @@
+//! Link layer tests: where each capture type places the IP packet.
+
+use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, TcpEndpoints, parse_packet};
+use crate::lib::shared::shutdown::CAPTURE_POLL_INTERVAL;
+use pcap_file::DataLink;
+use pnet::datalink::{DataLinkReceiver, NetworkInterface};
+use std::collections::VecDeque;
+use std::io;
+use std::time::Instant;
+
+/// IPv4 + TCP ports, from `src`.
+fn ipv4(src: [u8; 4]) -> Vec<u8> {
+    let mut packet = vec![0u8; 40];
+    packet[0] = 0x45;
+    packet[9] = 6;
+    packet[12..16].copy_from_slice(&src);
+    packet
+}
+
+/// IPv6 + TCP ports.
+fn ipv6() -> Vec<u8> {
+    let mut packet = vec![0u8; 60];
+    packet[0] = 0x60;
+    packet[6] = 6;
+    packet
+}
+
+/// The link header of a frame that carries `ethertype`.
+fn header(link: LinkType, ethertype: [u8; 2]) -> Vec<u8> {
+    let (len, at): (usize, usize) = match link {
+        LinkType::Ethernet => (14, 12),
+        LinkType::LinuxSll => (16, 14),
+        LinkType::LinuxSll2 => (20, 0),
+        other => panic!("{other:?} has no EtherType"),
+    };
+    let mut header = vec![0u8; len];
+    header[at..at.saturating_add(2)].copy_from_slice(&ethertype);
+    header
+}
+
+const WITH_ETHERTYPE: [LinkType; 3] = [LinkType::Ethernet, LinkType::LinuxSll, LinkType::LinuxSll2];
+
+#[test]
+fn test_link_types_of_a_pcap() {
+    let known = [
+        (0, LinkType::Null),
+        (108, LinkType::Null),
+        (1, LinkType::Ethernet),
+        (101, LinkType::RawIp),
+        (228, LinkType::RawIp),
+        (229, LinkType::RawIp),
+        (113, LinkType::LinuxSll),
+        (276, LinkType::LinuxSll2),
+    ];
+    for (number, link) in known {
+        assert_eq!(LinkType::from_pcap(DataLink::from(number)), Ok(link), "{number}");
+    }
+}
+
+/// 802.11 with radiotap: an error, not a capture without results.
+#[test]
+fn test_unsupported_link_type_is_an_error() {
+    match LinkType::from_pcap(DataLink::from(127)) {
+        Err(e) => assert_eq!(e.to_string(), "unsupported pcap link type 127 (IEEE802_11_RADIOTAP)"),
+        Ok(link) => panic!("read as {link:?}"),
+    }
+}
+
+#[test]
+fn test_live_capture_of_an_unknown_interface_is_an_error() {
+    match LiveCapture::open("no-such-interface") {
+        Err(e) => assert_eq!(e.kind(), io::ErrorKind::NotFound),
+        Ok(_) => panic!("opened"),
+    }
+}
+
+/// Gives what a read of the interface returned, one at a time.
+struct Reads {
+    reads: VecDeque<io::Result<Vec<u8>>>,
+    last: Vec<u8>,
+}
+
+impl DataLinkReceiver for Reads {
+    fn next(&mut self) -> io::Result<&[u8]> {
+        self.last = self
+            .reads
+            .pop_front()
+            .unwrap_or_else(|| panic!("read too often"))?;
+        Ok(&self.last)
+    }
+}
+
+fn capture(reads: Vec<io::Result<Vec<u8>>>, exists: bool) -> LiveCapture {
+    let interface = NetworkInterface {
+        name: "test0".to_string(),
+        description: String::new(),
+        index: 1,
+        mac: None,
+        ips: Vec::new(),
+        flags: 0,
+    };
+    let receiver = Reads { reads: reads.into(), last: Vec::new() };
+    LiveCapture::from_parts(Box::new(receiver), &interface, Box::new(move || exists))
+}
+
+/// The error of `pnet` while an interface is down, at once in each read.
+fn down() -> io::Result<Vec<u8>> {
+    Err(io::Error::other("Unexpected poll event"))
+}
+
+#[test]
+fn test_live_capture_waits_while_the_interface_is_down() {
+    let packet = ipv4([10, 0, 0, 1]);
+    let mut capture = capture(vec![down(), down(), Ok(packet.clone())], true);
+    for _ in 0..2 {
+        let start = Instant::now();
+        assert!(matches!(capture.next_frame(), Ok(None)));
+        assert!(start.elapsed() >= CAPTURE_POLL_INTERVAL, "no pause before the next read");
+    }
+    match capture.next_frame() {
+        Ok(Some(frame)) => assert_eq!(*frame.data, *packet),
+        other => panic!("no frame once it is up: {other:?}"),
+    }
+}
+
+#[test]
+fn test_live_capture_ends_when_the_interface_is_gone() {
+    match capture(vec![down()], false).next_frame() {
+        Err(e) => assert_eq!(e.to_string(), "the interface is gone: Unexpected poll event"),
+        Ok(_) => panic!("goes on"),
+    }
+}
+
+/// `pnet` cuts off what does not fit in its buffer, 4096 bytes by default.
+#[test]
+fn test_live_capture_reads_the_largest_ip_packet() {
+    assert!(LiveCapture::config().read_buffer_size >= usize::from(u16::MAX));
+}
+
+#[test]
+fn test_ip_packet_after_an_ethertype() {
+    for link in WITH_ETHERTYPE {
+        for (ethertype, ip) in [([0x08, 0x00], ipv4([10, 0, 0, 1])), ([0x86, 0xDD], ipv6())] {
+            let frame = [header(link, ethertype), ip.clone()].concat();
+            assert_eq!(link.ip_packet(&frame), Some(ip.as_slice()), "{link:?}");
+        }
+    }
+}
+
+/// The address family of IPv6 is 24, 28 or 30 depending on the system, and its byte order that of
+/// the machine that captured.
+#[test]
+fn test_ip_packet_after_an_address_family() {
+    let families = [[2, 0, 0, 0], [0, 0, 0, 2], [24, 0, 0, 0], [28, 0, 0, 0], [30, 0, 0, 0]];
+    for family in families {
+        for ip in [ipv4([10, 0, 0, 1]), ipv6()] {
+            let frame = [family.to_vec(), ip.clone()].concat();
+            assert_eq!(LinkType::Null.ip_packet(&frame), Some(ip.as_slice()), "{family:?}");
+        }
+    }
+}
+
+/// Bytes 12 and 13 of an IPv4 packet are the start of its source address: 8.0.x.x looks like the
+/// EtherType of IPv4.
+#[test]
+fn test_raw_ip_from_8_0_is_not_read_as_ethernet() {
+    let packet = ipv4([8, 0, 1, 1]);
+    assert_eq!(LinkType::RawIp.ip_packet(&packet), Some(packet.as_slice()));
+}
+
+/// The first byte of an Ethernet frame is the destination MAC: 0x45 looks like an IPv4 header.
+#[test]
+fn test_ethernet_without_ip_is_not_read_as_raw_ip() {
+    let mut arp = [header(LinkType::Ethernet, [0x08, 0x06]), vec![0u8; 46]].concat();
+    arp[0] = 0x45;
+    assert_eq!(LinkType::Ethernet.ip_packet(&arp), None);
+    assert!(matches!(parse_packet(&arp, LinkType::Ethernet), IpPacket::None));
+}
+
+#[test]
+fn test_cut_off_frames_have_no_ip_packet() {
+    for link in WITH_ETHERTYPE {
+        let header = header(link, [0x08, 0x00]);
+        for len in 0..=header.len() {
+            assert_eq!(link.ip_packet(&header[..len]), None, "{link:?}, {len} bytes");
+        }
+    }
+    for link in [LinkType::RawIp, LinkType::Null] {
+        assert_eq!(link.ip_packet(&[]), None);
+    }
+    // An IP header cut off: there is a packet, but it cannot be parsed.
+    let cut = &ipv4([10, 0, 0, 1])[..19];
+    assert!(matches!(parse_packet(cut, LinkType::RawIp), IpPacket::None));
+}
+
+#[test]
+fn test_parse_packet_reads_both_versions() {
+    let v4 = ipv4([10, 0, 0, 1]);
+    assert!(matches!(parse_packet(&v4, LinkType::RawIp), IpPacket::Ipv4(_)));
+    assert!(matches!(parse_packet(&ipv6(), LinkType::RawIp), IpPacket::Ipv6(_)));
+}
+
+#[test]
+fn test_tcp_endpoints_of_both_versions() {
+    let mut v4 = ipv4([10, 0, 0, 1]);
+    v4[3] = 40;
+    v4[16..20].copy_from_slice(&[10, 0, 0, 2]);
+    let mut v6 = ipv6();
+    v6[5] = 20;
+    v6[23] = 1;
+    v6[39] = 2;
+    let cases = [(v4, 20, "10.0.0.1", "10.0.0.2"), (v6, 40, "::1", "::2")];
+    for (mut packet, tcp, src_ip, dst_ip) in cases {
+        packet[tcp..][..4].copy_from_slice(&[0xC3, 0x50, 0x01, 0xBB]);
+        let endpoints = TcpEndpoints::of(&packet, LinkType::RawIp)
+            .unwrap_or_else(|| panic!("no endpoints from {src_ip}"));
+        assert_eq!(endpoints.src_ip.to_string(), src_ip);
+        assert_eq!(endpoints.dst_ip.to_string(), dst_ip);
+        assert_eq!((endpoints.src_port, endpoints.dst_port), (50000, 443));
+    }
+}
+
+/// Whatever the header says about its size, and wherever the packet is cut off.
+#[test]
+fn test_tcp_endpoints_of_malformed_headers_do_not_panic() {
+    for ihl in 0..16u8 {
+        for total_length in [0u16, 1, 19, 20, 39, 40, 60, 80, u16::MAX] {
+            let mut packet = [0u8; 80];
+            packet[2..4].copy_from_slice(&total_length.to_be_bytes());
+            packet[9] = 6;
+            packet[0] = 0x40 | ihl;
+            for len in 0..=packet.len() {
+                let _ = TcpEndpoints::of(&packet[..len], LinkType::RawIp);
+            }
+        }
+    }
+    for payload_length in [0u16, 1, 19, 20, 40, u16::MAX] {
+        let mut packet = ipv6();
+        packet[4..6].copy_from_slice(&payload_length.to_be_bytes());
+        for len in 0..=packet.len() {
+            let _ = TcpEndpoints::of(&packet[..len], LinkType::RawIp);
+        }
+    }
+}

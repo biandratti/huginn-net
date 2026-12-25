@@ -128,7 +128,17 @@ pub fn calculate_uptime_improved(
     ts_val: u32,
     from_client: bool,
 ) -> Option<ObservableUptime> {
-    let current_ts = TcpTimestamp::now(ts_val);
+    calculate_uptime_improved_at(tracker, TcpTimestamp::now(ts_val), from_client)
+}
+
+/// [`calculate_uptime_improved`] for a packet received at a given time.
+#[doc(hidden)]
+pub fn calculate_uptime_improved_at(
+    tracker: &mut super::tracker::UptimeTracker,
+    current_ts: TcpTimestamp,
+    from_client: bool,
+) -> Option<ObservableUptime> {
+    let ts_val = current_ts.ts_val;
 
     if from_client {
         // Store SYN timestamp for client
@@ -192,18 +202,30 @@ fn calculate_uptime_from_frequency(ts_val: u32, freq_hz: f64) -> ObservableUptim
     ObservableUptime { days, hours, min: minutes, up_mod_days, freq: freq_hz }
 }
 
+/// Uptime of the endpoint that sent this packet, as `(client, server)`. The first packet of an
+/// endpoint is only stored; the next one is compared with it.
 pub fn check_ts_tcp(
     connection_tracker: &mut TtlCache<ConnectionKey, TcpTimestamp>,
     connection: &Connection,
     from_client: bool,
     ts_val: u32,
 ) -> (Option<ObservableUptime>, Option<ObservableUptime>) {
+    check_ts_tcp_at(connection_tracker, connection, from_client, TcpTimestamp::now(ts_val))
+}
+
+/// [`check_ts_tcp`] for a packet received at a given time.
+#[doc(hidden)]
+pub fn check_ts_tcp_at(
+    connection_tracker: &mut TtlCache<ConnectionKey, TcpTimestamp>,
+    connection: &Connection,
+    from_client: bool,
+    current_ts: TcpTimestamp,
+) -> (Option<ObservableUptime>, Option<ObservableUptime>) {
+    let ts_val = current_ts.ts_val;
+
     // Create a key that identifies this endpoint's timestamps
     // Client and server timestamps are tracked separately
     let tracking_key = ConnectionKey { connection: connection.clone(), is_client: from_client };
-
-    // Create TcpTimestamp for current packet
-    let current_ts = TcpTimestamp::now(ts_val);
 
     if from_client {
         // This is a client packet (SYN or ACK)

@@ -3,13 +3,12 @@ use crate::filter::FilterConfig;
 use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::process::TcpPacketProcessor;
+use crate::shared::link::{Frame, LinkType, LiveCapture};
 use crate::shared::pool::{self, ParallelConfig};
-use crate::shared::shutdown::{CAPTURE_POLL_INTERVAL, Next, ShutdownConfig};
+use crate::shared::shutdown::{Next, ShutdownConfig};
 use crate::shared::stats::{Counters, StatsHandle};
 use pcap_file::pcap::PcapReader;
-use pnet::datalink::{self, Channel, Config};
 use std::fs::File;
-use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -175,47 +174,24 @@ impl HuginnNetTcp {
     ///
     /// # Errors
     ///
-    /// If the interface is not found or the capture channel cannot be created, or a worker
-    /// panicked in parallel mode.
+    /// If the interface is not found or cannot be opened, disappears while
+    /// capturing, or a worker panicked in parallel mode.
     pub fn analyze_network(
         &mut self,
         interface_name: &str,
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let interfaces = datalink::interfaces();
-        let interface = interfaces
-            .into_iter()
-            .find(|iface| iface.name == interface_name)
-            .ok_or_else(|| {
-                HuginnNetTcpError::Parse(format!(
-                    "Could not find network interface: {interface_name}"
-                ))
-            })?;
-
-        debug!("Using network interface: {}", interface.name);
-
-        // Wake up periodically to check the cancel signal.
-        let config = Config {
-            promiscuous: true,
-            read_timeout: Some(CAPTURE_POLL_INTERVAL),
-            ..Config::default()
-        };
-
-        let (_tx, mut rx) = match datalink::channel(&interface, config) {
-            Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
-            Ok(_) => return Err(HuginnNetTcpError::Parse("Unhandled channel type".to_string())),
-            Err(e) => {
-                return Err(HuginnNetTcpError::Parse(format!("Unable to create channel: {e}")));
-            }
-        };
+        let mut capture = LiveCapture::open(interface_name)
+            .map_err(|e| HuginnNetTcpError::Parse(e.to_string()))?;
+        debug!("Using network interface: {interface_name}");
 
         self.process_with(
-            move || match rx.next() {
-                Ok(packet) => Next::Packet(packet.to_vec()),
-                Err(e) if e.kind() == ErrorKind::TimedOut => Next::Idle,
+            move || match capture.next_frame() {
+                Ok(Some(frame)) => Next::Packet(frame),
+                Ok(None) => Next::Idle,
                 Err(e) => {
-                    Next::Error(HuginnNetTcpError::Parse(format!("Error receiving packet: {e}")))
+                    Next::Fatal(HuginnNetTcpError::Parse(format!("Error receiving packet: {e}")))
                 }
             },
             sender,
@@ -227,8 +203,9 @@ impl HuginnNetTcp {
     ///
     /// # Errors
     ///
-    /// If the file cannot be opened, a packet cannot be read (for example a truncated file), or
-    /// a worker panicked in parallel mode. Packets read before the error are still processed.
+    /// If the file cannot be opened, its link type is not supported (see [`LinkType`]), a packet
+    /// cannot be read (for example a truncated file), or a worker panicked in parallel mode.
+    /// Packets read before the error are still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,
@@ -239,10 +216,12 @@ impl HuginnNetTcp {
             .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to open PCAP file: {e}")))?;
         let mut pcap_reader = PcapReader::new(file)
             .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to create PCAP reader: {e}")))?;
+        let link = LinkType::from_pcap(pcap_reader.header().datalink)
+            .map_err(|e| HuginnNetTcpError::Parse(e.to_string()))?;
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Next::Packet(packet.data().to_vec()),
+                Some(Ok(packet)) => Next::Packet(Frame::new(link, packet.data().to_vec())),
                 Some(Err(e)) => {
                     Next::Fatal(HuginnNetTcpError::Parse(format!("Error reading PCAP packet: {e}")))
                 }

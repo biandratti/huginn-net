@@ -2,7 +2,13 @@
 //!
 //! Examples are `text` blocks: this code belongs to several crates, so they cannot import from one.
 
-pub mod config;
+mod config;
+mod ip;
+mod port;
 pub mod raw;
+mod subnet;
 
-pub use config::*;
+pub use config::{FilterConfig, FilterMode};
+pub use ip::IpFilter;
+pub use port::PortFilter;
+pub use subnet::SubnetFilter;

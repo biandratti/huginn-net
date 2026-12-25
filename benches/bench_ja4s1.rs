@@ -16,8 +16,8 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_tls::{
-    Ja4Payload, S1_SESSION_EXTENSIONS, Signature, TlsFlows, packet_parser, process_ipv4_packet,
-    process_ipv6_packet,
+    Ja4Payload, LinkType, S1_SESSION_EXTENSIONS, Signature, TlsFlows, packet_parser,
+    process_ipv4_packet, process_ipv6_packet,
 };
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
@@ -40,9 +40,10 @@ criterion_main!(ja4s1_benches);
 
 fn process_tls_packet(
     packet: &[u8],
+    link: LinkType,
     tcp_flows: &mut TlsFlows,
 ) -> Option<huginn_net_tls::TlsClientOutput> {
-    match packet_parser::parse_packet(packet) {
+    match packet_parser::parse_packet(packet, link) {
         packet_parser::IpPacket::Ipv4(ipv4) => {
             process_ipv4_packet(&ipv4, tcp_flows, &[]).ok().flatten()
         }
@@ -75,9 +76,12 @@ fn load_signature() -> Option<(Signature, &'static str)> {
         let Ok(mut reader) = PcapReader::new(file) else {
             continue;
         };
+        let Ok(link) = LinkType::from_pcap(reader.header().datalink) else {
+            continue;
+        };
         let mut tcp_flows = TlsFlows::new(256);
         while let Some(Ok(pkt)) = reader.next_packet() {
-            if let Some(out) = process_tls_packet(pkt.data(), &mut tcp_flows) {
+            if let Some(out) = process_tls_packet(pkt.data(), link, &mut tcp_flows) {
                 return Some((signature_from_output(out), path));
             }
         }

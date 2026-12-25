@@ -104,6 +104,7 @@ pub use process::{HttpFlows, HttpProcessors};
 pub use process::{SharedHttpMatcher, SharedObservedOsSource};
 pub use process::{process_ipv4_packet, process_ipv6_packet};
 pub use shared::filter;
+pub use shared::link::{LinkType, UnsupportedLinkType};
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};

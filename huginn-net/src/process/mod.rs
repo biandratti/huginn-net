@@ -1,6 +1,6 @@
 use crate::AnalysisConfig;
 use crate::error::HuginnNetError;
-use crate::parser::packet::{IpPacket, parse_packet};
+use crate::parser::packet::{IpPacket, LinkType, parse_packet};
 use huginn_net_http::error::HuginnNetHttpError;
 use huginn_net_http::http_process::{HttpFlows, HttpProcessors, ObservableHttpPackage};
 #[cfg(feature = "http-p0f-request")]
@@ -82,13 +82,14 @@ pub struct ObservablePackage {
 }
 
 impl ObservablePackage {
-    /// Processes one packet with every enabled protocol.
+    /// Processes one packet, from a capture of type `link`, with every enabled protocol.
     ///
     /// # Errors
     /// Only if no protocol can process the packet: not IP, not TCP, or an unreadable header.
     /// The error of a single protocol is in [`Self::errors`].
     pub fn extract(
         packet: &[u8],
+        link: LinkType,
         connection_tracker: &mut ConnectionTracker,
         http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
@@ -97,6 +98,7 @@ impl ObservablePackage {
     ) -> Result<Self, HuginnNetError> {
         Self::extract_staged(
             packet,
+            link,
             connection_tracker,
             http_flows,
             http_processors,
@@ -109,41 +111,20 @@ impl ObservablePackage {
     /// [`Self::extract`], with the reason for the statistics.
     pub(crate) fn extract_staged(
         packet: &[u8],
+        link: LinkType,
         connection_tracker: &mut ConnectionTracker,
         http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
         tls_flows: &mut TlsFlows,
         config: &AnalysisConfig,
     ) -> Result<Self, StageError> {
-        match parse_packet(packet) {
-            IpPacket::Ipv4(ip_data) => match Ipv4Packet::new(ip_data) {
-                Some(ipv4) => process_ip(
-                    connection_tracker,
-                    http_flows,
-                    http_processors,
-                    tls_flows,
-                    ipv4,
-                    config,
-                ),
-                None => Err((
-                    Stage::Packet,
-                    HuginnNetError::UnexpectedPackage("Invalid IPv4 packet".to_string()),
-                )),
-            },
-            IpPacket::Ipv6(ip_data) => match Ipv6Packet::new(ip_data) {
-                Some(ipv6) => process_ip(
-                    connection_tracker,
-                    http_flows,
-                    http_processors,
-                    tls_flows,
-                    ipv6,
-                    config,
-                ),
-                None => Err((
-                    Stage::Packet,
-                    HuginnNetError::UnexpectedPackage("Invalid IPv6 packet".to_string()),
-                )),
-            },
+        match parse_packet(packet, link) {
+            IpPacket::Ipv4(ipv4) => {
+                process_ip(connection_tracker, http_flows, http_processors, tls_flows, ipv4, config)
+            }
+            IpPacket::Ipv6(ipv6) => {
+                process_ip(connection_tracker, http_flows, http_processors, tls_flows, ipv6, config)
+            }
             IpPacket::None => Err((
                 Stage::NotTcp,
                 HuginnNetError::UnexpectedPackage("No valid IP packet found".to_string()),

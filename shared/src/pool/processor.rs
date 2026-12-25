@@ -1,6 +1,7 @@
 //! The trait each protocol crate implements, and the counting around it.
 
 use super::config::ParallelConfig;
+use crate::shared::link::Frame;
 use crate::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -30,13 +31,13 @@ pub trait Processor: Send + 'static {
     const RESULT_KINDS: &'static [&'static str];
 
     /// Processes one packet.
-    fn process(&mut self, packet: &[u8]) -> Result<Outcome<Self::Output>, Self::Error>;
+    fn process(&mut self, packet: &Frame) -> Result<Outcome<Self::Output>, Self::Error>;
 
     /// Calls `kind` with the [`Self::RESULT_KINDS`] index of each kind in `output`.
     fn kinds(output: &Self::Output, kind: impl FnMut(usize));
 
     /// Worker for `packet`, taken modulo `workers`. Must be the same for every packet of a flow.
-    fn route(packet: &[u8], workers: NonZeroUsize) -> usize;
+    fn route(packet: &Frame, workers: NonZeroUsize) -> usize;
 }
 
 impl Counters {
@@ -50,7 +51,7 @@ impl Counters {
 /// result receiver is gone.
 pub fn process_one<P: Processor>(
     processor: &mut P,
-    packet: &[u8],
+    packet: &Frame,
     results: &mpsc::Sender<P::Output>,
     counters: &WorkSide,
 ) -> bool {

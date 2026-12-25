@@ -2,6 +2,7 @@
 //!
 //! A test packet is `[route, code]`: the worker index and what processing produces.
 
+use crate::lib::shared::link::{Frame, LinkType};
 use crate::lib::shared::pool::{Outcome, Processor};
 use crate::lib::shared::shutdown::Next;
 use std::io;
@@ -47,8 +48,8 @@ impl Processor for TestProcessor {
     const PROTOCOL: &'static str = "test";
     const RESULT_KINDS: &'static [&'static str] = &["a", "b"];
 
-    fn process(&mut self, packet: &[u8]) -> Result<Outcome<Vec<usize>>, String> {
-        match packet.get(1).copied() {
+    fn process(&mut self, packet: &Frame) -> Result<Outcome<Vec<usize>>, String> {
+        match packet.data.get(1).copied() {
             Some(NOTHING) => Ok(Outcome::Nothing),
             Some(FILTERED) => Ok(Outcome::Filtered),
             Some(RESULT_A) => Ok(Outcome::Result(vec![0])),
@@ -68,17 +69,17 @@ impl Processor for TestProcessor {
         output.iter().for_each(|&index| kind(index));
     }
 
-    fn route(packet: &[u8], _workers: NonZeroUsize) -> usize {
-        packet.first().map_or(0, |&route| usize::from(route))
+    fn route(packet: &Frame, _workers: NonZeroUsize) -> usize {
+        packet.data.first().map_or(0, |&route| usize::from(route))
     }
 }
 
-pub(crate) fn packet(route: u8, code: u8) -> Vec<u8> {
-    vec![route, code]
+pub(crate) fn packet(route: u8, code: u8) -> Frame {
+    Frame::new(LinkType::RawIp, vec![route, code])
 }
 
 /// A source that returns `packets`, then end of input.
-pub(crate) fn source(packets: Vec<Vec<u8>>) -> impl FnMut() -> Next<io::Error> {
+pub(crate) fn source(packets: Vec<Frame>) -> impl FnMut() -> Next<io::Error> {
     let mut packets = packets.into_iter();
     move || packets.next().map_or(Next::End, Next::Packet)
 }

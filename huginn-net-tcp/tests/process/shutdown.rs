@@ -1,6 +1,7 @@
 //! Stopping a worker pool.
 
 use huginn_net_tcp::TcpPacketProcessor;
+use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
 use pcap_file::pcap::PcapReader;
@@ -11,7 +12,7 @@ use std::time::Duration;
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 
 /// `count` copies of the client SYN, each from its own source IP (a new flow each).
-fn syn_packets(count: u64) -> Vec<Vec<u8>> {
+fn syn_packets(count: u64) -> Vec<Frame> {
     let file = File::open(SOURCE_PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
     let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read pcap: {e}"));
     let syn = match reader.next_packet() {
@@ -23,7 +24,7 @@ fn syn_packets(count: u64) -> Vec<Vec<u8>> {
             let [_, _, hi, lo] = u32::try_from(i).unwrap_or(0).to_be_bytes();
             let mut packet = syn.clone();
             packet[26..30].copy_from_slice(&[192, 168, hi, lo]);
-            packet
+            Frame::new(LinkType::Ethernet, packet)
         })
         .collect()
 }

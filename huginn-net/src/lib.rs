@@ -114,8 +114,8 @@ pub use huginn_net_tcp::observable::ObservableTcp;
 
 pub use huginn_net_tcp;
 pub use huginn_net_tcp::{
-    AnalyzerStats, FilterConfig, IpFilter, Metric, PortFilter, ResultCount, ShutdownConfig,
-    SubnetFilter, metrics,
+    AnalyzerStats, FilterConfig, IpFilter, LinkType, Metric, PortFilter, ResultCount,
+    ShutdownConfig, SubnetFilter, UnsupportedLinkType, metrics,
 };
 
 pub use huginn_net_http;
