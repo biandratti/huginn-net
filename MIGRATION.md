@@ -108,6 +108,10 @@ Only if you call these directly:
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |
+| `huginn_net_tls::Signature.alpn: Option<String>` | `Option<Vec<u8>>`, the bytes as sent. `ObservableTlsClient.alpn` is still a `String` |
+| `huginn_net_tls::first_last_alpn("h2")` | `first_last_alpn(b"h2")` |
+| `process_tls_ipv4`, `process_tls_ipv6`, `process_tls_tcp` returning `Ok` without a `tls_client` when the ClientHello or the TCP header is broken, or the ClientHello does not end in the packet | they return `Err`. `Ok` without a `tls_client` only if the packet has no ClientHello |
+| `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning a signature when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read | they return `Err`: the JA4 would be wrong |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |
 | `huginn_net_http`: `process_ipv4_packet`, `process_ipv6_packet`, `process_http_ipv4`, `process_http_ipv6` with `TtlCache<FlowKey, TcpFlow>`; types `FlowKey`, `TcpFlow` | `HttpFlows::new(max_connections)`; the types are removed |
 | `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | `&mut huginn_net_http::HttpFlows` instead of `TtlCache<FlowKey, TcpFlow>`, and one more argument after the HTTP processors: `&mut huginn_net_tls::TlsFlows` |

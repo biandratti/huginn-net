@@ -219,7 +219,7 @@ fn test_signature_parsing_functional_approach() {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804],
         sni: Some("example.com".to_string()),
-        alpn: Some("h2".to_string()),
+        alpn: Some(b"h2".to_vec()),
     };
 
     // Verify all fields are properly set
@@ -334,7 +334,7 @@ fn test_signature_struct_completeness() {
         elliptic_curve_point_formats: vec![0x00], // uncompressed
         signature_algorithms: vec![0x0403, 0x0804],
         sni: Some("example.com".to_string()),
-        alpn: Some("h2".to_string()),
+        alpn: Some(b"h2".to_vec()),
     };
 
     // Verify all fields are accessible and have correct types
@@ -345,7 +345,7 @@ fn test_signature_struct_completeness() {
     assert_eq!(signature.elliptic_curve_point_formats, vec![0x00]);
     assert_eq!(signature.signature_algorithms, vec![0x0403, 0x0804]);
     assert_eq!(signature.sni, Some("example.com".to_string()));
-    assert_eq!(signature.alpn, Some("h2".to_string()));
+    assert_eq!(signature.alpn, Some(b"h2".to_vec()));
 
     // Verify JA4 generation works with complete signature
     let ja4 = signature.generate_ja4();
@@ -396,39 +396,4 @@ fn test_ssl_version_support() {
     // Test that SSL 3.0 is included in TLS traffic detection range
     let ssl30_payload = vec![0x16, 0x03, 0x00, 0x00, 0x05]; // SSL 3.0 handshake
     assert!(is_tls_traffic(&ssl30_payload));
-}
-
-#[test]
-fn test_extract_signature_minimal_extensions() {
-    use tls_parser::{TlsCipherSuiteID, TlsClientHelloContents, TlsCompressionID, TlsVersion};
-
-    // Test with minimal extension data that might not parse correctly
-    let client_hello = TlsClientHelloContents {
-        version: TlsVersion::Tls12,
-        random: &[0u8; 32],
-        session_id: None,
-        ciphers: vec![
-            TlsCipherSuiteID(0x1301), // Valid cipher
-            TlsCipherSuiteID(0x1302), // Valid cipher
-        ],
-        comp: vec![TlsCompressionID(0)],
-        ext: Some(&[0x00, 0x00]), // Minimal extension data that might fail to parse
-    };
-
-    // Should succeed even if extension parsing fails - falls back to empty extensions
-    let result = extract_tls_signature_from_client_hello(&client_hello);
-    assert!(result.is_ok(), "Should succeed even with minimal extension data");
-
-    let signature = match result {
-        Ok(sig) => sig,
-        Err(_) => panic!("Should not fail after assert"),
-    };
-    assert_eq!(signature.version, crate::tls::TlsVersion::V1_2);
-    assert_eq!(signature.cipher_suites.len(), 2);
-    // Extensions might be empty if parsing failed, but that's OK for JA4
-
-    // Should be able to generate JA4 fingerprint regardless
-    let ja4 = signature.generate_ja4();
-    assert!(ja4.ja4_a.starts_with("t12i")); // TLS 1.2, no SNI
-    assert!(!ja4.ja4_b.is_empty()); // Cipher suites present
 }

@@ -94,24 +94,22 @@ fn process_tcp_packet(
         flows.open(flow_key, tcp.get_sequence());
     }
 
-    let mut output = None;
+    let mut signature = None;
     if !payload.is_empty() {
         // SYN takes one sequence number (TCP Fast Open data comes after it).
         let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
-        output = flows
-            .feed(flow_key, sequence, payload)
-            .map(|signature| TlsClientOutput {
-                source: IpPort::new(src_ip, src_port),
-                destination: IpPort::new(dst_ip, dst_port),
-                sig: observe(signature, s1_excluded_extensions),
-            });
+        signature = flows.feed(flow_key, sequence, payload);
     }
 
     if flags & (TcpFlags::FIN | TcpFlags::RST) != 0 {
         flows.close(flow_key);
     }
 
-    Ok(output)
+    Ok(signature.transpose()?.map(|signature| TlsClientOutput {
+        source: IpPort::new(src_ip, src_port),
+        destination: IpPort::new(dst_ip, dst_port),
+        sig: observe(signature, s1_excluded_extensions),
+    }))
 }
 
 /// Builds the observable fingerprints of a parsed ClientHello.
@@ -129,7 +127,7 @@ fn observe(signature: Signature, s1_excluded_extensions: &[u16]) -> ObservableTl
     ObservableTlsClient {
         version: signature.version,
         sni: signature.sni,
-        alpn: signature.alpn,
+        alpn: signature.alpn.as_deref().map(tls::readable),
         cipher_suites: signature.cipher_suites,
         extensions: signature.extensions,
         signature_algorithms: signature.signature_algorithms,

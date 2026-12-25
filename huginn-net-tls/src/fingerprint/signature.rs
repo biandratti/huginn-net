@@ -16,30 +16,38 @@ pub struct Signature {
     pub version: TlsVersion,
     /// Cipher suites (used in JA4_b)
     pub cipher_suites: Vec<u16>,
-    /// Extensions (used in JA4_c)
+    /// Extensions, without GREASE, also the ones whose content is broken (used in JA4_c)
     pub extensions: Vec<u16>,
-    /// Elliptic curves (parsed for completeness, not used in JA4)
+    /// Elliptic curves (parsed for completeness, not used in JA4). Empty if their extension is broken
     pub elliptic_curves: Vec<u16>,
-    /// Elliptic curve point formats (parsed for completeness, not used in JA4)
+    /// Elliptic curve point formats (parsed for completeness, not used in JA4). Empty if their
+    /// extension is broken
     pub elliptic_curve_point_formats: Vec<u8>,
     /// Signature algorithms (used in JA4_c)
     pub signature_algorithms: Vec<u16>,
-    /// Server Name Indication (used in JA4_a)
+    /// Server Name Indication. A name that is not UTF-8 has its other bytes escaped, as `\xff`.
+    /// `None` if there is no name that can be read: JA4_a only looks at whether the extension is there
     pub sni: Option<String>,
-    /// Application-Layer Protocol Negotiation (used in JA4_a)
-    pub alpn: Option<String>,
+    /// First value of Application-Layer Protocol Negotiation, as sent (used in JA4_a)
+    pub alpn: Option<Vec<u8>>,
 }
 
-/// Extract first and last characters from ALPN string, replacing non-ASCII with '9'
-pub fn first_last_alpn(s: &str) -> (char, char) {
-    let replace_nonascii_with_9 = |c: char| if c.is_ascii() { c } else { '9' };
-    let mut chars = s.chars();
-    let first = chars.next().map(replace_nonascii_with_9).unwrap_or('0');
-    let last = chars
-        .next_back()
-        .map(replace_nonascii_with_9)
-        .unwrap_or('0');
-    (first, if s.len() == 1 { '0' } else { last })
+/// The two characters of JA4 for the first ALPN value.
+///
+/// The first and the last one, if both are ASCII letters or digits. If not, the first and the last
+/// character of the value in hexadecimal. `00` if the value is empty.
+pub fn first_last_alpn(alpn: &[u8]) -> (char, char) {
+    const HEX: [u8; 16] = *b"0123456789abcdef";
+    let (Some(&first), Some(&last)) = (alpn.first(), alpn.last()) else {
+        return ('0', '0');
+    };
+    if first.is_ascii_alphanumeric() && last.is_ascii_alphanumeric() {
+        return (char::from(first), char::from(last));
+    }
+    (
+        char::from(HEX[usize::from(first >> 4)]),
+        char::from(HEX[usize::from(last & 0x0f)]),
+    )
 }
 
 /// Generate 12-character hash (first 12 chars of SHA256).
@@ -126,6 +134,7 @@ impl Signature {
 
         let (alpn_first, alpn_last) = match &self.alpn {
             Some(alpn) => first_last_alpn(alpn),
+            // What JA4 prints without ALPN.
             None => ('0', '0'),
         };
 

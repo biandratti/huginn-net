@@ -2,11 +2,11 @@
 
 use super::FlowKey;
 use super::tls::{is_handshake_record, parse_tls_client_hello};
+use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
 use crate::shared::reassembly::{Head, StreamHead};
 use std::time::Duration;
 use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};
-use tracing::debug;
 use ttl_cache::TtlCache;
 
 /// Max length of a plaintext record, without its header (RFC 9846, 5.1).
@@ -53,11 +53,15 @@ impl Client {
         Self { hello, read_at: None }
     }
 
-    /// Adds data. Returns each ClientHello once.
+    /// Adds data. Returns each ClientHello once, or why it cannot be read.
     ///
     /// The server can ask for a second one (HelloRetryRequest). TCP sends a lost packet again with
     /// the same sequence number, so only a later one can bring it.
-    fn feed(&mut self, sequence: u32, payload: &[u8]) -> Option<Signature> {
+    fn feed(
+        &mut self,
+        sequence: u32,
+        payload: &[u8],
+    ) -> Option<Result<Signature, HuginnNetTlsError>> {
         if self
             .read_at
             .is_some_and(|read_at| self.hello.is_done() && is_after(sequence, read_at))
@@ -100,7 +104,8 @@ impl TlsFlows {
         self.opened.insert(key, syn_sequence, FLOW_TTL);
     }
 
-    /// Adds client data. Returns each ClientHello once, when it is complete.
+    /// Adds client data. Returns each ClientHello once, when it is complete, or why it cannot be
+    /// read.
     ///
     /// Without a known SYN, only the start of a ClientHello starts a connection.
     pub(super) fn feed(
@@ -108,7 +113,7 @@ impl TlsFlows {
         key: FlowKey,
         sequence: u32,
         payload: &[u8],
-    ) -> Option<Signature> {
+    ) -> Option<Result<Signature, HuginnNetTlsError>> {
         if let Some(client) = self.reading.get_mut(&key) {
             let signature = client.feed(sequence, payload);
             if client.is_given_up() {
@@ -158,8 +163,8 @@ fn starts_client_hello(payload: &[u8]) -> bool {
     })
 }
 
-/// Reads the ClientHello at the start of the client's data.
-fn read_client_hello(data: &[u8]) -> Head<Signature> {
+/// Reads the ClientHello at the start of the client's data. Rejected if there is none.
+fn read_client_hello(data: &[u8]) -> Head<Result<Signature, HuginnNetTlsError>> {
     let data = skip_change_cipher_spec(data);
     let Ok((body, header)) = parse_tls_record_header(data) else {
         // The header is not complete yet.
@@ -179,11 +184,5 @@ fn read_client_hello(data: &[u8]) -> Head<Signature> {
     if body.len() < record_len {
         return Head::Incomplete;
     }
-    match parse_tls_client_hello(data) {
-        Ok(signature) => Head::Parsed(signature),
-        Err(e) => {
-            debug!("ClientHello not parsed, giving up the flow: {e}");
-            Head::Rejected
-        }
-    }
+    Head::Parsed(parse_tls_client_hello(data))
 }

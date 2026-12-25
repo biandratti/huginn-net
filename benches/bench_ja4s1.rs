@@ -63,7 +63,7 @@ fn signature_from_output(out: huginn_net_tls::TlsClientOutput) -> Signature {
         elliptic_curve_point_formats: Vec::new(),
         signature_algorithms: out.sig.signature_algorithms,
         sni: out.sig.sni,
-        alpn: out.sig.alpn,
+        alpn: out.sig.alpn.map(String::into_bytes),
     }
 }
 

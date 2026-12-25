@@ -381,17 +381,18 @@ fn test_tls_1_3_version() {
     let mut extensions = Vec::new();
     // Extension: supported_versions (0x002b)
     extensions.extend_from_slice(&0x002bu16.to_be_bytes());
-    extensions.extend_from_slice(&0x0002u16.to_be_bytes()); // Length: 2 bytes
+    extensions.extend_from_slice(&0x0003u16.to_be_bytes()); // Length: 3 bytes
+    extensions.push(0x02); // Length of the list
     extensions.extend_from_slice(&0x0304u16.to_be_bytes()); // TLS 1.3
 
     let handshake = create_client_hello_handshake((0x03, 0x03), &cipher_suites, Some(&extensions));
     let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
-    let result = reader.add_bytes(&record);
-    assert!(result.is_ok());
-    if let Ok(Some(signature)) = result {
-        assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_3);
-    }
+    let signature = reader
+        .add_bytes(&record)
+        .unwrap_or_else(|e| panic!("not read: {e}"))
+        .unwrap_or_else(|| panic!("no ClientHello"));
+    assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_3);
 }
 
 #[test]

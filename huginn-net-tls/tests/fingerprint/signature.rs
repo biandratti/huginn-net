@@ -15,7 +15,7 @@ fn create_test_signature() -> Signature {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
         sni: Some("example.com".to_string()),
-        alpn: Some("h2".to_string()),
+        alpn: Some(b"h2".to_vec()),
     }
 }
 
@@ -102,22 +102,36 @@ fn test_grease_filtering() {
     assert!(!ja4.raw.value().contains("2a2a"));
 }
 
+/// Every rule and example of "ALPN Extension Value" in the JA4 specification.
 #[test]
 fn test_alpn_first_last() {
-    // Test single character ALPN
-    assert_eq!(first_last_alpn("h"), ('h', '0'));
-
-    // Test two character ALPN
-    assert_eq!(first_last_alpn("h2"), ('h', '2'));
-
-    // Test longer ALPN
-    assert_eq!(first_last_alpn("http/1.1"), ('h', '1'));
-
-    // Test non-ASCII replacement
-    assert_eq!(first_last_alpn("hñ"), ('h', '9'));
-
-    // Test empty (should not happen in practice)
-    assert_eq!(first_last_alpn(""), ('0', '0'));
+    let cases: [(&[u8], &str); 18] = [
+        (b"h2", "h2"),
+        (b"http/1.1", "h1"),
+        (b"H3", "H3"),
+        (b"", "00"),
+        // One character is the first and the last.
+        (b"h", "hh"),
+        (b"1", "11"),
+        // The first or the last byte is not a letter or digit: hexadecimal of the value.
+        (b"\xab", "ab"),
+        (b"\x20", "20"),
+        (b"\xab\xcd", "ad"),
+        (b"\x20\x61", "21"),
+        (b"\x30\xab", "3b"),
+        (b"\x61\x20", "60"),
+        (b"\x30\x31\xab\xcd", "3d"),
+        (b"\x30\xab\xcd\x31", "01"),
+        // Not in the examples: printable, but not a letter or digit.
+        (b"h2-", "6d"),
+        (b"-h2", "22"),
+        (b"@A", "41"),
+        (b"a{", "6b"),
+    ];
+    for (alpn, expected) in cases {
+        let (first, last) = first_last_alpn(alpn);
+        assert_eq!(format!("{first}{last}"), expected, "{}", alpn.escape_ascii());
+    }
 }
 
 #[test]
@@ -313,7 +327,7 @@ fn test_known_ja4_comparison() {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
         sni: Some("example.com".to_string()),
-        alpn: Some("h2".to_string()),
+        alpn: Some(b"h2".to_vec()),
     };
 
     let ja4_original = sig.generate_ja4_original();
@@ -343,7 +357,7 @@ fn test_captured_traffic_ja4() {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
         sni: Some("example.com".to_string()),
-        alpn: Some("h2".to_string()),
+        alpn: Some(b"h2".to_vec()),
     };
 
     let ja4_sorted = sig.generate_ja4();
@@ -515,13 +529,13 @@ fn test_ja4_s1_alpn_and_sni_still_distinguish() {
     let mut sig = create_test_signature();
     let h2 = sig.generate_ja4_stable_v1();
 
-    sig.alpn = Some("http/1.1".to_string());
+    sig.alpn = Some(b"http/1.1".to_vec());
     let h1 = sig.generate_ja4_stable_v1();
     assert_ne!(h2.ja4_a, h1.ja4_a);
     assert!(h2.ja4_a.contains("h2"));
     assert!(h1.ja4_a.contains("h1"));
 
-    sig.alpn = Some("h2".to_string());
+    sig.alpn = Some(b"h2".to_vec());
     sig.extensions.retain(|&e| e != 0x0000);
     let no_sni = sig.generate_ja4_stable_v1();
     assert!(h2.ja4_a.contains('d'));
