@@ -1,7 +1,7 @@
 //! Connection tracking: reassembles the ClientHellos of each connection.
 
 use super::FlowKey;
-use super::tls::{is_handshake_record, parse_tls_client_hello};
+use super::tls::{is_handshake_record, read_client_hello};
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
 use crate::shared::reassembly::{Head, StreamHead};
@@ -12,8 +12,9 @@ use ttl_cache::TtlCache;
 /// Max length of a plaintext record, without its header (RFC 9846, 5.1).
 const MAX_PLAINTEXT: usize = 16_384;
 
-/// Per-flow buffer limit: the longest record, with its 5-byte header.
-const MAX_CLIENT_HELLO_RECORD: usize = MAX_PLAINTEXT + 5;
+/// Per-flow buffer limit: the longest record, with its 5-byte header. A ClientHello split over
+/// several records must fit too, with all their headers.
+const MAX_CLIENT_HELLO: usize = MAX_PLAINTEXT + 5;
 
 /// Record type of a handshake message.
 const HANDSHAKE: u8 = TlsRecordType::Handshake.0;
@@ -69,9 +70,9 @@ impl Client {
         {
             self.hello = StreamHead::new();
         }
-        let signature =
-            self.hello
-                .feed(sequence, payload, MAX_CLIENT_HELLO_RECORD, read_client_hello)?;
+        let signature = self
+            .hello
+            .feed(sequence, payload, MAX_CLIENT_HELLO, read_head)?;
         self.read_at = Some(sequence);
         Some(signature)
     }
@@ -164,25 +165,26 @@ fn starts_client_hello(payload: &[u8]) -> bool {
 }
 
 /// Reads the ClientHello at the start of the client's data. Rejected if there is none.
-fn read_client_hello(data: &[u8]) -> Head<Result<Signature, HuginnNetTlsError>> {
-    let data = skip_change_cipher_spec(data);
-    let Ok((body, header)) = parse_tls_record_header(data) else {
-        // The header is not complete yet.
-        return if data.first().is_some_and(|&b| b != HANDSHAKE) {
-            Head::Rejected
-        } else {
-            Head::Incomplete
-        };
+fn read_head(data: &[u8]) -> Head<Result<Signature, HuginnNetTlsError>> {
+    let hello = skip_change_cipher_spec(data);
+    // Not TLS is seen in the first bytes, without waiting for a whole record.
+    let is_other = match parse_tls_record_header(hello) {
+        Ok((body, header)) => {
+            !is_handshake_record(&header)
+                || usize::from(header.len) > MAX_PLAINTEXT
+                || body.first().is_some_and(|&kind| kind != CLIENT_HELLO)
+        }
+        Err(_) => hello.first().is_some_and(|&kind| kind != HANDSHAKE),
     };
-    let record_len = usize::from(header.len);
-    if !is_handshake_record(&header)
-        || record_len > MAX_PLAINTEXT
-        || body.first().is_some_and(|&kind| kind != CLIENT_HELLO)
-    {
+    if is_other {
         return Head::Rejected;
     }
-    if body.len() < record_len {
-        return Head::Incomplete;
+    match read_client_hello(hello) {
+        Ok(Some(signature)) => Head::Parsed(Ok(signature)),
+        Ok(None) if data.len() > MAX_CLIENT_HELLO => {
+            Head::Parsed(Err(HuginnNetTlsError::Parse("ClientHello too large".to_string())))
+        }
+        Ok(None) => Head::Incomplete,
+        Err(e) => Head::Parsed(Err(e)),
     }
-    Head::Parsed(parse_tls_client_hello(data))
 }

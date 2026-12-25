@@ -5,6 +5,7 @@ use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
+use std::borrow::Cow;
 use tls_parser::nom::{
     self,
     combinator::all_consuming,
@@ -13,9 +14,9 @@ use tls_parser::nom::{
     sequence::pair,
 };
 use tls_parser::{
-    TlsClientHelloContents, TlsExtensionType, TlsHandshakeType, TlsRecordHeader, TlsRecordType,
-    TlsVersion as TlsVersionId, parse_tls_extension_sni_hostname, parse_tls_handshake_client_hello,
-    parse_tls_raw_record, parse_tls_record_header,
+    MAX_RECORD_LEN, TlsClientHelloContents, TlsExtensionType, TlsHandshakeType, TlsRecordHeader,
+    TlsRecordType, TlsVersion as TlsVersionId, parse_tls_extension_sni_hostname,
+    parse_tls_handshake_client_hello, parse_tls_record_header,
 };
 use tracing::debug;
 
@@ -87,26 +88,73 @@ pub(super) fn is_handshake_record(header: &TlsRecordHeader) -> bool {
     header.record_type == TlsRecordType::Handshake && (0x0300..=0x0304).contains(&header.version.0)
 }
 
-/// Parse TLS ClientHello from raw bytes
+/// Parse TLS ClientHello from raw bytes, in one TLS record or split over several
 ///
 /// # Returns
 /// - `Ok(Signature)` if ClientHello was found and parsed successfully
 /// - `Err(HuginnNetTlsError::NotClientHello)` if TLS record is valid but not a ClientHello
 /// - `Err(HuginnNetTlsError)` if something that the fingerprint needs cannot be read
 pub fn parse_tls_client_hello(data: &[u8]) -> Result<Signature, HuginnNetTlsError> {
-    let (_, record) = parse_tls_raw_record(data).map_err(|e| broken("TLS record", e))?;
-    if record.hdr.record_type != TlsRecordType::Handshake {
-        return Err(HuginnNetTlsError::NotClientHello);
+    read_client_hello(data)?
+        .ok_or_else(|| HuginnNetTlsError::Parse("incomplete ClientHello".to_string()))
+}
+
+/// Reads the ClientHello that `data` starts with. `None` if its end is still to come.
+///
+/// Usually it is one record, but it can be split over several, with no other record in between
+/// (RFC 9846, 5.1).
+pub(crate) fn read_client_hello(data: &[u8]) -> Result<Option<Signature>, HuginnNetTlsError> {
+    let error = |reason: &str| Err(HuginnNetTlsError::Parse(reason.to_string()));
+    let mut message: Cow<'_, [u8]> = Cow::Borrowed(&[]);
+    let mut remaining = data;
+    loop {
+        let Ok((body, header)) = parse_tls_record_header(remaining) else {
+            return Ok(None);
+        };
+        if header.record_type != TlsRecordType::Handshake {
+            return if message.is_empty() {
+                Err(HuginnNetTlsError::NotClientHello)
+            } else {
+                error("another TLS record inside the ClientHello")
+            };
+        }
+        if header.len > MAX_RECORD_LEN {
+            return error("TLS record too large");
+        }
+        let Some((fragment, next)) = body.split_at_checked(usize::from(header.len)) else {
+            return Ok(None);
+        };
+        if fragment.is_empty() {
+            return error("empty TLS record");
+        }
+        remaining = next;
+        if message.is_empty() {
+            message = Cow::Borrowed(fragment);
+        } else {
+            message.to_mut().extend_from_slice(fragment);
+        }
+
+        let [kind, len @ ..] = &*message else {
+            continue;
+        };
+        if *kind != TlsHandshakeType::ClientHello.0 {
+            return Err(HuginnNetTlsError::NotClientHello);
+        }
+        let len: nom::IResult<&[u8], u32> = be_u24(len);
+        let Ok((content, len)) = len else {
+            continue;
+        };
+        if len > u32::from(MAX_RECORD_LEN) {
+            return error("ClientHello too large");
+        }
+        if let Some(content) = usize::try_from(len).ok().and_then(|len| content.get(..len)) {
+            return parse_client_hello_message(content).map(Some);
+        }
     }
-    let [kind, len @ ..] = record.data else {
-        return Err(HuginnNetTlsError::Parse("empty TLS record".to_string()));
-    };
-    if *kind != TlsHandshakeType::ClientHello.0 {
-        return Err(HuginnNetTlsError::NotClientHello);
-    }
-    let (_, message) = length_data(be_u24)(len).map_err(|_: NomError<'_>| {
-        HuginnNetTlsError::Parse("the ClientHello does not end in its TLS record".to_string())
-    })?;
+}
+
+/// Reads a whole ClientHello message, without its type and length.
+fn parse_client_hello_message(message: &[u8]) -> Result<Signature, HuginnNetTlsError> {
     let (rest, client_hello) =
         parse_tls_handshake_client_hello(message).map_err(|e| broken("ClientHello", e))?;
     // The parser takes extensions that are cut off as no extensions.

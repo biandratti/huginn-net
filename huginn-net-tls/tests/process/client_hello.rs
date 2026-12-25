@@ -6,8 +6,8 @@
 
 use huginn_net_tls::tls_process::parse_tls_client_hello;
 use huginn_net_tls::{
-    HuginnNetTlsError, ObservableTlsPackage, TlsClientOutput, TlsFlows, process_ipv4_packet,
-    process_tls_ipv4, process_tls_ipv6,
+    HuginnNetTlsError, ObservableTlsPackage, TlsClientHelloReader, TlsClientOutput, TlsFlows,
+    process_ipv4_packet, process_tls_ipv4, process_tls_ipv6,
 };
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
@@ -349,4 +349,125 @@ fn test_names_that_are_not_utf8_are_reported() {
     let signature = parse_tls_client_hello(&empty).unwrap_or_else(|e| panic!("not read: {e}"));
     assert_eq!(signature.sni, None);
     assert!(signature.generate_ja4().ja4_a.starts_with("t12d"));
+}
+
+/// The message of `record` in several records, cut at every place of `cuts`.
+fn split_records(record: &[u8], cuts: &[usize]) -> Vec<Vec<u8>> {
+    let message = &record[RECORD_HEADER..];
+    let starts = [&[0], cuts].concat();
+    let ends = [cuts, &[message.len()]].concat();
+    starts
+        .iter()
+        .zip(ends)
+        .map(|(&start, end)| [&[0x16, 0x03, 0x01][..], &vec16(&message[start..end])].concat())
+        .collect()
+}
+
+/// RFC 9846, 5.1. tshark gives the same JA4 for one record and for two.
+#[test]
+fn test_client_hello_split_over_two_records_at_any_byte_is_read() {
+    let whole = with_alpn(alpn(&[b"h2"]));
+    let expected = ja4(&whole);
+    for cut in 1..whole.len() - RECORD_HEADER {
+        let records = split_records(&whole, &[cut]);
+        assert_eq!(ja4(&records.concat()), expected, "cut at {cut}");
+
+        // Each record in its packet: nothing until the last one.
+        let mut flows = Flow::new();
+        assert!(matches!(flows.feed(&records[0]), Ok(None)), "cut at {cut}");
+        assert_eq!(flows.ja4(&records[1]), expected, "cut at {cut}");
+
+        let mut reader = TlsClientHelloReader::new();
+        assert!(matches!(reader.add_bytes(&records[0]), Ok(None)), "cut at {cut}");
+        let signature = reader
+            .add_bytes(&records[1])
+            .unwrap_or_else(|e| panic!("cut at {cut}: {e}"))
+            .unwrap_or_else(|| panic!("cut at {cut}: no ClientHello"));
+        assert_eq!(signature.generate_ja4().full.value(), expected);
+    }
+}
+
+/// The worst way to split it: one byte in each record, and packets that do not match the records.
+#[test]
+fn test_client_hello_in_records_of_one_byte_is_read() {
+    let whole = with_alpn(alpn(&[b"h2"]));
+    let cuts: Vec<usize> = (1..whole.len() - RECORD_HEADER).collect();
+    let records = split_records(&whole, &cuts).concat();
+    assert_eq!(ja4(&records), ja4(&whole));
+
+    let mut flows = Flow::new();
+    let (last, packets) = records
+        .split_last_chunk::<7>()
+        .map(|(packets, last)| (last, packets.chunks(7)))
+        .unwrap_or_else(|| panic!("too short"));
+    for packet in packets {
+        assert!(matches!(flows.feed(packet), Ok(None)));
+    }
+    assert_eq!(flows.ja4(last), ja4(&whole));
+}
+
+/// Once the ClientHello has started, what cannot be its next part is an error.
+#[test]
+fn test_split_client_hello_that_does_not_go_on_is_an_error() {
+    let records = split_records(&with_alpn(alpn(&[b"h2"])), &[50]);
+    let alert = [0x15, 0x03, 0x01, 0, 2, 2, 40];
+    let empty = [0x16, 0x03, 0x01, 0, 0];
+    // A ClientHello that says it has 2^24 - 1 bytes.
+    let huge = [0x16, 0x03, 0x01, 0, 5, 1, 0xff, 0xff, 0xff, 3];
+    for broken in [
+        [&records[0][..], &alert, &records[1]].concat(),
+        [&records[0][..], &empty, &records[1]].concat(),
+        huge.to_vec(),
+    ] {
+        assert!(matches!(Flow::new().feed(&broken), Err(HuginnNetTlsError::Parse(_))));
+        assert!(matches!(parse_tls_client_hello(&broken), Err(HuginnNetTlsError::Parse(_))));
+    }
+}
+
+/// A ClientHello whose records pass the limit of the connection (one record of 2^14 bytes) is an
+/// error, not a silence.
+#[test]
+fn test_split_client_hello_over_the_limit_is_an_error() {
+    let whole = with_extension(extension(21, &[0; 3000]));
+    assert!(parse_tls_client_hello(&whole).is_ok());
+    let cuts: Vec<usize> = (1..whole.len() - RECORD_HEADER).collect();
+    let records = split_records(&whole, &cuts).concat();
+    let mut flows = Flow::new();
+    let errors = records
+        .chunks(1460)
+        .filter(|packet| flows.feed(packet).is_err())
+        .count();
+    assert_eq!(errors, 1);
+}
+
+/// One connection of the analyzer, without its SYN.
+struct Flow {
+    flows: TlsFlows,
+    sequence: u32,
+}
+
+impl Flow {
+    fn new() -> Self {
+        Self { flows: TlsFlows::new(10), sequence: SEQUENCE }
+    }
+
+    /// The next packet of the client.
+    fn feed(&mut self, payload: &[u8]) -> Result<Option<TlsClientOutput>, HuginnNetTlsError> {
+        let mut packet = ipv4(payload);
+        MutableTcpPacket::new(&mut packet[20..])
+            .unwrap_or_else(|| panic!("too small for TCP"))
+            .set_sequence(self.sequence);
+        let len = u32::try_from(payload.len()).unwrap_or_else(|e| panic!("too long: {e}"));
+        self.sequence = self.sequence.wrapping_add(len);
+        let ip = Ipv4Packet::new(&packet).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+        process_ipv4_packet(&ip, &mut self.flows, &[])
+    }
+
+    fn ja4(&mut self, payload: &[u8]) -> String {
+        let output = self
+            .feed(payload)
+            .unwrap_or_else(|e| panic!("not read: {e}"))
+            .unwrap_or_else(|| panic!("no ClientHello"));
+        output.sig.ja4.full.value().to_string()
+    }
 }

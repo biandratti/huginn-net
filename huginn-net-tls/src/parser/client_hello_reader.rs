@@ -1,13 +1,15 @@
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
-use crate::process::tls::parse_tls_client_hello;
-use tls_parser::{TlsRecordType, parse_tls_record_header};
-use tracing::{debug, error};
+use crate::process::tls::read_client_hello;
+use tracing::debug;
+
+/// Most bytes kept while the ClientHello is not complete.
+const MAX_BUFFER: usize = 64 * 1024;
 
 /// TLS ClientHello reader with incremental parsing support
 ///
 /// This struct manages reading and parsing TLS ClientHello messages incrementally,
-/// handling cases where the ClientHello arrives in multiple TCP packets.
+/// handling cases where the ClientHello arrives in multiple TCP packets or TLS records.
 ///
 /// # Example
 /// ```no_run
@@ -49,7 +51,7 @@ impl TlsClientHelloReader {
     /// # Returns
     /// - `Ok(Some(Signature))` if ClientHello was successfully parsed
     /// - `Ok(None)` if more data is needed or signature already parsed
-    /// - `Err(HuginnNetTlsError)` if parsing fails
+    /// - `Err(HuginnNetTlsError)` if parsing fails. The bytes are discarded
     pub fn add_bytes(&mut self, data: &[u8]) -> Result<Option<Signature>, HuginnNetTlsError> {
         if self.signature.is_some() {
             debug!("Signature already parsed, skipping new bytes.");
@@ -58,64 +60,24 @@ impl TlsClientHelloReader {
 
         self.buffer.extend_from_slice(data);
 
-        let Ok((body, header)) = parse_tls_record_header(&self.buffer) else {
-            debug!("Not enough bytes for a TLS record header (have {})", self.buffer.len());
-            return Ok(None);
-        };
-        let header_len = self.buffer.len().saturating_sub(body.len());
-        let needed = header_len.saturating_add(usize::from(header.len));
-
-        if header.record_type != TlsRecordType::Handshake {
-            // Reset so non-TLS bytes do not pile up.
-            debug!("Not a TLS handshake record ({}), discarding the buffer", header.record_type);
-            self.reset();
-            return Ok(None);
-        }
-
-        if self.buffer.len() < needed {
-            debug!(
-                "Incomplete TLS record: have {} bytes, need {} bytes. Accumulating...",
-                self.buffer.len(),
-                needed
-            );
-            return Ok(None);
-        }
-
-        if needed > 64 * 1024 {
-            error!("TLS record too large ({} bytes), resetting buffer.", needed);
-            self.reset();
-            return Err(HuginnNetTlsError::Parse("TLS record too large".to_string()));
-        }
-
-        debug!(
-            "Complete TLS record detected: record_len={}, total_available={}",
-            header.len,
-            self.buffer.len()
-        );
-
-        match parse_tls_client_hello(&self.buffer[..needed]) {
-            Ok(signature) => {
-                debug!("Successfully parsed TLS ClientHello from reassembled buffer");
+        match read_client_hello(&self.buffer) {
+            Ok(Some(signature)) => {
+                self.buffer.clear();
                 self.signature = Some(signature.clone());
-                self.buffer.drain(..needed);
                 Ok(Some(signature))
             }
+            Ok(None) if self.buffer.len() > MAX_BUFFER => {
+                self.reset();
+                Err(HuginnNetTlsError::Parse("ClientHello too large".to_string()))
+            }
+            Ok(None) => Ok(None),
             Err(HuginnNetTlsError::NotClientHello) => {
-                debug!(
-                    "TLS record is not a ClientHello (likely ServerHello or Application Data), ignoring"
-                );
+                debug!("Not a ClientHello, discarding the buffer");
                 self.reset();
                 Ok(None)
             }
             Err(e) => {
-                error!("Failed to parse TLS ClientHello from reassembled buffer: {:?}", e);
-                debug!(
-                    "Buffer (first 200 bytes): {:02x?}",
-                    self.buffer
-                        .get(0..200.min(needed))
-                        .map(|s| s.to_vec())
-                        .unwrap_or_default()
-                );
+                self.reset();
                 Err(e)
             }
         }
