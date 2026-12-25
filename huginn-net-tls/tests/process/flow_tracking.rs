@@ -253,6 +253,56 @@ fn test_connection_that_is_not_tls_is_given_up() {
     assert_eq!(flows.tracked(), 0);
 }
 
+/// Also inside the 5 bytes of the record header, and before the very last byte.
+#[test]
+fn test_client_hello_split_at_any_byte_is_read() {
+    let hello = client_hello(0);
+    let start = CLIENT_ISN.wrapping_add(1);
+    for cut in 1..hello.len() {
+        let (first, second) = hello.split_at(cut);
+        let mut flows = Flows::new();
+        flows.handshake();
+        assert!(
+            flows.feed(Dir::ToServer, start, PSH_ACK, first).is_none(),
+            "read too early, cut at {cut}"
+        );
+        assert_eq!(flows.tracked(), 1, "given up, cut at {cut}");
+        let output = flows.feed(Dir::ToServer, offset(start, cut), PSH_ACK, second);
+        assert!(output.is_some(), "not read, cut at {cut}");
+    }
+}
+
+/// The first bytes are enough to tell that it is not a ClientHello.
+#[test]
+fn test_other_data_is_given_up_at_its_first_bytes() {
+    let server_hello = server_hello();
+    for start in [&b"G"[..], &[0x17, 0x03], &server_hello[..6]] {
+        let mut flows = Flows::new();
+        flows.handshake();
+        let output = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, start);
+        assert!(output.is_none(), "{start:02x?}");
+        assert_eq!(flows.tracked(), 0, "{start:02x?}");
+    }
+}
+
+#[test]
+fn test_client_hello_of_the_longest_record_is_read() {
+    let padding = 16_389usize.saturating_sub(client_hello(0).len());
+    let hello = client_hello(padding);
+    assert_eq!(hello[3..5], [0x40, 0x00], "record length 2^14");
+
+    let mut flows = Flows::new();
+    flows.handshake();
+    let mut sequence = CLIENT_ISN.wrapping_add(1);
+    let mut output = None;
+    for segment in hello.chunks(1460) {
+        assert!(output.is_none(), "read too early");
+        output = flows.feed(Dir::ToServer, sequence, PSH_ACK, segment);
+        sequence = offset(sequence, segment.len());
+    }
+    assert_eq!(sni(output), SNI);
+}
+
 #[test]
 fn test_record_longer_than_a_client_hello_can_be_is_given_up() {
     let mut flows = Flows::new();

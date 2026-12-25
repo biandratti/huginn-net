@@ -13,7 +13,7 @@ use pnet::packet::tcp::{
 /// Decoded TCP options extracted from a raw SYN packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedTcpOptions {
-    /// The options in order. One that is cut off is the last.
+    /// The options in order. The last one can be cut off, or have a length that makes no sense.
     pub olayout: Vec<TcpOption>,
     /// Maximum Segment Size, if the MSS option was present.
     pub mss: Option<u16>,
@@ -29,6 +29,9 @@ pub struct ParsedTcpOptions {
 }
 
 /// Parses raw TCP options bytes (TLV encoding, RFC 9293, 3.2), as p0f does.
+///
+/// Two differences: every option is read, while p0f stops after 24 and reports `bad`; and `opt+`
+/// also counts the very last byte, which p0f skips.
 ///
 /// `buf` must be pre-trimmed to the valid option bytes length (i.e. `tcp_data_offset * 4 - 20`).
 ///

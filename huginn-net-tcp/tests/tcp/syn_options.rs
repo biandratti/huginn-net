@@ -206,6 +206,30 @@ fn test_wrong_length_of_an_unknown_option_stops() {
     }
 }
 
+/// A window scale of 14 is the highest allowed (RFC 7323, 2.3).
+#[test]
+fn test_window_scale_above_14_is_excessive() {
+    assert_eq!(parse_options_raw(&[3, 3, 14]).quirks, QuirkSet::EMPTY);
+    assert_eq!(
+        parse_options_raw(&[3, 3, 15]).quirks,
+        QuirkSet::from_iter([Quirk::ExcessiveWindowScaling])
+    );
+}
+
+/// The lengths p0f takes: 10 to 34 for SACK, 2 to 40 for the options it does not know.
+#[test]
+fn test_shortest_and_longest_length_of_an_option() {
+    for (kind, shortest, longest) in [(5u8, 10u8, 34u8), (254, 2, 40)] {
+        for length in 0..=40u8 {
+            let mut options = [0u8; 40];
+            options[..2].copy_from_slice(&[kind, length]);
+            let valid = (shortest..=longest).contains(&length);
+            let parsed = parse_options_raw(&options);
+            assert_eq!(parsed.malformed, !valid, "kind {kind}, length {length}");
+        }
+    }
+}
+
 /// Every kind and declared length, cut at every byte.
 #[test]
 fn test_no_options_panic() {
