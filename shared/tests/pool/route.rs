@@ -13,6 +13,7 @@ fn ipv4(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Vec<u8> {
     let mut packet = vec![0u8; 54];
     packet[12] = 0x08;
     packet[14] = 0x45;
+    packet[17] = 40; // total length
     packet[23] = 6;
     packet[26..30].copy_from_slice(&src.0);
     packet[30..34].copy_from_slice(&dst.0);
@@ -27,6 +28,7 @@ fn ipv6(src: (u8, u16), dst: (u8, u16)) -> Vec<u8> {
     packet[12] = 0x86;
     packet[13] = 0xDD;
     packet[14] = 0x60;
+    packet[19] = 20; // payload length
     packet[20] = 6;
     let prefix = [0x20, 0x01, 0x0d, 0xb8];
     packet[22..26].copy_from_slice(&prefix);
@@ -87,7 +89,7 @@ fn test_null_datalink_packet_hashes_like_the_ethernet_one() {
 #[test]
 fn test_packet_without_a_tcp_connection_has_no_hash() {
     let mut cut = ipv4(CLIENT, SERVER);
-    cut.truncate(36); // TCP header cut off before the ports
+    cut.truncate(53); // the last byte of the TCP header is missing
     assert_eq!(hash(&cut), None);
 
     let mut udp = ipv4(CLIENT, SERVER);

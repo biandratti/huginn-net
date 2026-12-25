@@ -1,6 +1,6 @@
 //! Link layer tests: where each capture type places the IP packet.
 
-use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, parse_packet};
+use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, TcpEndpoints, parse_packet};
 use crate::lib::shared::shutdown::CAPTURE_POLL_INTERVAL;
 use pcap_file::DataLink;
 use pnet::datalink::{DataLinkReceiver, NetworkInterface};
@@ -198,4 +198,47 @@ fn test_parse_packet_reads_both_versions() {
     let v4 = ipv4([10, 0, 0, 1]);
     assert!(matches!(parse_packet(&v4, LinkType::RawIp), IpPacket::Ipv4(_)));
     assert!(matches!(parse_packet(&ipv6(), LinkType::RawIp), IpPacket::Ipv6(_)));
+}
+
+#[test]
+fn test_tcp_endpoints_of_both_versions() {
+    let mut v4 = ipv4([10, 0, 0, 1]);
+    v4[3] = 40;
+    v4[16..20].copy_from_slice(&[10, 0, 0, 2]);
+    let mut v6 = ipv6();
+    v6[5] = 20;
+    v6[23] = 1;
+    v6[39] = 2;
+    let cases = [(v4, 20, "10.0.0.1", "10.0.0.2"), (v6, 40, "::1", "::2")];
+    for (mut packet, tcp, src_ip, dst_ip) in cases {
+        packet[tcp..][..4].copy_from_slice(&[0xC3, 0x50, 0x01, 0xBB]);
+        let endpoints = TcpEndpoints::of(&packet, LinkType::RawIp)
+            .unwrap_or_else(|| panic!("no endpoints from {src_ip}"));
+        assert_eq!(endpoints.src_ip.to_string(), src_ip);
+        assert_eq!(endpoints.dst_ip.to_string(), dst_ip);
+        assert_eq!((endpoints.src_port, endpoints.dst_port), (50000, 443));
+    }
+}
+
+/// Whatever the header says about its size, and wherever the packet is cut off.
+#[test]
+fn test_tcp_endpoints_of_malformed_headers_do_not_panic() {
+    for ihl in 0..16u8 {
+        for total_length in [0u16, 1, 19, 20, 39, 40, 60, 80, u16::MAX] {
+            let mut packet = [0u8; 80];
+            packet[2..4].copy_from_slice(&total_length.to_be_bytes());
+            packet[9] = 6;
+            packet[0] = 0x40 | ihl;
+            for len in 0..=packet.len() {
+                let _ = TcpEndpoints::of(&packet[..len], LinkType::RawIp);
+            }
+        }
+    }
+    for payload_length in [0u16, 1, 19, 20, 40, u16::MAX] {
+        let mut packet = ipv6();
+        packet[4..6].copy_from_slice(&payload_length.to_be_bytes());
+        for len in 0..=packet.len() {
+            let _ = TcpEndpoints::of(&packet[..len], LinkType::RawIp);
+        }
+    }
 }

@@ -15,6 +15,7 @@ fn ipv4_packet(src_ip: [u8; 4]) -> Frame {
     let mut packet = vec![0u8; 54];
     packet[12] = 0x08; // EtherType IPv4
     packet[14] = 0x45; // version 4, IHL 5
+    packet[17] = 40; // total length
     packet[23] = 0x06; // protocol TCP
     packet[26..30].copy_from_slice(&src_ip);
     packet[30..34].copy_from_slice(&[10, 0, 0, 2]);

@@ -188,27 +188,26 @@ fn test_raw_filter_no_filter_allows_all() {
     assert!(filter.should_process(&src_ip, &dst_ip, 54321, 80));
 }
 
+/// IPv4 + TCP header, with the ports where `ihl` says that the IP header ends. Below 5 that is
+/// inside the IP header, and the real TCP ports are 0.
 fn build_raw_ipv4_packet_with_ihl(ihl: u8, src_port: u16, dst_port: u16) -> Vec<u8> {
-    let ip_header_len = (ihl as usize).saturating_mul(4);
-    let total_len = ip_header_len.max(20).saturating_add(4); // at least 20 bytes IP + 4 bytes TCP ports
-    let mut packet = vec![0u8; total_len];
-    packet[0] = (4 << 4) | (ihl & 0x0F); // version=4, IHL=ihl
-    packet[9] = 6; // TCP protocol
-    packet[12..16].copy_from_slice(&[192, 168, 1, 1]); // src IP
-    packet[16..20].copy_from_slice(&[8, 8, 8, 8]); // dst IP
-    let tcp_end = ip_header_len.saturating_add(4);
-    if tcp_end <= total_len {
-        let src = ip_header_len.saturating_add(2);
-        packet[ip_header_len..src].copy_from_slice(&src_port.to_be_bytes());
-        packet[src..tcp_end].copy_from_slice(&dst_port.to_be_bytes());
-    }
+    let ports = usize::from(ihl).saturating_mul(4);
+    let mut packet = vec![0u8; ports.max(20).saturating_add(20)];
+    let total_len = packet.len() as u16;
+    packet[2..4].copy_from_slice(&total_len.to_be_bytes());
+    packet[9] = 6; // TCP
+    packet[12..16].copy_from_slice(&[192, 168, 1, 1]);
+    packet[16..20].copy_from_slice(&[8, 8, 8, 8]);
+    packet[ports..ports.saturating_add(2)].copy_from_slice(&src_port.to_be_bytes());
+    packet[ports.saturating_add(2)..ports.saturating_add(4)]
+        .copy_from_slice(&dst_port.to_be_bytes());
+    packet[0] = (4 << 4) | (ihl & 0x0F); // version, IHL
     packet
 }
 
 #[test]
 fn test_raw_filter_malformed_ihl_zero_is_rejected() {
-    // IHL=0 → ip_header_len=0: without the guard, bytes 0-3 of the IP header
-    // would be read as TCP ports, potentially bypassing port filters.
+    // Bytes 0 to 3 of the IP header must not be read as TCP ports.
     let filter = FilterConfig::new()
         .mode(FilterMode::Deny)
         .with_port_filter(PortFilter::new().destination(443));

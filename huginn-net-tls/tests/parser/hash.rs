@@ -11,6 +11,7 @@ fn ipv4(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Frame {
     let mut packet = vec![0u8; 54];
     packet[12] = 0x08;
     packet[14] = 0x45;
+    packet[17] = 40; // total length
     packet[23] = 6;
     packet[26..30].copy_from_slice(&src.0);
     packet[30..34].copy_from_slice(&dst.0);
