@@ -7,11 +7,18 @@ use pnet::datalink::{self, Channel, ChannelType, Config, DataLinkReceiver, Netwo
 use std::{io, thread};
 use tracing::{info, warn};
 
-/// On Linux the system removes the link header, so any interface works: Ethernet, tunnels, PPP...
-const SYSTEM_REMOVES_HEADER: bool = cfg!(any(target_os = "linux", target_os = "android"));
-
-/// `ETH_P_ALL`: every protocol, so one channel gives both IPv4 and IPv6.
+/// `ETH_P_ALL` of `linux/if_ether.h`: every protocol, so one channel gives both IPv4 and IPv6.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const EVERY_PROTOCOL: u16 = 3;
+
+/// How the channel is opened. The system removes the link header, so any interface works: Ethernet,
+/// tunnels, PPP...
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const CHANNEL: ChannelType = ChannelType::Layer3(EVERY_PROTOCOL);
+
+/// How the channel is opened. The frames keep their link header.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+const CHANNEL: ChannelType = ChannelType::Layer2;
 
 /// Zeros that `pnet` puts before the IP packet on macOS loopback and tunnels, in place of the
 /// 4-byte address family.
@@ -45,7 +52,7 @@ struct Layout {
 impl Layout {
     fn of(interface: &NetworkInterface) -> Self {
         let tunnel = interface.is_loopback() || interface.is_point_to_point();
-        if SYSTEM_REMOVES_HEADER {
+        if matches!(CHANNEL, ChannelType::Layer3(_)) {
             Self { padding: 0, link: LinkType::RawIp }
         } else if cfg!(target_vendor = "apple") && tunnel {
             Self { padding: MACOS_PADDING, link: LinkType::RawIp }
@@ -100,11 +107,7 @@ impl LiveCapture {
     #[doc(hidden)]
     pub fn config() -> Config {
         Config {
-            channel_type: if SYSTEM_REMOVES_HEADER {
-                ChannelType::Layer3(EVERY_PROTOCOL)
-            } else {
-                ChannelType::Layer2
-            },
+            channel_type: CHANNEL,
             read_buffer_size: READ_BUFFER_SIZE,
             // Wakes up periodically to check the cancel signal.
             read_timeout: Some(CAPTURE_POLL_INTERVAL),

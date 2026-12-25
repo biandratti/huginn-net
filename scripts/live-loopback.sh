@@ -21,7 +21,11 @@ esac
 DIR="$(mktemp -d "${TMPDIR:-/tmp}/huginn-live.XXXXXX")"
 CLI_PID=""
 cleanup() {
-    if [[ -n "$CLI_PID" ]]; then kill "$CLI_PID" 2>/dev/null || true; fi
+    if [[ -n "$CLI_PID" ]]; then
+        kill "$CLI_PID" 2>/dev/null || true
+        # Without this, bash 3.2 (macOS) prints "Terminated".
+        wait "$CLI_PID" 2>/dev/null || true
+    fi
     rm -rf "$DIR"
 }
 trap cleanup EXIT
