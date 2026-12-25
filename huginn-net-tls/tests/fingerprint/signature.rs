@@ -104,7 +104,8 @@ fn test_grease_filtering() {
 
 /// Every rule and example of "ALPN Extension Value" in the JA4 specification.
 #[test]
-fn test_alpn_first_last() {
+fn test_alpn_indicator() {
+    let mut sig = create_test_signature();
     let cases: [(&[u8], &str); 18] = [
         (b"h2", "h2"),
         (b"http/1.1", "h1"),
@@ -129,9 +130,11 @@ fn test_alpn_first_last() {
         (b"a{", "6b"),
     ];
     for (alpn, expected) in cases {
-        let (first, last) = first_last_alpn(alpn);
-        assert_eq!(format!("{first}{last}"), expected, "{}", alpn.escape_ascii());
+        sig.alpn = Some(alpn.to_vec());
+        assert_eq!(sig.generate_ja4().ja4_a, format!("t13d1516{expected}"), "{alpn:?}");
     }
+    sig.alpn = None;
+    assert_eq!(sig.generate_ja4().ja4_a, "t13d151600");
 }
 
 #[test]

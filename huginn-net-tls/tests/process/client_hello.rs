@@ -180,7 +180,7 @@ fn with_alpn(extension: Vec<u8>) -> Vec<u8> {
     ])
 }
 
-/// The rest of the cases are in the test of `first_last_alpn`. For `h2-`, tshark gives `h-`.
+/// The rest of the cases are in `test_alpn_indicator`. For `h2-`, tshark gives `h-`.
 #[test]
 fn test_alpn_is_read_as_bytes() {
     let cases: [(&[&[u8]], &str); 7] = [

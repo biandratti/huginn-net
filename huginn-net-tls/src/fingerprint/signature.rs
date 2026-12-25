@@ -32,22 +32,19 @@ pub struct Signature {
     pub alpn: Option<Vec<u8>>,
 }
 
-/// The two characters of JA4 for the first ALPN value.
+/// The two characters of JA4_a for the first ALPN value.
 ///
 /// The first and the last one, if both are ASCII letters or digits. If not, the first and the last
-/// character of the value in hexadecimal. `00` if the value is empty.
-pub fn first_last_alpn(alpn: &[u8]) -> (char, char) {
-    const HEX: [u8; 16] = *b"0123456789abcdef";
-    let (Some(&first), Some(&last)) = (alpn.first(), alpn.last()) else {
-        return ('0', '0');
+/// character of the value in hexadecimal. `00` if there is no ALPN or it is empty.
+fn alpn_indicator(alpn: Option<&[u8]>) -> String {
+    let Some((&first, &last)) = alpn.and_then(|alpn| alpn.first().zip(alpn.last())) else {
+        return "00".to_owned();
     };
     if first.is_ascii_alphanumeric() && last.is_ascii_alphanumeric() {
-        return (char::from(first), char::from(last));
+        [first, last].map(char::from).iter().collect()
+    } else {
+        format!("{:x}{:x}", first >> 4, last & 0x0f)
     }
-    (
-        char::from(HEX[usize::from(first >> 4)]),
-        char::from(HEX[usize::from(last & 0x0f)]),
-    )
 }
 
 /// Generate 12-character hash (first 12 chars of SHA256).
@@ -132,14 +129,10 @@ impl Signature {
         let cipher_count = format!("{:02}", filtered_ciphers.len().min(99));
         let extension_count = format!("{:02}", filtered_extensions.len().min(99));
 
-        let (alpn_first, alpn_last) = match &self.alpn {
-            Some(alpn) => first_last_alpn(alpn),
-            // What JA4 prints without ALPN.
-            None => ('0', '0'),
-        };
+        let alpn_indicator = alpn_indicator(self.alpn.as_deref());
 
         let ja4_a = format!(
-            "{protocol}{tls_version_str}{sni_indicator}{cipher_count}{extension_count}{alpn_first}{alpn_last}"
+            "{protocol}{tls_version_str}{sni_indicator}{cipher_count}{extension_count}{alpn_indicator}"
         );
 
         let mut ciphers_for_b = filtered_ciphers;
