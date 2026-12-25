@@ -91,7 +91,7 @@ impl<P: Processor> WorkerPool<P> {
     pub fn dispatch(&mut self, packet: Frame) -> bool {
         let receiver_gone = self.stop.receiver_gone.load(Ordering::Relaxed);
         let Some(route) = P::route(&packet) else {
-            self.counters.ignored.incr();
+            self.counters.ignored().incr();
             return !receiver_gone;
         };
         let id = route % self.workers;

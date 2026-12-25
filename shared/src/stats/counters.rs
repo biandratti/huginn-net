@@ -77,8 +77,7 @@ pub struct Counters {
     protocol: &'static str,
     result_kinds: &'static [&'static str],
     parallel: bool,
-    /// Packets read but not processed: they cannot give a result. Written by the capture thread.
-    pub ignored: Counter,
+    ignored: Counter,
     workers: Box<[WorkerCounters]>,
 }
 
@@ -107,6 +106,11 @@ impl Counters {
     /// Whether these counters belong to a worker pool.
     pub fn is_parallel(&self) -> bool {
         self.parallel
+    }
+
+    /// Packets read but not processed, in either mode. Only the capture thread may add to it.
+    pub fn ignored(&self) -> &Counter {
+        &self.ignored
     }
 
     /// Number of counter blocks (workers, or 1 in sequential mode).

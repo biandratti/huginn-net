@@ -126,7 +126,7 @@ impl ProtocolCounters {
 
     pub(crate) fn ignored(&self) {
         for counters in [&self.tcp, &self.http, &self.tls].into_iter().flatten() {
-            counters.ignored.incr();
+            counters.ignored().incr();
         }
     }
 

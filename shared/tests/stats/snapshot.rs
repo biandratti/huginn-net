@@ -13,7 +13,7 @@ fn test_sequential_snapshot() {
     let Some(block) = counters.worker(0) else {
         panic!("block 0 missing")
     };
-    counters.ignored.add(4);
+    counters.ignored().add(4);
     block.work.processed.add(5);
     block.work.filtered.add(1);
     block.work.errors.add(2);

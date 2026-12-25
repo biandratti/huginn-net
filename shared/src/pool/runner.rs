@@ -48,7 +48,7 @@ pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
             let mut processor = make();
             run_capture(source, cancel, shutdown.drain_delay, |packet| {
                 if !P::accepts(&packet) {
-                    counters.ignored.incr();
+                    counters.ignored().incr();
                     return true;
                 }
                 process_one(&mut processor, &packet, results, work)

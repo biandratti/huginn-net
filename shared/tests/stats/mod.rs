@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// Two workers with known values. Worker 1 has processed > dispatched, as seen mid-run.
 fn parallel_counters() -> Arc<Counters> {
     let counters = Counters::new("test", &["a"], NonZeroUsize::new(2));
-    counters.ignored.add(7);
+    counters.ignored().add(7);
     let Some(w0) = counters.worker(0) else {
         panic!("worker 0 missing")
     };
