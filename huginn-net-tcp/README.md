@@ -34,7 +34,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 
 - **OS Fingerprinting** - Identify operating systems from TCP signatures
 - **MTU Detection** - Calculate Maximum Transmission Unit from packet analysis  
-- **Uptime Estimation** - Best-effort uptime calculation from TCP timestamps
+- **Uptime Estimation** - Best-effort uptime calculation from TCP timestamps, as p0f does it: once per connection and side, for connections whose handshake is seen
   - ⚠️ **Limited on modern systems**: Most modern operating systems (Windows 10+, Linux 4.10+, macOS 10.12+) randomize TCP timestamps for privacy/security, making uptime estimation unreliable or impossible
   - Works best on: Legacy systems, embedded devices, IoT hardware, and some server distributions
 - **Quality Scoring** - Confidence metrics for all matches
@@ -67,14 +67,14 @@ huginn-net-db = { version = "2.2.2", features = ["tcp"] }
 All features are **opt-in** (default = `[]`). Pick the analyses you actually
 consume, or use `full` to opt into everything this version offers. Disabling
 a feature strips the matching code paths, the corresponding field on
-`TcpAnalysisResult`, and (for `uptime`) the `ttl_cache` dependency.
+`TcpAnalysisResult`, and (for all but `syn`) the `ttl_cache` dependency.
 
 | Feature   | Default | What it enables                                                              | Extra dependency |
 |-----------|---------|------------------------------------------------------------------------------|------------------|
 | `full`    | No      | Convenience alias for "everything this version offers" (currently `syn` + `syn-ack` + `mtu` + `uptime`). Stable across version upgrades; additions land here automatically. | depends on the included features |
 | `syn`     | No      | TCP SYN OS fingerprinting (client → server, request side)                    | none             |
-| `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side)               | none             |
-| `mtu`     | No      | MTU extraction from the TCP MSS option                                       | none             |
+| `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side)               | `ttl_cache`      |
+| `mtu`     | No      | MTU of **both client and server**, from the TCP MSS option of SYN and SYN+ACK | `ttl_cache`     |
 | `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides   | `ttl_cache`      |
 | `json`    | No      | Derives `serde::Serialize` on all output types (`TcpAnalysisResult` and its fields). Opt in explicitly: `features = ["full", "json"]`.           | —                |
 
@@ -239,7 +239,7 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=2 uptime=2]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -285,6 +285,10 @@ let analyzer = HuginnNetTcp::new(1000)
   Link:   DSL
   MTU:    1492
 
+[TCP MTU] 4.3.2.1:80 → 1.2.3.4:1524
+  Link:   Ethernet or modem
+  MTU:    1500
+
 [TCP Uptime - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Uptime: 0 days, 11 hrs, 16 min (modulo 198 days)
   Freq:   250.00 Hz
@@ -294,7 +298,7 @@ let analyzer = HuginnNetTcp::new(1000)
   Freq:   100.00 Hz
 ```
 
-**Note on Uptime Estimation:** Modern operating systems (Windows 10+, Linux 4.10+, macOS 10.12+) randomize TCP timestamps for privacy, making uptime estimation unreliable. This feature works best on legacy systems, embedded devices, and network equipment.
+**Note on Uptime Estimation:** Modern operating systems (Windows 10+, Linux 4.10+, macOS 10.12+) randomize TCP timestamps for privacy, making uptime estimation unreliable. This feature works best on legacy systems, embedded devices, and network equipment. `Freq` is the measured clock of the host, from the capture time of two packets that may be only 25 ms apart: network delays change it, and the uptime with it.
 
 ## Huginn Net Ecosystem
 

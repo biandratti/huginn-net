@@ -144,13 +144,11 @@ fn assert_connection(
         );
     }
 
-    if let Some(expected_mtu) = &expected.tcp_analysis.mtu {
-        let mtu = actual
-            .tcp_mtu
-            .as_ref()
-            .unwrap_or_else(|| panic!("{name}[{idx}]: expected MTU"));
-        assert_eq!(mtu.mtu, expected_mtu.raw_mtu, "{name}[{idx}]: MTU");
-    }
+    assert_eq!(
+        actual.tcp_mtu.as_ref().map(|mtu| mtu.mtu),
+        expected.tcp_analysis.mtu.as_ref().map(|mtu| mtu.raw_mtu),
+        "{name}[{idx}]: MTU"
+    );
 
     if let Some(expected_req) = &expected.http_request {
         let req = actual

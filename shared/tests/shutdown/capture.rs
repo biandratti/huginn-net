@@ -5,10 +5,10 @@ use crate::lib::shared::shutdown::{Next, run_capture};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 fn frame(byte: u8) -> Frame {
-    Frame::new(LinkType::RawIp, vec![byte])
+    Frame { link: LinkType::RawIp, received: SystemTime::UNIX_EPOCH, data: Box::new([byte]) }
 }
 
 #[test]

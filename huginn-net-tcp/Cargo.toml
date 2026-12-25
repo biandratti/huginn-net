@@ -18,7 +18,7 @@ full = ["syn", "syn-ack", "mtu", "uptime"]
 json = ["dep:serde"]
 syn = []
 syn-ack = ["dep:ttl_cache"]
-mtu = []
+mtu = ["dep:ttl_cache"]
 uptime = ["dep:ttl_cache"]
 
 [dependencies]

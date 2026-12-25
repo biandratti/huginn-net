@@ -29,7 +29,7 @@
 //! | `full`    | No      | Convenience alias for "everything this version offers" (currently `syn` + `syn-ack` + `mtu` + `uptime`). Stable across version upgrades; additions land here automatically. |
 //! | `syn`     | No      | TCP SYN OS fingerprinting (client → server, request side). Gates [`SynTCPOutput`].                                     |
 //! | `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side). Gates [`SynAckTCPOutput`]. Still inspects SYN packets to store the peer MSS used as a window divisor (does not emit client OS matches unless `syn` is also on). Pulls in `ttl_cache` for handshake flow state. |
-//! | `mtu`     | No      | MTU extraction from the TCP MSS option. Gates [`mtu`] and [`MTUOutput`].                                               |
+//! | `mtu`     | No      | MTU of **both client and server**, from the TCP MSS option of SYN and SYN+ACK. Gates [`mtu`] and [`MTUOutput`]. Pulls in `ttl_cache` so a repeated SYN+ACK is reported once. |
 //! | `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides. Gates [`uptime`] and pulls in `ttl_cache`. |
 //! | `json`    | No      | Enables [`serde::Serialize`] on [`TcpAnalysisResult`] and TCP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
@@ -91,10 +91,7 @@ pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
 pub use tcp::observable::{ObservableTcp, TcpObservation};
 #[cfg(feature = "uptime")]
-pub use uptime::{
-    Connection, ConnectionKey, FrequencyState, TcpTimestamp, UptimeTracker,
-    calculate_uptime_improved,
-};
+pub use uptime::{Connection, ObservableUptime, TcpTimestamp, TimestampTracker};
 
 // ---------------------------------------------------------------------------
 // Public module aliases

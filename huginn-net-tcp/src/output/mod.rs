@@ -46,7 +46,7 @@ pub struct TcpAnalysisResult {
     #[cfg(feature = "syn-ack")]
     pub syn_ack: Option<SynAckTCPOutput>,
 
-    /// Information about the Maximum Transmission Unit (MTU).
+    /// The Maximum Transmission Unit (MTU) of the link of the host that sent a SYN or SYN+ACK.
     ///
     /// Present only when the `mtu` feature is enabled.
     #[cfg(feature = "mtu")]

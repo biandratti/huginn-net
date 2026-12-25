@@ -1,7 +1,7 @@
-//! Per-flow state the SYN+ACK fingerprint needs from the SYN.
+//! Per-flow state the SYN+ACK fingerprint and its MTU need from the handshake.
 //!
 //! `syn_mss` is the last window divisor on a response. `acked` stops a
-//! repeated SYN+ACK from being fingerprinted twice.
+//! repeated SYN+ACK from being reported twice.
 
 use std::net::IpAddr;
 use std::time::Duration;

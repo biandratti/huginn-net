@@ -2,11 +2,12 @@
 
 use crate::uptime_between;
 use huginn_net_tcp::tcp_process::{ObservableTCPPackage, process_tcp_ipv4};
-use huginn_net_tcp::{Connection, ConnectionKey, ConnectionTracker};
+use huginn_net_tcp::{Connection, ConnectionTracker, UptimeRole};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
 use std::net::{IpAddr, Ipv4Addr};
+use std::time::SystemTime;
 
 const CLIENT: (Ipv4Addr, u16) = (Ipv4Addr::new(10, 0, 0, 1), 50000);
 const SERVER: (Ipv4Addr, u16) = (Ipv4Addr::new(10, 0, 0, 2), 80);
@@ -44,7 +45,8 @@ fn packet(from: (Ipv4Addr, u16), to: (Ipv4Addr, u16), flags: u8, ts: [u8; 8]) ->
 
 fn process(tracker: &mut ConnectionTracker, bytes: &[u8]) -> ObservableTCPPackage {
     let ip = Ipv4Packet::new(bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
-    process_tcp_ipv4(&ip, tracker).unwrap_or_else(|e| panic!("processing failed: {e}"))
+    process_tcp_ipv4(&ip, SystemTime::now(), tracker)
+        .unwrap_or_else(|e| panic!("processing failed: {e}"))
 }
 
 fn connection(from: (Ipv4Addr, u16), to: (Ipv4Addr, u16)) -> Connection {
@@ -57,11 +59,12 @@ fn connection(from: (Ipv4Addr, u16), to: (Ipv4Addr, u16)) -> Connection {
 }
 
 /// The TSval the library read from the SYN or SYN+ACK of one side.
-fn read_ts_val(tracker: &ConnectionTracker, connection: Connection, is_client: bool) -> u32 {
-    tracker
-        .timestamp(&ConnectionKey { connection, is_client })
-        .map(|timestamp| timestamp.ts_val)
-        .unwrap_or_else(|| panic!("no timestamp kept, client: {is_client}"))
+fn read_ts_val(tracker: &ConnectionTracker, sender: Connection, expected: UptimeRole) -> u32 {
+    let (role, timestamp) = tracker
+        .handshake(&sender)
+        .unwrap_or_else(|| panic!("no timestamp kept of the {expected}"));
+    assert_eq!(role, expected);
+    timestamp.ts_val
 }
 
 #[test]
@@ -72,8 +75,14 @@ fn test_ts_val_is_read_as_big_endian() {
     process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, syn));
     process(&mut tracker, &packet(SERVER, CLIENT, SYN_ACK, syn_ack));
 
-    assert_eq!(read_ts_val(&tracker, connection(CLIENT, SERVER), true), 0x1234_5678);
-    assert_eq!(read_ts_val(&tracker, connection(SERVER, CLIENT), false), 0x8765_4321);
+    assert_eq!(
+        read_ts_val(&tracker, connection(CLIENT, SERVER), UptimeRole::Client),
+        0x1234_5678
+    );
+    assert_eq!(
+        read_ts_val(&tracker, connection(SERVER, CLIENT), UptimeRole::Server),
+        0x8765_4321
+    );
 }
 
 /// `ts1-` and `ts2+` in p0f: TSval zero, and TSecr not zero in a SYN.
@@ -104,7 +113,7 @@ fn test_uptime_from_the_ts_val_of_a_packet() {
     let mut tracker = ConnectionTracker::new(100);
     let syn = [0x00, 0x37, 0xd8, 0xe0, 0, 0, 0, 0];
     process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, syn));
-    let ts_val = read_ts_val(&tracker, connection(CLIENT, SERVER), true);
+    let ts_val = read_ts_val(&tracker, connection(CLIENT, SERVER), UptimeRole::Client);
     assert_eq!(ts_val, 3_660_000);
 
     let uptime = uptime_between((ts_val.saturating_sub(10_000), 0), (ts_val, 10_000));

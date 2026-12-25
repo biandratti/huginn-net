@@ -1,95 +1,80 @@
-use huginn_net_tcp::uptime::ObservableUptime;
-use huginn_net_tcp::uptime::calculator::calculate_uptime_improved_at;
-use huginn_net_tcp::{FrequencyState, TcpTimestamp, UptimeTracker};
+//! The uptime of each side, once per connection.
 
-/// A SYN of the client, received at 0 ms with TSval 1_000_000.
-fn tracker_with_syn() -> UptimeTracker {
-    let mut tracker = UptimeTracker::new();
-    let syn = calculate_uptime_improved_at(&mut tracker, TcpTimestamp::new(1_000_000, 0), true);
-    assert!(syn.is_none(), "a SYN gives no uptime");
-    assert!(tracker.last_syn.is_some());
-    tracker
+use crate::support::Flow;
+
+fn frequency(uptime: Option<huginn_net_tcp::ObservableUptime>) -> Option<f64> {
+    uptime.map(|uptime| uptime.freq)
 }
 
-fn response(tracker: &mut UptimeTracker, ts_val: u32, at_ms: u64) -> Option<ObservableUptime> {
-    calculate_uptime_improved_at(tracker, TcpTimestamp::new(ts_val, at_ms), false)
-}
-
+/// Each side is compared only with its own handshake.
 #[test]
-fn test_improved_uptime_tracking() {
-    let mut tracker = tracker_with_syn();
-    assert_eq!(tracker.cli_freq, FrequencyState::NotCalculated);
-
-    // 100 ticks in 100 ms: 1000 Hz, so TSval 1_000_100 is 16 min 40 s.
-    let uptime =
-        response(&mut tracker, 1_000_100, 100).unwrap_or_else(|| panic!("no uptime calculated"));
-    assert_eq!(uptime.freq, 1000.0);
-    assert_eq!((uptime.days, uptime.hours, uptime.min), (0, 0, 16));
-    assert_eq!(uptime.up_mod_days, 49);
-    assert_eq!(tracker.cli_freq, FrequencyState::Valid(1000));
+fn test_client_and_server_have_their_own_clock() {
+    let mut flow = Flow::new();
+    flow.syn((1_000_000, 0));
+    flow.syn_ack((5_000_000, 40));
+    assert_eq!(frequency(flow.client((1_000_100, 100))), Some(1000.0));
+    assert_eq!(frequency(flow.server((5_000_010, 140))), Some(100.0));
 }
 
+/// The first packet that can be measured gives the uptime, and the next ones do not change it.
 #[test]
-fn test_bad_frequency_handling() {
-    let mut tracker = tracker_with_syn();
-
-    // One tick is too few.
-    assert!(response(&mut tracker, 1_000_001, 100).is_none());
-    assert!(tracker.cli_freq.is_invalid());
-
-    // Good on its own, but a bad frequency is not calculated again.
-    assert!(response(&mut tracker, 1_000_200, 200).is_none());
-    assert!(tracker.cli_freq.is_invalid());
+fn test_uptime_is_reported_once_per_connection() {
+    let mut flow = Flow::new();
+    flow.syn((1_000_000, 0));
+    assert!(flow.client((1_000_005, 5)).is_none(), "too soon");
+    assert_eq!(frequency(flow.client((1_000_100, 100))), Some(1000.0));
+    for later in [(1_000_140, 200), (1_000_300, 300), (1_001_000, 1_000)] {
+        assert!(flow.client(later).is_none(), "{later:?}");
+    }
 }
 
+/// What is not a clock is not measured again.
 #[test]
-fn test_frequency_reuse() {
-    let mut tracker = tracker_with_syn();
-    assert!(response(&mut tracker, 1_000_100, 100).is_some());
-
-    // 200 ticks in 400 ms would be 500 Hz: the first frequency is kept.
-    let uptime =
-        response(&mut tracker, 1_000_200, 400).unwrap_or_else(|| panic!("no uptime calculated"));
-    assert_eq!(uptime.freq, 1000.0);
-    assert_eq!(tracker.cli_freq, FrequencyState::Valid(1000));
+fn test_no_uptime_after_a_frequency_that_is_not_a_clock() {
+    let mut flow = Flow::new();
+    flow.syn((1_000_000, 0));
+    assert!(flow.client((1_100_000, 100)).is_none(), "1 MHz");
+    assert!(flow.client((1_000_200, 200)).is_none());
 }
 
+/// Without a handshake nothing tells which side is the client.
 #[test]
-fn test_tcp_timestamp_creation() {
-    // Test TcpTimestamp creation methods
-    let ts1 = TcpTimestamp::new(12345, 67890);
-    assert_eq!(ts1.ts_val, 12345);
-    assert_eq!(ts1.recv_time_ms, 67890);
-
-    let ts2 = TcpTimestamp::now(54321);
-    assert_eq!(ts2.ts_val, 54321);
-    assert!(ts2.recv_time_ms > 0); // Should have current time
+fn test_no_uptime_without_the_handshake() {
+    let mut flow = Flow::new();
+    assert!(flow.client((1_000_000, 0)).is_none());
+    assert!(flow.client((1_000_100, 100)).is_none());
+    flow.syn((2_000_000, 200));
+    assert!(flow.server((5_000_000, 240)).is_none());
+    assert!(flow.server((5_000_100, 340)).is_none());
 }
 
+/// Zero is a host that hides its clock.
 #[test]
-fn test_uptime_tracker_methods() {
-    let mut tracker = UptimeTracker::new();
+fn test_no_uptime_with_a_timestamp_of_zero() {
+    let mut flow = Flow::new();
+    flow.syn((0, 0));
+    assert!(flow.client((100, 100)).is_none());
+}
 
-    // Test initial state
-    assert!(!tracker.has_valid_client_frequency());
-    assert!(!tracker.has_valid_server_frequency());
-    assert!(matches!(tracker.cli_freq, FrequencyState::NotCalculated));
-    assert!(matches!(tracker.srv_freq, FrequencyState::NotCalculated));
+/// A SYN on the ports of another connection starts over.
+#[test]
+fn test_a_new_syn_starts_a_new_connection() {
+    let mut flow = Flow::new();
+    flow.syn((1_000_000, 0));
+    flow.syn_ack((5_000_000, 40));
+    assert!(flow.client((1_000_100, 100)).is_some());
 
-    // Test marking frequencies as bad
-    tracker.mark_client_frequency_bad();
-    assert!(matches!(tracker.cli_freq, FrequencyState::Invalid));
-    assert!(!tracker.has_valid_client_frequency());
+    flow.syn((7_000_000, 1_000));
+    assert_eq!(frequency(flow.client((7_000_100, 1_100))), Some(1000.0));
+    assert!(flow.server((5_000_200, 1_100)).is_none(), "the server of the connection before");
+}
 
-    tracker.mark_server_frequency_bad();
-    assert!(matches!(tracker.srv_freq, FrequencyState::Invalid));
-    assert!(!tracker.has_valid_server_frequency());
-
-    // Test setting valid frequencies
-    tracker.cli_freq = FrequencyState::Valid(1000);
-    tracker.srv_freq = FrequencyState::Valid(100);
-    assert!(tracker.has_valid_client_frequency());
-    assert!(tracker.has_valid_server_frequency());
-    assert_eq!(tracker.cli_freq.value(), Some(1000));
-    assert_eq!(tracker.srv_freq.value(), Some(100));
+/// A SYN+ACK sent again does not move the reference.
+#[test]
+fn test_a_repeated_syn_ack_is_ignored() {
+    let mut flow = Flow::new();
+    flow.syn((1_000_000, 0));
+    flow.syn_ack((5_000_000, 0));
+    flow.syn_ack((5_000_090, 90));
+    assert_eq!(frequency(flow.server((5_000_100, 100))), Some(1000.0));
 }

@@ -1,5 +1,6 @@
 //! Timestamps that wrap around or go backward.
 
+use crate::support::Flow;
 use crate::uptime_between;
 
 fn frequency(first: u32, second: u32, elapsed_ms: u64) -> Option<f64> {
@@ -17,22 +18,22 @@ fn test_timestamp_wraparound() {
     assert_eq!(frequency(u32::MAX - 49, 50, 100), Some(1000.0));
 }
 
-/// Reordered packets: a few ticks backward give no uptime.
+/// Packets out of order, within 100 ms: wait for the next one.
 #[test]
-fn test_small_backward_movement() {
-    assert_eq!(frequency(10_000, 9_998, 30), None);
-    assert_eq!(frequency(10_000, 9_998, 200), None);
+fn test_a_bit_older_timestamp_is_ignored() {
+    let mut flow = Flow::new();
+    flow.syn((1_000_000, 0));
+    assert!(flow.client((999_990, 30)).is_none());
+    assert_eq!(flow.client((1_000_100, 100)).map(|uptime| uptime.freq), Some(1000.0));
 }
 
-/// As p0f does, a backward step that fits a clock is measured by its size.
+/// Another host behind the same address: no clock goes back.
 #[test]
-fn test_backward_movement_that_fits_a_clock() {
-    assert_eq!(frequency(1_000_000, 999_900, 100), Some(1000.0));
-}
-
-/// Another host behind the same address: far too many ticks for the time between the packets.
-#[test]
-fn test_large_backward_movement() {
-    assert_eq!(frequency(1_000_000, 100_000, 50), None);
-    assert_eq!(frequency(1_000_000, 100_000, 200), None);
+fn test_timestamps_that_go_back_are_not_a_clock() {
+    for older in [(999_900, 100), (100_000, 50)] {
+        let mut flow = Flow::new();
+        flow.syn((1_000_000, 0));
+        assert!(flow.client(older).is_none(), "{older:?}");
+        assert!(flow.client((1_000_200, 200)).is_none(), "{older:?}");
+    }
 }

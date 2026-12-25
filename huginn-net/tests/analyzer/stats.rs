@@ -333,7 +333,5 @@ fn test_blocks_match_the_protocol_crates() {
 
     assert_eq!(block(&stats.http, "http").to_string(), http.stats().snapshot().to_string());
     assert_eq!(block(&stats.tls, "tls").to_string(), tls.stats().snapshot().to_string());
-    // Not the results: uptime depends on the clock.
-    let counts = |s: &AnalyzerStats| (s.packets, s.ignored, s.processed, s.filtered, s.errors);
-    assert_eq!(counts(block(&stats.tcp, "tcp")), counts(&tcp.stats().snapshot()));
+    assert_eq!(block(&stats.tcp, "tcp").to_string(), tcp.stats().snapshot().to_string());
 }

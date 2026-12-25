@@ -66,8 +66,12 @@ impl Processor for TcpPacketProcessor {
             IpPacket::Ipv6(ipv6) if ipv6.get_next_header() != IpNextHeaderProtocols::Tcp => {
                 return Ok(Outcome::Nothing);
             }
-            IpPacket::Ipv4(ipv4) => process_ipv4_packet(&ipv4, &mut self.tracker, matcher)?,
-            IpPacket::Ipv6(ipv6) => process_ipv6_packet(&ipv6, &mut self.tracker, matcher)?,
+            IpPacket::Ipv4(ipv4) => {
+                process_ipv4_packet(&ipv4, packet.received, &mut self.tracker, matcher)?
+            }
+            IpPacket::Ipv6(ipv6) => {
+                process_ipv6_packet(&ipv6, packet.received, &mut self.tracker, matcher)?
+            }
             IpPacket::None => return Ok(Outcome::Nothing),
         };
         let mut empty = true;

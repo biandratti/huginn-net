@@ -9,13 +9,17 @@ pub struct MTUQualityMatched {
     pub quality: MatchQuality,
 }
 
-/// Holds information about the estimated Maximum Transmission Unit (MTU) of a link.
+/// The Maximum Transmission Unit (MTU) of the link of a host: the client, from its SYN, or the
+/// server, from its SYN+ACK.
+///
+/// It is the MSS the packet carries plus the headers. Tunnels, PPPoE routers and cloud networks
+/// often lower the MSS on the way, so it may describe the path and not the network card.
 #[derive(Debug)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct MTUOutput {
-    /// The source IP address and port (usually the client).
+    /// The host the MTU belongs to, the one that sent the packet.
     pub source: IpPort,
-    /// The destination IP address and port (usually the server).
+    /// The other host.
     pub destination: IpPort,
     /// An estimated link type (e.g., "Ethernet", "PPPoE") based on the calculated MTU.
     pub link: MTUQualityMatched,

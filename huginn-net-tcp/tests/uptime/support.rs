@@ -1,45 +1,58 @@
 //! Packets with a fixed reception time, so no test depends on the clock.
 
 use huginn_net_tcp::uptime::ObservableUptime;
-use huginn_net_tcp::uptime::calculator::check_ts_tcp_at;
-use huginn_net_tcp::{Connection, ConnectionKey, TcpTimestamp};
+use huginn_net_tcp::{Connection, TcpTimestamp, TimestampTracker, UptimeRole};
 use std::net::{IpAddr, Ipv4Addr};
-use ttl_cache::TtlCache;
+use std::time::{Duration, SystemTime};
 
 /// TSval and reception time in milliseconds.
 pub(crate) type Packet = (u32, u64);
 
+pub(crate) fn time(ms: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_millis(ms))
+        .unwrap_or_else(|| panic!("time out of range"))
+}
+
+fn timestamp((ts_val, at_ms): Packet) -> TcpTimestamp {
+    TcpTimestamp { ts_val, received: time(at_ms) }
+}
+
 /// The packets of one connection.
-pub(crate) struct Flow(TtlCache<ConnectionKey, TcpTimestamp>);
+pub(crate) struct Flow(TimestampTracker);
 
 impl Flow {
     pub(crate) fn new() -> Self {
-        Self(TtlCache::new(10))
+        Self(TimestampTracker::new(10))
     }
 
-    /// The uptimes after a packet of the client, as `(client, server)`.
-    pub(crate) fn client(
-        &mut self,
-        packet: Packet,
-    ) -> (Option<ObservableUptime>, Option<ObservableUptime>) {
-        self.receive(connection(1, 2), true, packet)
+    pub(crate) fn syn(&mut self, packet: Packet) {
+        self.0.syn(connection(1, 2), timestamp(packet));
     }
 
-    /// The uptimes after a packet of the server, as `(client, server)`.
-    pub(crate) fn server(
-        &mut self,
-        packet: Packet,
-    ) -> (Option<ObservableUptime>, Option<ObservableUptime>) {
-        self.receive(connection(2, 1), false, packet)
+    pub(crate) fn syn_ack(&mut self, packet: Packet) {
+        self.0.syn_ack(connection(2, 1), timestamp(packet));
+    }
+
+    /// The uptime after a packet of the client.
+    pub(crate) fn client(&mut self, packet: Packet) -> Option<ObservableUptime> {
+        self.receive(connection(1, 2), UptimeRole::Client, packet)
+    }
+
+    /// The uptime after a packet of the server.
+    pub(crate) fn server(&mut self, packet: Packet) -> Option<ObservableUptime> {
+        self.receive(connection(2, 1), UptimeRole::Server, packet)
     }
 
     fn receive(
         &mut self,
-        connection: Connection,
-        from_client: bool,
-        (ts_val, at_ms): Packet,
-    ) -> (Option<ObservableUptime>, Option<ObservableUptime>) {
-        check_ts_tcp_at(&mut self.0, &connection, from_client, TcpTimestamp::new(ts_val, at_ms))
+        sender: Connection,
+        expected: UptimeRole,
+        packet: Packet,
+    ) -> Option<ObservableUptime> {
+        let (role, uptime) = self.0.uptime(&sender, timestamp(packet))?;
+        assert_eq!(role, expected);
+        Some(uptime)
     }
 }
 
@@ -49,12 +62,9 @@ fn connection(from: u8, to: u8) -> Connection {
     Connection { src_ip: ip(from), src_port: port(from), dst_ip: ip(to), dst_port: port(to) }
 }
 
-/// The uptime reported for a client that sends these two packets.
-pub(crate) fn uptime_between(first: Packet, second: Packet) -> Option<ObservableUptime> {
+/// The uptime reported for a client that sends a SYN and another packet.
+pub(crate) fn uptime_between(syn: Packet, second: Packet) -> Option<ObservableUptime> {
     let mut flow = Flow::new();
-    let (client, server) = flow.client(first);
-    assert!(client.is_none() && server.is_none(), "one packet gives no uptime");
-    let (client, server) = flow.client(second);
-    assert!(server.is_none(), "a client packet gives no server uptime");
-    client
+    flow.syn(syn);
+    flow.client(second)
 }

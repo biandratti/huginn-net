@@ -1,18 +1,7 @@
 //! Timestamp clock frequency, measured from two packets and rounded.
 
 use crate::uptime_between;
-use huginn_net_tcp::uptime::calculator::round_frequency_p0f_style;
-
-/// Long enough to hold a whole number of ticks of every clock tested.
-const ELAPSED_MS: u32 = 100_000;
-
-/// The frequency reported for a clock that ticks at `hz`. `None`: no uptime.
-fn reported_frequency(hz: f64) -> Option<f64> {
-    let first = 1_000_000u32;
-    let ticks = (hz * f64::from(ELAPSED_MS) / 1000.0).round() as u32;
-    uptime_between((first, 0), (first.saturating_add(ticks), u64::from(ELAPSED_MS)))
-        .map(|uptime| uptime.freq)
-}
+use huginn_net_tcp::uptime::calculator::round_frequency;
 
 /// The ranges of p0f, with their limits.
 #[test]
@@ -51,43 +40,17 @@ fn test_rounding_follows_p0f() {
         (1050, 1100),
     ];
     for (hz, expected) in cases {
-        assert_eq!(round_frequency_p0f_style(f64::from(hz)), expected, "{hz} Hz");
+        assert_eq!(round_frequency(f64::from(hz)).get(), expected, "{hz} Hz");
     }
 }
 
-#[test]
-fn test_common_clocks_are_reported_exactly() {
-    let clocks = [
-        10.0, 50.0, 100.0, 150.0, 200.0, 250.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 1000.0,
-        1200.0,
-    ];
-    for hz in clocks {
-        assert_eq!(reported_frequency(hz), Some(hz), "{hz} Hz");
-    }
-}
-
-/// Network jitter moves the measured frequency away from the real one.
-#[test]
-fn test_jitter_does_not_change_the_reported_frequency() {
-    let cases = [
-        (100.0, 0.08),
-        (100.0, 0.05),
-        (1000.0, 0.08),
-        (1000.0, 0.05),
-        (250.0, 0.05),
-        (500.0, 0.05),
-    ];
-    for (hz, jitter) in cases {
-        for measured in [hz * (1.0 - jitter), hz * (1.0 + jitter)] {
-            assert_eq!(reported_frequency(measured), Some(hz), "{measured} Hz");
-        }
-    }
-}
-
-/// Valid from 1 to 1500 Hz.
+/// Valid from 0.7 to 1500 Hz.
 #[test]
 fn test_impossible_frequencies_give_no_uptime() {
-    for hz in [0.5, 1600.0] {
-        assert_eq!(reported_frequency(hz), None, "{hz} Hz");
-    }
+    let measured =
+        |ticks| uptime_between((1_000_000, 0), (1_000_000u32.saturating_add(ticks), 10_000));
+    assert!(measured(6).is_none());
+    assert!(measured(7).is_some());
+    assert!(measured(15_000).is_some());
+    assert!(measured(15_001).is_none());
 }

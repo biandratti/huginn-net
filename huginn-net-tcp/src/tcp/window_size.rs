@@ -11,9 +11,9 @@ pub struct WindowMultiplier {
 }
 
 /// IPv4 header plus TCP header, neither carrying options.
-const MIN_TCP4: u16 = 40;
+pub(crate) const MIN_TCP4: u16 = 40;
 /// IPv6 header plus TCP header, neither carrying options.
-const MIN_TCP6: u16 = 60;
+pub(crate) const MIN_TCP6: u16 = 60;
 /// Standard Ethernet MTU.
 const ETH_MTU: u16 = 1500;
 /// Padded timestamp option size, subtracted by some stacks.

@@ -10,7 +10,7 @@ use matchers::cache_sizes;
 
 use crate::error::HuginnNetError;
 use crate::output::FingerprintResult;
-use crate::process::{ObservablePackage, ProtocolErrors, StageError};
+use crate::process::{CapturedPacket, ObservablePackage, ProtocolErrors, StageError};
 use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultKinds};
 use huginn_net_http::http_process::{HttpFlows, HttpProcessors};
 #[cfg(feature = "http-p0f-request")]
@@ -315,7 +315,11 @@ impl<'a> HuginnNet<'a> {
                     return true;
                 }
             }
-            match self.fingerprint(&packet.data, packet.link) {
+            match self.fingerprint(CapturedPacket {
+                data: &packet.data,
+                link: packet.link,
+                received: packet.received,
+            }) {
                 Ok((result, errors)) => {
                     self.counters.protocol_errors(&errors);
                     if result.is_empty() {
@@ -400,7 +404,12 @@ impl<'a> HuginnNet<'a> {
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Next::Packet(Frame::new(link, packet.data().to_vec())),
+                Some(Ok(packet)) => match Frame::from_pcap(link, &packet) {
+                    Ok(frame) => Next::Packet(frame),
+                    Err(e) => Next::Fatal(HuginnNetError::Parse(format!(
+                        "Error reading PCAP packet: {e}"
+                    ))),
+                },
                 Some(Err(e)) => {
                     Next::Fatal(HuginnNetError::Parse(format!("Error reading PCAP packet: {e}")))
                 }
@@ -415,10 +424,9 @@ impl<'a> HuginnNet<'a> {
     /// only its own results empty. Not counted in [`Self::stats`].
     ///
     /// # Parameters
-    /// - `packet`: the raw frame.
-    /// - `link`: what precedes the IP packet in it, for example [`LinkType::Ethernet`].
-    pub fn analyze_tcp(&mut self, packet: &[u8], link: LinkType) -> FingerprintResult {
-        match self.fingerprint(packet, link) {
+    /// - `packet`: the raw frame, its link type and when it was captured.
+    pub fn analyze_tcp(&mut self, packet: CapturedPacket<'_>) -> FingerprintResult {
+        match self.fingerprint(packet) {
             Ok((result, _)) => result,
             Err((_, error)) => {
                 debug!("Packet not processed: {error}");
@@ -431,12 +439,10 @@ impl<'a> HuginnNet<'a> {
     /// statistics.
     fn fingerprint(
         &mut self,
-        packet: &[u8],
-        link: LinkType,
+        packet: CapturedPacket<'_>,
     ) -> Result<(FingerprintResult, ProtocolErrors), StageError> {
         let observable_package = ObservablePackage::extract_staged(
             packet,
-            link,
             &mut self.connection_tracker,
             &mut self.http_flows,
             &self.http_processors,

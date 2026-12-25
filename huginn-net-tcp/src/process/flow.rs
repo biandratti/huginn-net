@@ -3,7 +3,11 @@ use crate::error::HuginnNetTcpError;
 use crate::mtu;
 #[cfg(feature = "mtu")]
 use crate::mtu::ObservableMtu;
+#[cfg(feature = "uptime")]
+use crate::output::UptimeRole;
 use crate::process::ConnectionTracker;
+#[cfg(any(feature = "syn-ack", feature = "mtu"))]
+use crate::process::flow_state::{FlowKey, SynAckDisposition};
 use crate::tcp;
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
 use crate::tcp::observable::{ObservableTcp, TcpObservation};
@@ -11,7 +15,7 @@ use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl, parse_options_raw};
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
 use crate::tcp::{ParsedTcpOptions, PayloadSize};
 #[cfg(feature = "uptime")]
-use crate::uptime::{Connection, ObservableUptime, check_ts_tcp};
+use crate::uptime::{Connection, ObservableUptime, TcpTimestamp};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::{
     Packet,
@@ -20,6 +24,10 @@ use pnet::packet::{
     tcp::{TcpFlags, TcpPacket},
 };
 use std::net::IpAddr;
+use std::time::SystemTime;
+
+#[cfg(any(feature = "syn-ack", feature = "mtu", feature = "uptime"))]
+const SYN_ACK: u8 = TcpFlags::SYN | TcpFlags::ACK;
 
 /// Congestion encountered
 const IP_TOS_CE: u8 = 0x01;
@@ -70,8 +78,6 @@ pub struct IpHeader {
     pub tos: u8,
     /// IP options length.
     pub olen: u8,
-    /// IPv4: the IHL field (32-bit words). IPv6: 40.
-    pub header_length: u8,
     /// IP header length in bytes.
     pub header_bytes: u16,
     /// Source address.
@@ -88,31 +94,6 @@ pub fn from_client(tcp_flags: u8) -> bool {
 pub fn from_server(tcp_flags: u8) -> bool {
     use TcpFlags::{ACK, SYN};
     tcp_flags & SYN != 0 && tcp_flags & ACK != 0
-}
-
-/// Determines if a packet is from the client side of a connection.
-///
-/// This function uses a two-phase approach:
-/// 1. During TCP handshake: Uses SYN/SYN+ACK flags for definitive identification
-/// 2. After handshake: Uses port heuristics (ephemeral vs well-known ports)
-///
-/// # Returns
-/// `true` if the packet is from the client, `false` if from the server
-///
-/// # Port Heuristic
-/// - Ephemeral ports (>1024) typically indicate client-side
-/// - Well-known ports (≤1024) typically indicate server-side
-/// - A packet from high port to low port is likely from client
-pub fn is_packet_from_client(tcp_flags: u8, src_port: u16, dst_port: u16) -> bool {
-    if from_client(tcp_flags) {
-        // SYN packet (no ACK) is definitely from client
-        true
-    } else if from_server(tcp_flags) {
-        // SYN+ACK packet is definitely from server
-        false
-    } else {
-        src_port > 1024 && dst_port <= 1024
-    }
 }
 
 pub fn is_valid(tcp_flags: u8, tcp_type: u8) -> bool {
@@ -133,6 +114,7 @@ pub fn is_fingerprintable(tcp_type: u8) -> bool {
 #[inline]
 pub fn process_tcp_ipv4(
     packet: &Ipv4Packet<'_>,
+    received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
     if packet.get_next_level_protocol() != IpNextHeaderProtocols::Tcp {
@@ -170,27 +152,26 @@ pub fn process_tcp_ipv4(
         quirks.insert(Quirk::ZeroID);
     }
 
-    let header_length: u8 = packet.get_header_length();
     let ip = IpHeader {
         version,
         ittl: ttl,
         tos,
         olen,
-        header_length,
         // IHL counts 32-bit words.
-        header_bytes: u16::from(header_length).saturating_mul(4),
+        header_bytes: u16::from(packet.get_header_length()).saturating_mul(4),
         source: IpAddr::V4(packet.get_source()),
         destination: IpAddr::V4(packet.get_destination()),
     };
 
     TcpPacket::new(packet.payload())
         .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
-        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks))
+        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
 
 #[inline]
 pub fn process_tcp_ipv6(
     packet: &Ipv6Packet<'_>,
+    received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
     if packet.get_next_header() != IpNextHeaderProtocols::Tcp {
@@ -216,7 +197,6 @@ pub fn process_tcp_ipv6(
         tos,
         // Length of the IPv6 extension headers: always 0, packets with any are rejected above.
         olen: 0,
-        header_length: 40,
         header_bytes: 40,
         source: IpAddr::V6(packet.get_source()),
         destination: IpAddr::V6(packet.get_destination()),
@@ -224,7 +204,7 @@ pub fn process_tcp_ipv6(
 
     TcpPacket::new(packet.payload())
         .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
-        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks))
+        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
 
 /// Builds the observation shared by SYN and SYN+ACK fingerprint paths.
@@ -266,10 +246,11 @@ fn visit_tcp(
     tcp: &TcpPacket<'_>,
     ip: IpHeader,
     mut quirks: QuirkSet,
+    received: SystemTime,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
     use TcpFlags::{ACK, CWR, ECE, FIN, PSH, RST, SYN, URG};
-    // Only `uptime` and `syn-ack` keep per-connection state.
-    #[cfg(not(any(feature = "uptime", feature = "syn-ack")))]
+    // `syn` alone keeps no per-connection state.
+    #[cfg(not(any(feature = "uptime", feature = "syn-ack", feature = "mtu")))]
     let _ = connection_tracker;
     #[cfg(not(any(
         feature = "syn",
@@ -280,7 +261,6 @@ fn visit_tcp(
     let _ = ip;
 
     let flags: u8 = tcp.get_flags();
-    let from_client: bool = from_client(flags);
 
     let tcp_type: u8 = flags & (SYN | ACK | FIN | RST);
     if !is_valid(flags, tcp_type) {
@@ -300,7 +280,9 @@ fn visit_tcp(
             || cfg!(feature = "mtu")
             || cfg!(feature = "uptime")
             || cfg!(feature = "syn-ack");
-        let needs_response_side = cfg!(feature = "syn-ack") || cfg!(feature = "uptime");
+        let needs_response_side =
+            cfg!(feature = "syn-ack") || cfg!(feature = "mtu") || cfg!(feature = "uptime");
+        let from_client = from_client(flags);
         if (from_client && !needs_request_side) || (!from_client && !needs_response_side) {
             return Ok(ObservableTCPPackage::empty());
         }
@@ -341,41 +323,69 @@ fn visit_tcp(
 
     #[cfg(feature = "uptime")]
     let (client_uptime, server_uptime) = match options.timestamp {
-        Some(timestamp) => {
-            let connection = Connection {
+        Some(ts_val) => {
+            let timestamps = &mut connection_tracker.timestamps;
+            let timestamp = TcpTimestamp { ts_val, received };
+            let sender = Connection {
                 src_ip: ip.source,
                 src_port: tcp.get_source(),
                 dst_ip: ip.destination,
                 dst_port: tcp.get_destination(),
             };
-            let is_from_client =
-                is_packet_from_client(flags, tcp.get_source(), tcp.get_destination());
-            check_ts_tcp(&mut connection_tracker.inner, &connection, is_from_client, timestamp)
+            let uptime = match tcp_type {
+                SYN => {
+                    timestamps.syn(sender, timestamp);
+                    None
+                }
+                SYN_ACK => {
+                    timestamps.syn_ack(sender, timestamp);
+                    None
+                }
+                _ => timestamps.uptime(&sender, timestamp),
+            };
+            match uptime {
+                Some((UptimeRole::Client, uptime)) => (Some(uptime), None),
+                Some((UptimeRole::Server, uptime)) => (None, Some(uptime)),
+                None => (None, None),
+            }
         }
         None => (None, None),
     };
+    #[cfg(not(feature = "uptime"))]
+    let _ = received;
 
-    #[cfg(feature = "mtu")]
-    let mtu: Option<ObservableMtu> = match (options.mss, ip.version) {
-        (Some(mss), IpVersion::V4) => mtu::extract_from_ipv4(tcp, ip.header_length, mss),
-        (Some(mss), IpVersion::V6) => mtu::extract_from_ipv6(tcp, ip.header_length, mss),
-        _ => None,
-    };
-
-    #[cfg(feature = "syn-ack")]
-    if tcp_type == SYN {
-        // Always record the client's MSS when responses are fingerprinted, even
-        // if the `syn` feature is off and no client OS signal is emitted.
-        connection_tracker.flows.note_syn(
-            crate::process::flow_state::FlowKey::from_syn(
+    // The SYN is recorded even if nothing of the client is reported: a new one starts the
+    // connection over, and its MSS is for the SYN+ACK.
+    #[cfg(any(feature = "syn-ack", feature = "mtu"))]
+    let syn_ack = match tcp_type {
+        SYN => {
+            let key = FlowKey::from_syn(
                 ip.source,
                 tcp.get_source(),
                 ip.destination,
                 tcp.get_destination(),
-            ),
-            options.mss,
-        );
-    }
+            );
+            connection_tracker.flows.note_syn(key, options.mss);
+            None
+        }
+        SYN_ACK => {
+            let key = FlowKey::from_syn_ack(
+                ip.source,
+                tcp.get_source(),
+                ip.destination,
+                tcp.get_destination(),
+            );
+            Some(connection_tracker.flows.begin_syn_ack(key))
+        }
+        _ => None,
+    };
+
+    // Each side announces its MSS once, in the handshake.
+    #[cfg(feature = "mtu")]
+    let mtu = options
+        .mss
+        .filter(|_| tcp_type == SYN || matches!(syn_ack, Some(SynAckDisposition::First { .. })))
+        .and_then(|mss| mtu::mtu_from_mss(ip.version, mss));
 
     // (request, response): a SYN fills the first, a SYN+ACK the second.
     #[cfg(any(feature = "syn", feature = "syn-ack"))]
@@ -396,20 +406,12 @@ fn visit_tcp(
         } else {
             #[cfg(feature = "syn-ack")]
             {
-                use crate::process::flow_state::{FlowKey, SynAckDisposition};
-
-                let key = FlowKey::from_syn_ack(
-                    ip.source,
-                    tcp.get_source(),
-                    ip.destination,
-                    tcp.get_destination(),
-                );
-                match connection_tracker.flows.begin_syn_ack(key) {
-                    SynAckDisposition::Duplicate => (None, None),
-                    SynAckDisposition::First { peer_mss } => {
+                match syn_ack {
+                    Some(SynAckDisposition::First { peer_mss }) => {
                         let matching = tcp_observation(ip, tcp, options, quirks, peer_mss);
                         (None, Some(ObservableTcp { matching }))
                     }
+                    Some(SynAckDisposition::Duplicate) | None => (None, None),
                 }
             }
             #[cfg(not(feature = "syn-ack"))]
@@ -424,7 +426,7 @@ fn visit_tcp(
         #[cfg(feature = "syn-ack")]
         tcp_response: fingerprint.1,
         #[cfg(feature = "mtu")]
-        mtu: if from_client { mtu } else { None },
+        mtu,
         #[cfg(feature = "uptime")]
         client_uptime,
         #[cfg(feature = "uptime")]

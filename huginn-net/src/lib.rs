@@ -66,6 +66,7 @@ pub mod stats;
 pub use analyzer::{AnalysisConfig, HuginnNet};
 pub use error::HuginnNetError;
 pub use output::FingerprintResult;
+pub use process::CapturedPacket;
 pub use stats::{HuginnNetStats, HuginnNetStatsHandle};
 
 #[cfg(feature = "db")]

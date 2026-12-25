@@ -197,14 +197,6 @@ fn print_human(output: &FingerprintResult) {
             ))
             .emit();
     }
-    #[cfg(feature = "tcp-mtu")]
-    if let Some(mtu) = &output.tcp_mtu {
-        support::Event::new(support::Kind::Mtu)
-            .between(&mtu.source.ip, mtu.source.port, &mtu.destination.ip, mtu.destination.port)
-            .signature(mtu.mtu.to_string())
-            .matched(support::link(mtu.link.link.as_deref()))
-            .emit();
-    }
     #[cfg(feature = "tcp-syn-ack")]
     if let Some(syn_ack) = &output.tcp_syn_ack {
         support::Event::new(support::Kind::SynAck)
@@ -222,6 +214,14 @@ fn print_human(output: &FingerprintResult) {
                     .as_ref()
                     .map(|os| (os.name.as_str(), os.variant.as_deref())),
             ))
+            .emit();
+    }
+    #[cfg(feature = "tcp-mtu")]
+    if let Some(mtu) = &output.tcp_mtu {
+        support::Event::new(support::Kind::Mtu)
+            .between(&mtu.source.ip, mtu.source.port, &mtu.destination.ip, mtu.destination.port)
+            .signature(mtu.mtu.to_string())
+            .matched(support::link(mtu.link.link.as_deref()))
             .emit();
     }
     #[cfg(feature = "tcp-uptime")]
@@ -300,6 +300,9 @@ fn emit_uptime(uptime: &huginn_net::UptimeOutput) {
             &uptime.destination.ip,
             uptime.destination.port,
         )
-        .signature(format!("{}d {}h {}m", uptime.days, uptime.hours, uptime.min))
+        .signature(format!(
+            "{}d {}h {}m (modulo {}d), {:.2} Hz",
+            uptime.days, uptime.hours, uptime.min, uptime.up_mod_days, uptime.freq
+        ))
         .emit();
 }

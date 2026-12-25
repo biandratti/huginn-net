@@ -257,7 +257,7 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=2 uptime=0]
 // http: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[request=1 response=1]
 // tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[client_hello=0]
 ```
@@ -291,6 +291,10 @@ after the cancel signal, so open connections can finish. This analyzer is sequen
 [TCP MTU] 1.2.3.4:1524 → 4.3.2.1:80
   Link:   DSL
   MTU:    1492
+
+[TCP MTU] 4.3.2.1:80 → 1.2.3.4:1524
+  Link:   Ethernet or modem
+  MTU:    1500
 
 [TCP Uptime - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Uptime: 0 days, 11 hrs, 16 min (modulo 198 days)

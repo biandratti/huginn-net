@@ -1,5 +1,5 @@
 pub mod flow;
-#[cfg(feature = "syn-ack")]
+#[cfg(any(feature = "syn-ack", feature = "mtu"))]
 pub mod flow_state;
 pub mod processor;
 
@@ -27,24 +27,24 @@ use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
+use std::time::SystemTime;
 
 pub use processor::TcpPacketProcessor;
 
-/// Per-flow connection state used by uptime tracking and SYN+ACK fingerprinting.
+/// Per-flow connection state used by uptime tracking, SYN+ACK fingerprinting and MTU.
 ///
-/// - With `uptime`: a `TtlCache` of TCP timestamp samples keyed by direction.
-/// - With `syn-ack`: a `TtlCache` of handshake state (`syn_mss`, `acked`) so the
+/// - With `uptime`: the timestamp each side sent in the handshake.
+/// - With `syn-ack` or `mtu`: a `TtlCache` of handshake state (`syn_mss`, `acked`) so the
 ///   response can use the peer's MSS as a window divisor and a repeated SYN+ACK
-///   is not fingerprinted twice.
+///   is not reported twice.
 ///
-/// When neither feature is enabled this is a zero-sized stub and all operations
+/// When none of them is enabled this is a zero-sized stub and all operations
 /// are no-ops, so builds without those features drop the `ttl_cache` dependency
 /// without changing public function signatures.
 pub struct ConnectionTracker {
     #[cfg(feature = "uptime")]
-    pub(crate) inner:
-        ttl_cache::TtlCache<crate::uptime::ConnectionKey, crate::uptime::TcpTimestamp>,
-    #[cfg(feature = "syn-ack")]
+    pub(crate) timestamps: crate::uptime::TimestampTracker,
+    #[cfg(any(feature = "syn-ack", feature = "mtu"))]
     pub(crate) flows: flow_state::FlowTracker,
 }
 
@@ -52,24 +52,24 @@ impl ConnectionTracker {
     /// Creates a new connection tracker.
     ///
     /// `max_connections` is the upper bound on tracked flows. Ignored when
-    /// neither `uptime` nor `syn-ack` is enabled.
+    /// none of `uptime`, `syn-ack` and `mtu` is enabled.
     pub fn new(_max_connections: usize) -> Self {
         Self {
             #[cfg(feature = "uptime")]
-            inner: ttl_cache::TtlCache::new(_max_connections),
-            #[cfg(feature = "syn-ack")]
+            timestamps: crate::uptime::TimestampTracker::new(_max_connections),
+            #[cfg(any(feature = "syn-ack", feature = "mtu"))]
             flows: flow_state::FlowTracker::new(_max_connections),
         }
     }
 
-    /// The timestamp kept as reference for one side of a connection.
+    /// The side a sender is and the timestamp of its handshake.
     #[cfg(feature = "uptime")]
     #[doc(hidden)]
-    pub fn timestamp(
+    pub fn handshake(
         &self,
-        key: &crate::uptime::ConnectionKey,
-    ) -> Option<&crate::uptime::TcpTimestamp> {
-        self.inner.get(key)
+        sender: &crate::uptime::Connection,
+    ) -> Option<(UptimeRole, crate::uptime::TcpTimestamp)> {
+        self.timestamps.handshake(sender)
     }
 }
 
@@ -80,17 +80,22 @@ pub struct ObservablePackage {
 }
 
 /// Processes an IPv4 packet for TCP content.
+///
+/// `received` is when the packet was captured. The uptime is measured with it.
 #[inline]
 pub fn process_ipv4_packet(
     ipv4: &Ipv4Packet<'_>,
+    received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-    create_observable_package_ipv4(ipv4, connection_tracker, matcher).map(|pkg| pkg.tcp_result)
+    create_observable_package_ipv4(ipv4, received, connection_tracker, matcher)
+        .map(|pkg| pkg.tcp_result)
 }
 
 fn create_observable_package_ipv4(
     ipv4: &Ipv4Packet<'_>,
+    received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<ObservablePackage, HuginnNetTcpError> {
@@ -101,24 +106,29 @@ fn create_observable_package_ipv4(
     let destination =
         IpPort { ip: IpAddr::V4(ipv4.get_destination()), port: tcp.get_destination() };
 
-    let tcp_package = tcp_process::process_tcp_ipv4(ipv4, connection_tracker)?;
+    let tcp_package = tcp_process::process_tcp_ipv4(ipv4, received, connection_tracker)?;
     let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
 
     Ok(ObservablePackage { source, destination, tcp_result })
 }
 
 /// Processes an IPv6 packet for TCP content.
+///
+/// `received` is when the packet was captured. The uptime is measured with it.
 #[inline]
 pub fn process_ipv6_packet(
     ipv6: &Ipv6Packet<'_>,
+    received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-    create_observable_package_ipv6(ipv6, connection_tracker, matcher).map(|pkg| pkg.tcp_result)
+    create_observable_package_ipv6(ipv6, received, connection_tracker, matcher)
+        .map(|pkg| pkg.tcp_result)
 }
 
 fn create_observable_package_ipv6(
     ipv6: &Ipv6Packet<'_>,
+    received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<ObservablePackage, HuginnNetTcpError> {
@@ -129,7 +139,7 @@ fn create_observable_package_ipv6(
     let destination =
         IpPort { ip: IpAddr::V6(ipv6.get_destination()), port: tcp.get_destination() };
 
-    let tcp_package = tcp_process::process_tcp_ipv6(ipv6, connection_tracker)?;
+    let tcp_package = tcp_process::process_tcp_ipv6(ipv6, received, connection_tracker)?;
     let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
 
     Ok(ObservablePackage { source, destination, tcp_result })

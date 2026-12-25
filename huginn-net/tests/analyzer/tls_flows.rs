@@ -1,10 +1,11 @@
 //! TLS ClientHello split across segments (e.g. post-quantum key shares), in and out of order.
 
-use huginn_net::{AnalysisConfig, Database, HuginnNet, LinkType};
+use huginn_net::{AnalysisConfig, CapturedPacket, Database, HuginnNet, LinkType};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::MutableIpv4Packet;
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
 use std::net::Ipv4Addr;
+use std::time::SystemTime;
 
 const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
 const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
@@ -97,6 +98,10 @@ fn offset(seq: u32, len: usize) -> u32 {
     seq.wrapping_add(u32::try_from(len).unwrap_or_else(|e| panic!("too long: {e}")))
 }
 
+fn captured(data: &[u8]) -> CapturedPacket<'_> {
+    CapturedPacket { data, link: LinkType::RawIp, received: SystemTime::now() }
+}
+
 fn analyzer(db: &Database) -> HuginnNet<'_> {
     let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
     HuginnNet::new(Some(db), 1000, Some(config))
@@ -119,7 +124,7 @@ fn read_snis(segments: &[(usize, &[u8])]) -> Vec<String> {
         packets.push(packet(Dir::ToServer, seq, PSH_ACK, data));
     }
     for bytes in &packets {
-        if let Some(tls) = analyzer.analyze_tcp(bytes, LinkType::RawIp).tls_client {
+        if let Some(tls) = analyzer.analyze_tcp(captured(bytes)).tls_client {
             snis.push(tls.sig.sni.unwrap_or_default());
         }
     }
@@ -151,14 +156,9 @@ fn test_client_hello_in_one_segment_is_fingerprinted_once() {
 fn test_client_hello_is_read_from_a_packet_tcp_rejects() {
     let db = Database::load_default().unwrap_or_else(|e| panic!("load p0f database: {e}"));
     let mut analyzer = analyzer(&db);
-    analyzer.analyze_tcp(&packet(Dir::ToServer, 1000, TcpFlags::SYN, &[]), LinkType::RawIp);
+    analyzer.analyze_tcp(captured(&packet(Dir::ToServer, 1000, TcpFlags::SYN, &[])));
     let hello = packet(Dir::ToServer, 1001, TcpFlags::PSH, &client_hello(0));
-    assert!(
-        analyzer
-            .analyze_tcp(&hello, LinkType::RawIp)
-            .tls_client
-            .is_some()
-    );
+    assert!(analyzer.analyze_tcp(captured(&hello)).tls_client.is_some());
 }
 
 /// FIN with RST: TCP rejects these flags, TLS still forgets the connection.
@@ -169,13 +169,10 @@ fn test_connection_is_closed_by_a_packet_tcp_rejects() {
     let hello = client_hello(1800);
     let (head, tail) = hello.split_at(1460);
     let tail_seq = offset(1001, head.len());
-    analyzer.analyze_tcp(&packet(Dir::ToServer, 1000, TcpFlags::SYN, &[]), LinkType::RawIp);
-    analyzer.analyze_tcp(&packet(Dir::ToServer, 1001, PSH_ACK, head), LinkType::RawIp);
-    analyzer.analyze_tcp(
-        &packet(Dir::ToClient, 5001, TcpFlags::FIN | TcpFlags::RST, &[]),
-        LinkType::RawIp,
-    );
-    let result =
-        analyzer.analyze_tcp(&packet(Dir::ToServer, tail_seq, PSH_ACK, tail), LinkType::RawIp);
+    analyzer.analyze_tcp(captured(&packet(Dir::ToServer, 1000, TcpFlags::SYN, &[])));
+    analyzer.analyze_tcp(captured(&packet(Dir::ToServer, 1001, PSH_ACK, head)));
+    let reset = packet(Dir::ToClient, 5001, TcpFlags::FIN | TcpFlags::RST, &[]);
+    analyzer.analyze_tcp(captured(&reset));
+    let result = analyzer.analyze_tcp(captured(&packet(Dir::ToServer, tail_seq, PSH_ACK, tail)));
     assert!(result.tls_client.is_none());
 }

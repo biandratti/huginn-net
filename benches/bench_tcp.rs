@@ -337,7 +337,7 @@ fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Frame>, Box<dyn Error>>
     let link = LinkType::from_pcap(pcap_reader.header().datalink)?;
     let mut packets = Vec::new();
     while let Some(pkt) = pcap_reader.next_packet() {
-        packets.push(Frame::new(link, pkt?.data().into()));
+        packets.push(Frame::from_pcap(link, &pkt?)?);
     }
     Ok(packets)
 }
@@ -366,10 +366,10 @@ fn process_tcp_packet(
 ) -> Option<huginn_net_tcp::TcpAnalysisResult> {
     match huginn_net_tcp::packet_parser::parse_packet(&packet.data, packet.link) {
         huginn_net_tcp::packet_parser::IpPacket::Ipv4(ipv4) => {
-            process_ipv4_packet(&ipv4, connection_tracker, matcher).ok()
+            process_ipv4_packet(&ipv4, packet.received, connection_tracker, matcher).ok()
         }
         huginn_net_tcp::packet_parser::IpPacket::Ipv6(ipv6) => {
-            process_ipv6_packet(&ipv6, connection_tracker, matcher).ok()
+            process_ipv6_packet(&ipv6, packet.received, connection_tracker, matcher).ok()
         }
         huginn_net_tcp::packet_parser::IpPacket::None => None,
     }

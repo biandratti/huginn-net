@@ -1,3 +1,5 @@
+#[cfg(feature = "uptime")]
+use huginn_net_tcp::output::UptimeOutput;
 use huginn_net_tcp::{HuginnNetTcp, HuginnNetTcpError, TcpAnalysisResult};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -49,13 +51,13 @@ struct MtuSnapshot {
     raw_mtu: u16,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
 struct UptimeSnapshot {
     uptime_days: u32,
     uptime_hours: u32,
     uptime_minutes: u32,
     modulo_days: u32,
-    raw_frequency: f64,
+    raw_frequency: String,
 }
 
 fn load_snapshot(pcap_file: &str) -> PcapSnapshot {
@@ -75,49 +77,7 @@ fn analyze_pcap_file(pcap_path: &str) -> Result<Vec<TcpAnalysisResult>, HuginnNe
 
     analyzer.analyze_pcap(pcap_path, sender, None)?;
 
-    let mut results = Vec::new();
-    for tcp_output in receiver {
-        if has_meaningful_tcp_data(&tcp_output) {
-            results.push(tcp_output);
-        }
-    }
-
-    Ok(results)
-}
-
-/// Handshake / MTU only. Uptime-only ACKs appear under slow instrumentation.
-fn has_meaningful_tcp_data(result: &TcpAnalysisResult) -> bool {
-    let has_mtu = {
-        #[cfg(feature = "mtu")]
-        {
-            result.mtu.is_some()
-        }
-        #[cfg(not(feature = "mtu"))]
-        {
-            false
-        }
-    };
-    let has_syn = {
-        #[cfg(feature = "syn")]
-        {
-            result.syn.is_some()
-        }
-        #[cfg(not(feature = "syn"))]
-        {
-            false
-        }
-    };
-    let has_syn_ack = {
-        #[cfg(feature = "syn-ack")]
-        {
-            result.syn_ack.is_some()
-        }
-        #[cfg(not(feature = "syn-ack"))]
-        {
-            false
-        }
-    };
-    has_syn || has_syn_ack || has_mtu
+    Ok(receiver.into_iter().collect())
 }
 
 fn assert_connection_matches_snapshot(
@@ -173,40 +133,34 @@ fn assert_connection_matches_snapshot(
     }
 
     #[cfg(feature = "mtu")]
-    if let (Some(actual_mtu), Some(expected_mtu)) = (&actual.mtu, &expected.tcp_analysis.mtu) {
-        assert_eq!(
-            actual_mtu.mtu, expected_mtu.raw_mtu,
-            "Connection {connection_index}: MTU raw value mismatch"
-        );
-    }
+    assert_eq!(
+        actual.mtu.as_ref().map(|mtu| mtu.mtu),
+        expected.tcp_analysis.mtu.as_ref().map(|mtu| mtu.raw_mtu),
+        "Connection {connection_index}: MTU raw value mismatch"
+    );
 
     #[cfg(feature = "uptime")]
-    {
-        if let (Some(actual_uptime), Some(expected_uptime)) =
-            (&actual.client_uptime, &expected.tcp_analysis.client_uptime)
-        {
-            assert_eq!(
-                actual_uptime.freq, expected_uptime.raw_frequency,
-                "Connection {connection_index}: Client uptime raw frequency mismatch"
-            );
-            assert_eq!(
-                actual_uptime.days, expected_uptime.uptime_days,
-                "Connection {connection_index}: Client uptime days mismatch"
-            );
-        }
+    for (side, actual, expected) in [
+        ("client", &actual.client_uptime, &expected.tcp_analysis.client_uptime),
+        ("server", &actual.server_uptime, &expected.tcp_analysis.server_uptime),
+    ] {
+        assert_eq!(
+            actual.as_ref().map(uptime_snapshot),
+            *expected,
+            "Connection {connection_index}: {side} uptime mismatch"
+        );
+    }
+}
 
-        if let (Some(actual_uptime), Some(expected_uptime)) =
-            (&actual.server_uptime, &expected.tcp_analysis.server_uptime)
-        {
-            assert_eq!(
-                actual_uptime.freq, expected_uptime.raw_frequency,
-                "Connection {connection_index}: Server uptime raw frequency mismatch"
-            );
-            assert_eq!(
-                actual_uptime.days, expected_uptime.uptime_days,
-                "Connection {connection_index}: Server uptime days mismatch"
-            );
-        }
+/// With the frequency as p0f prints it, two decimals.
+#[cfg(feature = "uptime")]
+fn uptime_snapshot(uptime: &UptimeOutput) -> UptimeSnapshot {
+    UptimeSnapshot {
+        uptime_days: uptime.days,
+        uptime_hours: uptime.hours,
+        uptime_minutes: uptime.min,
+        modulo_days: uptime.up_mod_days,
+        raw_frequency: format!("{:.2}", uptime.freq),
     }
 }
 
