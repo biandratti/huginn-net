@@ -85,17 +85,20 @@ impl<P: Processor> WorkerPool<P> {
         })
     }
 
-    /// Queues `packet` on its worker, or counts it as dropped if the queue is full. Returns
-    /// `false` once the result receiver is gone.
+    /// Queues `packet` on its worker, or counts it as dropped if the queue is full. A packet
+    /// without a route is only counted, as ignored. Returns `false` once the result receiver is
+    /// gone.
     pub fn dispatch(&mut self, packet: Frame) -> bool {
-        let id = P::route(&packet, self.workers)
-            .checked_rem(self.workers.get())
-            .unwrap_or(0);
+        let receiver_gone = self.stop.receiver_gone.load(Ordering::Relaxed);
+        let Some(route) = P::route(&packet) else {
+            self.counters.ignored.incr();
+            return !receiver_gone;
+        };
+        let id = route % self.workers;
         let (Some(sender), Some(counters)) = (self.senders.get(id), self.counters.worker(id))
         else {
             return true;
         };
-        let receiver_gone = self.stop.receiver_gone.load(Ordering::Relaxed);
         if !receiver_gone && sender.try_send(packet).is_ok() {
             counters.dispatch.dispatched.incr();
         } else {

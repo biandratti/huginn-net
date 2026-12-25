@@ -13,6 +13,7 @@ fn test_sequential_snapshot() {
     let Some(block) = counters.worker(0) else {
         panic!("block 0 missing")
     };
+    counters.ignored.add(4);
     block.work.processed.add(5);
     block.work.filtered.add(1);
     block.work.errors.add(2);
@@ -20,7 +21,8 @@ fn test_sequential_snapshot() {
 
     let stats = counters.snapshot();
     assert_eq!(stats.protocol, "test");
-    assert_eq!(stats.packets, 5, "sequential mode reads every packet it processes");
+    assert_eq!(stats.packets, 9, "packets = ignored + processed");
+    assert_eq!(stats.ignored, 4);
     assert_eq!(stats.processed, 5);
     assert_eq!(stats.filtered, 1);
     assert_eq!(stats.errors, 2);
@@ -31,7 +33,8 @@ fn test_sequential_snapshot() {
 #[test]
 fn test_parallel_snapshot() {
     let stats = parallel_counters().snapshot();
-    assert_eq!(stats.packets, 15, "packets = dispatched + dropped");
+    assert_eq!(stats.packets, 22, "packets = ignored + dispatched + dropped");
+    assert_eq!(stats.ignored, 7);
     assert_eq!(stats.processed, 11);
     assert_eq!(stats.filtered, 1);
     assert_eq!(stats.errors, 0);
@@ -69,13 +72,13 @@ fn test_sequential_display() {
     }
     assert_eq!(
         counters.snapshot().to_string(),
-        "test: packets=5 processed=5 filtered=1 errors=1 results[a=2 b=1]"
+        "test: packets=5 ignored=0 processed=5 filtered=1 errors=1 results[a=2 b=1]"
     );
 }
 
 #[test]
 fn test_parallel_display() {
-    let expected = "test: packets=15 processed=11 filtered=1 errors=0 results[a=4] \
+    let expected = "test: packets=22 ignored=7 processed=11 filtered=1 errors=0 results[a=4] \
                     dispatched=13 dropped=2 discarded=1\n  \
                     worker 0: queued=3 dispatched=10 dropped=2 discarded=1 processed=6 \
                     filtered=1 errors=0 results[a=4]\n  \

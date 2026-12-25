@@ -1,7 +1,7 @@
 //! Metric catalog and `AnalyzerStats::metrics` tests.
 
 use super::parallel_counters;
-use crate::lib::shared::stats::{CATALOG, Counters, QUEUE_DEPTH, RESULTS};
+use crate::lib::shared::stats::{CATALOG, Counters, PACKETS_IGNORED, QUEUE_DEPTH, RESULTS};
 use std::collections::HashSet;
 
 #[test]
@@ -25,8 +25,8 @@ fn test_sequential_metrics() {
         block.work.results[1].add(2);
     }
     let metrics: Vec<_> = counters.snapshot().metrics().collect();
-    // processed, filtered, errors and one results value per kind.
-    assert_eq!(metrics.len(), 5);
+    // ignored, processed, filtered, errors and one results value per kind.
+    assert_eq!(metrics.len(), 6);
     for metric in &metrics {
         assert_eq!(metric.protocol, "test");
         assert_eq!(metric.worker, None);
@@ -45,10 +45,12 @@ fn test_sequential_metrics() {
 #[test]
 fn test_parallel_metrics() {
     let metrics: Vec<_> = parallel_counters().snapshot().metrics().collect();
-    // Per worker: seven packet and queue values plus one results value per kind.
-    assert_eq!(metrics.len(), 16);
+    // The ignored packets. Per worker: seven packet and queue values plus one results value per
+    // kind.
+    assert_eq!(metrics.len(), 17);
     for metric in &metrics {
-        assert!(metric.worker.is_some(), "{} without worker", metric.name);
+        let total = metric.name == PACKETS_IGNORED.name;
+        assert_eq!(metric.worker.is_none(), total, "{}: {:?}", metric.name, metric.worker);
         assert!(CATALOG.iter().any(|d| d.name == metric.name), "{} not in catalog", metric.name);
     }
     let depth = metrics

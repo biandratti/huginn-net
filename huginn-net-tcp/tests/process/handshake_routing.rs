@@ -92,7 +92,7 @@ fn test_syn_ack_window_uses_the_client_mss_in_both_modes() {
         .map(|last| [10, 0, 1, last])
         .find(|&c| {
             let [syn, syn_ack] = handshake(c);
-            TcpPacketProcessor::route(&syn, workers) != TcpPacketProcessor::route(&syn_ack, workers)
+            TcpPacketProcessor::route(&syn) != TcpPacketProcessor::route(&syn_ack)
         })
         .unwrap_or([10, 0, 1, 1]);
     let packets = handshake(client);

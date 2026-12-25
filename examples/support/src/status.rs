@@ -160,6 +160,8 @@ where
 /// One row: a protocol total or one worker.
 #[derive(Default)]
 struct Counts {
+    /// Of the protocol: ignored packets reach no worker.
+    ignored: u64,
     processed: u64,
     filtered: u64,
     errors: u64,
@@ -173,6 +175,7 @@ impl Counts {
     fn add(&mut self, sample: &Sample) {
         let value = sample.value;
         match sample.name {
+            "huginn_net.packets.ignored" => self.ignored = self.ignored.saturating_add(value),
             "huginn_net.packets.processed" => self.processed = self.processed.saturating_add(value),
             "huginn_net.packets.filtered" => self.filtered = self.filtered.saturating_add(value),
             "huginn_net.packets.errors" => self.errors = self.errors.saturating_add(value),
@@ -211,6 +214,7 @@ struct Table {
 const NAME: usize = 6;
 const PROCESSED: usize = 11;
 const RATE: usize = 9;
+const IGNORED: usize = 11;
 const FILTERED: usize = 10;
 const ERRORS: usize = 8;
 const DROPPED: usize = 9;
@@ -241,8 +245,8 @@ impl Table {
         let mut lines = vec![paint(&format!("{title}{rule}"), "2")];
 
         let mut header = format!(
-            "{:<NAME$}{:>PROCESSED$}{:>RATE$}{:>FILTERED$}{:>ERRORS$}",
-            "", "PROCESSED", "RATE", "FILTERED", "ERRORS"
+            "{:<NAME$}{:>PROCESSED$}{:>RATE$}{:>IGNORED$}{:>FILTERED$}{:>ERRORS$}",
+            "", "PROCESSED", "RATE", "IGNORED", "FILTERED", "ERRORS"
         );
         if parallel {
             header.push_str(&format!(
@@ -327,8 +331,9 @@ fn group(samples: &[Sample]) -> Vec<Protocol> {
 /// One table row after its name.
 fn row(name: &str, counts: &Counts, rate: &str, parallel: bool) -> String {
     let mut line = format!(
-        "{name}{}{rate:>RATE$}{}{}",
+        "{name}{}{rate:>RATE$}{}{}{}",
         paint(&format!("{:>PROCESSED$}", thousands(counts.processed)), "1"),
+        quiet(counts.ignored, IGNORED),
         quiet(counts.filtered, FILTERED),
         alarm(counts.errors, ERRORS),
     );

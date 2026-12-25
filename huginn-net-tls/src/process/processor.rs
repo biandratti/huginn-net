@@ -7,10 +7,9 @@ use crate::filter::raw as raw_filter;
 use crate::output::TlsClientOutput;
 use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
-use crate::shared::link::Frame;
+use crate::shared::link::{Frame, is_tcp};
 use crate::shared::pool::{Outcome, Processor};
 use pnet::packet::ip::IpNextHeaderProtocols;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 /// Processes TLS packets: filter, parse, reassemble the ClientHello, compute JA4.
@@ -67,8 +66,11 @@ impl Processor for TlsPacketProcessor {
         kind(0);
     }
 
-    fn route(packet: &Frame, _workers: NonZeroUsize) -> usize {
-        // No TCP connection: worker 0.
-        hash_connection(&packet.data, packet.link).unwrap_or(0)
+    fn accepts(packet: &Frame) -> bool {
+        is_tcp(&packet.data, packet.link)
+    }
+
+    fn route(packet: &Frame) -> Option<usize> {
+        hash_connection(&packet.data, packet.link)
     }
 }

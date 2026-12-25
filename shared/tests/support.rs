@@ -1,16 +1,18 @@
 //! A protocol-free processor for the shared tests.
 //!
-//! A test packet is `[route, code]`: the worker index and what processing produces.
+//! A test packet is `[route, code]`: the worker index, or [`IGNORED`], and what processing
+//! produces.
 
 use crate::lib::shared::link::{Frame, LinkType};
 use crate::lib::shared::pool::{Outcome, Processor};
 use crate::lib::shared::shutdown::Next;
 use std::io;
-use std::num::NonZeroUsize;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// As the route: the processor does not accept the packet.
+pub(crate) const IGNORED: u8 = 255;
 /// Processed, nothing to report.
 pub(crate) const NOTHING: u8 = 0;
 /// Rejected by the filter.
@@ -69,8 +71,15 @@ impl Processor for TestProcessor {
         output.iter().for_each(|&index| kind(index));
     }
 
-    fn route(packet: &Frame, _workers: NonZeroUsize) -> usize {
-        packet.data.first().map_or(0, |&route| usize::from(route))
+    fn accepts(packet: &Frame) -> bool {
+        Self::route(packet).is_some()
+    }
+
+    fn route(packet: &Frame) -> Option<usize> {
+        match packet.data.first() {
+            None | Some(&IGNORED) => None,
+            Some(&route) => Some(usize::from(route)),
+        }
     }
 }
 

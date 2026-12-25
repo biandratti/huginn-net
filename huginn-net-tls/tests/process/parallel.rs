@@ -28,10 +28,9 @@ fn tcp_packet(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Frame {
     Frame::new(LinkType::Ethernet, packet)
 }
 
+/// Worker index of a TCP packet.
 fn route(packet: &Frame) -> usize {
-    TlsPacketProcessor::route(packet, WORKERS)
-        .checked_rem(WORKERS.get())
-        .unwrap_or(0)
+    TlsPacketProcessor::route(packet).unwrap_or_else(|| panic!("no route")) % WORKERS
 }
 
 #[test]
@@ -55,9 +54,7 @@ fn test_flows_spread_over_workers() {
 }
 
 #[test]
-fn test_packet_without_flow_goes_to_worker_zero() {
-    assert_eq!(route(&Frame::new(LinkType::Ethernet, vec![0u8; 10])), 0);
-
+fn test_packet_that_is_not_tcp_reaches_no_worker() {
     let config = ParallelConfig::new(WORKERS.get()).unwrap_or_else(|e| panic!("config: {e}"));
     let counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
     let (tx, _rx) = mpsc::channel();
@@ -68,11 +65,7 @@ fn test_packet_without_flow_goes_to_worker_zero() {
     pool.finish(Duration::from_secs(60))
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
-    let workers = counters
-        .snapshot()
-        .pool
-        .map(|p| p.workers)
-        .unwrap_or_default();
-    let dispatched: Vec<u64> = workers.iter().map(|w| w.dispatched).collect();
-    assert_eq!(dispatched, vec![1, 0, 0, 0]);
+    let stats = counters.snapshot();
+    assert_eq!((stats.packets, stats.ignored, stats.processed), (1, 1, 0));
+    assert_eq!(stats.pool.map(|p| p.dispatched), Some(0));
 }

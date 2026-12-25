@@ -4,7 +4,6 @@ use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::packet_hash::hash_connection;
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::Processor;
-use std::num::NonZeroUsize;
 
 /// Ethernet + IPv4 + TCP (ports only matter).
 fn ipv4(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Frame {
@@ -20,23 +19,15 @@ fn ipv4(src: ([u8; 4], u16), dst: ([u8; 4], u16)) -> Frame {
     Frame::new(LinkType::Ethernet, packet)
 }
 
-fn workers() -> NonZeroUsize {
-    NonZeroUsize::new(4).unwrap_or(NonZeroUsize::MIN)
-}
-
-fn worker(packet: &Frame) -> usize {
-    TcpPacketProcessor::route(packet, workers())
-        .checked_rem(workers().get())
-        .unwrap_or(0)
+/// Worker index out of four.
+fn worker(packet: &Frame) -> Option<usize> {
+    TcpPacketProcessor::route(packet)?.checked_rem(4)
 }
 
 #[test]
 fn test_route_is_the_connection_hash() {
     let packet = ipv4(([192, 168, 1, 1], 50000), ([10, 0, 0, 1], 443));
-    assert_eq!(
-        Some(TcpPacketProcessor::route(&packet, workers())),
-        hash_connection(&packet.data, packet.link)
-    );
+    assert_eq!(TcpPacketProcessor::route(&packet), hash_connection(&packet.data, packet.link));
 }
 
 #[test]
@@ -48,10 +39,25 @@ fn test_both_directions_of_a_connection_reach_the_same_worker() {
     }
 }
 
+/// What is accepted has a route, and nothing else has one.
 #[test]
-fn test_packet_without_a_connection_goes_to_worker_0() {
-    let mut arp = vec![0u8; 42];
-    arp[12] = 0x08;
-    arp[13] = 0x06;
-    assert_eq!(TcpPacketProcessor::route(&Frame::new(LinkType::Ethernet, arp), workers()), 0);
+fn test_only_tcp_is_accepted_and_routed() {
+    let tcp = ipv4(([192, 168, 1, 1], 50000), ([10, 0, 0, 1], 443));
+    let with = |change: fn(&mut Vec<u8>)| {
+        let mut data = tcp.data.to_vec();
+        change(&mut data);
+        Frame::new(LinkType::Ethernet, data)
+    };
+    let cases = [
+        ("TCP", with(|_| {}), true),
+        ("TCP header cut off", with(|data| data.truncate(14 + 20 + 8)), true),
+        ("UDP", with(|data| data[23] = 17), false),
+        ("ARP", with(|data| data[13] = 0x06), false),
+        ("IP header cut off", with(|data| data.truncate(14 + 8)), false),
+        ("empty", with(Vec::clear), false),
+    ];
+    for (name, packet, expected) in cases {
+        assert_eq!(TcpPacketProcessor::accepts(&packet), expected, "{name}");
+        assert_eq!(TcpPacketProcessor::route(&packet).is_some(), expected, "{name}");
+    }
 }

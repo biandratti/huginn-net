@@ -87,11 +87,19 @@ fn test_null_datalink_packet_hashes_like_the_ethernet_one() {
 }
 
 #[test]
-fn test_packet_without_a_tcp_connection_has_no_hash() {
-    let mut cut = ipv4(CLIENT, SERVER);
-    cut.truncate(53); // the last byte of the TCP header is missing
-    assert_eq!(hash(&cut), None);
+fn test_cut_tcp_header_hashes_by_address() {
+    let cut = |src, dst| {
+        let mut packet = ipv4(src, dst);
+        packet.truncate(53); // the last byte of the TCP header is missing
+        hash(&packet)
+    };
+    assert!(cut(CLIENT, SERVER).is_some());
+    assert_eq!(cut(CLIENT, SERVER), cut(SERVER, CLIENT));
+    assert_ne!(cut(CLIENT, SERVER), cut(([192, 168, 1, 2], 50000), SERVER));
+}
 
+#[test]
+fn test_packet_that_is_not_tcp_has_no_hash() {
     let mut udp = ipv4(CLIENT, SERVER);
     udp[23] = 17;
     assert_eq!(hash(&udp), None);

@@ -1,7 +1,9 @@
 //! `WorkerPool` tests.
 
 use super::{LONG, assert_accounted, assert_invalid_input, counts, parallel};
-use crate::cases::support::{GATE, NOTHING, PANIC, RESULT_A, TestProcessor, packet, wait_until};
+use crate::cases::support::{
+    GATE, IGNORED, NOTHING, PANIC, RESULT_A, TestProcessor, packet, wait_until,
+};
 use crate::lib::shared::pool::WorkerPool;
 use crate::lib::shared::stats::Counters;
 use std::sync::mpsc;
@@ -55,6 +57,46 @@ fn test_full_queue_drops() {
     };
     assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (3, 3, 0));
     assert_eq!(stats.processed, 3);
+}
+
+/// Ignored packets take no place in a queue: they never make a packet of a flow be dropped.
+#[test]
+fn test_ignored_packets_do_not_fill_a_queue() {
+    let config = parallel(1, 2);
+    let (tx, _rx) = mpsc::channel();
+    let (open, gate) = mpsc::channel();
+    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
+    let mut pool = WorkerPool::new(&config, TestProcessor::gated(gate), &tx, &counters)
+        .unwrap_or_else(|e| panic!("pool failed: {e}"));
+
+    pool.dispatch(packet(0, GATE));
+    wait_until(|| counters.snapshot().processed == 1);
+    for _ in 0..100 {
+        assert!(pool.dispatch(packet(IGNORED, NOTHING)));
+    }
+    pool.dispatch(packet(0, NOTHING));
+    pool.dispatch(packet(0, NOTHING));
+    drop(open);
+    pool.finish(LONG)
+        .unwrap_or_else(|e| panic!("finish failed: {e}"));
+
+    let stats = counters.snapshot();
+    assert_accounted(&stats);
+    assert_eq!((stats.ignored, stats.processed), (100, 3));
+    assert_eq!(stats.pool.map(|p| p.dropped), Some(0));
+}
+
+/// A capture of ignored packets only also stops once the result receiver is gone.
+#[test]
+fn test_dispatch_of_ignored_packets_reports_a_gone_receiver() {
+    let config = parallel(1, 10);
+    let (tx, rx) = mpsc::channel();
+    drop(rx);
+    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
+    let mut pool = WorkerPool::new(&config, TestProcessor::new, &tx, &counters)
+        .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    pool.dispatch(packet(0, RESULT_A));
+    wait_until(|| !pool.dispatch(packet(IGNORED, NOTHING)));
 }
 
 /// After a processor panic, the packets queued on that worker are still accounted for.

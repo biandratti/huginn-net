@@ -9,7 +9,8 @@ mod link_type;
 mod live;
 mod packet;
 
-pub use endpoints::TcpEndpoints;
+pub(crate) use endpoints::TcpPeers;
+pub use endpoints::{TcpEndpoints, is_tcp};
 pub use frame::Frame;
 pub use link_type::{LinkType, UnsupportedLinkType};
 pub use live::LiveCapture;

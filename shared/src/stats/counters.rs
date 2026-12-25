@@ -77,6 +77,8 @@ pub struct Counters {
     protocol: &'static str,
     result_kinds: &'static [&'static str],
     parallel: bool,
+    /// Packets read but not processed: they cannot give a result. Written by the capture thread.
+    pub ignored: Counter,
     workers: Box<[WorkerCounters]>,
 }
 
@@ -92,6 +94,7 @@ impl Counters {
             protocol,
             result_kinds: result_kinds.get(..MAX_RESULT_KINDS).unwrap_or(result_kinds),
             parallel: workers.is_some(),
+            ignored: Counter::default(),
             workers: (0..blocks).map(|_| WorkerCounters::default()).collect(),
         })
     }
@@ -129,6 +132,7 @@ impl Counters {
                 .iter()
                 .fold(0u64, |total, w| total.saturating_add(count(w)))
         };
+        let ignored = self.ignored.get();
         let processed = total(|w| w.processed);
         let filtered = total(|w| w.filtered);
         let errors = total(|w| w.errors);
@@ -146,7 +150,7 @@ impl Counters {
                 }),
             })
             .collect();
-        let (packets, pool) = if self.parallel {
+        let (accepted, pool) = if self.parallel {
             let pool = PoolStats { dispatched, dropped, discarded, workers };
             (dispatched.saturating_add(dropped), Some(pool))
         } else {
@@ -154,7 +158,8 @@ impl Counters {
         };
         AnalyzerStats {
             protocol: self.protocol,
-            packets,
+            packets: accepted.saturating_add(ignored),
+            ignored,
             processed,
             filtered,
             errors,

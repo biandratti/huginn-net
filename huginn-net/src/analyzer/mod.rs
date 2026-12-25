@@ -42,7 +42,7 @@ pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
-use huginn_net_tcp::shared::link::{Frame, LinkType, LiveCapture};
+use huginn_net_tcp::shared::link::{Frame, LinkType, LiveCapture, is_tcp};
 use huginn_net_tcp::shared::shutdown::{Next, run_capture};
 use huginn_net_tcp::{FilterConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
@@ -304,6 +304,10 @@ impl<'a> HuginnNet<'a> {
         self.clear_flows();
         let drain_delay = self.shutdown_config.drain_delay;
         run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
+            if !is_tcp(&packet.data, packet.link) {
+                self.counters.ignored();
+                return true;
+            }
             self.counters.processed();
             if let Some(ref filter) = self.filter_config {
                 if !huginn_net_tcp::raw_filter::apply(&packet.data, packet.link, filter) {
