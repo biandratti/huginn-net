@@ -134,3 +134,30 @@ fn test_sequential_analyzer_sends_no_empty_results() {
     assert!(!results.is_empty());
     assert!(results.iter().all(has_fingerprint), "empty result sent");
 }
+
+/// A malformed option gives the quirk `bad`, as in p0f.
+#[test]
+fn test_malformed_tcp_option_is_a_quirk() {
+    // IPv4 and TCP headers, and 4 bytes of options: an MSS of 1460.
+    let mut syn = vec![0u8; 44];
+    syn[0] = 0x45;
+    syn[3] = 44; // total length
+    syn[8] = 64; // TTL
+    syn[9] = 6; // TCP
+    syn[32] = 6 << 4; // data offset
+    syn[33] = 0x02; // SYN
+    syn[40..44].copy_from_slice(&[2, 4, 0x05, 0xb4]);
+    let mut malformed = syn.clone();
+    malformed[41] = 5; // the MSS option is always 4 bytes long
+
+    for (packet, expected) in [(syn, false), (malformed, true)] {
+        let mut processor = TcpPacketProcessor::new(100, None, None);
+        let signature = match processor.process(&Frame::new(LinkType::RawIp, packet)) {
+            Ok(Outcome::Result(result)) => result.syn.map(|syn| syn.sig.to_string()),
+            _ => None,
+        }
+        .unwrap_or_else(|| panic!("no SYN fingerprint"));
+        assert_eq!(signature.contains("bad"), expected, "{signature}");
+        assert!(signature.contains(":1460:"), "{signature}");
+    }
+}

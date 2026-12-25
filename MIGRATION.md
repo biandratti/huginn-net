@@ -80,6 +80,9 @@ Only if you call these directly:
 |---|---|
 | `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet, link) -> Option<usize>`: a hash, take it modulo the workers |
 | `parse_packet(packet)`, `raw_filter::apply(packet, &filter)`, `HuginnNet::analyze_tcp(packet)`, `ObservablePackage::extract(packet, ..)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_pcap(datalink)`, with the `datalink` of the `pcap-file` header, gives it |
+| `IpOptions::calculate_ipv6_length(packet)` | removed: it was always 0 for the packets that are read |
+| `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f; `malformed` is still `true`. Also `true` if an option declares a wrong length |
+| struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |

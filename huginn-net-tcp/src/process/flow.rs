@@ -6,24 +6,19 @@ use crate::mtu::ObservableMtu;
 use crate::process::ConnectionTracker;
 use crate::tcp;
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
-use crate::tcp::PayloadSize;
-#[cfg(any(feature = "syn", feature = "syn-ack"))]
 use crate::tcp::observable::{ObservableTcp, TcpObservation};
-use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, TcpOption, Ttl};
+use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl, parse_options_raw};
+#[cfg(any(feature = "syn", feature = "syn-ack"))]
+use crate::tcp::{ParsedTcpOptions, PayloadSize};
 #[cfg(feature = "uptime")]
 use crate::uptime::{Connection, ObservableUptime, check_ts_tcp};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::{
-    Packet, PacketSize,
+    Packet,
     ipv4::{Ipv4Flags, Ipv4Packet},
     ipv6::Ipv6Packet,
-    tcp::{
-        TcpFlags,
-        TcpOptionNumbers::{EOL, MSS, NOP, SACK, SACK_PERMITTED, TIMESTAMPS, WSCALE},
-        TcpOptionPacket, TcpPacket,
-    },
+    tcp::{TcpFlags, TcpPacket},
 };
-use std::convert::TryInto;
 use std::net::IpAddr;
 
 /// Congestion encountered
@@ -83,16 +78,6 @@ pub struct IpHeader {
     pub source: IpAddr,
     /// Destination address.
     pub destination: IpAddr,
-}
-
-/// What the TCP options of a segment carry.
-pub struct TcpOptions {
-    /// Maximum segment size.
-    pub mss: Option<u16>,
-    /// Window scale.
-    pub wscale: Option<u8>,
-    /// Options in the order they appear.
-    pub layout: Vec<TcpOption>,
 }
 
 pub fn from_client(tcp_flags: u8) -> bool {
@@ -215,7 +200,6 @@ pub fn process_tcp_ipv6(
     let ttl_observed: u8 = packet.get_hop_limit();
     let ttl: Ttl = tcp::ttl::calculate_ttl(ttl_observed);
     let tos: u8 = packet.get_traffic_class() >> 2;
-    let olen: u8 = IpOptions::calculate_ipv6_length(packet);
     let mut quirks = QuirkSet::EMPTY;
 
     if packet.get_flow_label() != 0 {
@@ -230,7 +214,8 @@ pub fn process_tcp_ipv6(
         version,
         ittl: ttl,
         tos,
-        olen,
+        // No extension headers: the TCP header comes next.
+        olen: 0,
         header_length: 40,
         header_bytes: 40,
         source: IpAddr::V6(packet.get_source()),
@@ -247,7 +232,7 @@ pub fn process_tcp_ipv6(
 fn tcp_observation(
     ip: IpHeader,
     tcp: &TcpPacket<'_>,
-    options: TcpOptions,
+    options: ParsedTcpOptions,
     quirks: QuirkSet,
     peer_mss: Option<u16>,
 ) -> TcpObservation {
@@ -263,7 +248,7 @@ fn tcp_observation(
         wsize: tcp.get_window(),
         tot_hdr,
         wscale: options.wscale,
-        olayout: options.layout,
+        olayout: options.olayout,
         quirks,
         pclass: if tcp.payload().is_empty() {
             PayloadSize::Zero
@@ -345,112 +330,30 @@ fn visit_tcp(
         quirks.insert(Quirk::Push);
     }
 
-    let mut buf = tcp.get_options_raw();
-    let mut options = TcpOptions { mss: None, wscale: None, layout: Vec::with_capacity(8) };
+    let options = parse_options_raw(tcp.get_options_raw());
+    quirks |= if tcp_type == SYN {
+        options.quirks
+    } else {
+        // Every later segment echoes a timestamp: it is only odd in a SYN.
+        let echoed = QuirkSet::EMPTY.with(Quirk::PeerTimestampNonZero);
+        options.quirks.difference(echoed)
+    };
+
     #[cfg(feature = "uptime")]
-    let mut client_uptime: Option<ObservableUptime> = None;
-    #[cfg(feature = "uptime")]
-    let mut server_uptime: Option<ObservableUptime> = None;
-
-    while let Some(opt) = TcpOptionPacket::new(buf) {
-        buf = &buf[opt.packet_size().min(buf.len())..];
-
-        let data: &[u8] = opt.payload();
-
-        match opt.get_number() {
-            EOL => {
-                options.layout.push(TcpOption::Eol(buf.len() as u8));
-
-                if buf.iter().any(|&b| b != 0) {
-                    quirks.insert(Quirk::TrailinigNonZero);
-                }
-
-                break;
-            }
-            NOP => {
-                options.layout.push(TcpOption::Nop);
-            }
-            MSS => {
-                options.layout.push(TcpOption::Mss);
-                if data.len() >= 2 {
-                    options.mss = Some(u16::from_be_bytes([data[0], data[1]]));
-                }
-            }
-            WSCALE => {
-                options.layout.push(TcpOption::Ws);
-
-                if !data.is_empty() {
-                    options.wscale = Some(data[0]);
-
-                    if data[0] > 14 {
-                        quirks.insert(Quirk::ExcessiveWindowScaling);
-                    }
-                }
-            }
-            SACK_PERMITTED => {
-                options.layout.push(TcpOption::Sok);
-            }
-            SACK => {
-                options.layout.push(TcpOption::Sack);
-            }
-            TIMESTAMPS => {
-                options.layout.push(TcpOption::TS);
-
-                if data.len() >= 4 {
-                    let ts_val_bytes: [u8; 4] = data[..4].try_into().map_err(|_| {
-                        HuginnNetTcpError::Parse(
-                            "Failed to convert slice to array for timestamp value".to_string(),
-                        )
-                    })?;
-                    if u32::from_be_bytes(ts_val_bytes) == 0 {
-                        quirks.insert(Quirk::OwnTimestampZero);
-                    }
-                }
-
-                if data.len() >= 8 && tcp_type == SYN {
-                    let ts_peer_bytes: [u8; 4] = data[4..8].try_into().map_err(|_| {
-                        HuginnNetTcpError::Parse(
-                            "Failed to convert slice to array for peer timestamp value".to_string(),
-                        )
-                    })?;
-                    if u32::from_be_bytes(ts_peer_bytes) != 0 {
-                        quirks.insert(Quirk::PeerTimestampNonZero);
-                    }
-                }
-
-                #[cfg(feature = "uptime")]
-                if data.len() >= 8 {
-                    let ts_val_bytes: [u8; 4] = data[..4].try_into().map_err(|_| {
-                        HuginnNetTcpError::Parse(
-                            "Failed to convert slice to array for timestamp value".to_string(),
-                        )
-                    })?;
-                    let ts_val: u32 = u32::from_be_bytes(ts_val_bytes);
-                    let connection: Connection = Connection {
-                        src_ip: ip.source,
-                        src_port: tcp.get_source(),
-                        dst_ip: ip.destination,
-                        dst_port: tcp.get_destination(),
-                    };
-
-                    let is_from_client =
-                        is_packet_from_client(flags, tcp.get_source(), tcp.get_destination());
-
-                    let (cli_uptime, srv_uptime) = check_ts_tcp(
-                        &mut connection_tracker.inner,
-                        &connection,
-                        is_from_client,
-                        ts_val,
-                    );
-                    client_uptime = cli_uptime;
-                    server_uptime = srv_uptime;
-                }
-            }
-            _ => {
-                options.layout.push(TcpOption::Unknown(opt.get_number().0));
-            }
+    let (client_uptime, server_uptime) = match options.timestamp {
+        Some(timestamp) => {
+            let connection = Connection {
+                src_ip: ip.source,
+                src_port: tcp.get_source(),
+                dst_ip: ip.destination,
+                dst_port: tcp.get_destination(),
+            };
+            let is_from_client =
+                is_packet_from_client(flags, tcp.get_source(), tcp.get_destination());
+            check_ts_tcp(&mut connection_tracker.inner, &connection, is_from_client, timestamp)
         }
-    }
+        None => (None, None),
+    };
 
     #[cfg(feature = "mtu")]
     let mtu: Option<ObservableMtu> = match (options.mss, ip.version) {
