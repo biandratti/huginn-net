@@ -208,7 +208,12 @@ impl HuginnNetTls {
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Next::Packet(Frame::new(link, packet.data().to_vec())),
+                Some(Ok(packet)) => match Frame::from_pcap(link, &packet) {
+                    Ok(frame) => Next::Packet(frame),
+                    Err(e) => Next::Fatal(HuginnNetTlsError::Parse(format!(
+                        "Error reading PCAP packet: {e}"
+                    ))),
+                },
                 Some(Err(e)) => {
                     Next::Fatal(HuginnNetTlsError::Parse(format!("Error reading PCAP packet: {e}")))
                 }

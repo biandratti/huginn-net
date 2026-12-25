@@ -17,6 +17,36 @@ impl IpPort {
     }
 }
 
+/// The side of the connection a host is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(serde::Serialize))]
+pub enum HostRole {
+    /// It opened the connection, with a SYN.
+    Client,
+    /// It answered with a SYN+ACK.
+    Server,
+}
+
+#[cfg(any(feature = "mtu", feature = "uptime"))]
+impl HostRole {
+    /// As the title of an output has it.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            HostRole::Client => "Client",
+            HostRole::Server => "Server",
+        }
+    }
+}
+
+impl fmt::Display for HostRole {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            HostRole::Client => "client",
+            HostRole::Server => "server",
+        })
+    }
+}
+
 /// Marker telling whether a fingerprint is a "specific" definition or a
 /// "generic" fall-back. Equivalent to p0f's `s` / `g` label prefix but
 /// expressed as a TCP-local enum, so this crate stays decoupled from any

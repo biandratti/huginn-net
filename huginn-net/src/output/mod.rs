@@ -31,11 +31,17 @@ pub struct FingerprintResult {
     #[cfg(feature = "tcp-syn-ack")]
     pub tcp_syn_ack: Option<SynAckTCPOutput>,
 
-    /// Information about the TCP Maximum Transmission Unit (MTU).
+    /// The Maximum Transmission Unit (MTU) of the link of the TCP client.
     ///
     /// Present only when the `tcp-mtu` feature is enabled.
     #[cfg(feature = "tcp-mtu")]
-    pub tcp_mtu: Option<MTUOutput>,
+    pub tcp_client_mtu: Option<MTUOutput>,
+
+    /// The Maximum Transmission Unit (MTU) of the link of the TCP server.
+    ///
+    /// Present only when the `tcp-mtu` feature is enabled.
+    #[cfg(feature = "tcp-mtu")]
+    pub tcp_server_mtu: Option<MTUOutput>,
 
     /// Information about the TCP client system uptime.
     ///
@@ -75,7 +81,9 @@ impl FingerprintResult {
             #[cfg(feature = "tcp-syn-ack")]
             self.tcp_syn_ack.is_none(),
             #[cfg(feature = "tcp-mtu")]
-            self.tcp_mtu.is_none(),
+            self.tcp_client_mtu.is_none(),
+            #[cfg(feature = "tcp-mtu")]
+            self.tcp_server_mtu.is_none(),
             #[cfg(feature = "tcp-uptime")]
             self.tcp_client_uptime.is_none(),
             #[cfg(feature = "tcp-uptime")]

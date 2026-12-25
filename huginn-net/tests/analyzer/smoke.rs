@@ -64,14 +64,14 @@ fn e2e_tcp_syn_and_mtu_are_identified() {
 
     let first_mtu = results
         .iter()
-        .find(|r| r.tcp_mtu.is_some())
-        .and_then(|r| r.tcp_mtu.as_ref())
+        .find(|r| r.tcp_client_mtu.is_some())
+        .and_then(|r| r.tcp_client_mtu.as_ref())
         .unwrap_or_else(|| panic!("expected at least one MTU observation"));
 
-    assert_eq!(first_mtu.mtu, 1504, "first MTU value");
+    assert_eq!(first_mtu.mtu, 1500, "first MTU value");
     assert!(
-        matches!(first_mtu.link.quality, TcpMatchQuality::NotMatched),
-        "MTU 1504 is not in p0f.fp, matcher must return NotMatched, got {:?}",
+        matches!(first_mtu.link.quality, TcpMatchQuality::Matched(TcpMatchRank::Specific)),
+        "MTU 1500 is Ethernet in p0f.fp, got {:?}",
         first_mtu.link.quality
     );
 }

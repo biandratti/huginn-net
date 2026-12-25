@@ -61,6 +61,22 @@ Only results with content are sent. `HuginnNetTcp`, `HuginnNetHttp` and `HuginnN
 one result per packet, mostly empty: drop the `is_empty()` checks, and count packets with
 `stats()`.
 
+### MTU of servers
+
+The MTU of the server is reported too, from its SYN+ACK, so there is one field per side, as for the
+uptime:
+
+| Before | After |
+|---|---|
+| `mtu` (`tcp_mtu` in `HuginnNet`) | `client_mtu` (`tcp_client_mtu`), and `server_mtu` (`tcp_server_mtu`) for the server |
+| `UptimeRole` | `HostRole`, also in `MTUOutput::role` |
+| `[TCP MTU] ...` as text | `[TCP MTU - Client] ...` or `[TCP MTU - Server] ...` |
+
+### Uptime
+
+- Reported once per connection and side, no longer in every packet: keep it if you read it later.
+- `freq` is the frequency measured, no longer rounded: for example `942.86` instead of `1000.0`.
+
 ### One capture per call
 
 Each `analyze_*` call starts with empty flow state. A connection split across two calls (for
@@ -79,8 +95,14 @@ Only if you call these directly:
 | Before | After |
 |---|---|
 | `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet, link) -> Option<usize>`: a hash, take it modulo the workers |
-| `parse_packet(packet)`, `raw_filter::apply(packet, &filter)`, `HuginnNet::analyze_tcp(packet)`, `ObservablePackage::extract(packet, ..)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_pcap(datalink)`, with the `datalink` of the `pcap-file` header, gives it |
+| `HuginnNet::analyze_tcp(packet)`, `ObservablePackage::extract(packet, ..)` | `CapturedPacket { data: packet, link, received }` instead of the bytes: `link` as in the next row, `received` is the `SystemTime` when it was captured |
+| `parse_packet(packet)`, `raw_filter::apply(packet, &filter)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_pcap(datalink)`, with the `datalink` of the `pcap-file` header, gives it |
 | `IpOptions::calculate_ipv6_length(packet)` | removed: it was always 0 for the packets that are read |
+| `mtu::extract_from_ipv4(tcp, header_len, mss)`, `mtu::extract_from_ipv6(tcp, header_len, mss)` | `mtu::mtu_from_mss(IpVersion::V4, mss)`, `mtu::mtu_from_mss(IpVersion::V6, mss)`; check yourself that the packet is a SYN or SYN+ACK |
+| `tcp_process::is_packet_from_client(flags, src_port, dst_port)` | removed: the ports do not tell the client. In a handshake use `tcp_process::from_client(flags)` |
+| `huginn_net_tcp`: `process_ipv4_packet`, `process_ipv6_packet`, `tcp_process::process_tcp_ipv4`, `process_tcp_ipv6`; `huginn_net`: `process::process_ipv4`, `process_ipv6` | one more argument after the packet, the `SystemTime` when it was captured |
+| `TcpTimestamp::now(ts_val)`, `TcpTimestamp::new(ts_val, recv_time_ms)` | `TcpTimestamp { ts_val, received }`, with the `SystemTime` when the packet was captured |
+| `UptimeTracker`, `Connection`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved`; `process::flow_state` | removed: `process_ipv4_packet` and `process_ipv6_packet` give the uptime, and `ConnectionTracker` keeps what it needs |
 | `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f; `malformed` is still `true`. Also `true` if an option declares a wrong length |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |

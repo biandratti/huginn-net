@@ -17,9 +17,9 @@ default = []
 full = ["syn", "syn-ack", "mtu", "uptime"]
 json = ["dep:serde"]
 syn = []
-syn-ack = ["dep:ttl_cache"]
+syn-ack = []
 mtu = []
-uptime = ["dep:ttl_cache"]
+uptime = []
 
 [dependencies]
 crossbeam-channel = { workspace = true }
@@ -28,7 +28,7 @@ pnet = { workspace = true }
 serde = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-ttl_cache = { workspace = true, optional = true }
+ttl_cache = { workspace = true }
 
 [dev-dependencies]
 clap = { workspace = true }

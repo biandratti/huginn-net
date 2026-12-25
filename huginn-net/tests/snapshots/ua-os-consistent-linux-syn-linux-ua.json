@@ -18,9 +18,10 @@
           "raw_signature": "4:64+0:0:65495:mss*1,10:mss,sok,ts,nop,ws:df,id+:0"
         },
         "syn_ack": null,
-        "mtu": {
+        "client_mtu": {
           "raw_mtu": 65535
         },
+        "server_mtu": null,
         "client_uptime": null,
         "server_uptime": null
       },
@@ -41,7 +42,10 @@
         "syn_ack": {
           "raw_signature": "4:64+0:0:65495:mss*1,10:mss,sok,ts,nop,ws:df:0"
         },
-        "mtu": null,
+        "client_mtu": null,
+        "server_mtu": {
+          "raw_mtu": 65535
+        },
         "client_uptime": null,
         "server_uptime": null
       },
@@ -60,7 +64,8 @@
       "tcp_analysis": {
         "syn": null,
         "syn_ack": null,
-        "mtu": null,
+        "client_mtu": null,
+        "server_mtu": null,
         "client_uptime": null,
         "server_uptime": null
       },
@@ -85,7 +90,8 @@
       "tcp_analysis": {
         "syn": null,
         "syn_ack": null,
-        "mtu": null,
+        "client_mtu": null,
+        "server_mtu": null,
         "client_uptime": null,
         "server_uptime": null
       },

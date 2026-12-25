@@ -383,18 +383,16 @@ fn result_style(kind: &str) -> (&'static str, &'static str) {
     let kind = match kind {
         "syn" => Kind::Syn,
         "syn_ack" => Kind::SynAck,
-        "mtu" => Kind::Mtu,
-        "uptime" => Kind::UptimeClient,
+        "client_mtu" => Kind::MtuClient,
+        "server_mtu" => Kind::MtuServer,
+        "client_uptime" => Kind::UptimeClient,
+        "server_uptime" => Kind::UptimeServer,
         "request" => Kind::HttpRequest,
         "response" => Kind::HttpResponse,
         "client_hello" => Kind::Tls,
         _ => return ("?", "1"),
     };
-    let label = match kind {
-        Kind::UptimeClient => "UPTIME",
-        _ => kind.label(),
-    };
-    (label, kind.color())
+    (kind.label(), kind.color())
 }
 
 /// `1234567` as `1,234,567`.

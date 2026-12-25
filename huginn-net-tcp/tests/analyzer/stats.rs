@@ -49,13 +49,10 @@ fn assert_results_match(stats: &AnalyzerStats, results: &[TcpAnalysisResult]) {
     };
     assert_eq!(kind(stats, "syn"), sent(|r| r.syn.is_some()));
     assert_eq!(kind(stats, "syn_ack"), sent(|r| r.syn_ack.is_some()));
-    assert_eq!(kind(stats, "mtu"), sent(|r| r.mtu.is_some()));
-    let uptime = results.iter().fold(0u64, |total, r| {
-        total
-            .saturating_add(u64::from(r.client_uptime.is_some()))
-            .saturating_add(u64::from(r.server_uptime.is_some()))
-    });
-    assert_eq!(kind(stats, "uptime"), uptime);
+    assert_eq!(kind(stats, "client_mtu"), sent(|r| r.client_mtu.is_some()));
+    assert_eq!(kind(stats, "server_mtu"), sent(|r| r.server_mtu.is_some()));
+    assert_eq!(kind(stats, "client_uptime"), sent(|r| r.client_uptime.is_some()));
+    assert_eq!(kind(stats, "server_uptime"), sent(|r| r.server_uptime.is_some()));
 }
 
 #[test]

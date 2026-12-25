@@ -21,6 +21,7 @@ use huginn_net_tls::{ObservableTlsClient, ObservableTlsPackage, TlsFlows};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::{Packet, ipv4::Ipv4Packet, ipv6::Ipv6Packet, tcp::TcpPacket};
 use std::net::IpAddr;
+use std::time::SystemTime;
 
 /// Why no protocol could process a packet, for the statistics.
 ///
@@ -67,7 +68,9 @@ pub struct ObservablePackage {
     #[cfg(feature = "tcp-syn-ack")]
     pub tcp_response: Option<ObservableTcp>,
     #[cfg(feature = "tcp-mtu")]
-    pub mtu: Option<ObservableMtu>,
+    pub client_mtu: Option<ObservableMtu>,
+    #[cfg(feature = "tcp-mtu")]
+    pub server_mtu: Option<ObservableMtu>,
     #[cfg(feature = "tcp-uptime")]
     pub client_uptime: Option<ObservableUptime>,
     #[cfg(feature = "tcp-uptime")]
@@ -81,15 +84,25 @@ pub struct ObservablePackage {
     pub errors: ProtocolErrors,
 }
 
+/// A packet as it was captured.
+#[derive(Debug, Clone, Copy)]
+pub struct CapturedPacket<'a> {
+    /// The raw frame.
+    pub data: &'a [u8],
+    /// What precedes the IP packet in it, for example [`LinkType::Ethernet`].
+    pub link: LinkType,
+    /// When it was captured. The uptime is measured with it.
+    pub received: SystemTime,
+}
+
 impl ObservablePackage {
-    /// Processes one packet, from a capture of type `link`, with every enabled protocol.
+    /// Processes one packet with every enabled protocol.
     ///
     /// # Errors
     /// Only if no protocol can process the packet: not IP, not TCP, or an unreadable header.
     /// The error of a single protocol is in [`Self::errors`].
     pub fn extract(
-        packet: &[u8],
-        link: LinkType,
+        packet: CapturedPacket<'_>,
         connection_tracker: &mut ConnectionTracker,
         http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
@@ -98,7 +111,6 @@ impl ObservablePackage {
     ) -> Result<Self, HuginnNetError> {
         Self::extract_staged(
             packet,
-            link,
             connection_tracker,
             http_flows,
             http_processors,
@@ -110,21 +122,33 @@ impl ObservablePackage {
 
     /// [`Self::extract`], with the reason for the statistics.
     pub(crate) fn extract_staged(
-        packet: &[u8],
-        link: LinkType,
+        packet: CapturedPacket<'_>,
         connection_tracker: &mut ConnectionTracker,
         http_flows: &mut HttpFlows,
         http_processors: &HttpProcessors,
         tls_flows: &mut TlsFlows,
         config: &AnalysisConfig,
     ) -> Result<Self, StageError> {
-        match parse_packet(packet, link) {
-            IpPacket::Ipv4(ipv4) => {
-                process_ip(connection_tracker, http_flows, http_processors, tls_flows, ipv4, config)
-            }
-            IpPacket::Ipv6(ipv6) => {
-                process_ip(connection_tracker, http_flows, http_processors, tls_flows, ipv6, config)
-            }
+        let received = packet.received;
+        match parse_packet(packet.data, packet.link) {
+            IpPacket::Ipv4(ipv4) => process_ip(
+                connection_tracker,
+                http_flows,
+                http_processors,
+                tls_flows,
+                ipv4,
+                received,
+                config,
+            ),
+            IpPacket::Ipv6(ipv6) => process_ip(
+                connection_tracker,
+                http_flows,
+                http_processors,
+                tls_flows,
+                ipv6,
+                received,
+                config,
+            ),
             IpPacket::None => Err((
                 Stage::NotTcp,
                 HuginnNetError::UnexpectedPackage("No valid IP packet found".to_string()),
@@ -146,6 +170,7 @@ trait IpPacketProcessor: Packet {
     ) -> Result<ObservableHttpPackage, HuginnNetError>;
     fn process_tcp_with_data(
         data: &[u8],
+        received: SystemTime,
         connection_tracker: &mut ConnectionTracker,
     ) -> Result<ObservableTCPPackage, HuginnNetError>;
     fn process_tls_with_data(
@@ -202,11 +227,12 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
 
     fn process_tcp_with_data(
         data: &[u8],
+        received: SystemTime,
         connection_tracker: &mut ConnectionTracker,
     ) -> Result<ObservableTCPPackage, HuginnNetError> {
         if let Some(packet) = Ipv4Packet::new(data) {
-            huginn_net_tcp::tcp_process::process_tcp_ipv4(&packet, connection_tracker).map_err(
-                |e| match e {
+            huginn_net_tcp::tcp_process::process_tcp_ipv4(&packet, received, connection_tracker)
+                .map_err(|e| match e {
                     HuginnNetTcpError::Parse(msg) => HuginnNetError::Parse(msg),
                     HuginnNetTcpError::UnsupportedProtocol(msg) => {
                         HuginnNetError::UnsupportedProtocol(msg)
@@ -220,8 +246,7 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
                     e @ (HuginnNetTcpError::InvalidConfig(_) | HuginnNetTcpError::Io(_)) => {
                         HuginnNetError::Parse(e.to_string())
                     }
-                },
-            )
+                })
         } else {
             Err(HuginnNetError::UnexpectedPackage("Invalid IPv4 packet data".to_string()))
         }
@@ -301,11 +326,12 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
 
     fn process_tcp_with_data(
         data: &[u8],
+        received: SystemTime,
         connection_tracker: &mut ConnectionTracker,
     ) -> Result<ObservableTCPPackage, HuginnNetError> {
         if let Some(packet) = Ipv6Packet::new(data) {
-            huginn_net_tcp::tcp_process::process_tcp_ipv6(&packet, connection_tracker).map_err(
-                |e| match e {
+            huginn_net_tcp::tcp_process::process_tcp_ipv6(&packet, received, connection_tracker)
+                .map_err(|e| match e {
                     HuginnNetTcpError::Parse(msg) => HuginnNetError::Parse(msg),
                     HuginnNetTcpError::UnsupportedProtocol(msg) => {
                         HuginnNetError::UnsupportedProtocol(msg)
@@ -319,8 +345,7 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
                     e @ (HuginnNetTcpError::InvalidConfig(_) | HuginnNetTcpError::Io(_)) => {
                         HuginnNetError::Parse(e.to_string())
                     }
-                },
-            )
+                })
         } else {
             Err(HuginnNetError::UnexpectedPackage("Invalid IPv6 packet data".to_string()))
         }
@@ -364,6 +389,7 @@ fn process_ip<P: IpPacketProcessor>(
     http_processors: &HttpProcessors,
     tls_flows: &mut TlsFlows,
     packet: P,
+    received: SystemTime,
     config: &AnalysisConfig,
 ) -> Result<ObservablePackage, StageError> {
     if !packet.is_tcp() {
@@ -406,7 +432,7 @@ fn process_ip<P: IpPacketProcessor>(
     };
 
     let tcp_package = if config.tcp_enabled {
-        P::process_tcp_with_data(packet_data, connection_tracker).unwrap_or_else(|e| {
+        P::process_tcp_with_data(packet_data, received, connection_tracker).unwrap_or_else(|e| {
             errors.tcp = Some(e);
             ObservableTCPPackage::empty()
         })
@@ -440,7 +466,9 @@ fn process_ip<P: IpPacketProcessor>(
         #[cfg(feature = "tcp-syn-ack")]
         tcp_response: tcp_package.tcp_response,
         #[cfg(feature = "tcp-mtu")]
-        mtu: tcp_package.mtu,
+        client_mtu: tcp_package.client_mtu,
+        #[cfg(feature = "tcp-mtu")]
+        server_mtu: tcp_package.server_mtu,
         #[cfg(feature = "tcp-uptime")]
         client_uptime: tcp_package.client_uptime,
         #[cfg(feature = "tcp-uptime")]
@@ -461,10 +489,19 @@ pub fn process_ipv4(
     http_processors: &HttpProcessors,
     tls_flows: &mut TlsFlows,
     packet: Ipv4Packet<'_>,
+    received: SystemTime,
     config: &AnalysisConfig,
 ) -> Result<ObservablePackage, HuginnNetError> {
-    process_ip(connection_tracker, http_flows, http_processors, tls_flows, packet, config)
-        .map_err(|(_, error)| error)
+    process_ip(
+        connection_tracker,
+        http_flows,
+        http_processors,
+        tls_flows,
+        packet,
+        received,
+        config,
+    )
+    .map_err(|(_, error)| error)
 }
 
 /// Processes one IPv6 packet. Errors as in [`ObservablePackage::extract`].
@@ -474,8 +511,17 @@ pub fn process_ipv6(
     http_processors: &HttpProcessors,
     tls_flows: &mut TlsFlows,
     packet: Ipv6Packet<'_>,
+    received: SystemTime,
     config: &AnalysisConfig,
 ) -> Result<ObservablePackage, HuginnNetError> {
-    process_ip(connection_tracker, http_flows, http_processors, tls_flows, packet, config)
-        .map_err(|(_, error)| error)
+    process_ip(
+        connection_tracker,
+        http_flows,
+        http_processors,
+        tls_flows,
+        packet,
+        received,
+        config,
+    )
+    .map_err(|(_, error)| error)
 }

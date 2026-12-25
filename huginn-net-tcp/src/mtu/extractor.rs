@@ -1,60 +1,21 @@
 use super::observable::ObservableMtu;
-use pnet::packet::tcp::TcpFlags::SYN;
-use pnet::packet::tcp::TcpPacket;
-use tracing::debug;
+use crate::tcp::IpVersion;
+use crate::tcp::window_size::{MIN_TCP4, MIN_TCP6};
 
-fn from_client(tcp: &TcpPacket<'_>) -> bool {
-    tcp.get_flags() & SYN == SYN
-}
-
+/// MTU of the link of a host, from the MSS it announces, as p0f does.
+///
+/// The MSS leaves room for an IP and a TCP header without options, whatever options the packet has
+/// (RFC 9293, section 3.7.1).
+///
+/// `None` if the MSS is 0, or too large for the MTU to fit in 16 bits.
 #[inline]
-pub fn extract_from_ipv4(
-    tcp: &TcpPacket<'_>,
-    ipv4_header_len: u8,
-    mss: u16,
-) -> Option<ObservableMtu> {
-    if from_client(tcp) {
-        let ip_header_len = (ipv4_header_len as u16).saturating_mul(4); // convert to bytes
-        let mut tcp_header_len = (tcp.get_data_offset() as u16).saturating_mul(4); // convert to bytes
-        if tcp_header_len > 20 {
-            // If TCP header contains options
-            tcp_header_len = tcp_header_len.saturating_sub(20);
-        }
-        let mtu_value = mss
-            .saturating_add(ip_header_len)
-            .saturating_add(tcp_header_len);
-        debug!(
-            "MTU ipv4 {} - mss: {} - ip_header_len: {} - tcp_header_len: {}",
-            mtu_value, mss, ip_header_len, tcp_header_len
-        );
-        Some(ObservableMtu { value: mtu_value })
-    } else {
-        None
-    }
-}
-
-#[inline]
-pub fn extract_from_ipv6(
-    tcp: &TcpPacket<'_>,
-    ipv6_header_len: u8,
-    mss: u16,
-) -> Option<ObservableMtu> {
-    if from_client(tcp) {
-        let ip_header_len = ipv6_header_len as u16; // ipv6_header_len is in bytes already
-        let mut tcp_header_len = (tcp.get_data_offset() as u16).saturating_mul(4); // convert to bytes
-        if tcp_header_len > 20 {
-            // If TCP header contains options
-            tcp_header_len = tcp_header_len.saturating_sub(20);
-        }
-        let mtu_value = mss
-            .saturating_add(ip_header_len)
-            .saturating_add(tcp_header_len);
-        debug!(
-            "MTU ipv6 {} - mss: {} - ip_header_len: {} - tcp_header_len: {}",
-            mtu_value, mss, ip_header_len, tcp_header_len
-        );
-        Some(ObservableMtu { value: mtu_value })
-    } else {
-        None
-    }
+pub fn mtu_from_mss(version: IpVersion, mss: u16) -> Option<ObservableMtu> {
+    let headers = match version {
+        IpVersion::V4 => MIN_TCP4,
+        IpVersion::V6 => MIN_TCP6,
+        IpVersion::Any => return None,
+    };
+    let mss = Some(mss).filter(|&mss| mss != 0)?;
+    mss.checked_add(headers)
+        .map(|value| ObservableMtu { value })
 }

@@ -25,7 +25,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
 - **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
-- **Same accuracy as p0f** - Validated against extensive device testing
+- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](../huginn-net-tcp/README.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
 - **Typed observable data access** - Access to typed TCP signatures, HTTP headers, TLS extensions, and other observable signals for custom fingerprinting and analysis
@@ -63,7 +63,7 @@ consume, or use `full` to opt into everything this version offers:
 | `db` | No | Pulls in `huginn-net-db` and enables p0f signature matching for TCP and HTTP. Combine with any `tcp-*` / `http-*` for labelled output; omit for an observation-only build (raw signatures + JA4, no database). |
 | `tcp-syn` | No | Pass-through for `huginn-net-tcp/syn`: TCP SYN fingerprinting (`FingerprintResult::tcp_syn`). |
 | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
-| `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU detection (`FingerprintResult::tcp_mtu`). |
+| `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU of both client and server (`FingerprintResult::tcp_client_mtu` / `tcp_server_mtu`). |
 | `tcp-uptime` | No | Pass-through for `huginn-net-tcp/uptime`: uptime estimation for both client and server (`FingerprintResult::tcp_client_uptime` / `tcp_server_uptime`). |
 | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_request`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
 | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, `HttpResponseOutput`, `WebServer`, `WebServerQualityMatched`). |
@@ -184,7 +184,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for result in receiver {
         if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
         if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
-        if let Some(tcp_mtu)            = result.tcp_mtu            { println!("{tcp_mtu}"); }
+        if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
+        if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
         if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
         if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
         if let Some(http_request)       = result.http_request       { println!("{http_request}"); }
@@ -257,7 +258,7 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
 // http: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[request=1 response=1]
 // tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[client_hello=0]
 ```
@@ -288,9 +289,13 @@ after the cancel signal, so open connections can finish. This analyzer is sequen
   Params: none
   Sig:    4:64+0:0:1460:mss*10,0:mss,nop,nop,sok:df:0
 
-[TCP MTU] 1.2.3.4:1524 → 4.3.2.1:80
+[TCP MTU - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Link:   DSL
   MTU:    1492
+
+[TCP MTU - Server] 4.3.2.1:80 → 1.2.3.4:1524
+  Link:   Ethernet or modem
+  MTU:    1500
 
 [TCP Uptime - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Uptime: 0 days, 11 hrs, 16 min (modulo 198 days)

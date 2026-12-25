@@ -1,4 +1,4 @@
-use huginn_net::{Database, HuginnNet, TcpMatchQuality};
+use huginn_net::{Database, HostRole, HuginnNet, TcpMatchQuality};
 use huginn_net_http::output::MatchQuality as HttpMatchQuality;
 use serde::Deserialize;
 use std::fs;
@@ -31,7 +31,8 @@ struct EndpointSnapshot {
 struct TcpAnalysisSnapshot {
     syn: Option<SynSnapshot>,
     syn_ack: Option<SynAckSnapshot>,
-    mtu: Option<MtuSnapshot>,
+    client_mtu: Option<MtuSnapshot>,
+    server_mtu: Option<MtuSnapshot>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -144,12 +145,15 @@ fn assert_connection(
         );
     }
 
-    if let Some(expected_mtu) = &expected.tcp_analysis.mtu {
-        let mtu = actual
-            .tcp_mtu
-            .as_ref()
-            .unwrap_or_else(|| panic!("{name}[{idx}]: expected MTU"));
-        assert_eq!(mtu.mtu, expected_mtu.raw_mtu, "{name}[{idx}]: MTU");
+    for (side, actual, expected) in [
+        (HostRole::Client, &actual.tcp_client_mtu, &expected.tcp_analysis.client_mtu),
+        (HostRole::Server, &actual.tcp_server_mtu, &expected.tcp_analysis.server_mtu),
+    ] {
+        assert_eq!(
+            actual.as_ref().map(|mtu| (mtu.role, mtu.mtu)),
+            expected.as_ref().map(|mtu| (side, mtu.raw_mtu)),
+            "{name}[{idx}]: {side} MTU"
+        );
     }
 
     if let Some(expected_req) = &expected.http_request {

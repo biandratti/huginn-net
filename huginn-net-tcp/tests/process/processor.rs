@@ -43,7 +43,8 @@ fn kinds(result: &TcpAnalysisResult) -> Vec<&'static str> {
 fn has_fingerprint(result: &TcpAnalysisResult) -> bool {
     result.syn.is_some()
         || result.syn_ack.is_some()
-        || result.mtu.is_some()
+        || result.client_mtu.is_some()
+        || result.server_mtu.is_some()
         || result.client_uptime.is_some()
         || result.server_uptime.is_some()
 }
@@ -51,7 +52,10 @@ fn has_fingerprint(result: &TcpAnalysisResult) -> bool {
 #[test]
 fn test_result_kinds_with_every_feature() {
     assert_eq!(TcpPacketProcessor::PROTOCOL, "tcp");
-    assert_eq!(TcpPacketProcessor::RESULT_KINDS, &["syn", "syn_ack", "mtu", "uptime"]);
+    assert_eq!(
+        TcpPacketProcessor::RESULT_KINDS,
+        &["syn", "syn_ack", "client_mtu", "server_mtu", "client_uptime", "server_uptime"]
+    );
 }
 
 #[test]
@@ -61,8 +65,7 @@ fn test_syn_is_a_result_with_its_kinds() {
         Ok(Outcome::Result(result)) => {
             assert!(result.syn.is_some());
             let found = kinds(&result);
-            assert!(found.contains(&"syn"), "kinds: {found:?}");
-            assert_eq!(found.contains(&"mtu"), result.mtu.is_some(), "kinds: {found:?}");
+            assert_eq!(found, ["syn", "client_mtu"]);
         }
         Ok(Outcome::Nothing) => panic!("SYN reported nothing"),
         Ok(Outcome::Filtered) => panic!("SYN filtered without a filter"),

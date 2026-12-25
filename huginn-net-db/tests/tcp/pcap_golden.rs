@@ -31,7 +31,8 @@ struct EndpointSnapshot {
 struct TcpAnalysisSnapshot {
     syn: Option<TcpSignalSnapshot>,
     syn_ack: Option<TcpSignalSnapshot>,
-    mtu: Option<MtuSnapshot>,
+    client_mtu: Option<MtuSnapshot>,
+    server_mtu: Option<MtuSnapshot>,
     client_uptime: Option<UptimeSnapshot>,
     server_uptime: Option<UptimeSnapshot>,
 }
@@ -56,7 +57,7 @@ struct MtuSnapshot {
 #[derive(Deserialize, Debug)]
 struct UptimeSnapshot {
     uptime_days: u32,
-    raw_frequency: f64,
+    raw_frequency: String,
 }
 
 fn load_snapshot(name: &str) -> PcapSnapshot {
@@ -80,10 +81,7 @@ fn run_pcap_with_matcher(pcap_path: &str) -> Vec<TcpAnalysisResult> {
         .analyze_pcap(pcap_path, tx, None)
         .unwrap_or_else(|e| panic!("PCAP analysis failed: {e}"));
 
-    // Ignore uptime-only ACKs (wall-clock `MIN_TWAIT` fires under tarpaulin).
-    rx.into_iter()
-        .filter(|r| r.syn.is_some() || r.syn_ack.is_some() || r.mtu.is_some())
-        .collect()
+    rx.into_iter().collect()
 }
 
 fn assert_quality(actual: &MatchQuality, expected: &str, ctx: &str) {
@@ -244,41 +242,38 @@ fn assert_connection(actual: &TcpAnalysisResult, expected: &ConnectionSnapshot, 
         }
     }
 
-    if let (Some(actual_mtu), Some(exp_mtu)) = (&actual.mtu, &expected.tcp_analysis.mtu) {
-        assert_eq!(actual_mtu.mtu, exp_mtu.raw_mtu, "connection {idx}: MTU raw value");
-
-        if let Some(expected_link_type) = &exp_mtu.link_type {
-            assert_eq!(
-                format!("{:?}", actual_mtu.link),
-                *expected_link_type,
-                "connection {idx}: MTU link_type"
-            );
+    for (side, actual, expected) in [
+        ("client", &actual.client_mtu, &expected.tcp_analysis.client_mtu),
+        ("server", &actual.server_mtu, &expected.tcp_analysis.server_mtu),
+    ] {
+        assert_eq!(
+            actual.as_ref().map(|mtu| mtu.mtu),
+            expected.as_ref().map(|mtu| mtu.raw_mtu),
+            "connection {idx}: {side} MTU raw value"
+        );
+        if let (Some(actual_mtu), Some(exp_mtu)) = (actual, expected) {
+            if let Some(expected_link_type) = &exp_mtu.link_type {
+                assert_eq!(
+                    format!("{:?}", actual_mtu.link),
+                    *expected_link_type,
+                    "connection {idx}: {side} MTU link_type"
+                );
+            }
         }
     }
 
-    if let (Some(actual_uptime), Some(exp_uptime)) =
-        (&actual.client_uptime, &expected.tcp_analysis.client_uptime)
-    {
+    for (side, actual, expected) in [
+        ("client", &actual.client_uptime, &expected.tcp_analysis.client_uptime),
+        ("server", &actual.server_uptime, &expected.tcp_analysis.server_uptime),
+    ] {
         assert_eq!(
-            actual_uptime.days, exp_uptime.uptime_days,
-            "connection {idx}: client uptime days"
-        );
-        assert!(
-            (actual_uptime.freq - exp_uptime.raw_frequency).abs() < 0.001,
-            "connection {idx}: client uptime frequency"
-        );
-    }
-
-    if let (Some(actual_uptime), Some(exp_uptime)) =
-        (&actual.server_uptime, &expected.tcp_analysis.server_uptime)
-    {
-        assert_eq!(
-            actual_uptime.days, exp_uptime.uptime_days,
-            "connection {idx}: server uptime days"
-        );
-        assert!(
-            (actual_uptime.freq - exp_uptime.raw_frequency).abs() < 0.001,
-            "connection {idx}: server uptime frequency"
+            actual
+                .as_ref()
+                .map(|uptime| (uptime.days, format!("{:.2}", uptime.freq))),
+            expected
+                .as_ref()
+                .map(|uptime| (uptime.uptime_days, uptime.raw_frequency.clone())),
+            "connection {idx}: {side} uptime"
         );
     }
 }

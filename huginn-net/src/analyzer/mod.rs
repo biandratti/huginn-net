@@ -10,7 +10,7 @@ use matchers::cache_sizes;
 
 use crate::error::HuginnNetError;
 use crate::output::FingerprintResult;
-use crate::process::{ObservablePackage, ProtocolErrors, StageError};
+use crate::process::{CapturedPacket, ObservablePackage, ProtocolErrors, StageError};
 use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultKinds};
 use huginn_net_http::http_process::{HttpFlows, HttpProcessors};
 #[cfg(feature = "http-p0f-request")]
@@ -19,13 +19,17 @@ use huginn_net_http::output::HttpRequestOutput;
 use huginn_net_http::output::HttpResponseOutput;
 use huginn_net_tcp::ConnectionTracker;
 #[cfg(feature = "tcp-mtu")]
+use huginn_net_tcp::observable::ObservableMtu;
+#[cfg(any(feature = "tcp-mtu", feature = "tcp-uptime"))]
+use huginn_net_tcp::output::HostRole;
+#[cfg(feature = "tcp-mtu")]
 use huginn_net_tcp::output::MTUOutput;
 #[cfg(feature = "tcp-syn-ack")]
 use huginn_net_tcp::output::SynAckTCPOutput;
 #[cfg(feature = "tcp-syn")]
 use huginn_net_tcp::output::SynTCPOutput;
 #[cfg(feature = "tcp-uptime")]
-use huginn_net_tcp::output::{UptimeOutput, UptimeRole};
+use huginn_net_tcp::output::UptimeOutput;
 use huginn_net_tls::output::TlsClientOutput;
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
@@ -315,7 +319,11 @@ impl<'a> HuginnNet<'a> {
                     return true;
                 }
             }
-            match self.fingerprint(&packet.data, packet.link) {
+            match self.fingerprint(CapturedPacket {
+                data: &packet.data,
+                link: packet.link,
+                received: packet.received,
+            }) {
                 Ok((result, errors)) => {
                     self.counters.protocol_errors(&errors);
                     if result.is_empty() {
@@ -400,7 +408,12 @@ impl<'a> HuginnNet<'a> {
 
         self.process_with(
             move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => Next::Packet(Frame::new(link, packet.data().to_vec())),
+                Some(Ok(packet)) => match Frame::from_pcap(link, &packet) {
+                    Ok(frame) => Next::Packet(frame),
+                    Err(e) => Next::Fatal(HuginnNetError::Parse(format!(
+                        "Error reading PCAP packet: {e}"
+                    ))),
+                },
                 Some(Err(e)) => {
                     Next::Fatal(HuginnNetError::Parse(format!("Error reading PCAP packet: {e}")))
                 }
@@ -415,10 +428,9 @@ impl<'a> HuginnNet<'a> {
     /// only its own results empty. Not counted in [`Self::stats`].
     ///
     /// # Parameters
-    /// - `packet`: the raw frame.
-    /// - `link`: what precedes the IP packet in it, for example [`LinkType::Ethernet`].
-    pub fn analyze_tcp(&mut self, packet: &[u8], link: LinkType) -> FingerprintResult {
-        match self.fingerprint(packet, link) {
+    /// - `packet`: the raw frame, its link type and when it was captured.
+    pub fn analyze_tcp(&mut self, packet: CapturedPacket<'_>) -> FingerprintResult {
+        match self.fingerprint(packet) {
             Ok((result, _)) => result,
             Err((_, error)) => {
                 debug!("Packet not processed: {error}");
@@ -431,12 +443,10 @@ impl<'a> HuginnNet<'a> {
     /// statistics.
     fn fingerprint(
         &mut self,
-        packet: &[u8],
-        link: LinkType,
+        packet: CapturedPacket<'_>,
     ) -> Result<(FingerprintResult, ProtocolErrors), StageError> {
         let observable_package = ObservablePackage::extract_staged(
             packet,
-            link,
             &mut self.connection_tracker,
             &mut self.http_flows,
             &self.http_processors,
@@ -448,7 +458,7 @@ impl<'a> HuginnNet<'a> {
         }
 
         #[cfg(feature = "tcp-mtu")]
-        let mtu: Option<MTUOutput> = observable_package.mtu.map(|observable_mtu| {
+        let mtu_output = |observable_mtu: ObservableMtu, role: HostRole| {
             #[cfg(feature = "db")]
             let link_quality = self.match_mtu(&observable_mtu.value);
             #[cfg(not(feature = "db"))]
@@ -463,10 +473,19 @@ impl<'a> HuginnNet<'a> {
                     observable_package.destination.ip,
                     observable_package.destination.port,
                 ),
+                role,
                 link: link_quality,
                 mtu: observable_mtu.value,
             }
-        });
+        };
+        #[cfg(feature = "tcp-mtu")]
+        let client_mtu: Option<MTUOutput> = observable_package
+            .client_mtu
+            .map(|mtu| mtu_output(mtu, HostRole::Client));
+        #[cfg(feature = "tcp-mtu")]
+        let server_mtu: Option<MTUOutput> = observable_package
+            .server_mtu
+            .map(|mtu| mtu_output(mtu, HostRole::Server));
 
         #[cfg(feature = "tcp-syn")]
         let syn: Option<SynTCPOutput> = observable_package.tcp_request.map(|observable_tcp| {
@@ -530,7 +549,7 @@ impl<'a> HuginnNet<'a> {
                     observable_package.destination.ip,
                     observable_package.destination.port,
                 ),
-                role: UptimeRole::Client,
+                role: HostRole::Client,
                 days: update.days,
                 hours: update.hours,
                 min: update.min,
@@ -549,7 +568,7 @@ impl<'a> HuginnNet<'a> {
                     observable_package.destination.ip,
                     observable_package.destination.port,
                 ),
-                role: UptimeRole::Server,
+                role: HostRole::Server,
                 days: update.days,
                 hours: update.hours,
                 min: update.min,
@@ -653,7 +672,9 @@ impl<'a> HuginnNet<'a> {
             #[cfg(feature = "tcp-syn-ack")]
             tcp_syn_ack: syn_ack,
             #[cfg(feature = "tcp-mtu")]
-            tcp_mtu: mtu,
+            tcp_client_mtu: client_mtu,
+            #[cfg(feature = "tcp-mtu")]
+            tcp_server_mtu: server_mtu,
             #[cfg(feature = "tcp-uptime")]
             tcp_client_uptime: client_uptime,
             #[cfg(feature = "tcp-uptime")]

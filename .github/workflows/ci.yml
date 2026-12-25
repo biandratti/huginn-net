@@ -122,6 +122,7 @@ jobs:
   test-macos:
     name: Test on macOS
     runs-on: macos-latest
+    continue-on-error: ${{ github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,6 +140,26 @@ jobs:
         run: cargo build --example cli -p huginn-net --features full
       - name: Live capture on loopback
         run: sudo ./scripts/live-loopback.sh
+
+  test-macos-result:
+    name: Result of macOS
+    needs: test-macos
+    if: ${{ always() && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Check the macOS job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "Test on macOS") | "\(.conclusion) \(.steps | length)"')
+          case "$job" in
+            "success "*) echo "macOS passed" ;;
+            "cancelled 0") echo "::warning::GitHub had no macOS runner: not tested on macOS" ;;
+            *) echo "::error::macOS did not pass: $job"; exit 1 ;;
+          esac
 
   test-windows:
     name: Test on Windows

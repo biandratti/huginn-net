@@ -28,16 +28,14 @@
 //! |-----------|---------|------------------------------------------------------------------------------------------------------------------------|
 //! | `full`    | No      | Convenience alias for "everything this version offers" (currently `syn` + `syn-ack` + `mtu` + `uptime`). Stable across version upgrades; additions land here automatically. |
 //! | `syn`     | No      | TCP SYN OS fingerprinting (client → server, request side). Gates [`SynTCPOutput`].                                     |
-//! | `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side). Gates [`SynAckTCPOutput`]. Still inspects SYN packets to store the peer MSS used as a window divisor (does not emit client OS matches unless `syn` is also on). Pulls in `ttl_cache` for handshake flow state. |
-//! | `mtu`     | No      | MTU extraction from the TCP MSS option. Gates [`mtu`] and [`MTUOutput`].                                               |
-//! | `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides. Gates [`uptime`] and pulls in `ttl_cache`. |
+//! | `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side). Gates [`SynAckTCPOutput`]. Still inspects SYN packets to store the peer MSS used as a window divisor (does not emit client OS matches unless `syn` is also on). |
+//! | `mtu`     | No      | MTU of **both client and server**, from the TCP MSS option of SYN and SYN+ACK. Gates [`mtu`] and [`MTUOutput`]. |
+//! | `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides. Gates [`uptime`]. |
 //! | `json`    | No      | Enables [`serde::Serialize`] on [`TcpAnalysisResult`] and TCP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
-//! When a build disables every feature that would consume a packet's side
-//! (request or response), packet processing short-circuits before parsing TCP
-//! options. SYN-only builds therefore pay zero per-packet cost for SYN+ACK
-//! traffic. SYN+ACK-only builds still parse SYNs far enough to record the
-//! client's MSS for the response's window divisors, but emit no client signal.
+//! Whatever the features are, connections are followed as p0f does: a SYN or SYN+ACK sent again is
+//! reported once. The uptime needs the whole handshake, and is measured until a FIN, a RST, a
+//! missing packet or 30 seconds.
 //!
 //! Common opt-in examples:
 //!
@@ -91,10 +89,7 @@ pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
 pub use tcp::observable::{ObservableTcp, TcpObservation};
 #[cfg(feature = "uptime")]
-pub use uptime::{
-    Connection, ConnectionKey, FrequencyState, TcpTimestamp, UptimeTracker,
-    calculate_uptime_improved,
-};
+pub use uptime::{ObservableUptime, TcpTimestamp};
 
 // ---------------------------------------------------------------------------
 // Public module aliases

@@ -87,10 +87,10 @@ fn assert_results_match(stats: &HuginnNetStats, results: &[FingerprintResult]) {
     let tcp = block(&stats.tcp, "tcp");
     assert_eq!(kind(tcp, "syn"), sent(results, |r| r.tcp_syn.is_some()));
     assert_eq!(kind(tcp, "syn_ack"), sent(results, |r| r.tcp_syn_ack.is_some()));
-    assert_eq!(kind(tcp, "mtu"), sent(results, |r| r.tcp_mtu.is_some()));
-    let uptime = sent(results, |r| r.tcp_client_uptime.is_some())
-        .saturating_add(sent(results, |r| r.tcp_server_uptime.is_some()));
-    assert_eq!(kind(tcp, "uptime"), uptime);
+    assert_eq!(kind(tcp, "client_mtu"), sent(results, |r| r.tcp_client_mtu.is_some()));
+    assert_eq!(kind(tcp, "server_mtu"), sent(results, |r| r.tcp_server_mtu.is_some()));
+    assert_eq!(kind(tcp, "client_uptime"), sent(results, |r| r.tcp_client_uptime.is_some()));
+    assert_eq!(kind(tcp, "server_uptime"), sent(results, |r| r.tcp_server_uptime.is_some()));
     let http = block(&stats.http, "http");
     assert_eq!(kind(http, "request"), sent(results, |r| r.http_request.is_some()));
     assert_eq!(kind(http, "response"), sent(results, |r| r.http_response.is_some()));
@@ -333,7 +333,5 @@ fn test_blocks_match_the_protocol_crates() {
 
     assert_eq!(block(&stats.http, "http").to_string(), http.stats().snapshot().to_string());
     assert_eq!(block(&stats.tls, "tls").to_string(), tls.stats().snapshot().to_string());
-    // Not the results: uptime depends on the clock.
-    let counts = |s: &AnalyzerStats| (s.packets, s.ignored, s.processed, s.filtered, s.errors);
-    assert_eq!(counts(block(&stats.tcp, "tcp")), counts(&tcp.stats().snapshot()));
+    assert_eq!(block(&stats.tcp, "tcp").to_string(), tcp.stats().snapshot().to_string());
 }

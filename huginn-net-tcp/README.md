@@ -22,7 +22,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 ### Why choose huginn-net-tcp?
 
 - **No third-party tools** - No tshark, wireshark, or external tools required
-- **Same accuracy as p0f** - Validated against extensive device testing
+- **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
 - **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
@@ -34,8 +34,8 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 
 - **OS Fingerprinting** - Identify operating systems from TCP signatures
 - **MTU Detection** - Calculate Maximum Transmission Unit from packet analysis  
-- **Uptime Estimation** - Best-effort uptime calculation from TCP timestamps
-  - ⚠️ **Limited on modern systems**: Most modern operating systems (Windows 10+, Linux 4.10+, macOS 10.12+) randomize TCP timestamps for privacy/security, making uptime estimation unreliable or impossible
+- **Uptime Estimation** - Best-effort uptime calculation from TCP timestamps, as p0f does it: once per connection and side, for connections whose handshake is seen
+  - ⚠️ **Limited on modern systems**: Linux 4.10+ and current macOS start the TCP timestamps at a random number, so the uptime is not the real one, and Windows does not send timestamps by default, so there is usually none
   - Works best on: Legacy systems, embedded devices, IoT hardware, and some server distributions
 - **Quality Scoring** - Confidence metrics for all matches
 - **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
@@ -66,22 +66,21 @@ huginn-net-db = { version = "2.2.2", features = ["tcp"] }
 
 All features are **opt-in** (default = `[]`). Pick the analyses you actually
 consume, or use `full` to opt into everything this version offers. Disabling
-a feature strips the matching code paths, the corresponding field on
-`TcpAnalysisResult`, and (for `uptime`) the `ttl_cache` dependency.
+a feature strips the matching code paths and the corresponding field on
+`TcpAnalysisResult`.
 
-| Feature   | Default | What it enables                                                              | Extra dependency |
-|-----------|---------|------------------------------------------------------------------------------|------------------|
-| `full`    | No      | Convenience alias for "everything this version offers" (currently `syn` + `syn-ack` + `mtu` + `uptime`). Stable across version upgrades; additions land here automatically. | depends on the included features |
-| `syn`     | No      | TCP SYN OS fingerprinting (client → server, request side)                    | none             |
-| `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side)               | none             |
-| `mtu`     | No      | MTU extraction from the TCP MSS option                                       | none             |
-| `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides   | `ttl_cache`      |
-| `json`    | No      | Derives `serde::Serialize` on all output types (`TcpAnalysisResult` and its fields). Opt in explicitly: `features = ["full", "json"]`.           | —                |
+| Feature   | Default | What it enables                                                              |
+|-----------|---------|------------------------------------------------------------------------------|
+| `full`    | No      | Convenience alias for "everything this version offers" (currently `syn` + `syn-ack` + `mtu` + `uptime`). Stable across version upgrades; additions land here automatically. |
+| `syn`     | No      | TCP SYN OS fingerprinting (client → server, request side)                    |
+| `syn-ack` | No      | TCP SYN+ACK OS fingerprinting (server → client, response side)               |
+| `mtu`     | No      | MTU of **both client and server**, from the TCP MSS option of SYN and SYN+ACK |
+| `uptime`  | No      | Uptime estimation from TCP timestamps for **both client and server** sides   |
+| `json`    | No      | Derives `serde::Serialize` on all output types (`TcpAnalysisResult` and its fields). Opt in explicitly: `features = ["full", "json"]`.           |
 
-When a build disables every feature that would consume a packet's side
-(request or response), the TCP options parser short-circuits: SYN-only
-builds pay zero per-packet cost for SYN+ACK traffic, and SYN+ACK-only
-builds skip the request-side work entirely.
+Whatever the features are, connections are followed as p0f does: a SYN or
+SYN+ACK sent again is reported once. The uptime needs the whole handshake, and
+is measured until a FIN, a RST, a missing packet or 30 seconds.
 
 Common opt-in patterns:
 
@@ -89,7 +88,7 @@ Common opt-in patterns:
 # Everything this version offers (forward-compatible with future axes).
 huginn-net-tcp = { version = "2.2.2", features = ["full"] }
 
-# Fingerprint only clients connecting to you, no MTU/uptime, no ttl_cache.
+# Fingerprint only clients connecting to you, no MTU/uptime.
 huginn-net-tcp = { version = "2.2.2", features = ["syn"] }
 
 # Recon: fingerprint only servers you connect to, with MTU detection.
@@ -99,8 +98,8 @@ huginn-net-tcp = { version = "2.2.2", features = ["syn-ack", "mtu"] }
 huginn-net-tcp = { version = "2.2.2", features = ["syn", "syn-ack"] }
 ```
 
-> Fields on `TcpAnalysisResult` (`syn`, `syn_ack`, `mtu`, `client_uptime`,
-> `server_uptime`) are **gated by their respective features**; disabling a
+> Fields on `TcpAnalysisResult` (`syn`, `syn_ack`, `client_mtu`, `server_mtu`,
+> `client_uptime`, `server_uptime`) are **gated by their respective features**; disabling a
 > feature removes the field from the struct entirely (rather than setting it
 > to `None`). Consumers that construct `TcpAnalysisResult` literals or
 > destructure exhaustively must `#[cfg]` their code to match the enabled
@@ -153,7 +152,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for result in receiver {
         if let Some(syn) = result.syn { println!("{syn}"); }
         if let Some(syn_ack) = result.syn_ack { println!("{syn_ack}"); }
-        if let Some(mtu) = result.mtu { println!("{mtu}"); }
+        if let Some(client_mtu) = result.client_mtu { println!("{client_mtu}"); }
+        if let Some(server_mtu) = result.server_mtu { println!("{server_mtu}"); }
         if let Some(client_uptime) = result.client_uptime { println!("{client_uptime}"); }
         if let Some(server_uptime) = result.server_uptime { println!("{server_uptime}"); }
     }
@@ -187,7 +187,8 @@ fn main() -> Result<(), HuginnNetTcpError> {
     for result in receiver {
         if let Some(syn) = result.syn { println!("{syn}"); }
         if let Some(syn_ack) = result.syn_ack { println!("{syn_ack}"); }
-        if let Some(mtu) = result.mtu { println!("{mtu}"); }
+        if let Some(client_mtu) = result.client_mtu { println!("{client_mtu}"); }
+        if let Some(server_mtu) = result.server_mtu { println!("{server_mtu}"); }
         if let Some(client_uptime) = result.client_uptime { println!("{client_uptime}"); }
         if let Some(server_uptime) = result.server_uptime { println!("{server_uptime}"); }
     }
@@ -239,7 +240,7 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 mtu=1 uptime=0]
+// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -281,9 +282,13 @@ let analyzer = HuginnNetTcp::new(1000)
   Params: none
   Sig:    4:64+0:0:1460:mss*10,0:mss,nop,nop,sok:df:0
 
-[TCP MTU] 1.2.3.4:1524 → 4.3.2.1:80
+[TCP MTU - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Link:   DSL
   MTU:    1492
+
+[TCP MTU - Server] 4.3.2.1:80 → 1.2.3.4:1524
+  Link:   Ethernet or modem
+  MTU:    1500
 
 [TCP Uptime - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Uptime: 0 days, 11 hrs, 16 min (modulo 198 days)
@@ -294,7 +299,26 @@ let analyzer = HuginnNetTcp::new(1000)
   Freq:   100.00 Hz
 ```
 
-**Note on Uptime Estimation:** Modern operating systems (Windows 10+, Linux 4.10+, macOS 10.12+) randomize TCP timestamps for privacy, making uptime estimation unreliable. This feature works best on legacy systems, embedded devices, and network equipment.
+**Note on Uptime Estimation:** Linux 4.10+ and current macOS start the TCP timestamps at a random number: the clock advances at the right speed, but the uptime shown is not the real one. Windows does not send timestamps by default, so there is usually no uptime. This feature works best on legacy systems, embedded devices, and network equipment. `Freq` is the measured clock of the host, from the capture time of two packets that may be only 25 ms apart: network delays change it, and the uptime with it.
+
+### Differences from p0f
+
+Signatures, MTU, uptime and the way connections are followed are the ones of
+p0f 3.09b, and were compared with it on the same captures. These differences are
+on purpose:
+
+| | p0f | huginn-net-tcp |
+|---|---|---|
+| Uptime: a packet is compared with | the last SYN or SYN+ACK of the host, also from another connection | the SYN or SYN+ACK of its own connection, because current systems can start each connection at a random number (RFC 7323, sections 5.4 and 7.1) |
+| Connections that are not HTTP, such as TLS, or whose HTTP was already read | no longer followed, so mostly without uptime | followed, with uptime |
+| SYN+ACK without its SYN | ignored | signature and MTU, without uptime: the capture may only have one direction |
+| SYN of NMap | no MTU | MTU |
+| MTU above 65535 | reported | not reported |
+| TCP options | stops after 24 and reports the quirk `bad`; `opt+` skips the last byte | all are read; `opt+` counts the last byte too |
+| Connections older than 30 seconds | looked for every 50 packets | no longer followed after exactly 30 seconds |
+
+The uptime of a connection that ends right after its handshake is sometimes
+reported by p0f only, from an earlier connection of the same host.
 
 ## Huginn Net Ecosystem
 

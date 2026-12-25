@@ -135,7 +135,8 @@ const KIND_WIDTH: usize = 13;
 pub enum Kind {
     Syn,
     SynAck,
-    Mtu,
+    MtuClient,
+    MtuServer,
     UptimeClient,
     UptimeServer,
     HttpRequest,
@@ -147,9 +148,12 @@ pub enum Kind {
 impl Kind {
     fn protocol(&self) -> Protocol {
         match self {
-            Self::Syn | Self::SynAck | Self::Mtu | Self::UptimeClient | Self::UptimeServer => {
-                Protocol::Tcp
-            }
+            Self::Syn
+            | Self::SynAck
+            | Self::MtuClient
+            | Self::MtuServer
+            | Self::UptimeClient
+            | Self::UptimeServer => Protocol::Tcp,
             Self::HttpRequest | Self::HttpResponse => Protocol::Http,
             Self::Tls | Self::TlsS1 => Protocol::Tls,
         }
@@ -159,7 +163,8 @@ impl Kind {
         match self {
             Self::Syn => "SYN",
             Self::SynAck => "SYNACK",
-            Self::Mtu => "MTU",
+            Self::MtuClient => "MTU-CLIENT",
+            Self::MtuServer => "MTU-SERVER",
             Self::UptimeClient => "UPTIME-CLIENT",
             Self::UptimeServer => "UPTIME-SERVER",
             Self::HttpRequest => "REQUEST",
@@ -174,7 +179,8 @@ impl Kind {
         match self {
             Self::Syn => "1;33",
             Self::SynAck => "1;93",
-            Self::Mtu => "1;31",
+            Self::MtuClient => "1;31",
+            Self::MtuServer => "31",
             Self::UptimeClient => "1;96",
             Self::UptimeServer => "1;94",
             Self::HttpRequest => "1;92",
