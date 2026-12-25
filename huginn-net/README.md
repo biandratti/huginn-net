@@ -25,7 +25,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
 - **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
-- **Same accuracy as p0f** - Validated against extensive device testing
+- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](../huginn-net-tcp/README.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
 - **Typed observable data access** - Access to typed TCP signatures, HTTP headers, TLS extensions, and other observable signals for custom fingerprinting and analysis

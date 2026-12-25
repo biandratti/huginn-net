@@ -22,7 +22,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 ### Why choose huginn-net-tcp?
 
 - **No third-party tools** - No tshark, wireshark, or external tools required
-- **Same accuracy as p0f** - Validated against extensive device testing
+- **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
 - **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
@@ -35,7 +35,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **OS Fingerprinting** - Identify operating systems from TCP signatures
 - **MTU Detection** - Calculate Maximum Transmission Unit from packet analysis  
 - **Uptime Estimation** - Best-effort uptime calculation from TCP timestamps, as p0f does it: once per connection and side, for connections whose handshake is seen
-  - ⚠️ **Limited on modern systems**: Most modern operating systems (Windows 10+, Linux 4.10+, macOS 10.12+) randomize TCP timestamps for privacy/security, making uptime estimation unreliable or impossible
+  - ⚠️ **Limited on modern systems**: Linux 4.10+ and current macOS start the TCP timestamps at a random number, so the uptime is not the real one, and Windows does not send timestamps by default, so there is usually none
   - Works best on: Legacy systems, embedded devices, IoT hardware, and some server distributions
 - **Quality Scoring** - Confidence metrics for all matches
 - **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
@@ -299,7 +299,26 @@ let analyzer = HuginnNetTcp::new(1000)
   Freq:   100.00 Hz
 ```
 
-**Note on Uptime Estimation:** Modern operating systems (Windows 10+, Linux 4.10+, macOS 10.12+) randomize TCP timestamps for privacy, making uptime estimation unreliable. This feature works best on legacy systems, embedded devices, and network equipment. `Freq` is the measured clock of the host, from the capture time of two packets that may be only 25 ms apart: network delays change it, and the uptime with it.
+**Note on Uptime Estimation:** Linux 4.10+ and current macOS start the TCP timestamps at a random number: the clock advances at the right speed, but the uptime shown is not the real one. Windows does not send timestamps by default, so there is usually no uptime. This feature works best on legacy systems, embedded devices, and network equipment. `Freq` is the measured clock of the host, from the capture time of two packets that may be only 25 ms apart: network delays change it, and the uptime with it.
+
+### Differences from p0f
+
+Signatures, MTU, uptime and the way connections are followed are the ones of
+p0f 3.09b, and were compared with it on the same captures. These differences are
+on purpose:
+
+| | p0f | huginn-net-tcp |
+|---|---|---|
+| Uptime: a packet is compared with | the last SYN or SYN+ACK of the host, also from another connection | the SYN or SYN+ACK of its own connection, because current systems can start each connection at a random number (RFC 7323, sections 5.4 and 7.1) |
+| Connections that are not HTTP, such as TLS, or whose HTTP was already read | no longer followed, so mostly without uptime | followed, with uptime |
+| SYN+ACK without its SYN | ignored | signature and MTU, without uptime: the capture may only have one direction |
+| SYN of NMap | no MTU | MTU |
+| MTU above 65535 | reported | not reported |
+| TCP options | stops after 24 and reports the quirk `bad`; `opt+` skips the last byte | all are read; `opt+` counts the last byte too |
+| Connections older than 30 seconds | looked for every 50 packets | no longer followed after exactly 30 seconds |
+
+The uptime of a connection that ends right after its handshake is sometimes
+reported by p0f only, from an earlier connection of the same host.
 
 ## Huginn Net Ecosystem
 
