@@ -1,6 +1,7 @@
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
 use crate::process::tls::parse_tls_client_hello;
+use tls_parser::{TlsRecordType, parse_tls_record_header};
 use tracing::{debug, error};
 
 /// TLS ClientHello reader with incremental parsing support
@@ -57,18 +58,16 @@ impl TlsClientHelloReader {
 
         self.buffer.extend_from_slice(data);
 
-        if self.buffer.len() < 5 {
-            debug!("Not enough bytes for TLS record header (have {}, need 5)", self.buffer.len());
+        let Ok((body, header)) = parse_tls_record_header(&self.buffer) else {
+            debug!("Not enough bytes for a TLS record header (have {})", self.buffer.len());
             return Ok(None);
-        }
+        };
+        let header_len = self.buffer.len().saturating_sub(body.len());
+        let needed = header_len.saturating_add(usize::from(header.len));
 
-        let content_type = self.buffer[0];
-        let record_len = u16::from_be_bytes([self.buffer[3], self.buffer[4]]) as usize;
-        let needed = record_len.saturating_add(5);
-
-        if content_type != 0x16 {
+        if header.record_type != TlsRecordType::Handshake {
             // Reset so non-TLS bytes do not pile up.
-            debug!("Not a TLS handshake record (0x{:02x}), discarding the buffer", content_type);
+            debug!("Not a TLS handshake record ({}), discarding the buffer", header.record_type);
             self.reset();
             return Ok(None);
         }
@@ -90,7 +89,7 @@ impl TlsClientHelloReader {
 
         debug!(
             "Complete TLS record detected: record_len={}, total_available={}",
-            record_len,
+            header.len,
             self.buffer.len()
         );
 

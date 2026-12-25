@@ -9,7 +9,8 @@ use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use tls_parser::{
     TlsClientHelloContents, TlsExtension, TlsExtensionType, TlsMessage, TlsMessageHandshake,
-    parse_tls_extensions, parse_tls_plaintext,
+    TlsRecordHeader, TlsRecordType, parse_tls_extensions, parse_tls_plaintext,
+    parse_tls_record_header,
 };
 use tracing::{debug, error};
 
@@ -129,34 +130,16 @@ pub fn process_tls_tcp(tcp: &TcpPacket<'_>) -> Result<ObservableTlsPackage, Hugi
     }
 }
 
-/// Detect TLS traffic based on packet content only
+/// Whether `payload` starts with the header of a TLS handshake record.
 #[inline(always)]
 pub fn is_tls_traffic(payload: &[u8]) -> bool {
-    if payload.len() < 5 {
-        return false;
-    }
+    parse_tls_record_header(payload).is_ok_and(|(_, header)| is_handshake_record(&header))
+}
 
-    let content_type = payload[0];
-    let is_handshake = content_type == 0x16;
-
-    if is_handshake {
-        let version = u16::from_be_bytes([payload[1], payload[2]]);
-        let is_valid_version = (0x0300..=0x0304).contains(&version);
-        if is_valid_version {
-            debug!(
-                "TLS detected: content_type=0x{:02x} (Handshake), version=0x{:04x}",
-                content_type, version
-            );
-        } else {
-            debug!(
-                "Looks like TLS but invalid version: content_type=0x{:02x}, version=0x{:04x}",
-                content_type, version
-            );
-        }
-        return is_valid_version;
-    }
-
-    false
+/// Whether `header` is of a handshake record, SSL 3.0 to TLS 1.3.
+#[inline]
+pub(super) fn is_handshake_record(header: &TlsRecordHeader) -> bool {
+    header.record_type == TlsRecordType::Handshake && (0x0300..=0x0304).contains(&header.version.0)
 }
 
 /// Parse TLS ClientHello from raw bytes
@@ -168,26 +151,7 @@ pub fn is_tls_traffic(payload: &[u8]) -> bool {
 pub fn parse_tls_client_hello(data: &[u8]) -> Result<Signature, HuginnNetTlsError> {
     debug!("Parsing TLS ClientHello, data_len={}", data.len());
 
-    let data_to_parse = if data.len() >= 5 {
-        let record_len = u16::from_be_bytes([data[3], data[4]]) as usize;
-        let needed = record_len.saturating_add(5);
-
-        if data.len() >= needed {
-            debug!(
-                "Complete TLS record detected: record_len={}, total_available={}",
-                record_len,
-                data.len()
-            );
-            &data[..needed]
-        } else {
-            debug!("Incomplete TLS record: need {} bytes, have {} bytes", needed, data.len());
-            data
-        }
-    } else {
-        return Err(HuginnNetTlsError::Parse("Not enough data for TLS record header".to_string()));
-    };
-
-    match parse_tls_plaintext(data_to_parse) {
+    match parse_tls_plaintext(data) {
         Ok((remaining, tls_record)) => {
             debug!(
                 "TLS record parsed successfully! {} messages, {} bytes remaining",
@@ -228,9 +192,8 @@ pub fn parse_tls_client_hello(data: &[u8]) -> Result<Signature, HuginnNetTlsErro
             error!("TLS plaintext parsing failed: {:?}", e);
             debug!(
                 "Data length: {}, first 50 bytes: {:02x?}",
-                data_to_parse.len(),
-                data_to_parse
-                    .get(0..50.min(data_to_parse.len()))
+                data.len(),
+                data.get(0..50.min(data.len()))
                     .map(|s| s.to_vec())
                     .unwrap_or_default()
             );

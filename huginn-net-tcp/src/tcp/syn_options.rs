@@ -4,36 +4,39 @@
 //! Pair it with [`crate::ttl::calculate_ttl`] and [`crate::window_size::detect_win_multi`]
 //! to assemble a complete [`crate::observable::TcpObservation`].
 
-use super::TcpOption;
+use crate::tcp::{Quirk, QuirkSet, TcpOption};
 use pnet::packet::tcp::{
     TcpOptionNumbers::{EOL, MSS, NOP, SACK, SACK_PERMITTED, TIMESTAMPS, WSCALE},
     TcpOptionPacket,
 };
-use pnet::packet::{Packet, PacketSize};
 
 /// Decoded TCP options extracted from a raw SYN packet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedTcpOptions {
-    /// Ordered list of options successfully parsed before any malformed entry.
+    /// The options in order. The last one can be cut off, or have a length that makes no sense.
     pub olayout: Vec<TcpOption>,
     /// Maximum Segment Size, if the MSS option was present.
     pub mss: Option<u16>,
     /// Window Scale factor, if the WS option was present.
     pub wscale: Option<u8>,
-    /// `true` if a truncated or malformed option was encountered during parsing.
-    /// `olayout`, `mss`, and `wscale` reflect only the options parsed *before* the bad entry.
+    /// The sender's timestamp, if the Timestamps option was present.
+    pub timestamp: Option<u32>,
+    /// The p0f quirks of the options, those of a repeated option added up: `ts1-`, `ts2+`,
+    /// `opt+`, `exws` and `bad`. p0f only counts `ts2+` in a SYN.
+    pub quirks: QuirkSet,
+    /// Whether an option is cut off or declares a wrong length (p0f quirk `bad`).
     pub malformed: bool,
 }
 
-/// Parses raw TCP options bytes (TLV encoding, RFC 9293, 3.2) into layout, MSS, and wscale.
+/// Parses raw TCP options bytes (TLV encoding, RFC 9293, 3.2), as p0f does.
+///
+/// Two differences: every option is read, while p0f stops after 24 and reports `bad`; and `opt+`
+/// also counts the very last byte, which p0f skips.
 ///
 /// `buf` must be pre-trimmed to the valid option bytes length (i.e. `tcp_data_offset * 4 - 20`).
 ///
-/// # Returns
-/// `(olayout, mss, wscale)` where:
-/// - `olayout`: ordered list of options found (used for fingerprint matching).
-/// - `mss`    : Maximum Segment Size if the MSS option was present.
-/// - `wscale` : Window Scale factor if the WS option was present.
+/// An option of a known size that declares another one is read with its known size. Reading stops
+/// at an option that is cut off, or whose size cannot be known.
 ///
 /// # Example
 ///
@@ -55,48 +58,81 @@ pub struct ParsedTcpOptions {
 /// assert!(parsed.olayout.contains(&TcpOption::TS));
 /// ```
 pub fn parse_options_raw(buf: &[u8]) -> ParsedTcpOptions {
-    let mut olayout: Vec<TcpOption> = Vec::new();
-    let mut mss: Option<u16> = None;
-    let mut wscale: Option<u8> = None;
-    let mut malformed = false;
+    let mut parsed = ParsedTcpOptions {
+        olayout: Vec::with_capacity(8),
+        mss: None,
+        wscale: None,
+        timestamp: None,
+        quirks: QuirkSet::EMPTY,
+        malformed: false,
+    };
     let mut remaining = buf;
 
-    while let Some(opt) = TcpOptionPacket::new(remaining) {
-        let kind = opt.get_number();
-
-        // TLV options (anything except EOL/NOP) declare a length that must fit in the buffer.
-        if kind != EOL && kind != NOP && opt.packet_size() > remaining.len() {
-            malformed = true;
-            break;
-        }
-
-        remaining = &remaining[opt.packet_size().min(remaining.len())..];
-        let data = opt.payload();
-
-        match kind {
+    while let Some(option) = TcpOptionPacket::new(remaining) {
+        let kind = option.get_number();
+        let layout = match kind {
             EOL => {
-                olayout.push(TcpOption::Eol(remaining.len() as u8));
+                let padding = remaining.get(1..).unwrap_or_default();
+                parsed.olayout.push(TcpOption::Eol(padding.len() as u8));
+                if padding.iter().any(|&byte| byte != 0) {
+                    parsed.quirks.insert(Quirk::TrailinigNonZero);
+                }
                 break;
             }
-            NOP => olayout.push(TcpOption::Nop),
-            MSS => {
-                olayout.push(TcpOption::Mss);
-                if data.len() >= 2 {
-                    mss = Some(u16::from_be_bytes([data[0], data[1]]));
-                }
-            }
-            WSCALE => {
-                olayout.push(TcpOption::Ws);
-                if let Some(&scale) = data.first() {
-                    wscale = Some(scale);
-                }
-            }
-            SACK_PERMITTED => olayout.push(TcpOption::Sok),
-            SACK => olayout.push(TcpOption::Sack),
-            TIMESTAMPS => olayout.push(TcpOption::TS),
-            other => olayout.push(TcpOption::Unknown(other.0)),
+            NOP => TcpOption::Nop,
+            MSS => TcpOption::Mss,
+            WSCALE => TcpOption::Ws,
+            SACK_PERMITTED => TcpOption::Sok,
+            SACK => TcpOption::Sack,
+            TIMESTAMPS => TcpOption::TS,
+            other => TcpOption::Unknown(other.0),
+        };
+        parsed.olayout.push(layout);
+
+        let declared = option.get_length_raw().first().copied();
+        let size = match kind {
+            NOP => Some(1),
+            SACK_PERMITTED => Some(2),
+            WSCALE => Some(3),
+            MSS => Some(4),
+            TIMESTAMPS => Some(10),
+            SACK => declared.filter(|size| (10..=34).contains(size)),
+            _ => declared.filter(|size| (2..=40).contains(size)),
+        };
+        let Some((bytes, rest)) =
+            size.and_then(|size| remaining.split_at_checked(usize::from(size)))
+        else {
+            parsed.malformed = true;
+            break;
+        };
+        if kind != NOP && declared != size {
+            parsed.malformed = true;
         }
+        match (kind, bytes) {
+            (MSS, &[_, _, high, low]) => parsed.mss = Some(u16::from_be_bytes([high, low])),
+            (WSCALE, &[_, _, scale]) => {
+                parsed.wscale = Some(scale);
+                if scale > 14 {
+                    parsed.quirks.insert(Quirk::ExcessiveWindowScaling);
+                }
+            }
+            (TIMESTAMPS, &[_, _, own0, own1, own2, own3, ref echo @ ..]) => {
+                let timestamp = u32::from_be_bytes([own0, own1, own2, own3]);
+                parsed.timestamp = Some(timestamp);
+                if timestamp == 0 {
+                    parsed.quirks.insert(Quirk::OwnTimestampZero);
+                }
+                if echo.iter().any(|&byte| byte != 0) {
+                    parsed.quirks.insert(Quirk::PeerTimestampNonZero);
+                }
+            }
+            _ => {}
+        }
+        remaining = rest;
     }
 
-    ParsedTcpOptions { olayout, mss, wscale, malformed }
+    if parsed.malformed {
+        parsed.quirks.insert(Quirk::OptBad);
+    }
+    parsed
 }

@@ -1,21 +1,25 @@
 //! Connection tracking: reassembles the ClientHellos of each connection.
 
 use super::FlowKey;
-use super::tls::{is_tls_traffic, parse_tls_client_hello};
+use super::tls::{is_handshake_record, parse_tls_client_hello};
 use crate::fingerprint::Signature;
 use crate::shared::reassembly::{Head, StreamHead};
 use std::time::Duration;
+use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};
 use tracing::debug;
 use ttl_cache::TtlCache;
 
-/// Max plaintext record, header included (RFC 9846, 5.1). Also the per-flow buffer limit.
-const MAX_CLIENT_HELLO_RECORD: usize = 16_389;
+/// Max length of a plaintext record, without its header (RFC 9846, 5.1).
+const MAX_PLAINTEXT: usize = 16_384;
 
-/// TLS record header length.
-const RECORD_HEADER_LEN: usize = 5;
+/// Per-flow buffer limit: the longest record, with its 5-byte header.
+const MAX_CLIENT_HELLO_RECORD: usize = MAX_PLAINTEXT + 5;
+
+/// Record type of a handshake message.
+const HANDSHAKE: u8 = TlsRecordType::Handshake.0;
 
 /// Handshake message type of a ClientHello.
-const CLIENT_HELLO: u8 = 0x01;
+const CLIENT_HELLO: u8 = TlsHandshakeType::ClientHello.0;
 
 /// Record a client may send right before its second ClientHello, in middlebox compatibility mode
 /// (RFC 9846).
@@ -149,36 +153,33 @@ fn skip_change_cipher_spec(data: &[u8]) -> &[u8] {
 
 /// Whether `payload` starts a ClientHello record.
 fn starts_client_hello(payload: &[u8]) -> bool {
-    let payload = skip_change_cipher_spec(payload);
-    is_tls_traffic(payload) && payload.get(RECORD_HEADER_LEN) == Some(&CLIENT_HELLO)
+    parse_tls_record_header(skip_change_cipher_spec(payload)).is_ok_and(|(body, header)| {
+        is_handshake_record(&header) && body.first() == Some(&CLIENT_HELLO)
+    })
 }
 
 /// Reads the ClientHello at the start of the client's data.
 fn read_client_hello(data: &[u8]) -> Head<Signature> {
     let data = skip_change_cipher_spec(data);
-    let Some(header) = data.get(..RECORD_HEADER_LEN) else {
-        return if data.first().is_some_and(|&b| b != 0x16) {
+    let Ok((body, header)) = parse_tls_record_header(data) else {
+        // The header is not complete yet.
+        return if data.first().is_some_and(|&b| b != HANDSHAKE) {
             Head::Rejected
         } else {
             Head::Incomplete
         };
     };
-    if !is_tls_traffic(header) {
-        return Head::Rejected;
-    }
-    let record_len = usize::from(u16::from_be_bytes([header[3], header[4]]));
-    let needed = record_len.saturating_add(RECORD_HEADER_LEN);
-    if needed > MAX_CLIENT_HELLO_RECORD
-        || data
-            .get(RECORD_HEADER_LEN)
-            .is_some_and(|&kind| kind != CLIENT_HELLO)
+    let record_len = usize::from(header.len);
+    if !is_handshake_record(&header)
+        || record_len > MAX_PLAINTEXT
+        || body.first().is_some_and(|&kind| kind != CLIENT_HELLO)
     {
         return Head::Rejected;
     }
-    let Some(record) = data.get(..needed) else {
+    if body.len() < record_len {
         return Head::Incomplete;
-    };
-    match parse_tls_client_hello(record) {
+    }
+    match parse_tls_client_hello(data) {
         Ok(signature) => Head::Parsed(signature),
         Err(e) => {
             debug!("ClientHello not parsed, giving up the flow: {e}");
