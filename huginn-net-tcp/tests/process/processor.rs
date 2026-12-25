@@ -161,3 +161,50 @@ fn test_malformed_tcp_option_is_a_quirk() {
         assert!(signature.contains(":1460:"), "{signature}");
     }
 }
+
+/// IPv6 header, `extension` and a TCP SYN with an MSS of 1440.
+fn ipv6_syn(next_header: u8, extension: &[u8]) -> Frame {
+    let mut tcp = [0u8; 24];
+    tcp[1] = 1; // source port
+    tcp[3] = 80; // destination port
+    tcp[12] = 6 << 4; // data offset
+    tcp[13] = 0x02; // SYN
+    tcp[20..24].copy_from_slice(&[2, 4, 0x05, 0xa0]);
+
+    let mut packet = vec![0u8; 40];
+    packet[0] = 0x60;
+    packet[6] = next_header;
+    packet[7] = 64; // hop limit
+    packet.extend_from_slice(extension);
+    packet.extend_from_slice(&tcp);
+    packet[5] = packet.len().saturating_sub(40) as u8; // payload length
+    Frame::new(LinkType::RawIp, packet)
+}
+
+#[test]
+fn test_ipv6_syn_has_no_ip_options() {
+    let packet = ipv6_syn(6, &[]);
+    assert!(TcpPacketProcessor::accepts(&packet));
+
+    let mut processor = TcpPacketProcessor::new(100, None, None);
+    let syn = match processor.process(&packet) {
+        Ok(Outcome::Result(result)) => result.syn,
+        _ => None,
+    }
+    .unwrap_or_else(|| panic!("no SYN fingerprint"));
+    assert_eq!(syn.sig.matching.olen, 0);
+    assert_eq!(syn.sig.matching.mss, Some(1440));
+}
+
+/// Only TCP right after the IPv6 header is read: that is why `olen` is always 0.
+#[test]
+fn test_ipv6_syn_behind_an_extension_header_is_ignored() {
+    // Fragment header, next header TCP.
+    let packet = ipv6_syn(44, &[6, 0, 0, 0, 0, 0, 0, 1]);
+    // Not accepted: the analyzer counts it as ignored.
+    assert!(!TcpPacketProcessor::accepts(&packet));
+    assert_eq!(TcpPacketProcessor::route(&packet), None);
+
+    let mut processor = TcpPacketProcessor::new(100, None, None);
+    assert!(matches!(processor.process(&packet), Ok(Outcome::Nothing)));
+}

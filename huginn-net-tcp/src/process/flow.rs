@@ -214,7 +214,7 @@ pub fn process_tcp_ipv6(
         version,
         ittl: ttl,
         tos,
-        // No extension headers: the TCP header comes next.
+        // Length of the IPv6 extension headers: always 0, packets with any are rejected above.
         olen: 0,
         header_length: 40,
         header_bytes: 40,
