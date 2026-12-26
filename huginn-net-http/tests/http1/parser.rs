@@ -163,62 +163,25 @@ fn test_duplicate_headers_keep_their_spelling() {
 
 // ========== SECURITY TESTS ==========
 
+/// HTTP has no limit for these (RFC 9110, 5.4, and RFC 9112, 3): all are fingerprints.
 #[test]
-fn test_extremely_long_request_line() {
+fn test_long_heads_are_read() {
     let parser = Http1Parser::new();
-
-    // Create request line longer than max_request_line_length (8192)
-    let long_path = "a".repeat(10000);
-    let request_line = format!("GET /{long_path} HTTP/1.1");
-    let data = format!("{request_line}\r\nHost: example.com\r\n\r\n");
-
-    let result = parser.parse_request(data.as_bytes());
-    assert!(result.is_err());
-
-    if let Err(Http1ParseError::InvalidRequestLine(msg)) = result {
-        assert!(msg.contains("too long"));
-    } else {
-        panic!("Expected InvalidRequestLine error");
+    let long = "a".repeat(20_000);
+    let many: String = (0..1000).map(|i| format!("X-{i}: {i}\r\n")).collect();
+    for (uri, lines, headers) in [
+        (format!("/{long}"), "Host: a\r\n".to_string(), 1),
+        ("/".to_string(), format!("Host: a\r\nCookie: a={long}\r\n"), 2),
+        ("/".to_string(), many.clone(), 1000),
+    ] {
+        let data = format!("GET {uri} HTTP/1.1\r\n{lines}\r\n");
+        let request = unwrap_parser_result(parser.parse_request(data.as_bytes()));
+        assert_eq!(request.uri, uri);
+        assert_eq!(request.headers.len(), headers);
     }
-}
-
-#[test]
-fn test_extremely_long_header() {
-    let parser = Http1Parser::new();
-
-    // Create header longer than max_header_length (8192)
-    let long_value = "x".repeat(10000);
-    let data = format!("GET / HTTP/1.1\r\nLong-Header: {long_value}\r\n\r\n");
-
-    let result = parser.parse_request(data.as_bytes());
-    assert!(result.is_err());
-
-    if let Err(Http1ParseError::HeaderTooLong(len)) = result {
-        assert!(len > 8192);
-    } else {
-        panic!("Expected HeaderTooLong error");
-    }
-}
-
-#[test]
-fn test_too_many_headers() {
-    let parser = Http1Parser::new();
-
-    // Create more than max_headers (100)
-    let mut data = String::from("GET / HTTP/1.1\r\n");
-    for i in 0..150 {
-        data.push_str(&format!("Header-{i}: value{i}\r\n"));
-    }
-    data.push_str("\r\n");
-
-    let result = parser.parse_request(data.as_bytes());
-    assert!(result.is_err());
-
-    if let Err(Http1ParseError::TooManyHeaders(count)) = result {
-        assert_eq!(count, 150);
-    } else {
-        panic!("Expected TooManyHeaders error");
-    }
+    let data = format!("HTTP/1.1 200 OK\r\nSet-Cookie: a={long}\r\n{many}\r\n");
+    let response = unwrap_parser_result(parser.parse_response(data.as_bytes()));
+    assert_eq!(response.headers.len(), 1001);
 }
 
 #[test]
@@ -594,43 +557,59 @@ fn test_can_parse_detection() {
     assert!(
         processors
             .parse_request(b"GET / HTTP/1.1\r\n\r\n")
-            .is_some()
+            .is_ok_and(|head| head.is_some())
     );
     assert!(
         processors
             .parse_request(b"POST /api HTTP/1.0\r\n\r\n")
-            .is_some()
+            .is_ok_and(|head| head.is_some())
     );
     assert!(
         processors
             .parse_request(b"PUT /data HTTP/1.1\r\n\r\n")
-            .is_some()
+            .is_ok_and(|head| head.is_some())
     );
 
     // Valid HTTP/1.x responses - should be parseable
     assert!(
         processors
             .parse_response(b"HTTP/1.1 200 OK\r\n\r\n")
-            .is_some()
+            .is_ok_and(|head| head.is_some())
     );
     assert!(
         processors
             .parse_response(b"HTTP/1.0 404 Not Found\r\n\r\n")
-            .is_some()
+            .is_ok_and(|head| head.is_some())
     );
 
     // Methods outside the registered ones are detected too
     assert!(
         processors
             .parse_request(b"PURGE /cache HTTP/1.1\r\n\r\n")
-            .is_some()
+            .is_ok_and(|head| head.is_some())
     );
 
     // Invalid data - should not be parseable
-    assert!(processors.parse_request(b"").is_none());
-    assert!(processors.parse_request(b"short").is_none());
-    assert!(processors.parse_request(b"INVALID DATA HERE").is_none());
-    assert!(processors.parse_request(b"PRI * HTTP/2.0\r\n").is_none()); // HTTP/2 preface
+    assert!(
+        processors
+            .parse_request(b"")
+            .is_ok_and(|head| head.is_none())
+    );
+    assert!(
+        processors
+            .parse_request(b"short")
+            .is_ok_and(|head| head.is_none())
+    );
+    assert!(
+        processors
+            .parse_request(b"INVALID DATA HERE")
+            .is_ok_and(|head| head.is_none())
+    );
+    assert!(
+        processors
+            .parse_request(b"PRI * HTTP/2.0\r\n")
+            .is_ok_and(|head| head.is_none())
+    ); // HTTP/2 preface
 }
 
 #[test]
@@ -641,8 +620,6 @@ fn test_error_display_formatting() {
         Http1ParseError::InvalidStatusLine("test".to_string()),
         Http1ParseError::InvalidVersion("test".to_string()),
         Http1ParseError::InvalidStatusCode("test".to_string()),
-        Http1ParseError::HeaderTooLong(12345),
-        Http1ParseError::TooManyHeaders(999),
         Http1ParseError::MalformedHeader("test".to_string()),
         Http1ParseError::IncompleteData,
         Http1ParseError::InvalidUtf8,
@@ -656,27 +633,12 @@ fn test_error_display_formatting() {
 }
 
 #[test]
-fn test_config_limits() {
-    // Test with very restrictive config
-    let config = Http1Config {
-        max_headers: 2,
-        max_request_line_length: 50,
-        max_header_length: 30,
-        parse_cookies: false,
-        strict_parsing: true,
-    };
-    let parser = Http1Parser::with_config(config);
-
-    // Should work within limits
-    let data = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
-    let result = unwrap_parser_result(parser.parse_request(data));
-    assert_eq!(result.method, "GET");
-    assert!(result.cookies.is_empty()); // Cookie parsing disabled
-
-    // Should fail when exceeding header count limit
-    let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: test\r\nAccept: */*\r\n\r\n";
-    let result = parser.parse_request(data);
-    assert!(result.is_err());
+fn test_cookies_can_be_left_out() {
+    let config = Http1Config { parse_cookies: false, ..Default::default() };
+    let data = b"GET / HTTP/1.1\r\nCookie: a=b\r\n\r\n";
+    let request = unwrap_parser_result(Http1Parser::with_config(config).parse_request(data));
+    assert!(request.cookies.is_empty());
+    assert_eq!(request.headers.len(), 1);
 }
 
 #[test]

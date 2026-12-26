@@ -303,7 +303,8 @@ println!("{}", stats.snapshot());
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
-sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
+sent, per kind. A request or response that is broken, or whose headers take more than 32 KB, counts in
+`errors`. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
 `discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 

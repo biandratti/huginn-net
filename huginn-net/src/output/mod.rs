@@ -68,7 +68,7 @@ pub struct FingerprintResult {
     pub http_response: Option<HttpResponseOutput>,
 
     /// Information derived from TLS ClientHello analysis using JA4 fingerprinting.
-    /// JA4 methodology by FoxIO, LLC - implementation from scratch for Huginn Net.
+    /// JA4 methodology by FoxIO, LLC. The first version was based on FoxIO's JA4 code.
     pub tls_client: Option<TlsClientOutput>,
 }
 

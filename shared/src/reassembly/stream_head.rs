@@ -77,7 +77,7 @@ impl StreamHead {
     /// once.
     ///
     /// Done once `read` parses or rejects, or more than `limit` bytes are held. Segments starting
-    /// before the start or `limit` bytes past it are ignored. Without a SYN, the first segment fed
+    /// before the start or more than `limit` bytes past it are ignored. Without a SYN, the first segment fed
     /// sets the start.
     pub fn feed<T>(
         &mut self,
@@ -94,7 +94,7 @@ impl StreamHead {
         let Ok(offset) = usize::try_from(position) else {
             return None;
         };
-        if offset >= limit {
+        if offset > limit {
             return None;
         }
 

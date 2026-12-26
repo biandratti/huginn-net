@@ -68,40 +68,63 @@ impl HttpProcessors {
         }
     }
 
-    /// Parse HTTP request data using the appropriate parser
+    /// Parse HTTP request data using the appropriate parser. `None` if it is not a request, or not a
+    /// complete one yet.
+    ///
+    /// # Errors
+    /// If the request is broken.
     #[cfg(feature = "p0f-request")]
     #[inline]
-    pub fn parse_request(&self, data: &[u8]) -> Option<ObservableHttpRequest> {
+    pub fn parse_request(
+        &self,
+        data: &[u8],
+    ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
         // Fast-reject payloads that cannot start an HTTP/1 request or the HTTP/2 preface.
         if !looks_like_http_request(data) {
-            return None;
-        }
-        let parsed = if self.http1.can_process_request(data) {
+            Ok(None)
+        } else if self.http1.can_process_request(data) {
             self.http1.process_request(data)
         } else if self.http2.can_process_request(data) {
             self.http2.process_request(data)
         } else {
-            return None;
-        };
-        parsed.ok().flatten()
+            Ok(None)
+        }
     }
 
-    /// Parse HTTP response data using the appropriate parser
+    /// Whether the data starts an HTTP request, for certain.
+    #[cfg(feature = "p0f-request")]
+    fn is_request(&self, data: &[u8]) -> bool {
+        self.http1.can_process_request(data) || self.http2.can_process_request(data)
+    }
+
+    /// Parse HTTP response data using the appropriate parser. `None` if it is not a response, or not
+    /// a complete one yet.
+    ///
+    /// # Errors
+    /// If the response is broken.
     #[cfg(feature = "p0f-response")]
     #[inline]
-    pub fn parse_response(&self, data: &[u8]) -> Option<ObservableHttpResponse> {
+    pub fn parse_response(
+        &self,
+        data: &[u8],
+    ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
         // Fast-reject payloads that are neither an HTTP/1 status line nor an HTTP/2 frame.
         if !looks_like_http_response(data) {
-            return None;
-        }
-        let parsed = if self.http1.can_process_response(data) {
+            Ok(None)
+        } else if self.http1.can_process_response(data) {
             self.http1.process_response(data)
         } else if self.http2.can_process_response(data) {
             self.http2.process_response(data)
         } else {
-            return None;
-        };
-        parsed.ok().flatten()
+            Ok(None)
+        }
+    }
+
+    /// Whether the data starts an HTTP response, for certain. Data of other protocols can look like
+    /// an HTTP/2 frame.
+    #[cfg(feature = "p0f-response")]
+    fn is_response(&self, data: &[u8]) -> bool {
+        self.http1.can_process_response(data) || self.http2.starts_server_connection(data)
     }
 }
 
@@ -130,21 +153,38 @@ impl ObservableHttpPackage {
     }
 }
 
-/// Max bytes buffered per direction before giving up on an HTTP head.
+/// Max bytes buffered per direction. A longer HTTP head is an error.
+///
+/// The number is our choice, to bound the memory of a connection: HTTP has no limit for a header
+/// section (RFC 9110, 5.4). It is as much as nginx takes by default (`large_client_header_buffers 4
+/// 8k`). p0f keeps 8 KB (`MAX_FLOW_DATA`).
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 #[doc(hidden)]
 pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
 
+/// Reads the head at the start of one side. A broken one, or one over [`MAX_BUFFERED_BYTES`], is an
+/// error, unless the data may not be HTTP.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 fn read_head<T>(
     data: &[u8],
     is_not_http: fn(&[u8]) -> bool,
-    parse: impl FnOnce(&[u8]) -> Option<T>,
-) -> Head<T> {
+    is_http: impl FnOnce(&[u8]) -> bool,
+    parse: impl FnOnce(&[u8]) -> Result<Option<T>, HuginnNetHttpError>,
+) -> Head<Result<T, HuginnNetHttpError>> {
     if is_not_http(data) {
         return Head::Rejected;
     }
-    parse(data).map_or(Head::Incomplete, Head::Parsed)
+    let error = match parse(data) {
+        Ok(Some(head)) => return Head::Parsed(Ok(head)),
+        Ok(None) if data.len() <= MAX_BUFFERED_BYTES => return Head::Incomplete,
+        Ok(None) => HuginnNetHttpError::Parse("HTTP head too large".to_string()),
+        Err(error) => error,
+    };
+    if is_http(data) {
+        Head::Parsed(Err(error))
+    } else {
+        Head::Rejected
+    }
 }
 
 #[cfg(feature = "p0f-request")]
@@ -304,7 +344,8 @@ pub fn process_http_ipv6(
     }
 }
 
-/// How long an incomplete flow is tracked.
+/// How long a connection is tracked since its SYN, and since its first data. The number is our choice:
+/// HTTP does not say how long a client may wait before its request.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 const FLOW_TTL: Duration = Duration::from_secs(60);
 
@@ -366,6 +407,7 @@ fn process_tcp_packet(
 
     // Whether this packet's data is, or may still become, a request or response.
     let mut is_http = false;
+    let mut error = None;
     let payload = tcp.payload();
     if !payload.is_empty() {
         // SYN consumes one sequence number (TCP Fast Open data starts after it).
@@ -376,10 +418,18 @@ fn process_tcp_packet(
                 let request = flow
                     .client
                     .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
-                        read_head(data, is_not_http_request, |d| processors.parse_request(d))
+                        read_head(
+                            data,
+                            is_not_http_request,
+                            |d| processors.is_request(d),
+                            |d| processors.parse_request(d),
+                        )
                     });
                 is_http = request.is_some() || !flow.client.is_done();
-                observable_http_package.http_request = request;
+                observable_http_package.http_request = request.transpose().unwrap_or_else(|e| {
+                    error = Some(e);
+                    None
+                });
             }
         } else {
             #[cfg(feature = "p0f-response")]
@@ -387,10 +437,18 @@ fn process_tcp_packet(
                 let response = flow
                     .server
                     .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
-                        read_head(data, is_not_http_response, |d| processors.parse_response(d))
+                        read_head(
+                            data,
+                            is_not_http_response,
+                            |d| processors.is_response(d),
+                            |d| processors.parse_response(d),
+                        )
                     });
                 is_http = response.is_some() || !flow.server.is_done();
-                observable_http_package.http_response = response;
+                observable_http_package.http_response = response.transpose().unwrap_or_else(|e| {
+                    error = Some(e);
+                    None
+                });
             }
         }
     }
@@ -404,5 +462,6 @@ fn process_tcp_packet(
         http_flows.read(key);
     }
 
-    Ok(observable_http_package)
+    // Only now: the FIN or RST of the packet counts too.
+    error.map_or(Ok(observable_http_package), Err)
 }

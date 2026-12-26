@@ -46,7 +46,9 @@ impl Http2FingerprintExtractor {
     /// request. A client that has not sent its first request by then gets [`NoRequestHeaders`].
     ///
     /// Real clients send it within the first few kilobytes; the limit leaves room for a request
-    /// with very large cookies.
+    /// with very large cookies. The number is our choice: HTTP has no limit for a header section
+    /// (RFC 9110, 5.4). It is four times the longest frame a client may send by default, 2^14 bytes
+    /// (RFC 9113, 4.2).
     ///
     /// [`NoRequestHeaders`]: HuginnNetHttpError::NoRequestHeaders
     pub const DEFAULT_MAX_CAPTURED_BYTES: usize = 64 * 1024;

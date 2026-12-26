@@ -104,10 +104,15 @@ Only if you call these directly:
 | `TcpTimestamp::now(ts_val)`, `TcpTimestamp::new(ts_val, recv_time_ms)` | `TcpTimestamp { ts_val, received }`, with the `SystemTime` when the packet was captured |
 | `UptimeTracker`, `Connection`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved`; `process::flow_state` | removed: `process_ipv4_packet` and `process_ipv6_packet` give the uptime, and `ConnectionTracker` keeps what it needs |
 | `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f; `malformed` is still `true`. Also `true` if an option declares a wrong length |
+| `Ttl::Value(ttl)` and `Ttl::Bad(0)` in `ittl` of an observed packet | match `Ttl::Guess(ttl)` when there is no distance (`65+?`), and `Ttl::Distance(ttl, hops)` up to 35 hops, not 30. `ttl::observed_ttl(&ittl)` gives the TTL of any of them |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |
+| `huginn_net_tls::Signature.alpn: Option<String>` | `Option<Vec<u8>>`, the bytes as sent. `ObservableTlsClient.alpn` is still a `String` |
+| `huginn_net_tls::first_last_alpn(alpn)` | removed: they are the last two characters of `signature.generate_ja4().ja4_a` |
+| `process_tls_ipv4`, `process_tls_ipv6`, `process_tls_tcp` returning `Ok` without a `tls_client` when the ClientHello or the TCP header is broken, or the ClientHello does not end in the packet | they return `Err`. `Ok` without a `tls_client` only if the packet has no ClientHello |
+| `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning a signature when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read, or one of those extensions is repeated | they return `Err`: the JA4 would be wrong |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |
 | `huginn_net_http`: `process_ipv4_packet`, `process_ipv6_packet`, `process_http_ipv4`, `process_http_ipv6` with `TtlCache<FlowKey, TcpFlow>`; types `FlowKey`, `TcpFlow` | `HttpFlows::new(max_connections)`; the types are removed |
 | `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | `&mut huginn_net_http::HttpFlows` instead of `TtlCache<FlowKey, TcpFlow>`, and one more argument after the HTTP processors: `&mut huginn_net_tls::TlsFlows` |
@@ -117,6 +122,9 @@ Only if you call these directly:
 | `Http2Parser<'a>`, e.g. `Http2Parser<'static>` | `Http2Parser` |
 | `Http2Config { max_frame_size, max_streams, enable_hpack, strict_parsing }` | `Http2Config { max_frame_size, max_header_list_size }` (or `..Http2Config::default()`): the removed fields had no effect; `max_header_list_size` (default 65536) bounds the decoded header list |
 | `Http1Config { preserve_header_order, .. }` | remove the field: header order is always kept |
+| `Http1Config { max_headers, max_request_line_length, max_header_length, .. }` | remove the fields: the parser has no limits. If you call it with data you do not control, bound the data |
+| `Http1ParseError::{HeaderTooLong, TooManyHeaders}` | removed, never returned: drop those match arms |
+| `HttpProcessors::parse_request(data)` / `parse_response(data)` returning `Option` | `Result<Option<_>, HuginnNetHttpError>`: `Err` if the message is broken. For the same as before: `.ok().flatten()` |
 | `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
 | exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
 | exhaustive `match` on `HuginnNetHttpError` | add arms for `NoRequestHeaders` and `MalformedFrame(reason)` |

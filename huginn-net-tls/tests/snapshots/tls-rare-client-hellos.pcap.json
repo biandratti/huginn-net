@@ -1,0 +1,664 @@
+{
+  "pcap_file": "tls-rare-client-hellos.pcap",
+  "pcap_path": "../../huginn-net/pcap/tls-rare-client-hellos.pcap",
+  "expected_connections": 16,
+  "expected_errors": 3,
+  "connections": [
+    {
+      "case": "ALPN of the bytes 68",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50001
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405hh_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405hh",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405hh_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405hh_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405hh",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405hh_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405hh_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405hh",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405hh_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "ALPN of the bytes ab cd",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50002
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "\\xab\\xcd",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405ad_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405ad",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405ad_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405ad_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405ad",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405ad_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405ad_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405ad",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405ad_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "ALPN of the bytes 30 ab cd 31",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50003
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "0\\xab\\xcd1",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d040501_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d040501",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d040501_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d040501_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d040501",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d040501_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d040501_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d040501",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d040501_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "ALPN of the bytes 68 32 2d",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50004
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2-",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d04056d_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d04056d",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d04056d_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d04056d_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d04056d",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d04056d_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d04056d_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d04056d",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d04056d_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "No ALPN",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50005
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": null,
+        "cipher_suites_count": 4,
+        "extensions_count": 4,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d040400_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d040400",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d040400_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d040400_e00fd9ffaebd_e7c96f6e5c7b",
+          "ja4_a": "t13d040400",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,002b_0403,0804,0401",
+          "raw": "t13d040400_1301,1302,c02b,c02f_0000,000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d040400_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d040400",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d040400_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "No server name",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50006
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": null,
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 4,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13i0404h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13i0404h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13i0404h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13i0404h2_e00fd9ffaebd_22d7ff177cd5",
+          "ja4_a": "t13i0404h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13i0404h2_1301,1302,c02b,c02f_000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13i0404h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13i0404h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13i0404h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "Server name that is not UTF-8",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50007
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "ex\\xffmple.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405h2_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "supported_groups without its list",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50008
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": false,
+        "ja4": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405h2_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "renegotiation_info without its content, first",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50009
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 6,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0406h2_e00fd9ffaebd_702fbad08a02",
+          "ja4_a": "t13d0406h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b,ff01_0403,0804,0401",
+          "raw": "t13d0406h2_1301,1302,c02b,c02f_000a,000d,002b,ff01_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0406h2_e00fd9ffaebd_d41d4dc22905",
+          "ja4_a": "t13d0406h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "ff01,0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0406h2_1301,1302,c02b,c02f_ff01,0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0406h2_e00fd9ffaebd_702fbad08a02",
+          "ja4_a": "t13d0406h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b,ff01_0403,0804,0401",
+          "raw": "t13d0406h2_1301,1302,c02b,c02f_000a,000d,002b,ff01_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "Extension 1a2a, which is not GREASE",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50010
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 6,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0406h2_e00fd9ffaebd_b8b7bf050783",
+          "ja4_a": "t13d0406h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b,1a2a_0403,0804,0401",
+          "raw": "t13d0406h2_1301,1302,c02b,c02f_000a,000d,002b,1a2a_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0406h2_e00fd9ffaebd_a9c4eb00aa5d",
+          "ja4_a": "t13d0406h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,1a2a,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0406h2_1301,1302,c02b,c02f_0000,1a2a,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0406h2_e00fd9ffaebd_b8b7bf050783",
+          "ja4_a": "t13d0406h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b,1a2a_0403,0804,0401",
+          "raw": "t13d0406h2_1301,1302,c02b,c02f_000a,000d,002b,1a2a_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "GREASE in every list",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50011
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405h2_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "Session ticket and padding, which JA4_s1 leaves out",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50012
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 7,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0407h2_e00fd9ffaebd_235e5655db19",
+          "ja4_a": "t13d0407h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,0015,0023,002b_0403,0804,0401",
+          "raw": "t13d0407h2_1301,1302,c02b,c02f_000a,000d,0015,0023,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0407h2_e00fd9ffaebd_d8c8062acc96",
+          "ja4_a": "t13d0407h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b,0023,0015_0403,0804,0401",
+          "raw": "t13d0407h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b,0023,0015_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "One record in two TCP packets",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50013
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405h2_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "Two records in one TCP packet",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50014
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405h2_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "Two records in two TCP packets",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50015
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405h2_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    },
+    {
+      "case": "One byte in each record",
+      "source": {
+        "ip": "192.0.2.1",
+        "port": 50016
+      },
+      "destination": {
+        "ip": "198.51.100.1",
+        "port": 443
+      },
+      "tls": {
+        "version": "V1_3",
+        "sni": "example.com",
+        "alpn": "h2",
+        "cipher_suites_count": 4,
+        "extensions_count": 5,
+        "has_signature_algorithms": true,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        },
+        "ja4_original": {
+          "full": "t13d0405h2_e00fd9ffaebd_4b96acd5126d",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "0000,000a,000d,0010,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_0000,000a,000d,0010,002b_0403,0804,0401"
+        },
+        "ja4_stable_v1": {
+          "full": "t13d0405h2_e00fd9ffaebd_beb9f91c6f80",
+          "ja4_a": "t13d0405h2",
+          "ja4_b": "1301,1302,c02b,c02f",
+          "ja4_c": "000a,000d,002b_0403,0804,0401",
+          "raw": "t13d0405h2_1301,1302,c02b,c02f_000a,000d,002b_0403,0804,0401"
+        }
+      }
+    }
+  ]
+}
