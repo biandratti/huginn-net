@@ -466,7 +466,10 @@ fn read_first_hello(flows: &mut Flows) -> u32 {
 fn test_second_client_hello_of_a_connection_is_read() {
     let second = client_hello(100);
     let after_ccs = [&CHANGE_CIPHER_SPEC, second.as_slice()].concat();
-    for data in [&second, &after_ccs] {
+    // The version of a record is ignored (RFC 9846, 5.1).
+    let mut after_other_ccs = after_ccs.clone();
+    after_other_ccs[2] = 0x01;
+    for data in [&second, &after_ccs, &after_other_ccs] {
         let mut flows = Flows::new();
         let mut seq = read_first_hello(&mut flows);
         // Early data does not hide it.
@@ -478,6 +481,23 @@ fn test_second_client_hello_of_a_connection_is_read() {
         );
         seq = offset(seq, early_data.len());
         assert_eq!(sni(flows.feed(Dir::ToServer, seq, PSH_ACK, data)), SNI);
+    }
+}
+
+/// TLS can start after other data: STARTTLS in mail, CONNECT in a proxy, SSLRequest in PostgreSQL.
+#[test]
+fn test_client_hello_after_other_data_is_read() {
+    for first in [
+        &b"EHLO client.example.com\r\n"[..],
+        b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n",
+        &[0, 0, 0, 8, 4, 210, 22, 47],
+    ] {
+        let mut flows = Flows::new();
+        flows.handshake();
+        let start = CLIENT_ISN.wrapping_add(1);
+        assert!(flows.feed(Dir::ToServer, start, PSH_ACK, first).is_none());
+        let seq = offset(start, first.len());
+        assert_eq!(sni(flows.feed(Dir::ToServer, seq, PSH_ACK, &client_hello(0))), SNI);
     }
 }
 

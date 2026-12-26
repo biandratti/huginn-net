@@ -14,9 +14,9 @@ use tls_parser::nom::{
     sequence::pair,
 };
 use tls_parser::{
-    TlsClientHelloContents, TlsExtensionType, TlsHandshakeType, TlsRecordHeader, TlsRecordType,
-    TlsVersion as TlsVersionId, parse_tls_extension_sni_hostname, parse_tls_handshake_client_hello,
-    parse_tls_record_header,
+    SNIType, TlsClientHelloContents, TlsExtensionType, TlsHandshakeType, TlsRecordHeader,
+    TlsRecordType, TlsVersion as TlsVersionId, parse_tls_extension_sni_hostname,
+    parse_tls_handshake_client_hello, parse_tls_record_header,
 };
 use tracing::debug;
 
@@ -94,12 +94,18 @@ pub fn is_tls_traffic(payload: &[u8]) -> bool {
 }
 
 /// Whether `header` is of a handshake record.
+#[inline]
+pub(super) fn is_handshake_record(header: &TlsRecordHeader) -> bool {
+    header.record_type == TlsRecordType::Handshake && has_tls_version(header)
+}
+
+/// Whether the version of `header` is one of TLS.
 ///
 /// Any version `03xx` is TLS: a server must accept all of them in a ClientHello (RFC 5246, E.1), and
 /// TLS 1.3 ignores the field (RFC 9846, 5.1). The `03` tells TLS from other protocols.
 #[inline]
-pub(super) fn is_handshake_record(header: &TlsRecordHeader) -> bool {
-    header.record_type == TlsRecordType::Handshake && header.version.0 >> 8 == 3
+pub(super) fn has_tls_version(header: &TlsRecordHeader) -> bool {
+    header.version.0 >> 8 == 3
 }
 
 /// Parse TLS ClientHello from raw bytes, in one TLS record or split over several
@@ -240,7 +246,7 @@ pub fn extract_tls_signature_from_client_hello(
         }
         extensions.push(kind);
         match kind_id {
-            TlsExtensionType::ServerName => sni = server_name(content).map(readable),
+            TlsExtensionType::ServerName => sni = host_name(content).map(readable),
             TlsExtensionType::ApplicationLayerProtocolNegotiation => {
                 let (_, names) =
                     length_value(be_u16, all_consuming(many0(length_data(be_u8))))(content)
@@ -294,10 +300,18 @@ fn point_formats(content: &[u8]) -> nom::IResult<&[u8], &[u8]> {
     length_data(be_u8)(content)
 }
 
-/// The first name of a `server_name` extension, if there is one that can be read.
-fn server_name(content: &[u8]) -> Option<&[u8]> {
-    let (_, (_, name)) = length_value(be_u16, parse_tls_extension_sni_hostname)(content).ok()?;
-    Some(name)
+/// The host name of a `server_name` extension, if there is one that can be read. It can have names of
+/// other types, in the same format (RFC 6066, 3).
+fn host_name(content: &[u8]) -> Option<&[u8]> {
+    let names: nom::IResult<&[u8], &[u8]> = length_data(be_u16)(content);
+    let (_, mut names) = names.ok()?;
+    loop {
+        let (next, (kind, name)) = parse_tls_extension_sni_hostname(names).ok()?;
+        if kind == SNIType::HostName {
+            return Some(name);
+        }
+        names = next;
+    }
 }
 
 /// `bytes` as text. If it is not UTF-8, what is not printable ASCII is escaped, as `\xff`.

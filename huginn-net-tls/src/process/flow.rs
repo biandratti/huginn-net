@@ -1,7 +1,9 @@
 //! Connection tracking: reassembles the ClientHellos of each connection.
 
 use super::FlowKey;
-use super::tls::{MAX_CLIENT_HELLO, MAX_PLAINTEXT, is_handshake_record, read_client_hello};
+use super::tls::{
+    MAX_CLIENT_HELLO, MAX_PLAINTEXT, has_tls_version, is_handshake_record, read_client_hello,
+};
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
 use crate::shared::reassembly::{Head, StreamHead};
@@ -14,10 +16,6 @@ const HANDSHAKE: u8 = TlsRecordType::Handshake.0;
 
 /// Handshake message type of a ClientHello.
 const CLIENT_HELLO: u8 = TlsHandshakeType::ClientHello.0;
-
-/// Record a client may send right before its second ClientHello, in middlebox compatibility mode
-/// (RFC 9846).
-const CHANGE_CIPHER_SPEC: [u8; 6] = [0x14, 0x03, 0x03, 0x00, 0x01, 0x01];
 
 /// How long a connection is tracked since its SYN, and since its first data, without a FIN or RST. The
 /// number is our choice: a client sends its ClientHello as soon as it is connected.
@@ -146,9 +144,19 @@ const fn is_after(sequence: u32, other: u32) -> bool {
     distance != 0 && distance < 1 << 31
 }
 
-/// `data` without the ChangeCipherSpec that may come before a second ClientHello.
+/// `data` without the ChangeCipherSpec record, one byte with a 1, that a client may send right before
+/// its second ClientHello (RFC 9846, E.4).
 fn skip_change_cipher_spec(data: &[u8]) -> &[u8] {
-    data.strip_prefix(&CHANGE_CIPHER_SPEC).unwrap_or(data)
+    match parse_tls_record_header(data) {
+        Ok(([1, next @ ..], header))
+            if header.record_type == TlsRecordType::ChangeCipherSpec
+                && header.len == 1
+                && has_tls_version(&header) =>
+        {
+            next
+        }
+        _ => data,
+    }
 }
 
 /// Whether `payload` starts a ClientHello record.

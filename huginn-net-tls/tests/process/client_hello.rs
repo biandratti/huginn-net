@@ -58,20 +58,55 @@ fn supported_versions() -> Vec<u8> {
     extension(43, &vec8(&list(&[0x0304, 0x0303])))
 }
 
-/// A record with a ClientHello that ends in `end`: the extensions with their length.
-fn client_hello_ending_in(end: &[u8]) -> Vec<u8> {
-    let body = [
-        &[0x03, 0x03][..],
-        &[0; 32],
-        &vec8(&[0; 32]),
-        &vec16(&list(&[0x1301, 0x1302, 0xc02b])),
-        &vec8(&[0]),
-        end,
+/// The parts of a ClientHello before its extensions.
+struct Start<'a> {
+    version: u16,
+    session_id: &'a [u8],
+    ciphers: &'a [u8],
+    compression: &'a [u8],
+}
+
+/// 0x1301, 0x1302 and 0xc02b.
+const CIPHERS: [u8; 6] = [0x13, 0x01, 0x13, 0x02, 0xc0, 0x2b];
+
+const START: Start<'static> =
+    Start { version: 0x0303, session_id: &[0; 32], ciphers: &CIPHERS, compression: &[0] };
+
+impl Start<'_> {
+    /// The record of the ClientHello, that ends in `end`: the extensions with their length.
+    fn ending_in(&self, end: &[u8]) -> Vec<u8> {
+        let body = [
+            &self.version.to_be_bytes()[..],
+            &[0; 32],
+            &vec8(self.session_id),
+            &vec16(self.ciphers),
+            &vec8(self.compression),
+            end,
+        ]
+        .concat();
+        // The length of the message has three bytes, and here the first one is 0.
+        let message = [&[0x01, 0x00][..], &vec16(&body)].concat();
+        [&[0x16, 0x03, 0x01][..], &vec16(&message)].concat()
+    }
+
+    /// The record with the usual extensions.
+    fn record(&self) -> Vec<u8> {
+        self.ending_in(&vec16(&usual_extensions().concat()))
+    }
+}
+
+fn usual_extensions() -> [Vec<u8>; 5] {
+    [
+        server_name(b"example.com"),
+        supported_groups(),
+        signature_algorithms(),
+        alpn(&[b"h2"]),
+        supported_versions(),
     ]
-    .concat();
-    // The length of the message has three bytes, and here the first one is 0.
-    let message = [&[0x01, 0x00][..], &vec16(&body)].concat();
-    [&[0x16, 0x03, 0x01][..], &vec16(&message)].concat()
+}
+
+fn client_hello_ending_in(end: &[u8]) -> Vec<u8> {
+    START.ending_in(end)
 }
 
 fn client_hello(extensions: &[Vec<u8>]) -> Vec<u8> {
@@ -235,13 +270,7 @@ fn test_broken_client_hello_is_an_error() {
 /// The others are counted, each time.
 #[test]
 fn test_repeated_extension() {
-    let usual = [
-        server_name(b"example.com"),
-        supported_groups(),
-        signature_algorithms(),
-        alpn(&[b"h2"]),
-        supported_versions(),
-    ];
+    let usual = usual_extensions();
     for again in [signature_algorithms(), alpn(&[b"http/1.1"]), supported_versions()] {
         let record = client_hello(&[&usual[..], &[again]].concat());
         assert!(matches!(parse_tls_client_hello(&record), Err(HuginnNetTlsError::Parse(_))));
@@ -368,6 +397,155 @@ fn test_names_that_are_not_utf8_are_reported() {
     let signature = parse_tls_client_hello(&empty).unwrap_or_else(|e| panic!("not read: {e}"));
     assert_eq!(signature.sni, None);
     assert!(signature.generate_ja4().ja4_a.starts_with("t12d"));
+}
+
+/// The JA4 of [`START`] with [`usual_extensions`].
+const USUAL_JA4: &str = "t13d0305h2_5559582ccdc4_beb9f91c6f80";
+
+/// The session id has up to 32 bytes, and there can be several compression methods (RFC 5246,
+/// 7.4.1.2). A server refuses a list without any, but it is a fingerprint.
+#[test]
+fn test_session_id_and_compression_do_not_change_the_ja4() {
+    assert_eq!(ja4(&START.record()), USUAL_JA4);
+    for session_id in [&[][..], &[1], &[1; 32]] {
+        assert_eq!(ja4(&Start { session_id, ..START }.record()), USUAL_JA4);
+    }
+    for compression in [&[][..], &[1, 0], &[7; 255]] {
+        assert_eq!(ja4(&Start { compression, ..START }.record()), USUAL_JA4);
+    }
+    let too_long = Start { session_id: &[1; 33], ..START }.record();
+    assert!(matches!(parse_tls_client_hello(&too_long), Err(HuginnNetTlsError::Parse(_))));
+}
+
+/// The 16 values of RFC 8701 are left out, and nothing else: signaling and experimental values, and
+/// one that comes twice, count.
+#[test]
+fn test_ciphers() {
+    let with = |more: &[u16]| {
+        let ciphers = [&CIPHERS[..], &list(more)].concat();
+        ja4(&Start { ciphers: &ciphers, ..START }.record())
+    };
+    for digit in 0..=0x0f {
+        let grease = u16::from_be_bytes([digit << 4 | 0x0a; 2]);
+        assert_eq!(with(&[grease]), USUAL_JA4, "{grease:04x}");
+        let extensions = [&usual_extensions()[..], &[extension(grease, &[0; 3])]].concat();
+        assert_eq!(ja4(&client_hello(&extensions)), USUAL_JA4, "{grease:04x}");
+    }
+    assert_eq!(with(&[0x00ff, 0x5600, 0xfe00, 0xfeff]), "t13d0705h2_9806b201dd57_beb9f91c6f80");
+    assert_eq!(with(&[0x1301]), "t13d0405h2_676e1fde1327_beb9f91c6f80");
+    assert_eq!(with(&[0x0a1a]), "t13d0405h2_50af39621c21_beb9f91c6f80");
+
+    let odd = Start { ciphers: &CIPHERS[..5], ..START }.record();
+    assert!(matches!(parse_tls_client_hello(&odd), Err(HuginnNetTlsError::Parse(_))));
+}
+
+/// JA4 has the type of these extensions, not what they list. `signature_algorithms_cert` is not
+/// `signature_algorithms`.
+#[test]
+fn test_lists_that_are_not_in_the_ja4() {
+    let with = |more: &[Vec<u8>]| ja4(&client_hello(&[&usual_extensions()[..], more].concat()));
+    // key_share and psk_key_exchange_modes, without and with GREASE.
+    let (shares, modes) = (list(&[29, 0]), vec8(&[1]));
+    let (grease_shares, grease_modes) = (list(&[0x2a2a, 0, 29, 0]), vec8(&[0x0b, 1]));
+    for (shares, modes) in [(shares, modes), (grease_shares, grease_modes)] {
+        assert_eq!(
+            with(&[extension(51, &vec16(&shares)), extension(45, &modes)]),
+            "t13d0307h2_5559582ccdc4_f7aa34e29e82"
+        );
+    }
+    assert_eq!(
+        with(&[extension(50, &vec16(&list(&[0x1a1a, 0x0601])))]),
+        "t13d0306h2_5559582ccdc4_3a5962c55ef6"
+    );
+}
+
+/// The highest of `supported_versions`, even if it is lower than the version of the ClientHello,
+/// which only counts without that extension (RFC 9846, 4.3.1). Unknown versions are `00`.
+#[test]
+fn test_version_of_the_ja4() {
+    let version = |legacy: u16, supported: Option<&[u16]>| {
+        let supported = supported.map(|versions| extension(43, &vec8(&list(versions))));
+        let extensions = supported.unwrap_or_default();
+        let ja4 = ja4(&Start { version: legacy, ..START }.ending_in(&vec16(&extensions)));
+        ja4.chars().skip(1).take(2).collect::<String>()
+    };
+    for (legacy, expected) in [
+        (0x0002, "s2"),
+        (0x0300, "s3"),
+        (0x0301, "10"),
+        (0x0302, "11"),
+        (0x0303, "12"),
+        (0x0304, "13"),
+        (0x0305, "00"),
+    ] {
+        assert_eq!(version(legacy, None), expected, "{legacy:04x}");
+    }
+    let cases: [(&[u16], &str); 6] = [
+        (&[0x0303, 0x0304], "13"),
+        (&[0x0304, 0x0303, 0x0302, 0x0301, 0x0300], "13"),
+        (&[0x0301, 0x0302], "11"),
+        (&[0xfafa, 0x0304], "13"),
+        (&[0x8a8a, 0x0303], "12"),
+        (&[0x0305, 0x0304], "00"),
+    ];
+    for (supported, expected) in cases {
+        assert_eq!(version(0x0303, Some(supported)), expected, "{supported:04x?}");
+    }
+}
+
+/// They can come in any order (RFC 9846, 4.3), and are at most `99` in the JA4.
+#[test]
+fn test_order_and_number_of_extensions() {
+    let mut extensions = usual_extensions().to_vec();
+    extensions.reverse();
+    assert_eq!(ja4(&client_hello(&extensions)), USUAL_JA4);
+    extensions.extend((1000..1115).map(|kind| extension(kind, &[])));
+    assert_eq!(ja4(&client_hello(&extensions)), "t13d0399h2_5559582ccdc4_46aef60aef64");
+}
+
+/// The other names do not have the host (RFC 6066, 3). The JA4 only says that there is a
+/// `server_name`.
+#[test]
+fn test_sni_is_the_name_of_the_host() {
+    let name = |kind: u8, name: &[u8]| [&[kind][..], &vec16(name)].concat();
+    let (host, other) = (name(0, b"example.com"), name(7, b"other"));
+    for (names, expected) in [
+        ([&other[..], &host].concat(), Some("example.com")),
+        ([&host[..], &other].concat(), Some("example.com")),
+        (other.clone(), None),
+        ([&other[..], &host[..5]].concat(), None),
+    ] {
+        let [_, extensions @ ..] = usual_extensions();
+        let record = client_hello(&[&[extension(0, &vec16(&names))][..], &extensions[..]].concat());
+        let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
+        assert_eq!(signature.sni.as_deref(), expected, "{names:?}");
+        assert_eq!(ja4(&record), USUAL_JA4);
+    }
+}
+
+/// Other data can follow in the packet, and in the record (RFC 5246, 6.2.1).
+#[test]
+fn test_data_after_the_client_hello_does_not_change_the_ja4() {
+    let record = START.record();
+    let message = &record[RECORD_HEADER..];
+    let two_messages = [message, &[11, 0, 0, 0]].concat();
+    let change_cipher_spec = [0x14, 3, 3, 0, 1, 1];
+    let early_data = [0x17, 3, 3, 0, 3, 1, 2, 3];
+    for data in [
+        [&[0x16, 3, 1][..], &vec16(&two_messages)].concat(),
+        [&record[..], &change_cipher_spec, &early_data].concat(),
+    ] {
+        assert_eq!(Flow::new().ja4(&data), USUAL_JA4);
+        assert_eq!(ja4(&data), USUAL_JA4);
+    }
+}
+
+/// Clients must not send it (RFC 6176, 3), and it is not read.
+#[test]
+fn test_ssl_2_client_hello_is_not_read() {
+    let mut hello = vec![0x80, 31, 1, 3, 1, 0, 6, 0, 0, 0, 16, 0, 0, 0x2f, 0, 0, 0x35];
+    hello.extend_from_slice(&[0; 16]);
+    assert!(matches!(Flow::new().feed(&hello), Ok(None)));
 }
 
 /// Any record version `03xx` is TLS (RFC 5246, E.1), and it does not change the JA4. tshark reads only
