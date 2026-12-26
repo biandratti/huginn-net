@@ -184,10 +184,8 @@ fn parse_client_hello_message(message: &[u8]) -> Result<Signature, HuginnNetTlsE
     extract_tls_signature_from_client_hello(&client_hello)
 }
 
-type NomError<'a> = nom::Err<nom::error::Error<&'a [u8]>>;
-
 /// The error for `what`, without the bytes that could not be read.
-fn broken(what: &str, error: NomError<'_>) -> HuginnNetTlsError {
+fn broken(what: &str, error: nom::Err<nom::error::Error<&[u8]>>) -> HuginnNetTlsError {
     HuginnNetTlsError::Parse(format!("broken {what}: {:?}", error.map(|e| e.code)))
 }
 
