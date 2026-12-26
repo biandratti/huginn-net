@@ -1,5 +1,5 @@
 use super::window_size::{WindowMultiplier, detect_win_multi};
-use super::{IpVersion, PayloadSize, Quirk, QuirkSet, TcpOption, Ttl};
+use super::{IpVersion, PayloadSize, QuirkSet, TcpOption, Ttl};
 use core::fmt;
 use std::fmt::Formatter;
 
@@ -23,6 +23,9 @@ pub struct TcpObservation {
     pub tot_hdr: u16,
     /// Window scaling factor, if specified in TCP options.
     pub wscale: Option<u8>,
+    /// The sender's timestamp, if the packet has the Timestamps option and it is not cut off.
+    /// The last one, if it is repeated.
+    pub timestamp: Option<u32>,
     /// Layout and ordering of TCP options, if any.
     pub olayout: Vec<TcpOption>,
     /// Properties and quirks observed in IP or TCP headers.
@@ -42,15 +45,10 @@ impl TcpObservation {
             self.wsize,
             self.mss,
             self.tot_hdr,
-            self.own_timestamp_is_nonzero(),
+            self.timestamp.is_some_and(|timestamp| timestamp != 0),
             self.version,
             self.peer_mss,
         )
-    }
-
-    /// Timestamp option present and non-zero.
-    fn own_timestamp_is_nonzero(&self) -> bool {
-        self.olayout.contains(&TcpOption::TS) && !self.quirks.contains(Quirk::OwnTimestampZero)
     }
 }
 

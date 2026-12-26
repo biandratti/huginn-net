@@ -41,6 +41,7 @@ fn build_obs(input: ObsInput<'_>) -> TcpObservation {
         wsize: input.window,
         tot_hdr,
         wscale: parsed.wscale,
+        timestamp: parsed.timestamp,
         olayout: parsed.olayout,
         quirks: input.quirks,
         pclass: input.pclass,

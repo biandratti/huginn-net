@@ -15,6 +15,7 @@ fn observation() -> TcpObservation {
         wsize: 65535,
         tot_hdr: 40,
         wscale: Some(6),
+        timestamp: None,
         olayout: Vec::new(),
         quirks: QuirkSet::EMPTY,
         pclass: PayloadSize::Zero,

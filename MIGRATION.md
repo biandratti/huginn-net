@@ -85,8 +85,8 @@ For example:
 
 - a section or a field with a typo: `[tcp:requst]`, `sgi = ...`
 - a class that is not in `classes`, or a line out of place, such as `ua_os` outside `[http:request]`
-- a signature that no packet can match: the option `?300`, options after `eol`, `df` in IPv6, a header
-  without a name
+- a signature that p0f does not accept either: the option `?300`, options after `eol`, `df` in IPv6, a
+  TTL such as `54+?`, a header without a name
 
 ### One capture per call
 
@@ -118,6 +118,7 @@ Only if you call these directly:
 | `Ttl::Value(ttl)` and `Ttl::Bad(0)` in `ittl` of an observed packet | match `Ttl::Guess(ttl)` when there is no distance (`65+?`), and `Ttl::Distance(ttl, hops)` up to 35 hops, not 30. `ttl::observed_ttl(&ittl)` gives the TTL of any of them |
 | a TCP signature as text with `*` when the packet has no MSS or window scale option, such as `mss*44,*` | `0`, as in p0f: `mss*44,0`. `mss` and `wscale` of `TcpObservation` are still `None` |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
+| struct literals of `TcpObservation` | add `timestamp`, the sender's timestamp of the packet |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |

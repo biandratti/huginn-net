@@ -31,7 +31,7 @@ pub(super) fn parse_mtu(value: &str) -> Result<u16, DatabaseError> {
 /// The value of a `sig` in `[tcp:request]` or `[tcp:response]`.
 ///
 /// # Errors
-/// If it cannot be read, or if no packet can match it, as in p0f (`tcp_register_sig`).
+/// If it cannot be read, or if p0f does not accept it either (`tcp_register_sig`).
 pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseError> {
     let sig: TcpSignature = value.parse()?;
     let valid_ttl = match sig.ittl {

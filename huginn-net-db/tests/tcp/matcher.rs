@@ -28,6 +28,10 @@ fn observation_from_signature(sig: &Signature) -> TcpObservation {
         wsize: raw_window(sig),
         tot_hdr: 60,
         wscale: sig.wscale,
+        timestamp: sig
+            .olayout
+            .contains(&TcpOption::TS)
+            .then_some(u32::from(!sig.quirks.contains(Quirk::OwnTimestampZero))),
         olayout: sig.olayout.clone(),
         quirks: sig.quirks,
         pclass: sig.pclass,
@@ -73,6 +77,7 @@ fn matching_linux_by_tcp_request() {
         wsize: 1452 * 44,
         tot_hdr: 60,
         wscale: Some(7),
+        timestamp: Some(1),
         olayout: vec![TcpOption::Mss, TcpOption::Sok, TcpOption::TS, TcpOption::Nop, TcpOption::Ws],
         quirks: QuirkSet::from([Quirk::Df, Quirk::NonZeroID]),
         pclass: PayloadSize::Zero,
@@ -109,6 +114,7 @@ fn matching_android_by_tcp_request() {
         wsize: 65535,
         tot_hdr: 60,
         wscale: Some(8),
+        timestamp: Some(1),
         olayout: vec![TcpOption::Mss, TcpOption::Sok, TcpOption::TS, TcpOption::Nop, TcpOption::Ws],
         quirks: QuirkSet::from([Quirk::Df, Quirk::NonZeroID]),
         pclass: PayloadSize::Zero,
@@ -125,6 +131,7 @@ fn matching_android_by_tcp_request() {
         wsize: 65535,
         tot_hdr: 60,
         wscale: Some(8),
+        timestamp: Some(1),
         olayout: vec![TcpOption::Mss, TcpOption::Sok, TcpOption::TS, TcpOption::Nop, TcpOption::Ws],
         quirks: QuirkSet::from([Quirk::Df, Quirk::NonZeroID]),
         pclass: PayloadSize::Zero,

@@ -1,5 +1,5 @@
 use huginn_net_db::database::Label;
-use huginn_net_db::tcp::{IpVersion, PayloadSize, Signature, TcpOption, Ttl, WindowSize};
+use huginn_net_db::tcp::{IpVersion, PayloadSize, Quirk, Signature, TcpOption, Ttl, WindowSize};
 use huginn_net_db::{TcpDatabase, TcpSignatureMatcher};
 use huginn_net_tcp::ObservableTcp;
 use huginn_net_tcp::matcher_api::TcpMatcher;
@@ -41,6 +41,10 @@ fn replay(sig: &Signature) -> ObservableTcp {
                 .olayout
                 .contains(&TcpOption::Ws)
                 .then_some(sig.wscale.unwrap_or(0)),
+            timestamp: sig
+                .olayout
+                .contains(&TcpOption::TS)
+                .then_some(u32::from(!sig.quirks.contains(Quirk::OwnTimestampZero))),
             olayout: sig.olayout.clone(),
             quirks: sig.quirks,
             pclass: if sig.pclass == PayloadSize::Any {

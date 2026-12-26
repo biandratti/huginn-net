@@ -10,6 +10,7 @@ fn observation(olayout: Vec<TcpOption>, mss: Option<u16>, wscale: Option<u8>) ->
         wsize: 64240,
         tot_hdr: 44,
         wscale,
+        timestamp: None,
         olayout,
         quirks: QuirkSet::from([Quirk::Df, Quirk::NonZeroID]),
         pclass: PayloadSize::Zero,
