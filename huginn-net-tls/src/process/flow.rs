@@ -19,7 +19,8 @@ const CLIENT_HELLO: u8 = TlsHandshakeType::ClientHello.0;
 /// (RFC 9846).
 const CHANGE_CIPHER_SPEC: [u8; 6] = [0x14, 0x03, 0x03, 0x00, 0x01, 0x01];
 
-/// How long a connection is tracked without a FIN or RST.
+/// How long a connection is tracked since its SYN, and since its first data, without a FIN or RST. The
+/// number is our choice: a client sends its ClientHello as soon as it is connected.
 const FLOW_TTL: Duration = Duration::from_secs(20);
 
 /// The connections of one analyzer, or of one worker in parallel mode.

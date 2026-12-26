@@ -1,8 +1,10 @@
 //! HTTP flow tracking and reassembly.
 
+use huginn_net_http::HuginnNetHttpError;
 use huginn_net_http::http_process::{
     HttpFlows, HttpProcessors, MAX_BUFFERED_BYTES, ObservableHttpPackage, process_http_ipv4,
 };
+use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
@@ -72,9 +74,33 @@ impl Flows {
     }
 
     fn feed_packet(&mut self, bytes: &[u8]) -> ObservableHttpPackage {
+        self.try_packet(bytes)
+            .unwrap_or_else(|e| panic!("processing failed: {e}"))
+    }
+
+    fn try_packet(&mut self, bytes: &[u8]) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
         let ip = Ipv4Packet::new(bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
         process_http_ipv4(&ip, &mut self.connections, &self.processors)
-            .unwrap_or_else(|e| panic!("processing failed: {e}"))
+    }
+
+    /// Sends `data` in segments of `size` bytes. Returns how many heads were read and how many errors.
+    fn send(&mut self, dir: Dir, data: &[u8], size: usize) -> (usize, usize) {
+        let mut seq = match dir {
+            Dir::ToServer => 1001u32,
+            Dir::ToClient => 5001,
+        };
+        let (mut heads, mut errors) = (0usize, 0usize);
+        for segment in data.chunks(size) {
+            match self.try_packet(&packet(dir, seq, PSH_ACK, segment)) {
+                Ok(read) if read.http_request.is_some() || read.http_response.is_some() => {
+                    heads = heads.saturating_add(1);
+                }
+                Ok(_) => {}
+                Err(_) => errors = errors.saturating_add(1),
+            }
+            seq = seq.wrapping_add(u32::try_from(segment.len()).unwrap_or(0));
+        }
+        (heads, errors)
     }
 
     fn tracked(&mut self) -> usize {
@@ -191,43 +217,81 @@ fn test_side_that_is_not_http_is_given_up_and_the_flow_removed() {
     assert_eq!(flows.tracked(), 0);
 }
 
+/// A long head is a fingerprint, up to 32 KB. Over that it is one error, whatever the size of the
+/// segments: with 1024 bytes, one ends exactly at the limit.
 #[test]
-fn test_side_past_the_buffer_limit_is_given_up() {
-    let mut flows = Flows::new();
-    flows.handshake();
-    // A request head with no end.
-    let line =
-        b"X-Filler: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n";
-    let mut seq = 1001u32;
-    let first = b"GET / HTTP/1.1\r\nHost: example.com\r\n";
-    flows.feed(Dir::ToServer, seq, PSH_ACK, first);
-    seq = seq.saturating_add(u32::try_from(first.len()).unwrap_or(0));
-    let mut sent = first.len();
-    while sent <= MAX_BUFFERED_BYTES {
-        assert!(
-            flows
-                .feed(Dir::ToServer, seq, PSH_ACK, line)
-                .http_request
-                .is_none()
-        );
-        seq = seq.saturating_add(u32::try_from(line.len()).unwrap_or(0));
-        sent = sent.saturating_add(line.len());
+fn test_long_heads() {
+    let head = |len: usize| {
+        let start = "GET / HTTP/1.1\r\nHost: a\r\nCookie: a=";
+        let value = "b".repeat(len.saturating_sub(start.len()).saturating_sub(4));
+        format!("{start}{value}\r\n\r\n").into_bytes()
+    };
+    let many: String = (0..1000).map(|i| format!("X-{i}: {i}\r\n")).collect();
+    let many = format!("GET / HTTP/1.1\r\n{many}\r\n").into_bytes();
+    let uri = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(20_000)).into_bytes();
+    for size in [536, 1024, 1460] {
+        for (data, expected) in [
+            (&many, (1, 0)),
+            (&uri, (1, 0)),
+            (&head(12_000), (1, 0)),
+            (&head(MAX_BUFFERED_BYTES), (1, 0)),
+            (&head(MAX_BUFFERED_BYTES.saturating_mul(2)), (0, 1)),
+        ] {
+            let mut flows = Flows::new();
+            flows.handshake();
+            let read = flows.send(Dir::ToServer, data, size);
+            assert_eq!(read, expected, "{} bytes in segments of {size}", data.len());
+            // The other side is still read.
+            assert_eq!(flows.send(Dir::ToClient, RESPONSE, size), (1, 0));
+            assert_eq!(flows.tracked(), 0);
+        }
     }
-    // Too late: the side was given up at the limit.
-    assert!(
-        flows
-            .feed(Dir::ToServer, seq, PSH_ACK, b"\r\n")
-            .http_request
-            .is_none()
-    );
-    // The server side is still tracked.
-    assert!(
-        flows
-            .feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE)
-            .http_response
-            .is_some()
-    );
-    assert_eq!(flows.tracked(), 0);
+}
+
+/// A broken head is one error, and what comes after it is not read.
+#[test]
+fn test_broken_heads_are_errors() {
+    // HTTP/2 headers that point to an entry of the table that does not exist.
+    let broken_headers = [0u8, 0, 1, 1, 4, 0, 0, 0, 1, 0xfe];
+    let settings = [0u8, 0, 0, 4, 0, 0, 0, 0, 0];
+    let http2_request = [HTTP2_CONNECTION_PREFACE, &settings, &broken_headers].concat();
+    let http2_response = [settings.as_slice(), &broken_headers].concat();
+    let cases: [(Dir, &[u8]); 4] = [
+        (Dir::ToServer, b"GET /\x01 HTTP/1.1\r\nHost: a\r\n\r\n"),
+        (Dir::ToClient, b"HTTP/1.1 200 \x01\r\nServer: a\r\n\r\n"),
+        (Dir::ToServer, &http2_request),
+        (Dir::ToClient, &http2_response),
+    ];
+    for (dir, head) in cases {
+        let mut flows = Flows::new();
+        flows.handshake();
+        let data = [head, &[b'a'; 5000]].concat();
+        assert_eq!(flows.send(dir, &data, 1460), (0, 1), "{}", head.escape_ascii());
+    }
+}
+
+/// Data of other protocols is not an HTTP error, even if it looks like the start of HTTP.
+#[test]
+fn test_other_protocols_are_not_errors() {
+    // The last three are shaped as HTTP/2: HEADERS without SETTINGS before, SETTINGS in a stream, and
+    // a first frame on stream 0 that is not SETTINGS.
+    let headers = [0u8, 0, 1, 1, 4, 0, 0, 0, 1, 0xfe];
+    let settings_in_a_stream = [&[0u8, 0, 0, 4, 0, 0, 0, 0, 1], headers.as_slice()].concat();
+    let ping_first = [&[0u8, 0, 0, 6, 0, 0, 0, 0, 0], headers.as_slice()].concat();
+    let cases: [(Dir, &[u8]); 6] = [
+        (Dir::ToServer, b"SSH-2.0-OpenSSH_9.6\r\n"),
+        (Dir::ToServer, b"OPTIONS rtsp://a RTSP/1.0\r\n"),
+        (Dir::ToClient, b"SSH-2.0-OpenSSH_9.6\r\n"),
+        (Dir::ToClient, &headers),
+        (Dir::ToClient, &settings_in_a_stream),
+        (Dir::ToClient, &ping_first),
+    ];
+    for (dir, start) in cases {
+        let mut flows = Flows::new();
+        flows.handshake();
+        let data = [start, &[b'a'; 40_000]].concat();
+        assert_eq!(flows.send(dir, &data, 1460), (0, 0), "{}", start.escape_ascii());
+    }
 }
 
 #[test]

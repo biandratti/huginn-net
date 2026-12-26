@@ -121,6 +121,9 @@ Only if you call these directly:
 | `Http2Parser<'a>`, e.g. `Http2Parser<'static>` | `Http2Parser` |
 | `Http2Config { max_frame_size, max_streams, enable_hpack, strict_parsing }` | `Http2Config { max_frame_size, max_header_list_size }` (or `..Http2Config::default()`): the removed fields had no effect; `max_header_list_size` (default 65536) bounds the decoded header list |
 | `Http1Config { preserve_header_order, .. }` | remove the field: header order is always kept |
+| `Http1Config { max_headers, max_request_line_length, max_header_length, .. }` | remove the fields: the parser has no limits. If you call it with data you do not control, bound the data |
+| `Http1ParseError::{HeaderTooLong, TooManyHeaders}` | removed, never returned: drop those match arms |
+| `HttpProcessors::parse_request(data)` / `parse_response(data)` returning `Option` | `Result<Option<_>, HuginnNetHttpError>`: `Err` if the message is broken. For the same as before: `.ok().flatten()` |
 | `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
 | exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
 | exhaustive `match` on `HuginnNetHttpError` | add arms for `NoRequestHeaders` and `MalformedFrame(reason)` |

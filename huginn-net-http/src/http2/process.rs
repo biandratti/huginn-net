@@ -1,3 +1,5 @@
+#[cfg(feature = "p0f-response")]
+use super::frames::Http2FrameType;
 use super::parser as http2_parser;
 use crate::error::HuginnNetHttpError;
 use crate::http::common as http_common;
@@ -30,6 +32,16 @@ impl Http2Processor {
     /// A response has no preface: its first bytes must look like a frame header.
     pub fn can_process_response(&self, data: &[u8]) -> bool {
         looks_like_http2_response(data)
+    }
+
+    /// Whether the first frame is SETTINGS, on stream 0: how a server must start an HTTP/2 connection
+    /// (RFC 9113, 3.4 and 6.5).
+    #[cfg(feature = "p0f-response")]
+    pub(crate) fn starts_server_connection(&self, data: &[u8]) -> bool {
+        let (frames, _) = self.parser.parse_frames(data);
+        frames.first().is_some_and(|frame| {
+            frame.frame_type == Http2FrameType::Settings && frame.stream_id == 0
+        })
     }
 
     pub fn process_request(

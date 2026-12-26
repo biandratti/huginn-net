@@ -3,31 +3,20 @@ use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, header_value, parse_cookie_values,
 };
 
-/// Limits and options of the HTTP/1 parser.
+/// Options of the HTTP/1 parser.
 ///
-/// HTTP has no limit of its own for these lengths, and leaves them to each implementation (RFC 9110,
-/// 5.4, and RFC 9112, 3).
+/// There are no limits here: HTTP has none for the request line, a header or the whole head (RFC 9110,
+/// 5.4, and RFC 9112, 3), so a long one is still a fingerprint. The caller bounds the data it passes.
 pub struct Http1Config {
-    /// Most header lines accepted. Default 100.
-    pub max_headers: usize,
-    /// Longest request line accepted. Default 8192: RFC 9112 (3) recommends at least 8000.
-    pub max_request_line_length: usize,
-    /// Longest header line accepted. Default 8192, as the request line: the RFC gives no number for
-    /// headers.
-    pub max_header_length: usize,
+    /// Fill `Http1Request::cookies`. Default true.
     pub parse_cookies: bool,
+    /// An invalid header line is an error. Default false: it goes to `malformed_lines`.
     pub strict_parsing: bool,
 }
 
 impl Default for Http1Config {
     fn default() -> Self {
-        Self {
-            max_headers: 100,
-            max_request_line_length: 8192,
-            max_header_length: 8192,
-            parse_cookies: true,
-            strict_parsing: false,
-        }
+        Self { parse_cookies: true, strict_parsing: false }
     }
 }
 
@@ -69,8 +58,6 @@ pub enum Http1ParseError {
     InvalidStatusLine(String),
     InvalidVersion(String),
     InvalidStatusCode(String),
-    HeaderTooLong(usize),
-    TooManyHeaders(usize),
     MalformedHeader(String),
     IncompleteData,
     InvalidUtf8,
@@ -83,8 +70,6 @@ impl std::fmt::Display for Http1ParseError {
             Self::InvalidStatusLine(line) => write!(f, "Invalid status line: {line}"),
             Self::InvalidVersion(version) => write!(f, "Invalid HTTP version: {version}"),
             Self::InvalidStatusCode(code) => write!(f, "Invalid status code: {code}"),
-            Self::HeaderTooLong(len) => write!(f, "Header too long: {len} bytes"),
-            Self::TooManyHeaders(count) => write!(f, "Too many headers: {count}"),
             Self::MalformedHeader(header) => write!(f, "Malformed header: {header}"),
             Self::IncompleteData => write!(f, "Incomplete HTTP data"),
             Self::InvalidUtf8 => write!(f, "Invalid UTF-8 in HTTP data"),
@@ -97,7 +82,7 @@ impl std::error::Error for Http1ParseError {}
 /// HTTP/1.x Protocol Parser
 ///
 /// Provides parsing capabilities for HTTP/1.0 and HTTP/1.1 requests and responses according to RFC 9112.
-/// Supports header parsing, cookie extraction, and various configuration options for security and performance.
+/// Supports header parsing and cookie extraction.
 ///
 /// # Thread Safety
 ///
@@ -123,7 +108,7 @@ impl Http1Parser {
     }
 
     pub fn parse_request(&self, data: &[u8]) -> Result<Option<Http1Request>, Http1ParseError> {
-        let mut slots = vec![httparse::EMPTY_HEADER; self.config.max_headers];
+        let mut slots = header_slots(data);
         let mut request = httparse::Request::new(&mut slots);
         let head_len = match self.wire.parse_request(&mut request, data) {
             Ok(httparse::Status::Complete(len)) => len,
@@ -138,12 +123,6 @@ impl Http1Parser {
 
         let (request_line, headers, malformed_lines) =
             self.read_head(&data[..head_len], request.headers)?;
-        if request_line.len() > self.config.max_request_line_length {
-            return Err(Http1ParseError::InvalidRequestLine(format!(
-                "Request line too long: {} bytes",
-                request_line.len()
-            )));
-        }
 
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
         let cookies = if self.config.parse_cookies {
@@ -181,7 +160,7 @@ impl Http1Parser {
     }
 
     pub fn parse_response(&self, data: &[u8]) -> Result<Option<Http1Response>, Http1ParseError> {
-        let mut slots = vec![httparse::EMPTY_HEADER; self.config.max_headers];
+        let mut slots = header_slots(data);
         let mut response = httparse::Response::new(&mut slots);
         let head_len = match self.wire.parse_response(&mut response, data) {
             Ok(httparse::Status::Complete(len)) => len,
@@ -212,7 +191,7 @@ impl Http1Parser {
     }
 
     /// Reads the first line and the header lines of a complete head, next to what httparse
-    /// parsed: line limits, the header list, and the header lines httparse skipped as invalid.
+    /// parsed: the header list, and the header lines httparse skipped as invalid.
     fn read_head<'d>(
         &self,
         head: &'d [u8],
@@ -227,9 +206,6 @@ impl Http1Parser {
         let mut malformed_lines = Vec::new();
         let mut next_parsed = parsed.iter().peekable();
         for line in lines {
-            if line.len() > self.config.max_header_length {
-                return Err(Http1ParseError::HeaderTooLong(line.len()));
-            }
             match next_parsed.next_if(|header| is_line_of(line, header)) {
                 // A value outside UTF-8 (RFC 9110 obs-text) is kept, its bytes replaced.
                 Some(header) => headers.push(HttpHeader {
@@ -279,6 +255,11 @@ fn head_lines(head: &[u8]) -> impl Iterator<Item = &[u8]> {
         .take_while(|line| !line.is_empty())
 }
 
+/// Room for the headers httparse finds: one for each line of the head.
+fn header_slots<'h>(data: &[u8]) -> Vec<httparse::Header<'h>> {
+    vec![httparse::EMPTY_HEADER; head_lines(data).count()]
+}
+
 /// Whether a raw header line is the one httparse parsed as `header`: the name httparse returns
 /// is a slice of the same buffer, at the start of its line.
 fn is_line_of(line: &[u8], header: &httparse::Header<'_>) -> bool {
@@ -301,14 +282,12 @@ fn wire_error(error: httparse::Error, data: &[u8], is_request: bool) -> Http1Par
             .unwrap_or_default()
     };
     match error {
-        httparse::Error::TooManyHeaders => {
-            Http1ParseError::TooManyHeaders(head_lines(data).count().saturating_sub(1))
-        }
         httparse::Error::Version => Http1ParseError::InvalidVersion(first_line()),
         httparse::Error::Status => Http1ParseError::InvalidStatusCode(first_line()),
-        httparse::Error::HeaderName | httparse::Error::HeaderValue => {
-            Http1ParseError::MalformedHeader(error.to_string())
-        }
+        // Too many headers does not happen: there is a slot for each line.
+        httparse::Error::HeaderName
+        | httparse::Error::HeaderValue
+        | httparse::Error::TooManyHeaders => Http1ParseError::MalformedHeader(error.to_string()),
         httparse::Error::Token | httparse::Error::NewLine if is_request => {
             Http1ParseError::InvalidRequestLine(first_line())
         }
