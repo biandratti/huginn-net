@@ -1,20 +1,13 @@
 //! Connection tracking: reassembles the ClientHellos of each connection.
 
 use super::FlowKey;
-use super::tls::{is_handshake_record, read_client_hello};
+use super::tls::{MAX_CLIENT_HELLO, MAX_PLAINTEXT, is_handshake_record, read_client_hello};
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
 use crate::shared::reassembly::{Head, StreamHead};
 use std::time::Duration;
 use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};
 use ttl_cache::TtlCache;
-
-/// Max length of a plaintext record, without its header (RFC 9846, 5.1).
-const MAX_PLAINTEXT: usize = 16_384;
-
-/// Per-flow buffer limit: the longest record, with its 5-byte header. A ClientHello split over
-/// several records must fit too, with all their headers.
-const MAX_CLIENT_HELLO: usize = MAX_PLAINTEXT + 5;
 
 /// Record type of a handshake message.
 const HANDSHAKE: u8 = TlsRecordType::Handshake.0;
@@ -171,7 +164,7 @@ fn read_head(data: &[u8]) -> Head<Result<Signature, HuginnNetTlsError>> {
     let is_other = match parse_tls_record_header(hello) {
         Ok((body, header)) => {
             !is_handshake_record(&header)
-                || usize::from(header.len) > MAX_PLAINTEXT
+                || header.len > MAX_PLAINTEXT
                 || body.first().is_some_and(|&kind| kind != CLIENT_HELLO)
         }
         Err(_) => hello.first().is_some_and(|&kind| kind != HANDSHAKE),

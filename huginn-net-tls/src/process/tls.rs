@@ -14,11 +14,22 @@ use tls_parser::nom::{
     sequence::pair,
 };
 use tls_parser::{
-    MAX_RECORD_LEN, TlsClientHelloContents, TlsExtensionType, TlsHandshakeType, TlsRecordHeader,
-    TlsRecordType, TlsVersion as TlsVersionId, parse_tls_extension_sni_hostname,
-    parse_tls_handshake_client_hello, parse_tls_record_header,
+    TlsClientHelloContents, TlsExtensionType, TlsHandshakeType, TlsRecordHeader, TlsRecordType,
+    TlsVersion as TlsVersionId, parse_tls_extension_sni_hostname, parse_tls_handshake_client_hello,
+    parse_tls_record_header,
 };
 use tracing::debug;
+
+/// Max length of a plaintext record, without its header: "The length MUST NOT exceed 2^14 bytes"
+/// (RFC 9846, 5.1).
+pub(super) const MAX_PLAINTEXT: u16 = 1 << 14;
+
+/// Most bytes read of one ClientHello, with the headers of its records: the longest record, with
+/// its 5-byte header.
+///
+/// For a ClientHello split over several records the RFC has no such limit, and the number is our
+/// choice, to bound the memory of a connection.
+pub(crate) const MAX_CLIENT_HELLO: usize = MAX_PLAINTEXT as usize + 5;
 
 /// Reads the ClientHello of one IPv4 packet, if it starts one.
 ///
@@ -118,7 +129,7 @@ pub(crate) fn read_client_hello(data: &[u8]) -> Result<Option<Signature>, Huginn
                 error("another TLS record inside the ClientHello")
             };
         }
-        if header.len > MAX_RECORD_LEN {
+        if header.len > MAX_PLAINTEXT {
             return error("TLS record too large");
         }
         let Some((fragment, next)) = body.split_at_checked(usize::from(header.len)) else {
@@ -144,7 +155,7 @@ pub(crate) fn read_client_hello(data: &[u8]) -> Result<Option<Signature>, Huginn
         let Ok((content, len)) = len else {
             continue;
         };
-        if len > u32::from(MAX_RECORD_LEN) {
+        if len > u32::from(MAX_PLAINTEXT) {
             return error("ClientHello too large");
         }
         if let Some(content) = usize::try_from(len).ok().and_then(|len| content.get(..len)) {

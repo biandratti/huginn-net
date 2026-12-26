@@ -1,10 +1,7 @@
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
-use crate::process::tls::read_client_hello;
+use crate::process::tls::{MAX_CLIENT_HELLO, read_client_hello};
 use tracing::debug;
-
-/// Most bytes kept while the ClientHello is not complete.
-const MAX_BUFFER: usize = 64 * 1024;
 
 /// TLS ClientHello reader with incremental parsing support
 ///
@@ -51,7 +48,8 @@ impl TlsClientHelloReader {
     /// # Returns
     /// - `Ok(Some(Signature))` if ClientHello was successfully parsed
     /// - `Ok(None)` if more data is needed or signature already parsed
-    /// - `Err(HuginnNetTlsError)` if parsing fails. The bytes are discarded
+    /// - `Err(HuginnNetTlsError)` if parsing fails, or the ClientHello is not complete after 16 KB
+    ///   (the longest TLS record, RFC 9846, 5.1). The bytes are discarded
     pub fn add_bytes(&mut self, data: &[u8]) -> Result<Option<Signature>, HuginnNetTlsError> {
         if self.signature.is_some() {
             debug!("Signature already parsed, skipping new bytes.");
@@ -66,7 +64,7 @@ impl TlsClientHelloReader {
                 self.signature = Some(signature.clone());
                 Ok(Some(signature))
             }
-            Ok(None) if self.buffer.len() > MAX_BUFFER => {
+            Ok(None) if self.buffer.len() > MAX_CLIENT_HELLO => {
                 self.reset();
                 Err(HuginnNetTlsError::Parse("ClientHello too large".to_string()))
             }

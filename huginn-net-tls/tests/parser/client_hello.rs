@@ -196,26 +196,22 @@ fn test_add_bytes_after_signature_parsed() {
     assert!(reader.signature_parsed());
 }
 
+/// A record has at most 2^14 bytes (RFC 9846, 5.1). Its length says it, without waiting for them.
 #[test]
 fn test_add_bytes_record_too_large() {
-    let mut reader = TlsClientHelloReader::new();
-
-    // Create a record that claims to be larger than 64KB
-    // The check is: needed > 64 * 1024, where needed = record_len + 5
-    // So we need record_len > 65531. Let's use 65532 which gives needed = 65537 > 65536
-    let mut large_record = vec![0x16, 0x03, 0x03];
-    let record_len = 65532u16; // This gives needed = 65537 > 65536
-    large_record.extend_from_slice(&record_len.to_be_bytes());
-    // Add enough data so the buffer has the complete record (to trigger the size check)
-    // We need at least record_len bytes of payload
-    large_record.extend_from_slice(&vec![0u8; record_len as usize]);
-
-    let result = reader.add_bytes(&large_record);
-    // The check is: needed > 64 * 1024, where needed = record_len + 5
-    // With record_len = 65535, needed = 65540 > 65536, so should error
-    assert!(result.is_err());
-    if let Err(HuginnNetTlsError::Parse(msg)) = result {
-        assert!(msg.contains("too large") || msg.contains("large"));
+    for (len, fits) in [(1u16 << 14, true), ((1 << 14) + 1, false), (u16::MAX, false)] {
+        let mut reader = TlsClientHelloReader::new();
+        let mut start = vec![0x16, 0x03, 0x03];
+        start.extend_from_slice(&len.to_be_bytes());
+        start.push(0x01);
+        match reader.add_bytes(&start) {
+            Ok(None) if fits => {}
+            Err(HuginnNetTlsError::Parse(reason)) if !fits => {
+                assert!(reason.contains("too large"), "{reason}");
+                assert_eq!(reader.buffer_len(), 0);
+            }
+            other => panic!("record of {len} bytes: {other:?}"),
+        }
     }
 }
 

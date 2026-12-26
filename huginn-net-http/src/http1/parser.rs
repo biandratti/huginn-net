@@ -3,9 +3,17 @@ use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, header_value, parse_cookie_values,
 };
 
+/// Limits and options of the HTTP/1 parser.
+///
+/// HTTP has no limit of its own for these lengths, and leaves them to each implementation (RFC 9110,
+/// 5.4, and RFC 9112, 3).
 pub struct Http1Config {
+    /// Most header lines accepted. Default 100.
     pub max_headers: usize,
+    /// Longest request line accepted. Default 8192: RFC 9112 (3) recommends at least 8000.
     pub max_request_line_length: usize,
+    /// Longest header line accepted. Default 8192, as the request line: the RFC gives no number for
+    /// headers.
     pub max_header_length: usize,
     pub parse_cookies: bool,
     pub strict_parsing: bool,

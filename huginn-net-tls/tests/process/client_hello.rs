@@ -452,11 +452,17 @@ fn test_split_client_hello_over_the_limit_is_an_error() {
     let cuts: Vec<usize> = (1..whole.len() - RECORD_HEADER).collect();
     let records = split_records(&whole, &cuts).concat();
     let mut flows = Flow::new();
-    let errors = records
-        .chunks(1460)
-        .filter(|packet| flows.feed(packet).is_err())
-        .count();
-    assert_eq!(errors, 1);
+    let mut reader = TlsClientHelloReader::new();
+    // The analyzer and the reader give up with the same packet.
+    let given_up_at = |fails: &mut dyn FnMut(&[u8]) -> bool| {
+        let mut sizes = records.chunks(1460).scan(0usize, |read, packet| {
+            *read = read.saturating_add(packet.len());
+            Some((*read, packet))
+        });
+        sizes.find_map(|(read, packet)| fails(packet).then_some(read))
+    };
+    assert_eq!(given_up_at(&mut |packet| flows.feed(packet).is_err()), Some(12 * 1460));
+    assert_eq!(given_up_at(&mut |packet| reader.add_bytes(packet).is_err()), Some(12 * 1460));
 }
 
 /// One connection of the analyzer, without its SYN.

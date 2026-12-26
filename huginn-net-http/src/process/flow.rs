@@ -131,6 +131,10 @@ impl ObservableHttpPackage {
 }
 
 /// Max bytes buffered per direction before giving up on an HTTP head.
+///
+/// The number is our choice, to bound the memory of a connection: HTTP has no limit for a header
+/// section (RFC 9110, 5.4). It is as much as nginx takes by default (`large_client_header_buffers 4
+/// 8k`). p0f keeps 8 KB (`MAX_FLOW_DATA`).
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 #[doc(hidden)]
 pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
