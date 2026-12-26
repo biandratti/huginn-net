@@ -25,20 +25,21 @@ pub enum IpVersion {
 
 /// Time To Live (TTL) representation used for OS fingerprinting and
 /// network-distance estimation.
+///
+/// Observed packets are `Distance` or `Guess`: see [`calculate_ttl`]. Signatures of the database can
+/// have any of them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ttl {
-    /// Raw TTL value when we don't have enough context to determine the
-    /// initial TTL.
+    /// Initial TTL of a signature (`64`).
     Value(u8),
-    /// TTL with calculated network distance.
+    /// TTL with calculated network distance (`57+7`).
     /// First `u8` is the observed TTL value;
     /// second `u8` is the estimated number of hops
     /// (`distance = initial_ttl - observed_ttl`).
     Distance(u8, u8),
-    /// TTL value that's been guessed based on common OS initial values
-    /// (e.g. 64 for Linux, 128 for Windows).
+    /// TTL too far from any common initial TTL to give a distance (`65+?`).
     Guess(u8),
-    /// Invalid or problematic TTL value (e.g. 0).
+    /// Highest TTL of a signature whose systems use a random one (`64-`).
     Bad(u8),
 }
 

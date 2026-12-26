@@ -11,7 +11,8 @@ pub fn observed_ttl(ttl: &Ttl) -> u8 {
     }
 }
 
-/// Hop guess when there is no usable signature TTL.
+/// Hops from the next common initial TTL (32, 64, 128 or 255), as p0f's `guess_dist`. For when there
+/// is no usable signature TTL.
 pub fn guess_distance(ttl: u8) -> u8 {
     if ttl > 128 {
         255u8.saturating_sub(ttl)
@@ -24,8 +25,8 @@ pub fn guess_distance(ttl: u8) -> u8 {
     }
 }
 
-/// The TTL and its distance to the closest common initial TTL (32, 64, 128 or 255), as p0f prints them:
-/// `57+7`, or `93+?` if it is more than [`MAX_DIST`] hops.
+/// The TTL and its [`guess_distance`], as p0f prints them (`dump_sig`): `57+7`, or `65+?` if it is more
+/// than [`MAX_DIST`] hops.
 #[inline]
 pub fn calculate_ttl(ttl_observed: u8) -> Ttl {
     let distance = guess_distance(ttl_observed);
