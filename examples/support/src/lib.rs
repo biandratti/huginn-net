@@ -283,6 +283,7 @@ pub struct Event {
     to: String,
     signature: String,
     matched: Match,
+    details: String,
     note: Option<String>,
 }
 
@@ -294,6 +295,7 @@ impl Event {
             to: String::new(),
             signature: String::new(),
             matched: Match::None,
+            details: String::new(),
             note: None,
         }
     }
@@ -324,6 +326,19 @@ impl Event {
         self
     }
 
+    /// What the matcher says besides the name: the family of the system, `specific` for an exact match
+    /// with a signature of one product, and the `params` of p0f (`generic`, `fuzzy (...)`...).
+    pub fn details(mut self, family: Option<&str>, specific: bool, params: impl ToString) -> Self {
+        let params = params.to_string();
+        let details = [
+            family,
+            specific.then_some("specific"),
+            Some(params.as_str()).filter(|params| *params != "none"),
+        ];
+        self.details = details.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        self
+    }
+
     pub fn note(mut self, note: impl AsRef<str>) -> Self {
         self.note = Some(note.as_ref().to_string());
         self
@@ -347,6 +362,10 @@ impl Event {
             pad_min(&self.signature, 56),
             paint(self.matched.text(), self.matched.color()),
         );
+        if !self.details.is_empty() {
+            line.push_str("  ");
+            line.push_str(&paint(&format!("[{}]", self.details), "33"));
+        }
         if let Some(note) = &self.note {
             line.push_str("  ");
             line.push_str(&paint(note, "2"));

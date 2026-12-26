@@ -66,14 +66,11 @@ pub struct ObservableTcp {
 
 impl fmt::Display for TcpObservation {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}:{}:", self.version, self.ittl, self.olen)?;
+        // Without the option, p0f writes 0: a `*` is any value in a signature.
+        let mss = self.mss.unwrap_or(0);
+        let wscale = self.wscale.unwrap_or(0);
 
-        match self.mss {
-            Some(mss) => write!(f, "{mss}")?,
-            None => f.write_str("*")?,
-        }
-
-        f.write_str(":")?;
+        write!(f, "{}:{}:{}:{mss}:", self.version, self.ittl, self.olen)?;
 
         match self.window_multiplier() {
             Some(WindowMultiplier { multiple, of_mtu: true }) => write!(f, "mtu*{multiple}")?,
@@ -81,14 +78,7 @@ impl fmt::Display for TcpObservation {
             None => write!(f, "{}", self.wsize)?,
         }
 
-        f.write_str(",")?;
-
-        match self.wscale {
-            Some(scale) => write!(f, "{scale}")?,
-            None => f.write_str("*")?,
-        }
-
-        f.write_str(":")?;
+        write!(f, ",{wscale}:")?;
 
         for (i, o) in self.olayout.iter().enumerate() {
             if i > 0 {

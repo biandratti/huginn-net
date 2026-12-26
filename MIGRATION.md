@@ -116,6 +116,7 @@ Only if you call these directly:
 | `UptimeTracker`, `Connection`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved`; `process::flow_state` | removed: `process_ipv4_packet` and `process_ipv6_packet` give the uptime, and `ConnectionTracker` keeps what it needs |
 | `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f; `malformed` is still `true`. Also `true` if an option declares a wrong length |
 | `Ttl::Value(ttl)` and `Ttl::Bad(0)` in `ittl` of an observed packet | match `Ttl::Guess(ttl)` when there is no distance (`65+?`), and `Ttl::Distance(ttl, hops)` up to 35 hops, not 30. `ttl::observed_ttl(&ittl)` gives the TTL of any of them |
+| a TCP signature as text with `*` when the packet has no MSS or window scale option, such as `mss*44,*` | `0`, as in p0f: `mss*44,0`. `mss` and `wscale` of `TcpObservation` are still `None` |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |

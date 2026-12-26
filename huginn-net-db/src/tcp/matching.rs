@@ -18,14 +18,23 @@ pub(crate) fn olen_matches(observed: &TcpObservation, signature: &tcp::Signature
 
 /// A signature-specified `mss` is a hard gate in p0f: only `mss == *`
 /// (wildcard, `None` here) tolerates any observed value.
+///
+/// Without the option the value is 0, as in p0f (`pk.mss = 0` in `process.c`), and the signatures
+/// are written that way.
 pub(crate) fn mss_matches(observed: &TcpObservation, signature: &tcp::Signature) -> bool {
-    signature.mss.is_none() || observed.mss == signature.mss
+    signature
+        .mss
+        .is_none_or(|mss| observed.mss.unwrap_or(0) == mss)
 }
 
 /// A signature-specified `wscale` is a hard gate in p0f: only `wscale == *`
 /// (wildcard, `None` here) tolerates any observed value.
+///
+/// Without the option the value is 0, as for the MSS.
 pub(crate) fn wscale_matches(observed: &TcpObservation, signature: &tcp::Signature) -> bool {
-    signature.wscale.is_none() || observed.wscale == signature.wscale
+    signature
+        .wscale
+        .is_none_or(|wscale| observed.wscale.unwrap_or(0) == wscale)
 }
 
 pub(crate) fn olayout_matches(observed: &TcpObservation, signature: &tcp::Signature) -> bool {

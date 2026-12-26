@@ -315,6 +315,8 @@ on purpose:
 | SYN of NMap | no MTU | MTU |
 | MTU above 65535 | reported | not reported |
 | TCP options | stops after 24 and reports the quirk `bad`; `opt+` skips the last byte | all are read; `opt+` counts the last byte too |
+| Signature for IPv4 only (`4:...`) | also matched with IPv6 packets | only with IPv4 packets, as the format says |
+| Quirk `ack+` | checks one bit of the number, so some are missed | any number that is not 0 |
 | Connections older than 30 seconds | looked for every 50 packets | no longer followed after exactly 30 seconds |
 
 The uptime of a connection that ends right after its handshake is sometimes

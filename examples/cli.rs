@@ -195,6 +195,17 @@ fn print_human(output: &FingerprintResult) {
                     .as_ref()
                     .map(|os| (os.name.as_str(), os.variant.as_deref())),
             ))
+            .details(
+                syn.os_matched
+                    .os
+                    .as_ref()
+                    .and_then(|os| os.family.as_deref()),
+                matches!(
+                    syn.os_matched.quality,
+                    huginn_net::TcpMatchQuality::Matched(huginn_net::TcpMatchRank::Specific)
+                ),
+                syn.os_matched.params(),
+            )
             .emit();
     }
     #[cfg(feature = "tcp-syn-ack")]
@@ -214,6 +225,18 @@ fn print_human(output: &FingerprintResult) {
                     .as_ref()
                     .map(|os| (os.name.as_str(), os.variant.as_deref())),
             ))
+            .details(
+                syn_ack
+                    .os_matched
+                    .os
+                    .as_ref()
+                    .and_then(|os| os.family.as_deref()),
+                matches!(
+                    syn_ack.os_matched.quality,
+                    huginn_net::TcpMatchQuality::Matched(huginn_net::TcpMatchRank::Specific)
+                ),
+                syn_ack.os_matched.params(),
+            )
             .emit();
     }
     #[cfg(feature = "tcp-mtu")]
@@ -247,6 +270,18 @@ fn print_human(output: &FingerprintResult) {
             .matched(support::product(request.browser_matched.browser.as_ref().map(|browser| {
                 (browser.name.as_str(), browser.family.as_deref(), browser.variant.as_deref())
             })))
+            .details(
+                request
+                    .browser_matched
+                    .browser
+                    .as_ref()
+                    .and_then(|found| found.family.as_deref()),
+                matches!(
+                    request.browser_matched.quality,
+                    huginn_net::HttpMatchQuality::Matched(huginn_net::HttpMatchRank::Specific)
+                ),
+                &request.params,
+            )
             .note_opt(request.lang.as_deref())
             .emit();
     }
@@ -265,6 +300,18 @@ fn print_human(output: &FingerprintResult) {
                     (server.name.as_str(), server.family.as_deref(), server.variant.as_deref())
                 },
             )))
+            .details(
+                response
+                    .web_server_matched
+                    .web_server
+                    .as_ref()
+                    .and_then(|found| found.family.as_deref()),
+                matches!(
+                    response.web_server_matched.quality,
+                    huginn_net::HttpMatchQuality::Matched(huginn_net::HttpMatchRank::Specific)
+                ),
+                &response.params,
+            )
             .emit();
     }
     if let Some(tls) = &output.tls_client {

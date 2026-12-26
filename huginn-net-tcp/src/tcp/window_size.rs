@@ -37,6 +37,8 @@ pub fn detect_win_multi(
     let ipv6 = version == IpVersion::V6;
     let only_if = |applies: bool, divisor: u16| if applies { divisor } else { 0 };
     let peer = peer_mss.filter(|&mss| mss != 0);
+    // An MTU that does not fit in 16 bits is larger than any window, so it cannot divide it.
+    let mtu = |header: u16| mss.checked_add(header).unwrap_or(0);
 
     let divisors = [
         (mss, false),
@@ -45,9 +47,9 @@ pub fn detect_win_multi(
         (ETH_MTU.saturating_sub(MIN_TCP4 + TS_SIZE), false),
         (only_if(ipv6, ETH_MTU.saturating_sub(MIN_TCP6)), false),
         (only_if(ipv6, ETH_MTU.saturating_sub(MIN_TCP6 + TS_SIZE)), false),
-        (mss.saturating_add(MIN_TCP4), true),
-        (mss.saturating_add(tot_hdr), true),
-        (only_if(ipv6, mss.saturating_add(MIN_TCP6)), true),
+        (mtu(MIN_TCP4), true),
+        (mtu(tot_hdr), true),
+        (only_if(ipv6, mtu(MIN_TCP6)), true),
         (ETH_MTU, true),
         (peer.unwrap_or(0), false),
         (peer.map(|m| m.saturating_sub(TS_SIZE)).unwrap_or(0), false),

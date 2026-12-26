@@ -171,3 +171,33 @@ fn unknown_request_signature_does_not_match() {
         "expected no match for synthetic signature: {raw}, got {result:?}"
     );
 }
+
+/// The signatures have a 0 for an option that is not sent, as p0f reads it.
+#[test]
+fn packet_without_window_scale_matches_its_own_signature() {
+    let db = match TcpDatabase::load_default() {
+        Ok(db) => db,
+        Err(e) => panic!("Failed to load default database: {e}"),
+    };
+    let flavor = |raw: &str, change: fn(&mut TcpObservation)| {
+        let sig: Signature = match raw.parse() {
+            Ok(sig) => sig,
+            Err(e) => panic!("Failed to parse signature {raw}: {e}"),
+        };
+        let mut observed = observation_from_signature(&sig);
+        change(&mut observed);
+        db.tcp_request.find_best_match(&observed).map(|found| {
+            let flavor = found.label.flavor.clone().unwrap_or_default();
+            (found.label.name.clone(), flavor, found.rank)
+        })
+    };
+
+    let xp = "4:128:0:1460:16384,0:mss,nop,nop,sok:df,id+:0";
+    let expected = Some(("Windows".to_owned(), "XP".to_owned(), MatchRank::Specific));
+    assert_eq!(flavor(xp, |packet| packet.wscale = None), expected);
+    assert_eq!(flavor(xp, |packet| packet.wscale = Some(0)), expected);
+
+    let nmap = "4:64:0:0:4,10:sok,ts,ws,eol+0:ack+:0";
+    let expected = Some(("NMap".to_owned(), "OS detection".to_owned(), MatchRank::Specific));
+    assert_eq!(flavor(nmap, |packet| packet.mss = None), expected);
+}
