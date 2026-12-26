@@ -71,7 +71,7 @@ pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseEr
     Err(DatabaseError::Parse(format!("{reason}: {value}")))
 }
 
-pub(super) fn parse_tcp_signature(input: &str) -> IResult<&str, TcpSignature> {
+fn parse_tcp_signature(input: &str) -> IResult<&str, TcpSignature> {
     let (
         input,
         (version, _, ittl, _, olen, _, mss, _, wsize, _, wscale, _, olayout, _, quirks, _, pclass),

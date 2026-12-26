@@ -73,7 +73,7 @@ pub(super) fn parse_database_sig(value: &str) -> Result<HttpSignature, DatabaseE
     Err(DatabaseError::Parse(format!("{reason}: {value}")))
 }
 
-pub(super) fn parse_http_signature(input: &str) -> IResult<&str, HttpSignature> {
+fn parse_http_signature(input: &str) -> IResult<&str, HttpSignature> {
     let (input, (version, _, horder, _, habsent, _, expsw)) = (
         parse_http_version,
         tag(":"),
