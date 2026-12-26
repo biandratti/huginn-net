@@ -82,6 +82,9 @@ let analyzer = HuginnNetTcp::new(1000).with_matcher(matcher);
 # Ok::<_, Box<dyn std::error::Error>>(())
 ```
 
+To use a `p0f.fp` of your own, parse its text: `text.parse::<TcpDatabase>()?`. A line that cannot be
+read is an error with its number, as in p0f.
+
 ## Reading match results
 
 The matcher either returns a label or nothing. When it returns one,

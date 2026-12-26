@@ -185,6 +185,20 @@ fn print_http(output: &HttpAnalysisResult) {
             .matched(support::product(request.browser_matched.browser.as_ref().map(|browser| {
                 (browser.name.as_str(), browser.family.as_deref(), browser.variant.as_deref())
             })))
+            .details(
+                request
+                    .browser_matched
+                    .browser
+                    .as_ref()
+                    .and_then(|found| found.family.as_deref()),
+                matches!(
+                    request.browser_matched.quality,
+                    huginn_net_http::output::MatchQuality::Matched(
+                        huginn_net_http::output::MatchRank::Specific
+                    )
+                ),
+                &request.params,
+            )
             .note_opt(request.lang.as_deref())
             .emit();
     }
@@ -203,6 +217,20 @@ fn print_http(output: &HttpAnalysisResult) {
                     (server.name.as_str(), server.family.as_deref(), server.variant.as_deref())
                 },
             )))
+            .details(
+                response
+                    .web_server_matched
+                    .web_server
+                    .as_ref()
+                    .and_then(|found| found.family.as_deref()),
+                matches!(
+                    response.web_server_matched.quality,
+                    huginn_net_http::output::MatchQuality::Matched(
+                        huginn_net_http::output::MatchRank::Specific
+                    )
+                ),
+                &response.params,
+            )
             .emit();
     }
 }

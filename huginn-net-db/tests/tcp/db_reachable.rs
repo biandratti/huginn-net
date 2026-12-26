@@ -1,5 +1,5 @@
 use huginn_net_db::database::Label;
-use huginn_net_db::tcp::{IpVersion, PayloadSize, Signature, Ttl, WindowSize};
+use huginn_net_db::tcp::{IpVersion, PayloadSize, Quirk, Signature, TcpOption, Ttl, WindowSize};
 use huginn_net_db::{TcpDatabase, TcpSignatureMatcher};
 use huginn_net_tcp::ObservableTcp;
 use huginn_net_tcp::matcher_api::TcpMatcher;
@@ -11,7 +11,8 @@ const TYPICAL_MSS: u16 = 1460;
 const TYPICAL_TOT_HDR: u16 = 60;
 
 /// Turns a signature into the observation a host matching it would produce,
-/// resolving every wildcard into one concrete value a packet could carry.
+/// resolving every wildcard into one concrete value a packet could carry. Without the option in the
+/// layout there is no value, as in a real packet.
 fn replay(sig: &Signature) -> ObservableTcp {
     let mss = sig.mss.unwrap_or(TYPICAL_MSS);
     let wsize = match sig.wsize {
@@ -33,10 +34,17 @@ fn replay(sig: &Signature) -> ObservableTcp {
             },
             ittl: observed_ttl(&sig.ittl),
             olen: sig.olen,
-            mss: Some(mss),
+            mss: sig.olayout.contains(&TcpOption::Mss).then_some(mss),
             wsize,
             tot_hdr: TYPICAL_TOT_HDR,
-            wscale: Some(sig.wscale.unwrap_or(0)),
+            wscale: sig
+                .olayout
+                .contains(&TcpOption::Ws)
+                .then_some(sig.wscale.unwrap_or(0)),
+            timestamp: sig
+                .olayout
+                .contains(&TcpOption::TS)
+                .then_some(u32::from(!sig.quirks.contains(Quirk::OwnTimestampZero))),
             olayout: sig.olayout.clone(),
             quirks: sig.quirks,
             pclass: if sig.pclass == PayloadSize::Any {

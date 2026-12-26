@@ -28,6 +28,7 @@ fn observed(
             wsize: window,
             tot_hdr,
             wscale,
+            timestamp: olayout.contains(&TcpOption::TS).then_some(1),
             olayout,
             quirks,
             pclass: PayloadSize::Zero,

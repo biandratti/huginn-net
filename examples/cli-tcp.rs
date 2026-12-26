@@ -216,6 +216,19 @@ fn print_tcp(output: &TcpAnalysisResult) {
                     .as_ref()
                     .map(|os| (os.name.as_str(), os.variant.as_deref())),
             ))
+            .details(
+                syn.os_matched
+                    .os
+                    .as_ref()
+                    .and_then(|os| os.family.as_deref()),
+                matches!(
+                    syn.os_matched.quality,
+                    huginn_net_tcp::output::MatchQuality::Matched(
+                        huginn_net_tcp::output::MatchRank::Specific
+                    )
+                ),
+                syn.os_matched.params(),
+            )
             .emit();
     }
     #[cfg(feature = "syn-ack")]
@@ -235,6 +248,20 @@ fn print_tcp(output: &TcpAnalysisResult) {
                     .as_ref()
                     .map(|os| (os.name.as_str(), os.variant.as_deref())),
             ))
+            .details(
+                syn_ack
+                    .os_matched
+                    .os
+                    .as_ref()
+                    .and_then(|os| os.family.as_deref()),
+                matches!(
+                    syn_ack.os_matched.quality,
+                    huginn_net_tcp::output::MatchQuality::Matched(
+                        huginn_net_tcp::output::MatchRank::Specific
+                    )
+                ),
+                syn_ack.os_matched.params(),
+            )
             .emit();
     }
     #[cfg(feature = "mtu")]

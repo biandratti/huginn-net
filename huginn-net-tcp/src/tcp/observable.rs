@@ -1,5 +1,5 @@
 use super::window_size::{WindowMultiplier, detect_win_multi};
-use super::{IpVersion, PayloadSize, Quirk, QuirkSet, TcpOption, Ttl};
+use super::{IpVersion, PayloadSize, QuirkSet, TcpOption, Ttl};
 use core::fmt;
 use std::fmt::Formatter;
 
@@ -23,6 +23,9 @@ pub struct TcpObservation {
     pub tot_hdr: u16,
     /// Window scaling factor, if specified in TCP options.
     pub wscale: Option<u8>,
+    /// The sender's timestamp, if the packet has the Timestamps option and it is not cut off.
+    /// The last one, if it is repeated.
+    pub timestamp: Option<u32>,
     /// Layout and ordering of TCP options, if any.
     pub olayout: Vec<TcpOption>,
     /// Properties and quirks observed in IP or TCP headers.
@@ -42,15 +45,10 @@ impl TcpObservation {
             self.wsize,
             self.mss,
             self.tot_hdr,
-            self.own_timestamp_is_nonzero(),
+            self.timestamp.is_some_and(|timestamp| timestamp != 0),
             self.version,
             self.peer_mss,
         )
-    }
-
-    /// Timestamp option present and non-zero.
-    fn own_timestamp_is_nonzero(&self) -> bool {
-        self.olayout.contains(&TcpOption::TS) && !self.quirks.contains(Quirk::OwnTimestampZero)
     }
 }
 
@@ -66,14 +64,11 @@ pub struct ObservableTcp {
 
 impl fmt::Display for TcpObservation {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}:{}:", self.version, self.ittl, self.olen)?;
+        // Without the option, p0f writes 0: a `*` is any value in a signature.
+        let mss = self.mss.unwrap_or(0);
+        let wscale = self.wscale.unwrap_or(0);
 
-        match self.mss {
-            Some(mss) => write!(f, "{mss}")?,
-            None => f.write_str("*")?,
-        }
-
-        f.write_str(":")?;
+        write!(f, "{}:{}:{}:{mss}:", self.version, self.ittl, self.olen)?;
 
         match self.window_multiplier() {
             Some(WindowMultiplier { multiple, of_mtu: true }) => write!(f, "mtu*{multiple}")?,
@@ -81,14 +76,7 @@ impl fmt::Display for TcpObservation {
             None => write!(f, "{}", self.wsize)?,
         }
 
-        f.write_str(",")?;
-
-        match self.wscale {
-            Some(scale) => write!(f, "{scale}")?,
-            None => f.write_str("*")?,
-        }
-
-        f.write_str(":")?;
+        write!(f, ",{wscale}:")?;
 
         for (i, o) in self.olayout.iter().enumerate() {
             if i > 0 {

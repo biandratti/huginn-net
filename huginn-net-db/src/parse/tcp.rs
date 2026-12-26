@@ -1,4 +1,5 @@
 use super::common::{impl_from_str, str_parser};
+use crate::error::DatabaseError;
 use crate::tcp::{
     IpVersion, PayloadSize, Quirk, Signature as TcpSignature, TcpOption, Ttl, WindowSize,
 };
@@ -6,7 +7,7 @@ use nom::branch::alt;
 use nom::bytes::complete::tag;
 use nom::character::complete::digit1;
 use nom::combinator::{map, map_res};
-use nom::multi::{separated_list0, separated_list1};
+use nom::multi::separated_list0;
 use nom::sequence::{preceded, separated_pair, terminated};
 use nom::{IResult, Parser};
 
@@ -18,7 +19,59 @@ str_parser!(parse_tcp_option_str, TcpOption, parse_tcp_option);
 str_parser!(parse_quirk_str, Quirk, parse_quirk);
 str_parser!(parse_payload_size_str, PayloadSize, parse_payload_size);
 
-pub(super) fn parse_tcp_signature(input: &str) -> IResult<&str, TcpSignature> {
+/// The value of a `sig` in `[mtu]`.
+pub(super) fn parse_mtu(value: &str) -> Result<u16, DatabaseError> {
+    match value.parse() {
+        Ok(0) => Err(DatabaseError::Parse("the MTU cannot be 0".to_string())),
+        Ok(mtu) => Ok(mtu),
+        Err(err) => Err(DatabaseError::Parse(format!("fail to parse MTU: {value}, {err}"))),
+    }
+}
+
+/// The value of a `sig` in `[tcp:request]` or `[tcp:response]`.
+///
+/// # Errors
+/// If it cannot be read, or if p0f does not accept it either (`tcp_register_sig`).
+pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseError> {
+    let sig: TcpSignature = value.parse()?;
+    let valid_ttl = match sig.ittl {
+        Ttl::Value(ttl) | Ttl::Bad(ttl) => ttl > 0,
+        Ttl::Distance(ttl, distance) => ttl > 0 && ttl.checked_add(distance).is_some(),
+        // Only observed packets have it.
+        Ttl::Guess(_) => false,
+    };
+    let valid_window = match sig.wsize {
+        WindowSize::Mod(divisor) => divisor > 1,
+        WindowSize::Mss(times) | WindowSize::Mtu(times) => times > 0,
+        WindowSize::Value(_) | WindowSize::Any => true,
+    };
+    let eol = sig
+        .olayout
+        .iter()
+        .position(|option| matches!(option, TcpOption::Eol(_)));
+    let other_version: &[Quirk] = match sig.version {
+        IpVersion::V4 => &[Quirk::FlowID],
+        IpVersion::V6 => &[Quirk::Df, Quirk::NonZeroID, Quirk::ZeroID, Quirk::MustBeZero],
+        IpVersion::Any => &[],
+    };
+    let reason = if !valid_ttl {
+        "initial TTL out of range"
+    } else if !valid_window {
+        "window size out of range"
+    } else if eol.is_some_and(|eol| eol.saturating_add(1) != sig.olayout.len()) {
+        "`eol` must be the last option"
+    } else if other_version
+        .iter()
+        .any(|quirk| sig.quirks.contains(*quirk))
+    {
+        "a quirk of the other IP version"
+    } else {
+        return Ok(sig);
+    };
+    Err(DatabaseError::Parse(format!("{reason}: {value}")))
+}
+
+fn parse_tcp_signature(input: &str) -> IResult<&str, TcpSignature> {
     let (
         input,
         (version, _, ittl, _, olen, _, mss, _, wsize, _, wscale, _, olayout, _, quirks, _, pclass),
@@ -35,7 +88,7 @@ pub(super) fn parse_tcp_signature(input: &str) -> IResult<&str, TcpSignature> {
         tag(","),
         alt((tag("*").map(|_| None), map_res(digit1, |s: &str| s.parse::<u8>().map(Some)))), // wscale
         tag(":"),
-        separated_list1(tag(","), parse_tcp_option),
+        separated_list0(tag(","), parse_tcp_option),
         tag(":"),
         map(separated_list0(tag(","), parse_quirk), |q| q.into_iter().collect()),
         tag(":"),
@@ -98,8 +151,7 @@ fn parse_tcp_option(input: &str) -> IResult<&str, TcpOption> {
         tag("sok").map(|_| TcpOption::Sok),
         tag("sack").map(|_| TcpOption::Sack),
         tag("ts").map(|_| TcpOption::TS),
-        preceded(tag("?"), map(digit1, |s: &str| s.parse::<u8>().unwrap_or(0)))
-            .map(TcpOption::Unknown),
+        map_res(preceded(tag("?"), digit1), |s: &str| s.parse::<u8>().map(TcpOption::Unknown)),
     ))
     .parse(input)
 }

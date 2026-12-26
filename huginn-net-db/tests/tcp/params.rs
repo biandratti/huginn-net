@@ -20,6 +20,7 @@ fn observation(ittl: Ttl, tos: u8) -> TcpObservation {
         wsize: 65535,
         tot_hdr: 40,
         wscale: Some(6),
+        timestamp: None,
         olayout: Vec::new(),
         quirks: QuirkSet::EMPTY,
         pclass: PayloadSize::Zero,
@@ -105,4 +106,32 @@ fn unmatched_params_can_still_report_tos_and_excess_dist() {
     assert!(params.contains("tos:0x10"), "{params}");
     assert_eq!(unmatched.dist, guess_distance(65));
     assert!(unmatched.dist > MAX_TTL_DISTANCE);
+}
+
+/// A TTL only goes down on its way, so there are no hops to count when it is above the signature's.
+#[test]
+fn fuzzy_params_say_why_the_ttl_does_not_fit() {
+    let db = TcpDatabase {
+        classes: vec!["unix".into()],
+        mtu: vec![],
+        tcp_request: FingerprintCollection::new(vec![(
+            label("Fuzzy"),
+            vec![signature(Ttl::Value(64))],
+        )]),
+        tcp_response: FingerprintCollection::default(),
+    };
+    for (ttl, expected) in [(10, "fuzzy (54 hops)"), (65, "fuzzy (TTL too high)")] {
+        let found = TcpSignatureMatcher::new(&db)
+            .match_tcp_request(&observation(Ttl::Value(ttl), 0))
+            .unwrap_or_else(|| panic!("the signature should match TTL {ttl}"));
+        let matched = OSQualityMatched {
+            os: Some(found.os),
+            quality: MatchQuality::Matched(found.rank),
+            dist: found.dist,
+            random_ttl: found.random_ttl,
+            excess_dist: false,
+            tos: 0,
+        };
+        assert_eq!(matched.params(), expected);
+    }
 }

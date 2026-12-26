@@ -5,7 +5,7 @@
 
 use crate::database::{FingerprintCollection, TcpIndexKey};
 use crate::db_matching_trait::DatabaseSignature;
-use crate::tcp::{IpVersion, PayloadSize, Signature, Ttl, WindowSize};
+use crate::tcp::{IpVersion, PayloadSize, Quirk, Signature, TcpOption, Ttl, WindowSize};
 use huginn_net_tcp::observable::TcpObservation;
 use tracing::{debug, info};
 
@@ -71,6 +71,10 @@ fn synthetic_observation(sig: &Signature) -> Option<TcpObservation> {
         wsize,
         tot_hdr,
         wscale: sig.wscale,
+        timestamp: sig
+            .olayout
+            .contains(&TcpOption::TS)
+            .then_some(u32::from(!sig.quirks.contains(Quirk::OwnTimestampZero))),
         olayout: sig.olayout.clone(),
         quirks: sig.quirks,
         pclass,

@@ -111,3 +111,10 @@ fn a_zero_peer_mss_is_ignored() {
         None
     );
 }
+
+/// 65515 + 40 does not fit in 16 bits. Cut to 65535 it would divide the window.
+#[test]
+fn an_mtu_larger_than_any_window_is_not_a_divisor() {
+    assert_eq!(multi(65535, 65515), None);
+    assert_eq!(multi(65535, 65495), Some(WindowMultiplier { multiple: 1, of_mtu: true }));
+}

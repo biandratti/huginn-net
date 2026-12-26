@@ -192,38 +192,44 @@ static LANGUAGES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
     ])
 });
 
+/// The language with the highest weight of an `Accept-Language` header, the first one if several have
+/// it. `None` if that language is not a known one: the next one is not the preferred language.
+///
+/// A language that the client does not accept (`q=0`), or whose weight is not a number from 0 to 1, is
+/// left out (RFC 9110, 12.4.2 and 12.5.4).
 pub fn get_highest_quality_language(accept_language: String) -> Option<String> {
-    accept_language
-        .split(',')
-        .enumerate()
-        .filter_map(|(index, part)| {
-            let mut lang_and_quality = part.split(';');
-            let full_language = lang_and_quality.next()?.trim();
+    let mut preferred: Option<(f32, &str)> = None;
+    for part in accept_language.split(',') {
+        let (range, weight) = match part.split_once(';') {
+            Some((range, weight)) => (range.trim(), parse_weight(weight)),
+            // "If no "q" parameter is present, the default weight is 1."
+            None => (part.trim(), Some(1.0)),
+        };
+        let Some(weight) = weight.filter(|weight| *weight > 0.0) else {
+            continue;
+        };
+        // Empty elements of a list are ignored (RFC 9110, 5.6.1.2).
+        if !range.is_empty() && preferred.is_none_or(|(highest, _)| weight > highest) {
+            preferred = Some((weight, range));
+        }
+    }
+    let (_, range) = preferred?;
+    let language = range
+        .split_once('-')
+        .map_or(range, |(language, _)| language);
+    LANGUAGES
+        .get(language.to_ascii_lowercase().as_str())
+        .map(|name| name.to_string())
+}
 
-            // Skip empty language parts (malformed entries like ",," or ";q=0.5")
-            if full_language.is_empty() {
-                return None;
-            }
-
-            let language = full_language.split('-').next().unwrap_or("");
-            let quality: f32 = lang_and_quality
-                .next()
-                .and_then(|q| q.trim_start_matches("q=").parse::<f32>().ok())
-                .unwrap_or(1.0);
-
-            LANGUAGES
-                .get(language)
-                .map(|lang_name| (quality, index, (*lang_name).to_string()))
-        })
-        .max_by(|a, b| {
-            // First compare by quality (higher is better)
-            match a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal) {
-                std::cmp::Ordering::Equal => {
-                    // In case of tie, prefer earlier index (lower is better)
-                    b.1.cmp(&a.1) // Reverse order for index (earlier = smaller index)
-                }
-                other => other,
-            }
-        })
-        .map(|(_, _, language_name)| language_name)
+/// Reads the `q=0.5` after the `;`. There can be spaces around the `;`, and the `q` can be upper case.
+fn parse_weight(weight: &str) -> Option<f32> {
+    let (name, value) = weight.trim().split_once('=')?;
+    if !name.eq_ignore_ascii_case("q") {
+        return None;
+    }
+    value
+        .parse()
+        .ok()
+        .filter(|weight| (0.0..=1.0).contains(weight))
 }

@@ -2,15 +2,19 @@
 
 use crate::database::{Label, Type};
 use nom::branch::alt;
+#[cfg(any(feature = "tcp", feature = "http"))]
+use nom::bytes::complete::take_while1;
 use nom::bytes::complete::{tag, take_until};
 #[cfg(any(feature = "tcp", feature = "http"))]
-use nom::character::complete::alpha1;
-#[cfg(any(feature = "tcp", feature = "http"))]
 use nom::character::complete::{alphanumeric1, space0};
-use nom::combinator::{map, opt, rest};
+#[cfg(any(feature = "tcp", feature = "http"))]
+use nom::combinator::all_consuming;
+use nom::combinator::{map, opt, rest, verify};
 #[cfg(any(feature = "tcp", feature = "http"))]
 use nom::multi::separated_list0;
 use nom::sequence::preceded;
+#[cfg(any(feature = "tcp", feature = "http"))]
+use nom::sequence::separated_pair;
 use nom::{IResult, Parser};
 
 macro_rules! impl_from_str {
@@ -75,36 +79,25 @@ pub(crate) use str_parser;
 impl_from_str!(Label, parse_label);
 impl_from_str!(Type, parse_type);
 
+/// A `name = value` line.
 #[cfg(any(feature = "tcp", feature = "http"))]
 pub(super) fn parse_named_value(input: &str) -> IResult<&str, (&str, &str)> {
-    let (input, (name, _, _, _, value)) =
-        (alphanumeric1, space0, tag("="), space0, rest).parse(input)?;
-    Ok((input, (name, value)))
+    separated_pair(
+        take_while1(|c: char| c.is_ascii_alphabetic() || c == '_'),
+        (space0, tag("="), space0),
+        rest,
+    )
+    .parse(input)
 }
 
+/// The value of `classes`.
 #[cfg(any(feature = "tcp", feature = "http"))]
 pub(super) fn parse_classes(input: &str) -> IResult<&str, Vec<String>> {
-    let (input, (_, _, _, _, classes)) = (
-        tag("classes"),
-        space0,
-        tag("="),
-        space0,
-        separated_list0(tag(","), alphanumeric1),
-    )
-        .parse(input)?;
-
-    let class_vec = classes.into_iter().map(|s| s.to_string()).collect();
-    Ok((input, class_vec))
-}
-
-#[cfg(any(feature = "tcp", feature = "http"))]
-pub(super) fn parse_module(input: &str) -> IResult<&str, (String, Option<String>)> {
-    let (input, (_, module, direction, _)) =
-        (tag("["), alpha1, opt(preceded(tag(":"), alpha1)), tag("]")).parse(input)?;
-    let module_str = module.to_string();
-    let direction_str = direction.map(|s| s.to_string());
-
-    Ok((input, (module_str, direction_str)))
+    all_consuming(separated_list0(
+        tag(","),
+        preceded(space0, alphanumeric1).map(|class: &str| class.to_string()),
+    ))
+    .parse(input)
 }
 
 pub(super) fn parse_label(input: &str) -> IResult<&str, Label> {
@@ -113,7 +106,7 @@ pub(super) fn parse_label(input: &str) -> IResult<&str, Label> {
         tag(":"),
         alt((map(tag("!"), |_| None), map(take_until(":"), |s: &str| Some(s.to_string())))),
         tag(":"),
-        take_until(":"),
+        verify(take_until(":"), |name: &str| !name.is_empty()),
         opt(preceded(tag(":"), rest)),
     )
         .parse(input)?;

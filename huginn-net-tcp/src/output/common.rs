@@ -78,6 +78,9 @@ pub struct FuzzyReason {
     /// one, when that count is too large to be plausible. A packet crossing
     /// more routers than this cannot be told apart from one whose OS simply
     /// uses a different initial TTL.
+    ///
+    /// `Some(0)` when the observed TTL is above the declared one: there are no
+    /// hops to count, because a TTL only goes down on its way.
     pub implausible_hop_distance: Option<u32>,
     /// Quirks the traffic showed that the signature does not declare. Only
     /// `id-` and `ecn` ever appear here; anything else rejects the signature.
@@ -100,7 +103,10 @@ impl fmt::Display for FuzzyReason {
 
         if let Some(hops) = self.implausible_hop_distance {
             separate(f)?;
-            write!(f, "{hops} hops")?;
+            match hops {
+                0 => f.write_str("TTL too high")?,
+                hops => write!(f, "{hops} hops")?,
+            }
         }
         if !self.missing_quirks.is_empty() {
             separate(f)?;

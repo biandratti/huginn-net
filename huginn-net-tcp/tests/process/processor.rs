@@ -211,3 +211,48 @@ fn test_ipv6_syn_behind_an_extension_header_is_ignored() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     assert!(matches!(processor.process(&packet), Ok(Outcome::Nothing)));
 }
+
+/// An IPv4 SYN with a window of 5472, which is 4 * (1380 - 12).
+fn ipv4_syn(options: &[u8]) -> Frame {
+    let tcp_len = options.len().saturating_add(20);
+    let mut packet = vec![0u8; 20];
+    packet[0] = 0x45; // version 4, IHL 5
+    packet[3] = tcp_len.saturating_add(20) as u8;
+    packet[6] = 0x40; // do not fragment
+    packet[8] = 64; // TTL
+    packet[9] = 6; // protocol TCP
+    packet[12..16].copy_from_slice(&[10, 0, 0, 1]);
+    packet[16..20].copy_from_slice(&[192, 0, 2, 1]);
+    packet.extend([0x9c, 0x40, 0x00, 0x50]); // ports 40000 and 80
+    packet.extend([0, 0, 0, 1, 0, 0, 0, 0]); // sequence and acknowledgement
+    packet.extend([((tcp_len / 4) << 4) as u8, 0x02]); // data offset, SYN
+    packet.extend(5472u16.to_be_bytes());
+    packet.extend([0; 4]); // checksum and urgent pointer
+    packet.extend(options);
+    Frame::new(LinkType::RawIp, packet)
+}
+
+/// The window is only compared with the MSS - 12 when the sender's timestamp, the last one of the
+/// packet, was read and is not 0. The signatures are the ones p0f 3.09b prints for these packets.
+#[test]
+fn test_window_of_a_syn_with_an_odd_timestamp() {
+    const MSS: [u8; 4] = [2, 4, 0x05, 0x64]; // 1380
+    const ZERO: [u8; 10] = [8, 10, 0, 0, 0, 0, 0, 0, 0, 0];
+    const NOT_ZERO: [u8; 10] = [8, 10, 0, 0, 0x30, 0x39, 0, 0, 0, 0];
+    let cut = [&MSS[..], &[1, 1], &NOT_ZERO[..6]].concat();
+    let zero_first = [&MSS[..], &ZERO, &NOT_ZERO].concat();
+    let zero_last = [&MSS[..], &NOT_ZERO, &ZERO].concat();
+
+    for (options, expected) in [
+        (cut, "4:64+0:0:1380:5472,0:mss,nop,nop,ts:df,bad:0"),
+        (zero_first, "4:64+0:0:1380:mss*4,0:mss,ts,ts:df,ts1-:0"),
+        (zero_last, "4:64+0:0:1380:5472,0:mss,ts,ts:df,ts1-:0"),
+    ] {
+        let mut processor = TcpPacketProcessor::new(100, None, None);
+        let signature = match processor.process(&ipv4_syn(&options)) {
+            Ok(Outcome::Result(result)) => result.syn.map(|syn| syn.sig.to_string()),
+            _ => None,
+        };
+        assert_eq!(signature.as_deref(), Some(expected));
+    }
+}

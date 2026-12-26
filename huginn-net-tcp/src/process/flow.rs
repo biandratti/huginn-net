@@ -232,6 +232,7 @@ fn tcp_observation(
         wsize: tcp.get_window(),
         tot_hdr,
         wscale: options.wscale,
+        timestamp: options.timestamp,
         olayout: options.olayout,
         quirks,
         pclass: if tcp.payload().is_empty() {
