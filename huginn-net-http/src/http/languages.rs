@@ -193,7 +193,7 @@ static LANGUAGES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
 });
 
 /// The language with the highest weight of an `Accept-Language` header, the first one if several have
-/// it. `None` if no language of the header is known.
+/// it. `None` if that language is not a known one: the next one is not the preferred language.
 ///
 /// A language that the client does not accept (`q=0`), or whose weight is not a number from 0 to 1, is
 /// left out (RFC 9110, 12.4.2 and 12.5.4).
@@ -201,25 +201,25 @@ pub fn get_highest_quality_language(accept_language: String) -> Option<String> {
     let mut preferred: Option<(f32, &str)> = None;
     for part in accept_language.split(',') {
         let (range, weight) = match part.split_once(';') {
-            Some((range, weight)) => (range, parse_weight(weight)),
+            Some((range, weight)) => (range.trim(), parse_weight(weight)),
             // "If no "q" parameter is present, the default weight is 1."
-            None => (part, Some(1.0)),
+            None => (part.trim(), Some(1.0)),
         };
         let Some(weight) = weight.filter(|weight| *weight > 0.0) else {
             continue;
         };
-        let range = range.trim();
-        let language = range
-            .split_once('-')
-            .map_or(range, |(language, _)| language);
-        let Some(name) = LANGUAGES.get(language.to_ascii_lowercase().as_str()) else {
-            continue;
-        };
-        if preferred.is_none_or(|(highest, _)| weight > highest) {
-            preferred = Some((weight, name));
+        // Empty elements of a list are ignored (RFC 9110, 5.6.1.2).
+        if !range.is_empty() && preferred.is_none_or(|(highest, _)| weight > highest) {
+            preferred = Some((weight, range));
         }
     }
-    preferred.map(|(_, name)| name.to_string())
+    let (_, range) = preferred?;
+    let language = range
+        .split_once('-')
+        .map_or(range, |(language, _)| language);
+    LANGUAGES
+        .get(language.to_ascii_lowercase().as_str())
+        .map(|name| name.to_string())
 }
 
 /// Reads the `q=0.5` after the `;`. There can be spaces around the `;`, and the `q` can be upper case.

@@ -99,3 +99,17 @@ fn test_broken_weight_leaves_its_language_out() {
 fn test_case_of_the_language() {
     assert_eq!(language("ES-es,en;q=0.9").as_deref(), Some("Spanish"));
 }
+
+/// As in p0f: English is not the preferred language of a client that asks for Filipino first.
+#[test]
+fn test_unknown_preferred_language_does_not_give_the_next_one() {
+    assert_eq!(language("fil-PH,fil;q=0.9,en;q=0.8"), None);
+    assert_eq!(language("*,en;q=0.5"), None);
+    assert_eq!(language("en,fil;q=0.9,*;q=0.5").as_deref(), Some("English"));
+}
+
+/// RFC 9110 (5.6.1.2): empty elements of a list are ignored.
+#[test]
+fn test_empty_elements_are_ignored() {
+    assert_eq!(language(", ,es;q=0.5,").as_deref(), Some("Spanish"));
+}
