@@ -370,6 +370,22 @@ fn test_names_that_are_not_utf8_are_reported() {
     assert!(signature.generate_ja4().ja4_a.starts_with("t12d"));
 }
 
+/// Any record version `03xx` is TLS (RFC 5246, E.1), and it does not change the JA4. tshark reads only
+/// up to `0304`.
+#[test]
+fn test_every_record_version_is_read() {
+    let mut record = with_alpn(alpn(&[b"h2"]));
+    let expected = ja4(&record);
+    for minor in 0..=u8::MAX {
+        record[2] = minor;
+        assert_eq!(Flow::new().ja4(&record), expected, "version 03{minor:02x}");
+    }
+    for major in [0, 2, 4, 0xff] {
+        record[1] = major;
+        assert!(matches!(Flow::new().feed(&record), Ok(None)), "version {major:02x}ff");
+    }
+}
+
 /// The message of `record` in several records, cut at every place of `cuts`.
 fn split_records(record: &[u8], cuts: &[usize]) -> Vec<Vec<u8>> {
     let message = &record[RECORD_HEADER..];

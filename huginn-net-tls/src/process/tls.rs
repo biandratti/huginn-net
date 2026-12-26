@@ -93,10 +93,13 @@ pub fn is_tls_traffic(payload: &[u8]) -> bool {
     parse_tls_record_header(payload).is_ok_and(|(_, header)| is_handshake_record(&header))
 }
 
-/// Whether `header` is of a handshake record, SSL 3.0 to TLS 1.3.
+/// Whether `header` is of a handshake record.
+///
+/// Any version `03xx` is TLS: a server must accept all of them in a ClientHello (RFC 5246, E.1), and
+/// TLS 1.3 ignores the field (RFC 9846, 5.1). The `03` tells TLS from other protocols.
 #[inline]
 pub(super) fn is_handshake_record(header: &TlsRecordHeader) -> bool {
-    header.record_type == TlsRecordType::Handshake && (0x0300..=0x0304).contains(&header.version.0)
+    header.record_type == TlsRecordType::Handshake && header.version.0 >> 8 == 3
 }
 
 /// Parse TLS ClientHello from raw bytes, in one TLS record or split over several

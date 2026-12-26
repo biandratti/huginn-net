@@ -370,14 +370,14 @@ fn test_extension_parsing_edge_cases() {
     );
 }
 
-/// Handshake records only, from SSL 3.0 to TLS 1.3, with their 5-byte header complete.
+/// Handshake records only, of any version `03xx` (RFC 5246, E.1), with their 5-byte header complete.
 #[test]
 fn test_tls_detection_reads_the_record_type_and_version() {
     for record_type in 0..=255u8 {
-        for version in 0x02fe..=0x0306u16 {
+        for version in 0x02fe..=0x0401u16 {
             let [major, minor] = version.to_be_bytes();
             let header = [record_type, major, minor, 0x00, 0x05];
-            let expected = record_type == 0x16 && (0x0300..=0x0304).contains(&version);
+            let expected = record_type == 0x16 && major == 3;
             assert_eq!(is_tls_traffic(&header), expected, "{header:02x?}");
             assert!(!is_tls_traffic(&header[..4]), "{header:02x?} without its last byte");
         }
