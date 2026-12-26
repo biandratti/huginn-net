@@ -2,7 +2,8 @@
 
 use super::{LONG, assert_accounted, assert_invalid_input, counts, parallel};
 use crate::cases::support::{
-    ERROR, FILTERED, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet, source,
+    ERROR, EVICTED, FILTERED, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet,
+    source,
 };
 use crate::lib::shared::link::Frame;
 use crate::lib::shared::pool::run;
@@ -79,6 +80,33 @@ fn test_parallel_run_processes_every_packet() {
         assert_eq!(counts(&w.results), vec![("a", 200), ("b", 100)], "worker {}", w.id);
     }
     assert_eq!(rx.try_iter().count(), 400);
+}
+
+#[test]
+fn test_evicted_connections_are_counted() {
+    for parallel_config in [None, Some(parallel(2, 1000))] {
+        let (tx, _rx) = mpsc::channel();
+        let counters = Counters::for_processor::<TestProcessor>(parallel_config.as_ref());
+        let packets =
+            vec![packet(0, EVICTED), packet(1, EVICTED), packet(1, NOTHING), packet(1, EVICTED)];
+        run(
+            source(packets),
+            None,
+            &shutdown(LONG),
+            parallel_config.as_ref(),
+            TestProcessor::new,
+            &tx,
+            &counters,
+        )
+        .unwrap_or_else(|e| panic!("run failed: {e}"));
+
+        let stats = counters.snapshot();
+        assert_eq!((stats.processed, stats.errors, stats.evicted), (4, 0, 9));
+        if let Some(pool) = &stats.pool {
+            let evicted: Vec<_> = pool.workers.iter().map(|w| w.evicted).collect();
+            assert_eq!(evicted, [3, 6]);
+        }
+    }
 }
 
 /// Ignored packets are counted the same in both modes, and never reach a worker.

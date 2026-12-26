@@ -6,7 +6,6 @@ pub mod observed_os;
 use matchers::HttpRequestMatchResult;
 #[cfg(feature = "http-p0f-response")]
 use matchers::HttpResponseMatchResult;
-use matchers::cache_sizes;
 
 use crate::error::HuginnNetError;
 use crate::output::FingerprintResult;
@@ -33,6 +32,7 @@ use huginn_net_tcp::output::UptimeOutput;
 use huginn_net_tls::output::TlsClientOutput;
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -48,7 +48,7 @@ pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
 use huginn_net_tcp::shared::link::{Frame, LinkType, LiveCapture, is_tcp};
 use huginn_net_tcp::shared::shutdown::{Next, run_capture};
-use huginn_net_tcp::{FilterConfig, ShutdownConfig};
+use huginn_net_tcp::{FilterConfig, InvalidConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
 
 /// Configuration for protocol analysis
@@ -144,7 +144,7 @@ pub struct HuginnNet<'a> {
     #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
     observed_os: observed_os::ObservedOsCache,
     pub(crate) config: AnalysisConfig,
-    max_connections: usize,
+    max_connections: NonZeroUsize,
     filter_config: Option<FilterConfig>,
     shutdown_config: ShutdownConfig,
     counters: ProtocolCounters,
@@ -167,7 +167,7 @@ impl<'a> HuginnNet<'a> {
     /// A new `HuginnNet` instance initialized with the given database, max connections, and configuration.
     ///
     /// # Errors
-    /// Returns `HuginnNetError::MissConfiguration` if `matcher_enabled` is true but no database is provided.
+    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero, or if `matcher_enabled` is true but no database is provided.
     ///
     /// Available only with the `db` feature (enabled by default). Without
     /// `db`, use `HuginnNet::new_observable` for an observation-only
@@ -178,6 +178,9 @@ impl<'a> HuginnNet<'a> {
         max_connections: usize,
         config: Option<AnalysisConfig>,
     ) -> Result<Self, HuginnNetError> {
+        let max_connections = NonZeroUsize::new(max_connections).ok_or_else(|| {
+            HuginnNetError::MissConfiguration(InvalidConfig::ZeroMaxConnections.to_string())
+        })?;
         let config = config.unwrap_or_default();
 
         if config.matcher_enabled
@@ -201,18 +204,15 @@ impl<'a> HuginnNet<'a> {
             None
         };
 
-        let (connection_tracker_size, http_flows_size, tls_flows_size) =
-            cache_sizes(&config, max_connections);
-
         Ok(Self {
             tcp_matcher,
             http_matcher,
-            connection_tracker: ConnectionTracker::new(connection_tracker_size),
-            http_flows: HttpFlows::new(http_flows_size),
-            tls_flows: huginn_net_tls::TlsFlows::new(tls_flows_size),
+            connection_tracker: ConnectionTracker::new(max_connections.get()),
+            http_flows: HttpFlows::new(max_connections.get()),
+            tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
             #[cfg(all(feature = "tcp-syn", feature = "http-p0f-request"))]
-            observed_os: observed_os::ObservedOsCache::new(connection_tracker_size),
+            observed_os: observed_os::ObservedOsCache::new(max_connections.get()),
             counters: ProtocolCounters::new(&config),
             config,
             max_connections,
@@ -232,19 +232,22 @@ impl<'a> HuginnNet<'a> {
     ///
     /// Available only without the `db` feature. With `db`, use
     /// [`HuginnNet::new`] and pass `None` as the database to disable matching.
+    ///
+    /// # Errors
+    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero.
     #[cfg(not(feature = "db"))]
     pub fn new_observable(
         max_connections: usize,
         config: Option<AnalysisConfig>,
     ) -> Result<Self, HuginnNetError> {
+        let max_connections = NonZeroUsize::new(max_connections).ok_or_else(|| {
+            HuginnNetError::MissConfiguration(InvalidConfig::ZeroMaxConnections.to_string())
+        })?;
         let config = config.unwrap_or_default();
-        let (connection_tracker_size, http_flows_size, tls_flows_size) =
-            cache_sizes(&config, max_connections);
-
         Ok(Self {
-            connection_tracker: ConnectionTracker::new(connection_tracker_size),
-            http_flows: HttpFlows::new(http_flows_size),
-            tls_flows: huginn_net_tls::TlsFlows::new(tls_flows_size),
+            connection_tracker: ConnectionTracker::new(max_connections.get()),
+            http_flows: HttpFlows::new(max_connections.get()),
+            tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
             counters: ProtocolCounters::new(&config),
             config,
@@ -285,14 +288,13 @@ impl<'a> HuginnNet<'a> {
 
     /// Each run starts with empty flow state, as in the protocol crates.
     fn clear_flows(&mut self) {
-        let (connection_tracker_size, http_flows_size, tls_flows_size) =
-            cache_sizes(&self.config, self.max_connections);
-        self.connection_tracker = ConnectionTracker::new(connection_tracker_size);
-        self.http_flows = HttpFlows::new(http_flows_size);
-        self.tls_flows = huginn_net_tls::TlsFlows::new(tls_flows_size);
+        let max_connections = self.max_connections.get();
+        self.connection_tracker = ConnectionTracker::new(max_connections);
+        self.http_flows = HttpFlows::new(max_connections);
+        self.tls_flows = huginn_net_tls::TlsFlows::new(max_connections);
         #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
         {
-            self.observed_os = observed_os::ObservedOsCache::new(connection_tracker_size);
+            self.observed_os = observed_os::ObservedOsCache::new(max_connections);
         }
     }
 
@@ -319,11 +321,17 @@ impl<'a> HuginnNet<'a> {
                     return true;
                 }
             }
-            match self.fingerprint(CapturedPacket {
+            let fingerprint = self.fingerprint(CapturedPacket {
                 data: &packet.data,
                 link: packet.link,
                 received: packet.received,
-            }) {
+            });
+            self.counters.evicted(
+                self.connection_tracker.take_evicted(),
+                self.http_flows.take_evicted(),
+                self.tls_flows.take_evicted(),
+            );
+            match fingerprint {
                 Ok((result, errors)) => {
                     self.counters.protocol_errors(&errors);
                     if result.is_empty() {

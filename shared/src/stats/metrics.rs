@@ -10,7 +10,7 @@ pub struct Descriptor {
     pub name: &'static str,
     /// One-line description.
     pub description: &'static str,
-    /// UCUM-style unit (`{packet}`, `{result}`).
+    /// UCUM-style unit (`{packet}`, `{connection}`, `{result}`).
     pub unit: &'static str,
     /// `true` for a counter, `false` for a gauge.
     pub monotonic: bool,
@@ -38,6 +38,12 @@ pub const PACKETS_FILTERED: Descriptor =
 /// `huginn_net.packets.errors`
 pub const PACKETS_ERRORS: Descriptor =
     counter("huginn_net.packets.errors", "Packets whose processing failed", "{packet}");
+/// `huginn_net.connections.evicted`
+pub const CONNECTIONS_EVICTED: Descriptor = counter(
+    "huginn_net.connections.evicted",
+    "Connections evicted with results pending",
+    "{connection}",
+);
 /// `huginn_net.packets.dispatched`
 pub const PACKETS_DISPATCHED: Descriptor =
     counter("huginn_net.packets.dispatched", "Packets queued to a worker", "{packet}");
@@ -70,6 +76,7 @@ pub const CATALOG: &[Descriptor] = &[
     PACKETS_PROCESSED,
     PACKETS_FILTERED,
     PACKETS_ERRORS,
+    CONNECTIONS_EVICTED,
     PACKETS_DISPATCHED,
     PACKETS_DROPPED,
     PACKETS_DISCARDED,
@@ -126,6 +133,7 @@ impl AnalyzerStats {
                     push(&PACKETS_PROCESSED, worker, None, w.processed);
                     push(&PACKETS_FILTERED, worker, None, w.filtered);
                     push(&PACKETS_ERRORS, worker, None, w.errors);
+                    push(&CONNECTIONS_EVICTED, worker, None, w.evicted);
                     push(&PACKETS_DISPATCHED, worker, None, w.dispatched);
                     push(&PACKETS_DROPPED, worker, None, w.dropped);
                     push(&PACKETS_DISCARDED, worker, None, w.discarded);
@@ -139,6 +147,7 @@ impl AnalyzerStats {
                 push(&PACKETS_PROCESSED, None, None, self.processed);
                 push(&PACKETS_FILTERED, None, None, self.filtered);
                 push(&PACKETS_ERRORS, None, None, self.errors);
+                push(&CONNECTIONS_EVICTED, None, None, self.evicted);
                 for r in &self.results {
                     push(&RESULTS, None, Some(r.kind), r.count);
                 }

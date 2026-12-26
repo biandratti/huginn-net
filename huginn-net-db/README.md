@@ -78,7 +78,7 @@ use std::sync::Arc;
 
 let db = TcpDatabase::load_default()?;
 let matcher: SharedTcpMatcher = Arc::new(SharedTcpSignatureMatcher::new(Arc::new(db)));
-let analyzer = HuginnNetTcp::new(1000).with_matcher(matcher);
+let analyzer = HuginnNetTcp::new(1000)?.with_matcher(matcher);
 # Ok::<_, Box<dyn std::error::Error>>(())
 ```
 

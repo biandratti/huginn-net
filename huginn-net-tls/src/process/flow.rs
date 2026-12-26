@@ -6,10 +6,10 @@ use super::tls::{
 };
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
+use crate::shared::connections::Connections;
 use crate::shared::reassembly::{Head, StreamHead};
 use std::time::Duration;
 use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};
-use ttl_cache::TtlCache;
 
 /// Record type of a handshake message.
 const HANDSHAKE: u8 = TlsRecordType::Handshake.0;
@@ -27,10 +27,11 @@ const FLOW_TTL: Duration = Duration::from_secs(20);
 /// a burst of them would evict a ClientHello that is half read.
 pub struct TlsFlows {
     /// Connections without client data yet: the sequence number of the client's SYN.
-    opened: TtlCache<FlowKey, u32>,
+    opened: Connections<FlowKey, u32>,
     /// Connections whose ClientHello is being read, or was. Those are kept until they close, to
     /// tell a second ClientHello from a copy of the first.
-    reading: TtlCache<FlowKey, Client>,
+    reading: Connections<FlowKey, Client>,
+    evicted: u64,
 }
 
 /// Client side of a connection with data.
@@ -79,22 +80,30 @@ impl TlsFlows {
     /// Tracks at most `max_connections` connections without data, and as many with data.
     #[must_use]
     pub fn new(max_connections: usize) -> Self {
-        Self { opened: TtlCache::new(max_connections), reading: TtlCache::new(max_connections) }
+        Self {
+            opened: Connections::new(max_connections, FLOW_TTL),
+            reading: Connections::new(max_connections, FLOW_TTL),
+            evicted: 0,
+        }
+    }
+
+    /// Connections evicted with results pending, since the last call.
+    #[doc(hidden)]
+    pub fn take_evicted(&mut self) -> u64 {
+        std::mem::take(&mut self.evicted)
     }
 
     /// Connections tracked, with and without data.
     #[doc(hidden)]
     pub fn tracked(&mut self) -> usize {
-        self.opened
-            .iter()
-            .count()
-            .saturating_add(self.reading.iter().count())
+        self.opened.count().saturating_add(self.reading.count())
     }
 
     /// Starts a connection, over again if the ports are reused, on the client's SYN.
     pub(super) fn open(&mut self, key: FlowKey, syn_sequence: u32) {
         self.reading.remove(&key);
-        self.opened.insert(key, syn_sequence, FLOW_TTL);
+        // Not a loss: a ClientHello is read without its SYN too.
+        let _ = self.opened.insert(key, syn_sequence);
     }
 
     /// Adds client data. Returns each ClientHello once, when it is complete, or why it cannot be
@@ -122,7 +131,10 @@ impl TlsFlows {
         let signature = client.feed(sequence, payload);
         // Given up at once if it is not TLS: never takes a place in `reading`.
         if !client.is_given_up() {
-            self.reading.insert(key, client, FLOW_TTL);
+            let evicted = self.reading.insert(key, client);
+            if evicted.is_some_and(|client| !client.hello.is_done()) {
+                self.evicted = self.evicted.saturating_add(1);
+            }
         }
         signature
     }

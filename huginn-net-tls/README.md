@@ -105,7 +105,7 @@ use std::sync::mpsc;
 
 fn main() -> Result<(), HuginnNetTlsError> {
     // Create analyzer
-    let mut analyzer = HuginnNetTls::new(10000);
+    let mut analyzer = HuginnNetTls::new(1000)?;
     
     // Optional: Configure filters (can be combined)
     if let Ok(subnet_filter) = SubnetFilter::new().allow("192.168.1.0/24") {
@@ -164,7 +164,7 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 use huginn_net_tls::{HuginnNetTls, ParallelConfig};
 
 let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
-let analyzer = HuginnNetTls::new(1000).with_parallel(config);
+let analyzer = HuginnNetTls::new(1000)?.with_parallel(config);
 ```
 
 Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
@@ -186,7 +186,7 @@ one
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 results[client_hello=1]
+// tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 evicted=0 results[client_hello=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -194,13 +194,15 @@ sent, per kind. A ClientHello whose JA4 cannot be known, because it is broken, i
 `discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
+`evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
+
 ### Stopping
 
 ```rust
 use huginn_net_tls::{HuginnNetTls, ParallelConfig, ShutdownConfig};
 use std::time::Duration;
 
-let analyzer = HuginnNetTls::new(1000)
+let analyzer = HuginnNetTls::new(1000)?
     .with_parallel(ParallelConfig::new(4)?)
     .with_shutdown(ShutdownConfig {
         drain_delay: Duration::from_secs(2),

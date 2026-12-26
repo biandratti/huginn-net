@@ -131,6 +131,7 @@ fn test_only_fingerprints_are_results() {
 fn test_sequential_analyzer_sends_no_empty_results() {
     let (sender, receiver) = mpsc::channel();
     HuginnNetTcp::new(100)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .analyze_pcap(SOURCE_PCAP, sender, None)
         .unwrap_or_else(|e| panic!("analysis failed: {e}"));
     let results: Vec<TcpAnalysisResult> = receiver.try_iter().collect();

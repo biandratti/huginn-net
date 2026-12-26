@@ -62,6 +62,10 @@ impl Processor for TlsPacketProcessor {
         Ok(output.map_or(Outcome::Nothing, Outcome::Result))
     }
 
+    fn take_evicted(&mut self) -> u64 {
+        self.flows.take_evicted()
+    }
+
     fn kinds(_output: &TlsClientOutput, mut kind: impl FnMut(usize)) {
         kind(0);
     }

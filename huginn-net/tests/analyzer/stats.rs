@@ -2,7 +2,8 @@
 
 use huginn_net::output::FingerprintResult;
 use huginn_net::{
-    AnalysisConfig, AnalyzerStats, FilterConfig, HuginnNet, HuginnNetStats, PortFilter,
+    AnalysisConfig, AnalyzerStats, FilterConfig, HuginnNet, HuginnNetError, HuginnNetStats,
+    PortFilter,
 };
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::collections::BTreeSet;
@@ -285,6 +286,57 @@ fn test_later_ip_fragment_is_an_error_for_all() {
     }
 }
 
+#[test]
+fn test_connections_forgotten_for_lack_of_room_are_counted() {
+    let packets = read_pcap(PCAP);
+    let template = |find: fn(&[u8]) -> bool| {
+        packets
+            .iter()
+            .find(|(_, data)| find(data))
+            .cloned()
+            .unwrap_or_else(|| panic!("packet not found in {PCAP}"))
+    };
+    // Ethernet 14 + IPv4 20: TCP source port at 34, flags at 47.
+    let syn = template(|data| data[47] == 0x02);
+    let request = template(|data| data.windows(4).any(|bytes| bytes == b"GET "));
+    let burst: Vec<_> = [syn, request]
+        .iter()
+        .flat_map(|(timestamp, data)| {
+            (1000..1200u16).map(move |port| {
+                let mut data = data.clone();
+                data[34..36].copy_from_slice(&port.to_be_bytes());
+                (*timestamp, data)
+            })
+        })
+        .collect();
+    let path = write_pcap("burst", &burst);
+
+    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
+    let mut analyzer =
+        HuginnNet::new(None, 100, Some(config)).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
+    let results = run(&mut analyzer, &path.to_string_lossy());
+    let stats = analyzer.stats().snapshot();
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(sent(&results, |r| r.http_request.is_some()), 100);
+    assert_eq!(block(&stats.http, "http").evicted, 100);
+    assert_eq!(block(&stats.tcp, "tcp").evicted, 100, "without their SYN+ACK");
+    assert_eq!(block(&stats.tls, "tls").evicted, 0, "no ClientHello was being read");
+    assert!(stats.protocols().all(|block| block.errors == 0));
+}
+
+#[test]
+fn test_no_connections_is_refused() {
+    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
+    match HuginnNet::new(None, 0, Some(config)) {
+        Err(HuginnNetError::MissConfiguration(reason)) => {
+            assert_eq!(reason, "max_connections must be at least 1");
+        }
+        Err(e) => panic!("other error: {e}"),
+        Ok(_) => panic!("zero connections accepted"),
+    }
+}
+
 /// Each block is what that protocol's own analyzer counts, also for packets that are odd or broken.
 #[test]
 fn test_blocks_match_the_protocol_crates() {
@@ -318,15 +370,18 @@ fn test_blocks_match_the_protocol_crates() {
 
     // Results are kept until the end: they only count if the receiver is there.
     let (sender, _tcp_results) = mpsc::channel();
-    let mut tcp = huginn_net_tcp::HuginnNetTcp::new(1000);
+    let mut tcp =
+        huginn_net_tcp::HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     tcp.analyze_pcap(&path, sender, None)
         .unwrap_or_else(|e| panic!("TCP analysis failed: {e}"));
     let (sender, _http_results) = mpsc::channel();
-    let mut http = huginn_net_http::HuginnNetHttp::new(1000);
+    let mut http = huginn_net_http::HuginnNetHttp::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     http.analyze_pcap(&path, sender, None)
         .unwrap_or_else(|e| panic!("HTTP analysis failed: {e}"));
     let (sender, _tls_results) = mpsc::channel();
-    let mut tls = huginn_net_tls::HuginnNetTls::new(1000);
+    let mut tls =
+        huginn_net_tls::HuginnNetTls::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     tls.analyze_pcap(&path, sender, None)
         .unwrap_or_else(|e| panic!("TLS analysis failed: {e}"));
     let _ = std::fs::remove_file(&file);

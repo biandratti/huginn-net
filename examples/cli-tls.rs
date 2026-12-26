@@ -80,7 +80,14 @@ fn main() {
     let ctrl_c_signal = cancel_signal.clone();
     let thread_cancel_signal = cancel_signal;
 
-    let mut analyzer = HuginnNetTls::new(10000).with_shutdown(ShutdownConfig {
+    let mut analyzer = match HuginnNetTls::new(support::MAX_CONNECTIONS) {
+        Ok(analyzer) => analyzer,
+        Err(e) => {
+            error!("Failed to create the analyzer: {e}");
+            return;
+        }
+    };
+    analyzer = analyzer.with_shutdown(ShutdownConfig {
         drain_delay: args.shutdown.drain_delay(),
         shutdown_timeout: args.shutdown.shutdown_timeout(),
     });

@@ -68,7 +68,7 @@ fn load_snapshot(pcap_file: &str) -> PcapSnapshot {
 fn analyze_pcap_file(pcap_path: &str) -> (Vec<TlsClientOutput>, u64) {
     assert!(Path::new(pcap_path).exists(), "PCAP file must exist: {pcap_path}");
 
-    let mut analyzer = HuginnNetTls::new(10000);
+    let mut analyzer = HuginnNetTls::new(10000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let stats = analyzer.stats();
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
 
@@ -386,11 +386,15 @@ fn test_analyzer_s1_excluded_extensions_widens_denylist() {
     let (canonical, _) = analyze_pcap_file(&snapshot.pcap_path);
     let empty_excluded = analyze_pcap_with(
         &snapshot.pcap_path,
-        HuginnNetTls::new(10000).with_s1_excluded_extensions([]),
+        HuginnNetTls::new(10000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_s1_excluded_extensions([]),
     );
     let widened = analyze_pcap_with(
         &snapshot.pcap_path,
-        HuginnNetTls::new(10000).with_s1_excluded_extensions([0x44cd]),
+        HuginnNetTls::new(10000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_s1_excluded_extensions([0x44cd]),
     );
 
     assert!(!canonical.is_empty());

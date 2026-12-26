@@ -123,7 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let matcher: SharedTcpMatcher = Arc::new(SharedTcpSignatureMatcher::new(tcp_db));
 
     // Create analyzer with matching enabled
-    let mut analyzer = HuginnNetTcp::new(1000).with_matcher(matcher);
+    let mut analyzer = HuginnNetTcp::new(1000)?.with_matcher(matcher);
 
     // Optional: Configure filters (can be combined)
     if let Ok(subnet_filter) = SubnetFilter::new().allow("192.168.1.0/24") {
@@ -174,7 +174,7 @@ use std::sync::mpsc;
 
 fn main() -> Result<(), HuginnNetTcpError> {
     // No matcher → observation-only mode
-    let mut analyzer = HuginnNetTcp::new(1000);
+    let mut analyzer = HuginnNetTcp::new(1000)?;
 
     let (sender, receiver) = mpsc::channel::<TcpAnalysisResult>();
 
@@ -220,7 +220,7 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
 
 let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
-let analyzer = HuginnNetTcp::new(1000).with_parallel(config);
+let analyzer = HuginnNetTcp::new(1000)?.with_parallel(config);
 ```
 
 Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
@@ -240,7 +240,7 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
+// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -248,13 +248,15 @@ sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (
 `discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
+`evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
+
 ### Stopping
 
 ```rust
 use huginn_net_tcp::{HuginnNetTcp, ParallelConfig, ShutdownConfig};
 use std::time::Duration;
 
-let analyzer = HuginnNetTcp::new(1000)
+let analyzer = HuginnNetTcp::new(1000)?
     .with_parallel(ParallelConfig::new(4)?)
     .with_shutdown(ShutdownConfig {
         drain_delay: Duration::from_secs(2),

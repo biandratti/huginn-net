@@ -3,11 +3,12 @@ use crate::filter::FilterConfig;
 use crate::output::HttpAnalysisResult;
 use crate::process::{HttpPacketProcessor, SharedHttpMatcher, SharedObservedOsSource};
 use crate::shared::link::{Frame, LinkType, LiveCapture};
-use crate::shared::pool::{self, ParallelConfig};
+use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
 use crate::shared::shutdown::{Next, ShutdownConfig};
 use crate::shared::stats::{Counters, StatsHandle};
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -29,7 +30,10 @@ use tracing::debug;
 /// use std::sync::mpsc;
 ///
 /// let (tx, rx) = mpsc::channel();
-/// HuginnNetHttp::new(1000).analyze_pcap("capture.pcap", tx, None).unwrap();
+/// HuginnNetHttp::new(1000)
+///     .unwrap()
+///     .analyze_pcap("capture.pcap", tx, None)
+///     .unwrap();
 /// for result in rx {
 ///     if let Some(req) = result.http_request { println!("{req}"); }
 /// }
@@ -46,6 +50,7 @@ use tracing::debug;
 /// let matcher = Arc::new(SharedHttpSignatureMatcher::from_database(&db));
 /// let (tx, rx) = mpsc::channel();
 /// HuginnNetHttp::new(1000)
+///     .unwrap()
 ///     .with_matcher(matcher)
 ///     .analyze_pcap("capture.pcap", tx, None)
 ///     .unwrap();
@@ -58,7 +63,7 @@ use tracing::debug;
 /// use std::sync::mpsc;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut analyzer = HuginnNetHttp::new(1000).with_parallel(ParallelConfig::new(2)?);
+/// let mut analyzer = HuginnNetHttp::new(1000)?.with_parallel(ParallelConfig::new(2)?);
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_pcap("capture.pcap", tx, None)?;
@@ -69,7 +74,7 @@ use tracing::debug;
 pub struct HuginnNetHttp {
     matcher: Option<SharedHttpMatcher>,
     os_source: Option<SharedObservedOsSource>,
-    max_connections: usize,
+    max_connections: NonZeroUsize,
     parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
     shutdown_config: ShutdownConfig,
@@ -81,8 +86,13 @@ impl HuginnNetHttp {
     ///
     /// # Parameters
     /// - `max_connections`: Maximum number of HTTP flows to track (per worker in parallel mode)
-    pub fn new(max_connections: usize) -> Self {
-        Self {
+    ///
+    /// # Errors
+    /// [`InvalidConfig::ZeroMaxConnections`] if `max_connections` is zero.
+    pub fn new(max_connections: usize) -> Result<Self, InvalidConfig> {
+        let max_connections =
+            NonZeroUsize::new(max_connections).ok_or(InvalidConfig::ZeroMaxConnections)?;
+        Ok(Self {
             matcher: None,
             os_source: None,
             max_connections,
@@ -90,7 +100,7 @@ impl HuginnNetHttp {
             filter_config: None,
             shutdown_config: ShutdownConfig::default(),
             counters: Counters::for_processor::<HttpPacketProcessor>(None),
-        }
+        })
     }
 
     /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
@@ -152,7 +162,7 @@ impl HuginnNetHttp {
     {
         let processor = || {
             HttpPacketProcessor::new(
-                self.max_connections,
+                self.max_connections.get(),
                 self.matcher.as_ref().map(Arc::clone),
                 self.os_source.as_ref().map(Arc::clone),
                 self.filter_config.clone(),

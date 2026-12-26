@@ -164,6 +164,7 @@ struct Counts {
     processed: u64,
     filtered: u64,
     errors: u64,
+    evicted: u64,
     dropped: u64,
     discarded: u64,
     queued: u64,
@@ -178,6 +179,7 @@ impl Counts {
             "huginn_net.packets.processed" => self.processed = self.processed.saturating_add(value),
             "huginn_net.packets.filtered" => self.filtered = self.filtered.saturating_add(value),
             "huginn_net.packets.errors" => self.errors = self.errors.saturating_add(value),
+            "huginn_net.connections.evicted" => self.evicted = self.evicted.saturating_add(value),
             "huginn_net.packets.dropped" => self.dropped = self.dropped.saturating_add(value),
             "huginn_net.packets.discarded" => {
                 self.discarded = self.discarded.saturating_add(value);
@@ -216,6 +218,7 @@ const RATE: usize = 9;
 const IGNORED: usize = 11;
 const FILTERED: usize = 10;
 const ERRORS: usize = 8;
+const EVICTED: usize = 9;
 const DROPPED: usize = 9;
 const DISCARDED: usize = 11;
 const QUEUED: usize = 8;
@@ -244,8 +247,8 @@ impl Table {
         let mut lines = vec![paint(&format!("{title}{rule}"), "2")];
 
         let mut header = format!(
-            "{:<NAME$}{:>PROCESSED$}{:>RATE$}{:>IGNORED$}{:>FILTERED$}{:>ERRORS$}",
-            "", "PROCESSED", "RATE", "IGNORED", "FILTERED", "ERRORS"
+            "{:<NAME$}{:>PROCESSED$}{:>RATE$}{:>IGNORED$}{:>FILTERED$}{:>ERRORS$}{:>EVICTED$}",
+            "", "PROCESSED", "RATE", "IGNORED", "FILTERED", "ERRORS", "EVICTED"
         );
         if parallel {
             header.push_str(&format!(
@@ -330,11 +333,12 @@ fn group(samples: &[Sample]) -> Vec<Protocol> {
 /// One table row after its name.
 fn row(name: &str, counts: &Counts, rate: &str, parallel: bool) -> String {
     let mut line = format!(
-        "{name}{}{rate:>RATE$}{}{}{}",
+        "{name}{}{rate:>RATE$}{}{}{}{}",
         paint(&format!("{:>PROCESSED$}", thousands(counts.processed)), "1"),
         quiet(counts.ignored, IGNORED),
         quiet(counts.filtered, FILTERED),
         alarm(counts.errors, ERRORS),
+        alarm(counts.evicted, EVICTED),
     );
     if parallel {
         line.push_str(&alarm(counts.dropped, DROPPED));

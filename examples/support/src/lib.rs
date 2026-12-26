@@ -15,6 +15,9 @@ use tracing_subscriber::fmt::writer::MakeWriterExt;
 use status::{STATS_TARGET, StderrAboveStatus, print_above};
 pub use status::{Sample, Snapshot, StatsMonitor};
 
+/// The default of p0f (`MAX_CONN`).
+pub const MAX_CONNECTIONS: usize = 1000;
+
 #[derive(clap::Args, Debug)]
 pub struct FilterOptions {
     #[arg(short = 'p', long = "port")]

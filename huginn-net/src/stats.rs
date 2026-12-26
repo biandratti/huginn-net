@@ -157,6 +157,12 @@ impl ProtocolCounters {
         }
     }
 
+    pub(crate) fn evicted(&self, tcp: u64, http: u64, tls: u64) {
+        for (counters, evicted) in [(&self.tcp, tcp), (&self.http, http), (&self.tls, tls)] {
+            with_work(counters, |work| work.evicted.add(evicted));
+        }
+    }
+
     /// Counts `kinds` under their protocols. Call once the result is sent.
     pub(crate) fn results(&self, kinds: &ResultKinds) {
         add_results(&self.tcp, &kinds.tcp);

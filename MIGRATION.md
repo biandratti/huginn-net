@@ -7,6 +7,18 @@
 **Crates:** [`huginn-net-tcp`](huginn-net-tcp), [`huginn-net-http`](huginn-net-http),
 [`huginn-net-tls`](huginn-net-tls), [`huginn-net`](huginn-net).
 
+### Constructors
+
+```rust
+// before
+let mut analyzer = HuginnNetTcp::new(1000);
+
+// after
+let mut analyzer = HuginnNetTcp::new(1000)?;
+```
+
+Same in `HuginnNetHttp` and `HuginnNetTls`: `InvalidConfig` if `max_connections` is zero.
+
 ### Parallel mode
 
 ```rust
@@ -16,7 +28,7 @@ analyzer.init_pool(sender.clone())?;
 analyzer.analyze_pcap(path, sender, None)?;
 
 // after
-let mut analyzer = HuginnNetTcp::new(1000).with_parallel(ParallelConfig::new(4)?);
+let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(ParallelConfig::new(4)?);
 analyzer.analyze_pcap(path, sender, None)?;
 ```
 

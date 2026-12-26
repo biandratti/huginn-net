@@ -87,6 +87,10 @@ impl Processor for TcpPacketProcessor {
         })
     }
 
+    fn take_evicted(&mut self) -> u64 {
+        self.tracker.take_evicted()
+    }
+
     fn kinds(output: &TcpAnalysisResult, mut kind: impl FnMut(usize)) {
         #[cfg(not(any(
             feature = "syn",

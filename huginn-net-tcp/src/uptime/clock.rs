@@ -35,6 +35,10 @@ impl Clock {
         }
     }
 
+    pub(crate) const fn is_measuring(&self) -> bool {
+        matches!(self, Self::Since(_))
+    }
+
     /// The uptime when the host sent `current`, the first time it can be measured.
     pub(crate) fn measure(&mut self, current: TcpTimestamp) -> Option<ObservableUptime> {
         let Self::Since(handshake) = *self else {

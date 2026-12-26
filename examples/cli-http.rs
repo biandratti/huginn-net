@@ -104,9 +104,13 @@ fn main() {
         shutdown_timeout: args.shutdown.shutdown_timeout(),
     };
 
-    let mut analyzer = HuginnNetHttp::new(1000)
-        .with_matcher(matcher)
-        .with_shutdown(shutdown);
+    let mut analyzer = match HuginnNetHttp::new(support::MAX_CONNECTIONS) {
+        Ok(analyzer) => analyzer.with_matcher(matcher).with_shutdown(shutdown),
+        Err(e) => {
+            error!("Failed to create the analyzer: {e}");
+            return;
+        }
+    };
     match &args.command {
         Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
             info!("Initializing HTTP analyzer with {workers} worker threads (flow-based routing)");

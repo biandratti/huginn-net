@@ -89,10 +89,17 @@ fn main() {
 
     let filter_config = build_filter(&args.filter);
 
+    let analyzer = match HuginnNetTcp::new(support::MAX_CONNECTIONS) {
+        Ok(analyzer) => analyzer.with_matcher(matcher),
+        Err(e) => {
+            error!("Failed to create the analyzer: {e}");
+            return;
+        }
+    };
     let mut analyzer = match &args.command {
         Commands::Live { mode: LiveMode::Single { .. } } => {
             info!("Using sequential mode");
-            let mut analyzer = HuginnNetTcp::new(1000).with_matcher(matcher.clone());
+            let mut analyzer = analyzer;
             if let Some(ref filter_cfg) = filter_config {
                 analyzer = analyzer.with_filter(filter_cfg.clone());
                 info!("Packet filtering enabled");
@@ -110,9 +117,7 @@ fn main() {
                     return;
                 }
             };
-            let mut analyzer = HuginnNetTcp::new(1000)
-                .with_parallel(config)
-                .with_matcher(matcher.clone());
+            let mut analyzer = analyzer.with_parallel(config);
             if let Some(ref filter_cfg) = filter_config {
                 analyzer = analyzer.with_filter(filter_cfg.clone());
                 info!("Packet filtering enabled");
@@ -121,7 +126,7 @@ fn main() {
         }
         Commands::Pcap { .. } => {
             info!("Using sequential mode for PCAP analysis");
-            let mut analyzer = HuginnNetTcp::new(1000).with_matcher(matcher.clone());
+            let mut analyzer = analyzer;
             if let Some(ref filter_cfg) = filter_config {
                 analyzer = analyzer.with_filter(filter_cfg.clone());
                 info!("Packet filtering enabled");

@@ -37,7 +37,7 @@ fn assert_results_match(stats: &AnalyzerStats, results: &[TlsClientOutput]) {
 
 #[test]
 fn test_sequential_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetTls::new(1000);
+    let mut analyzer = HuginnNetTls::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
@@ -51,7 +51,9 @@ fn test_sequential_stats_account_for_every_packet() {
 
 #[test]
 fn test_parallel_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetTls::new(1000).with_parallel(parallel(2));
+    let mut analyzer = HuginnNetTls::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(parallel(2));
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
@@ -67,9 +69,12 @@ fn test_parallel_stats_account_for_every_packet() {
 
 #[test]
 fn test_counters_accumulate_over_runs() {
-    for mut analyzer in
-        [HuginnNetTls::new(1000), HuginnNetTls::new(1000).with_parallel(parallel(2))]
-    {
+    for mut analyzer in [
+        HuginnNetTls::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}")),
+        HuginnNetTls::new(1000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_parallel(parallel(2)),
+    ] {
         let first = run(&mut analyzer);
         let second = run(&mut analyzer);
         let stats = analyzer.stats().snapshot();
@@ -83,7 +88,9 @@ fn test_counters_accumulate_over_runs() {
 /// Counters never go backwards and end at the final values.
 #[test]
 fn test_stats_readable_from_another_thread() {
-    let mut analyzer = HuginnNetTls::new(1000).with_parallel(parallel(2));
+    let mut analyzer = HuginnNetTls::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(parallel(2));
     let handle = analyzer.stats();
     let done = Arc::new(AtomicBool::new(false));
     let reader = {
@@ -109,6 +116,12 @@ fn test_stats_readable_from_another_thread() {
 
     assert_eq!(seen, analyzer.stats().snapshot());
     assert_eq!(seen.packets, PCAP_PACKETS.saturating_mul(RUNS));
+}
+
+#[test]
+fn test_no_connections_is_refused() {
+    assert!(matches!(HuginnNetTls::new(0), Err(InvalidConfig::ZeroMaxConnections)));
+    assert!(HuginnNetTls::new(1).is_ok());
 }
 
 #[test]

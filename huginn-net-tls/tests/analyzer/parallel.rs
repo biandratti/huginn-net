@@ -94,7 +94,8 @@ fn client_ports(results: &[TlsClientOutput]) -> Vec<u16> {
 
 fn analyze_sequential(path: &Path) -> Vec<TlsClientOutput> {
     let path = path.to_string_lossy();
-    let mut analyzer = HuginnNetTls::new(MAX_CONNECTIONS);
+    let mut analyzer =
+        HuginnNetTls::new(MAX_CONNECTIONS).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, receiver) = channel();
     analyzer
         .analyze_pcap(&path, sender, None)
@@ -123,6 +124,7 @@ fn analyze_parallel(
         .and_then(|c| c.with_queue_size(QUEUE_SIZE))
         .unwrap_or_else(|e| panic!("invalid config: {e}"));
     let mut analyzer = HuginnNetTls::new(MAX_CONNECTIONS)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .with_parallel(config)
         .with_shutdown(shutdown);
     let (sender, receiver) = channel();

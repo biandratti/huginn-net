@@ -41,7 +41,7 @@ fn assert_results_match(stats: &AnalyzerStats, results: &[HttpAnalysisResult]) {
 
 #[test]
 fn test_sequential_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetHttp::new(1000);
+    let mut analyzer = HuginnNetHttp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
@@ -55,7 +55,9 @@ fn test_sequential_stats_account_for_every_packet() {
 
 #[test]
 fn test_parallel_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetHttp::new(1000).with_parallel(parallel(2));
+    let mut analyzer = HuginnNetHttp::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(parallel(2));
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
@@ -72,9 +74,12 @@ fn test_parallel_stats_account_for_every_packet() {
 /// In both modes, even though each parallel run starts a fresh pool.
 #[test]
 fn test_counters_accumulate_over_runs() {
-    for mut analyzer in
-        [HuginnNetHttp::new(1000), HuginnNetHttp::new(1000).with_parallel(parallel(2))]
-    {
+    for mut analyzer in [
+        HuginnNetHttp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}")),
+        HuginnNetHttp::new(1000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_parallel(parallel(2)),
+    ] {
         let first = run(&mut analyzer);
         let second = run(&mut analyzer);
         let stats = analyzer.stats().snapshot();
@@ -88,7 +93,9 @@ fn test_counters_accumulate_over_runs() {
 /// A handle taken before the run sees monotonic counters that end at the final values.
 #[test]
 fn test_stats_readable_from_another_thread() {
-    let mut analyzer = HuginnNetHttp::new(1000).with_parallel(parallel(2));
+    let mut analyzer = HuginnNetHttp::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(parallel(2));
     let handle = analyzer.stats();
     let done = Arc::new(AtomicBool::new(false));
     let reader = {
@@ -114,6 +121,12 @@ fn test_stats_readable_from_another_thread() {
 
     assert_eq!(seen, analyzer.stats().snapshot());
     assert_eq!(seen.packets, PCAP_PACKETS.saturating_mul(RUNS));
+}
+
+#[test]
+fn test_no_connections_is_refused() {
+    assert!(matches!(HuginnNetHttp::new(0), Err(InvalidConfig::ZeroMaxConnections)));
+    assert!(HuginnNetHttp::new(1).is_ok());
 }
 
 #[test]

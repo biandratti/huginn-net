@@ -69,8 +69,9 @@ pub mod raw_filter {
 /// Every metric [`AnalyzerStats::metrics`] can report.
 pub mod metrics {
     pub use crate::shared::stats::{
-        CATALOG, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED,
-        PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED, QUEUE_DEPTH, RESULTS,
+        CATALOG, CONNECTIONS_EVICTED, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED,
+        PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED,
+        QUEUE_DEPTH, RESULTS,
     };
 }
 

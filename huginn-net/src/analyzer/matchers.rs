@@ -56,8 +56,6 @@ use huginn_net_http::matcher_api::HttpMatcher;
 ))]
 use huginn_net_http::output::OsKind;
 
-use crate::AnalysisConfig;
-
 /// Combined HTTP request matching outcome. Internal helper used by
 /// [`HuginnNet::match_http_request`] so that the cfg-gated branches stay
 /// confined to a single function.
@@ -73,30 +71,6 @@ pub(super) struct HttpRequestMatchResult {
 pub(super) struct HttpResponseMatchResult {
     pub(super) web_server_quality: WebServerQualityMatched,
     pub(super) params: HttpParams,
-}
-
-/// Compute the connection-tracker and HTTP flow cache sizes based on which
-/// protocols the user enabled. Disabled protocols don't reserve memory.
-pub(super) fn cache_sizes(
-    config: &AnalysisConfig,
-    max_connections: usize,
-) -> (usize, usize, usize) {
-    let connection_tracker_size = if config.tcp_enabled {
-        max_connections
-    } else {
-        0
-    };
-    let http_flows_size = if config.http_enabled {
-        max_connections
-    } else {
-        0
-    };
-    let tls_flows_size = if config.tls_enabled {
-        max_connections
-    } else {
-        0
-    };
-    (connection_tracker_size, http_flows_size, tls_flows_size)
 }
 
 impl<'a> HuginnNet<'a> {

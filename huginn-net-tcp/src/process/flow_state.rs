@@ -6,12 +6,12 @@
 
 #[cfg(feature = "uptime")]
 use crate::output::HostRole;
+use crate::shared::connections::Connections;
 #[cfg(feature = "uptime")]
 use crate::uptime::{Clock, ObservableUptime, TcpTimestamp};
 use pnet::packet::tcp::TcpFlags;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
-use ttl_cache::TtlCache;
 
 /// How long a connection is followed since it started (`CONN_MAX_AGE`).
 const CONNECTION_MAX_AGE: Duration = Duration::from_secs(30);
@@ -23,7 +23,7 @@ const ACK: u8 = TcpFlags::ACK;
 type Endpoint = (IpAddr, u16);
 
 /// The two ends of a connection, in the same order for the packets of both.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct FlowKey(Endpoint, Endpoint);
 
 impl FlowKey {
@@ -98,6 +98,20 @@ impl Flow {
             .is_ok_and(|age| age > CONNECTION_MAX_AGE)
     }
 
+    /// Whether nothing more will be reported of it.
+    #[cfg(feature = "uptime")]
+    fn is_done(&self) -> bool {
+        self.acked
+            && !self.client_side.clock.is_measuring()
+            && !self.server_side.clock.is_measuring()
+    }
+
+    /// Whether nothing more will be reported of it.
+    #[cfg(not(feature = "uptime"))]
+    fn is_done(&self) -> bool {
+        self.acked
+    }
+
     fn sender(&mut self, segment: &Segment) -> &mut Side {
         if self.client == segment.sender {
             &mut self.client_side
@@ -135,12 +149,26 @@ impl Segment {
 }
 
 pub(crate) struct FlowTable {
-    flows: TtlCache<FlowKey, Flow>,
+    flows: Connections<FlowKey, Flow>,
+    evicted: u64,
 }
 
 impl FlowTable {
     pub(super) fn new(max_connections: usize) -> Self {
-        Self { flows: TtlCache::new(max_connections) }
+        Self { flows: Connections::new(max_connections, CONNECTION_MAX_AGE), evicted: 0 }
+    }
+
+    /// Connections evicted with results pending, since the last call.
+    pub(super) fn take_evicted(&mut self) -> u64 {
+        std::mem::take(&mut self.evicted)
+    }
+
+    fn insert(&mut self, key: FlowKey, flow: Flow) {
+        let now = flow.started;
+        let evicted = self.flows.insert(key, flow);
+        if evicted.is_some_and(|flow| !flow.is_done() && !flow.is_old(now)) {
+            self.evicted = self.evicted.saturating_add(1);
+        }
     }
 
     /// Follows one packet of a connection.
@@ -168,7 +196,7 @@ impl FlowTable {
                     client_side: Side::new(segment),
                     server_side: Side::default(),
                 };
-                self.flows.insert(key, flow, CONNECTION_MAX_AGE);
+                self.insert(key, flow);
                 Event::Syn
             }
             (SYN_ACK, Some(flow)) => {
@@ -189,7 +217,7 @@ impl FlowTable {
                     client_side: Side::default(),
                     server_side: Side::default(),
                 };
-                self.flows.insert(key, flow, CONNECTION_MAX_AGE);
+                self.insert(key, flow);
                 Event::SynAck { peer_mss: None }
             }
             (_, None) => Event::Nothing,

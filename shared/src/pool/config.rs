@@ -42,10 +42,12 @@ impl ParallelConfig {
     }
 }
 
-/// Why a [`ParallelConfig`] could not be built.
+/// Why an analyzer or its [`ParallelConfig`] could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InvalidConfig {
+    /// `max_connections` was zero.
+    ZeroMaxConnections,
     /// `workers` was zero.
     ZeroWorkers,
     /// `queue_size` was zero.
@@ -55,6 +57,7 @@ pub enum InvalidConfig {
 impl fmt::Display for InvalidConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ZeroMaxConnections => write!(f, "max_connections must be at least 1"),
             Self::ZeroWorkers => write!(f, "parallel mode needs at least one worker"),
             Self::ZeroQueueSize => write!(f, "the worker queue size must be at least 1"),
         }

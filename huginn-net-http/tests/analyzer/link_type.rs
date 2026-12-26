@@ -41,6 +41,7 @@ fn converted_pcap(datalink: DataLink, header: &[u8]) -> PathBuf {
 fn analyze(path: &str, filter: FilterConfig) -> Result<Vec<String>, String> {
     let (sender, receiver) = mpsc::channel();
     HuginnNetHttp::new(100)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .with_filter(filter)
         .analyze_pcap(path, sender, None)
         .map_err(|e| e.to_string())?;
