@@ -337,6 +337,23 @@ fn test_no_connections_is_refused() {
     }
 }
 
+#[test]
+fn test_no_protocol_is_refused() {
+    let config = AnalysisConfig {
+        tcp_enabled: false,
+        http_enabled: false,
+        tls_enabled: false,
+        matcher_enabled: false,
+    };
+    match HuginnNet::new(None, 1000, Some(config)) {
+        Err(HuginnNetError::MissConfiguration(reason)) => {
+            assert_eq!(reason, "at least one protocol must be enabled");
+        }
+        Err(e) => panic!("other error: {e}"),
+        Ok(_) => panic!("an analyzer without protocols accepted"),
+    }
+}
+
 /// Each block is what that protocol's own analyzer counts, also for packets that are odd or broken.
 #[test]
 fn test_blocks_match_the_protocol_crates() {

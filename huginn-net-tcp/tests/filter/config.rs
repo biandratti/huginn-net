@@ -35,8 +35,8 @@ fn test_port_filter_range() {
 }
 
 #[test]
-fn test_port_filter_any_port() {
-    let filter = PortFilter::new().destination(443).any_port();
+fn test_port_filter_both_directions() {
+    let filter = PortFilter::new().destination(443).both_directions();
     assert!(filter.matches(12345, 443));
     assert!(filter.matches(443, 80));
     assert!(!filter.matches(12345, 80));
@@ -44,13 +44,13 @@ fn test_port_filter_any_port() {
 
 /// Every port and range counts for both ends, whichever end it was given for.
 #[test]
-fn test_port_filter_any_port_mixes_lists_and_ranges() {
+fn test_port_filter_both_directions_mixes_lists_and_ranges() {
     let filter = PortFilter::new()
         .source(53)
         .destination(443)
         .source_range(1000..1010)
         .destination_range(8000..8010)
-        .any_port();
+        .both_directions();
     for port in [53, 443, 1000, 1009, 8000, 8009] {
         assert!(filter.matches(port, 9), "source {port}");
         assert!(filter.matches(9, port), "destination {port}");

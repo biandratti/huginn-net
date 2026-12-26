@@ -30,13 +30,13 @@ use tracing::debug;
 /// use huginn_net_tls::HuginnNetTls;
 /// use std::sync::mpsc;
 ///
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNetTls::new(1000)
-///     .unwrap()
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
-/// for output in rx {
-///     println!("{output}");
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let (tx, rx) = mpsc::channel();
+///     HuginnNetTls::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     for output in rx {
+///         println!("{output}");
+///     }
+///     Ok(())
 /// }
 /// ```
 ///
@@ -46,11 +46,20 @@ use tracing::debug;
 /// use huginn_net_tls::HuginnNetTls;
 /// use std::sync::mpsc;
 ///
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNetTls::new(10000)
-///     .unwrap()
-///     .analyze_network("eth0", tx, None)
-///     .unwrap();
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let (tx, rx) = mpsc::channel();
+///     let mut analyzer = HuginnNetTls::new(1000)?;
+///     // Blocks while it captures, so it runs in its own thread
+///     std::thread::spawn(move || {
+///         if let Err(e) = analyzer.analyze_network("eth0", tx, None) {
+///             eprintln!("Analysis error: {e}");
+///         }
+///     });
+///     for output in rx {
+///         println!("{output}");
+///     }
+///     Ok(())
+/// }
 /// ```
 ///
 /// **Parallel, with statistics:**
@@ -60,10 +69,10 @@ use tracing::debug;
 /// use std::sync::mpsc;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut analyzer = HuginnNetTls::new(10000)?.with_parallel(ParallelConfig::new(4)?);
+/// let mut analyzer = HuginnNetTls::new(1000)?.with_parallel(ParallelConfig::new(4)?);
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
-/// analyzer.analyze_network("eth0", tx, None)?;
+/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
 /// # Ok(())
 /// # }

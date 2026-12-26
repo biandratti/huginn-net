@@ -143,6 +143,12 @@ use huginn_net::{Database, FilterConfig, FingerprintResult, HuginnNet, PortFilte
 use std::sync::mpsc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Optional: Configure filters (can be combined)
+    let subnet_filter = SubnetFilter::new().allow("192.168.1.0/24")?;
+    let filter = FilterConfig::new()
+        .with_port_filter(PortFilter::new().destination(443).both_directions())
+        .with_subnet_filter(subnet_filter);
+
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
 
     std::thread::spawn(move || {
@@ -156,20 +162,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         let mut analyzer = match HuginnNet::new(Some(&db), 1000, None) {
-            Ok(a) => a,
+            Ok(a) => a.with_filter(filter),
             Err(e) => {
                 eprintln!("Failed to create analyzer: {e}");
                 return;
             }
         };
-
-        // Optional: Configure filters (can be combined)
-        if let Ok(subnet_filter) = SubnetFilter::new().allow("192.168.1.0/24") {
-            let filter = FilterConfig::new()
-                .with_port_filter(PortFilter::new().destination(443))
-                .with_subnet_filter(subnet_filter);
-            analyzer = analyzer.with_filter(filter);
-        }
 
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");

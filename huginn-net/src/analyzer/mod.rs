@@ -64,6 +64,19 @@ pub struct AnalysisConfig {
     pub matcher_enabled: bool,
 }
 
+impl AnalysisConfig {
+    /// An analyzer without protocols would never give a result.
+    fn check(&self) -> Result<(), HuginnNetError> {
+        if self.tcp_enabled || self.http_enabled || self.tls_enabled {
+            Ok(())
+        } else {
+            Err(HuginnNetError::MissConfiguration(
+                "at least one protocol must be enabled".to_string(),
+            ))
+        }
+    }
+}
+
 impl Default for AnalysisConfig {
     fn default() -> Self {
         Self { http_enabled: true, tcp_enabled: true, tls_enabled: true, matcher_enabled: true }
@@ -83,54 +96,61 @@ impl Default for AnalysisConfig {
 /// **With p0f database, TCP + HTTP matching enabled (requires `db` feature):**
 ///
 /// ```no_run
-/// # #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))] {
+/// # #[cfg(feature = "db")]
 /// use huginn_net::{Database, HuginnNet};
 /// use std::sync::mpsc;
 ///
-/// let db = Database::load_default().unwrap();
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNet::new(Some(&db), 1000, None)
-///     .unwrap()
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
-/// for result in rx {
-///     if let Some(syn) = result.tcp_syn   { println!("{syn}"); }
-///     if let Some(req) = result.http_request { println!("{req}"); }
-///     if let Some(tls) = result.tls_client  { println!("{tls}"); }
+/// # #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let db = Database::load_default()?;
+///     let (tx, rx) = mpsc::channel();
+///     HuginnNet::new(Some(&db), 1000, None)?.analyze_pcap("capture.pcap", tx, None)?;
+///     for result in rx {
+///         if let Some(syn) = result.tcp_syn { println!("{syn}"); }
+///         if let Some(req) = result.http_request { println!("{req}"); }
+///         if let Some(tls) = result.tls_client { println!("{tls}"); }
+///     }
+///     Ok(())
 /// }
-/// # }
+/// # #[cfg(not(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request")))]
+/// # fn main() {}
 /// ```
 ///
 /// **Observation-only, no database, all protocols, matching disabled:**
 ///
 /// ```no_run
-/// # #[cfg(feature = "db")] {
 /// use huginn_net::{AnalysisConfig, HuginnNet};
 /// use std::sync::mpsc;
 ///
-/// let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNet::new(None, 1000, Some(config))
-///     .unwrap()
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
-/// # }
+/// # #[cfg(feature = "db")]
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
+///     let (tx, rx) = mpsc::channel();
+///     HuginnNet::new(None, 1000, Some(config))?.analyze_pcap("capture.pcap", tx, None)?;
+///     Ok(())
+/// }
+/// # #[cfg(not(feature = "db"))]
+/// # fn main() {}
 /// ```
 ///
 /// **With statistics:**
 ///
 /// ```no_run
-/// # #[cfg(feature = "db")] {
 /// use huginn_net::{AnalysisConfig, HuginnNet};
 /// use std::sync::mpsc;
 ///
-/// let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-/// let mut analyzer = HuginnNet::new(None, 1000, Some(config)).unwrap();
-/// let stats = analyzer.stats(); // readable from any thread
-/// let (tx, rx) = mpsc::channel();
-/// analyzer.analyze_pcap("capture.pcap", tx, None).unwrap();
-/// println!("{}", stats.snapshot()); // one line per protocol
-/// # }
+/// # #[cfg(feature = "db")]
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
+///     let mut analyzer = HuginnNet::new(None, 1000, Some(config))?;
+///     let stats = analyzer.stats(); // readable from any thread
+///     let (tx, rx) = mpsc::channel();
+///     analyzer.analyze_pcap("capture.pcap", tx, None)?;
+///     println!("{}", stats.snapshot()); // one line per protocol
+///     Ok(())
+/// }
+/// # #[cfg(not(feature = "db"))]
+/// # fn main() {}
 /// ```
 pub struct HuginnNet<'a> {
     #[cfg(feature = "db")]
@@ -167,7 +187,7 @@ impl<'a> HuginnNet<'a> {
     /// A new `HuginnNet` instance initialized with the given database, max connections, and configuration.
     ///
     /// # Errors
-    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero, or if `matcher_enabled` is true but no database is provided.
+    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero, no protocol is enabled, or `matcher_enabled` is true but no database is provided.
     ///
     /// Available only with the `db` feature (enabled by default). Without
     /// `db`, use `HuginnNet::new_observable` for an observation-only
@@ -182,6 +202,7 @@ impl<'a> HuginnNet<'a> {
             HuginnNetError::MissConfiguration(InvalidConfig::ZeroMaxConnections.to_string())
         })?;
         let config = config.unwrap_or_default();
+        config.check()?;
 
         if config.matcher_enabled
             && (config.tcp_enabled || config.http_enabled)
@@ -234,7 +255,7 @@ impl<'a> HuginnNet<'a> {
     /// [`HuginnNet::new`] and pass `None` as the database to disable matching.
     ///
     /// # Errors
-    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero.
+    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero or no protocol is enabled.
     #[cfg(not(feature = "db"))]
     pub fn new_observable(
         max_connections: usize,
@@ -244,6 +265,7 @@ impl<'a> HuginnNet<'a> {
             HuginnNetError::MissConfiguration(InvalidConfig::ZeroMaxConnections.to_string())
         })?;
         let config = config.unwrap_or_default();
+        config.check()?;
         Ok(Self {
             connection_tracker: ConnectionTracker::new(max_connections.get()),
             http_flows: HttpFlows::new(max_connections.get()),

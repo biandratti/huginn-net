@@ -64,13 +64,18 @@ fn test_every_link_type_gives_the_same_results() {
     ];
     // Only port 443 passes: the filter reads the same packets.
     let filter = || {
-        FilterConfig::new()
-            .with_port_filter(PortFilter::new().destination(443).source(443).any_port())
+        FilterConfig::new().with_port_filter(
+            PortFilter::new()
+                .destination(443)
+                .source(443)
+                .both_directions(),
+        )
     };
     let expected = analyze(SOURCE_PCAP, filter());
     assert!(matches!(&expected, Ok(results) if !results.is_empty()), "{expected:?}");
     let nothing = || {
-        FilterConfig::new().with_port_filter(PortFilter::new().destination(1).source(1).any_port())
+        FilterConfig::new()
+            .with_port_filter(PortFilter::new().destination(1).source(1).both_directions())
     };
     for (datalink, header) in captures {
         let path = converted_pcap(datalink, header);

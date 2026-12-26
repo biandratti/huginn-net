@@ -35,8 +35,8 @@ fn test_port_filter_range() {
 }
 
 #[test]
-fn test_port_filter_any_port() {
-    let filter = PortFilter::new().destination(443).any_port();
+fn test_port_filter_both_directions() {
+    let filter = PortFilter::new().destination(443).both_directions();
     assert!(filter.matches(12345, 443));
     assert!(filter.matches(443, 80));
     assert!(!filter.matches(12345, 80));

@@ -10,12 +10,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 ///
 /// ```text
 /// let filter = IpFilter::new()
-///     .allow("8.8.8.8")
-///     .unwrap()
-///     .allow("2001:4860:4860::8888")
-///     .unwrap();
+///     .allow("8.8.8.8")?
+///     .allow("2001:4860:4860::8888")?;
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct IpFilter {
     /// IPv4 addresses to match
     pub ipv4_addresses: Vec<Ipv4Addr>,
@@ -27,10 +25,21 @@ pub struct IpFilter {
     pub check_destination: bool,
 }
 
+impl Default for IpFilter {
+    fn default() -> Self {
+        Self {
+            ipv4_addresses: Vec::new(),
+            ipv6_addresses: Vec::new(),
+            check_source: true,
+            check_destination: true,
+        }
+    }
+}
+
 impl IpFilter {
     /// Create a new IP filter that checks both source and destination by default
     pub fn new() -> Self {
-        Self { check_source: true, check_destination: true, ..Default::default() }
+        Self::default()
     }
 
     /// Add an IP address (auto-detects IPv4/IPv6)
@@ -43,8 +52,8 @@ impl IpFilter {
     ///
     /// ```text
     /// let filter = IpFilter::new()
-    ///     .allow("192.168.1.1").unwrap()
-    ///     .allow("2001:db8::1").unwrap();
+    ///     .allow("192.168.1.1")?
+    ///     .allow("2001:db8::1")?;
     /// ```
     pub fn allow(mut self, ip: &str) -> Result<Self, String> {
         let addr: IpAddr = ip.parse().map_err(|e| format!("Invalid IP: {e}"))?;
@@ -65,8 +74,7 @@ impl IpFilter {
     ///
     /// ```text
     /// let filter = IpFilter::new()
-    ///     .allow_list(vec!["8.8.8.8", "1.1.1.1", "2001:4860:4860::8888"])
-    ///     .unwrap();
+    ///     .allow_list(vec!["8.8.8.8", "1.1.1.1", "2001:4860:4860::8888"])?;
     /// ```
     pub fn allow_list(mut self, ips: Vec<&str>) -> Result<Self, String> {
         for ip in ips {
@@ -91,6 +99,11 @@ impl IpFilter {
         self.check_source = false;
         self.check_destination = true;
         self
+    }
+
+    /// Whether it has no addresses
+    pub fn is_empty(&self) -> bool {
+        self.ipv4_addresses.is_empty() && self.ipv6_addresses.is_empty()
     }
 
     /// Check if packet matches IP filter

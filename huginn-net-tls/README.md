@@ -100,22 +100,21 @@ How the list is built and what s1 does (and does not) guarantee:
 ### Basic Usage
 
 ```rust
-use huginn_net_tls::{FilterConfig, HuginnNetTls, HuginnNetTlsError, PortFilter, SubnetFilter, TlsClientOutput};
+use huginn_net_tls::{FilterConfig, HuginnNetTls, PortFilter, SubnetFilter, TlsClientOutput};
 use std::sync::mpsc;
 
-fn main() -> Result<(), HuginnNetTlsError> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create analyzer
     let mut analyzer = HuginnNetTls::new(1000)?;
     
     // Optional: Configure filters (can be combined)
-    if let Ok(subnet_filter) = SubnetFilter::new().allow("192.168.1.0/24") {
-        let filter = FilterConfig::new()
-            .with_port_filter(PortFilter::new().destination(443))
-            .with_subnet_filter(subnet_filter);
-        analyzer = analyzer.with_filter(filter);
-        // Optional: widen JA4_s1 (stable-v1). Empty excluded is the canonical list.
-        // analyzer = analyzer.with_s1_excluded_extensions([0xbeef]);
-    }
+    let subnet_filter = SubnetFilter::new().allow("192.168.1.0/24")?;
+    let filter = FilterConfig::new()
+        .with_port_filter(PortFilter::new().destination(443))
+        .with_subnet_filter(subnet_filter);
+    analyzer = analyzer.with_filter(filter);
+    // Optional: widen JA4_s1 (stable-v1). Empty excluded is the canonical list.
+    // analyzer = analyzer.with_s1_excluded_extensions([0xbeef]);
     
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
     

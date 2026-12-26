@@ -3,6 +3,7 @@
 //! Symlinked into each crate as `tests/shared/cases`; the crate under test is `crate::lib`.
 
 mod connections;
+mod filter;
 mod link;
 mod pool;
 mod reassembly;

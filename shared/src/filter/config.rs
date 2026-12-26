@@ -23,11 +23,10 @@ pub enum FilterMode {
 /// ```text
 /// let filter = FilterConfig::new()
 ///     .mode(FilterMode::Allow)
-///     .with_port_filter(PortFilter::new().destination(443))
+///     .with_port_filter(PortFilter::new().destination(443).both_directions())
 ///     .with_subnet_filter(
 ///         SubnetFilter::new()
-///             .allow("192.168.0.0/16")
-///             .unwrap()
+///             .allow("192.168.0.0/16")?
 ///     );
 /// ```
 #[derive(Debug, Clone, Default)]
@@ -70,7 +69,7 @@ impl FilterConfig {
     ///
     /// ```text
     /// let filter = FilterConfig::new()
-    ///     .with_port_filter(PortFilter::new().destination(443));
+    ///     .with_port_filter(PortFilter::new().destination(443).both_directions());
     /// ```
     pub fn with_port_filter(mut self, filter: PortFilter) -> Self {
         self.port_filter = Some(filter);
@@ -85,8 +84,7 @@ impl FilterConfig {
     /// let filter = FilterConfig::new()
     ///     .with_ip_filter(
     ///         IpFilter::new()
-    ///             .allow("8.8.8.8")
-    ///             .unwrap()
+    ///             .allow("8.8.8.8")?
     ///     );
     /// ```
     pub fn with_ip_filter(mut self, filter: IpFilter) -> Self {
@@ -102,8 +100,7 @@ impl FilterConfig {
     /// let filter = FilterConfig::new()
     ///     .with_subnet_filter(
     ///         SubnetFilter::new()
-    ///             .allow("192.168.0.0/16")
-    ///             .unwrap()
+    ///             .allow("192.168.0.0/16")?
     ///     );
     /// ```
     pub fn with_subnet_filter(mut self, filter: SubnetFilter) -> Self {
@@ -124,7 +121,7 @@ impl FilterConfig {
     ///
     /// # Logic
     ///
-    /// - If no filters are configured, all packets pass
+    /// - An empty filter counts as not configured. Without filters, all packets pass
     /// - In Allow mode: packet must match ALL configured filters
     /// - In Deny mode: packet must NOT match ALL configured filters
     pub fn should_process(
@@ -134,16 +131,16 @@ impl FilterConfig {
         src_port: u16,
         dst_port: u16,
     ) -> bool {
-        if self.port_filter.is_none() && self.ip_filter.is_none() && self.subnet_filter.is_none() {
+        let port_filter = self.port_filter.as_ref().filter(|f| !f.is_empty());
+        let ip_filter = self.ip_filter.as_ref().filter(|f| !f.is_empty());
+        let subnet_filter = self.subnet_filter.as_ref().filter(|f| !f.is_empty());
+        if port_filter.is_none() && ip_filter.is_none() && subnet_filter.is_none() {
             return true;
         }
 
-        let ports = |filter: &PortFilter| filter.matches(src_port, dst_port);
-        let ips = |filter: &IpFilter| filter.matches(src_ip, dst_ip);
-        let subnets = |filter: &SubnetFilter| filter.matches(src_ip, dst_ip);
-        let all_match = self.port_filter.as_ref().is_none_or(ports)
-            && self.ip_filter.as_ref().is_none_or(ips)
-            && self.subnet_filter.as_ref().is_none_or(subnets);
+        let all_match = port_filter.is_none_or(|f| f.matches(src_port, dst_port))
+            && ip_filter.is_none_or(|f| f.matches(src_ip, dst_ip))
+            && subnet_filter.is_none_or(|f| f.matches(src_ip, dst_ip));
 
         match self.mode {
             FilterMode::Allow => all_match,

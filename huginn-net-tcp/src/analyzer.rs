@@ -32,13 +32,13 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// use huginn_net_tcp::HuginnNetTcp;
 /// use std::sync::mpsc;
 ///
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNetTcp::new(1000)
-///     .unwrap()
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
-/// for result in rx {
-///     if let Some(syn) = result.syn { println!("{syn}"); }
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let (tx, rx) = mpsc::channel();
+///     HuginnNetTcp::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     for result in rx {
+///         if let Some(syn) = result.syn { println!("{syn}"); }
+///     }
+///     Ok(())
 /// }
 /// ```
 ///
@@ -49,14 +49,12 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// use huginn_net_db::{Database, SharedTcpSignatureMatcher};
 /// use std::sync::{mpsc, Arc};
 ///
-/// let db = Database::load_default().unwrap();
+/// let db = Database::load_default()?;
 /// let matcher = Arc::new(SharedTcpSignatureMatcher::from_database(&db));
 /// let (tx, rx) = mpsc::channel();
-/// HuginnNetTcp::new(1000)
-///     .unwrap()
+/// HuginnNetTcp::new(1000)?
 ///     .with_matcher(matcher)
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
+///     .analyze_pcap("capture.pcap", tx, None)?;
 /// ```
 ///
 /// **Parallel, with statistics:**

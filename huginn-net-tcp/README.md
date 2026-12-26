@@ -126,12 +126,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut analyzer = HuginnNetTcp::new(1000)?.with_matcher(matcher);
 
     // Optional: Configure filters (can be combined)
-    if let Ok(subnet_filter) = SubnetFilter::new().allow("192.168.1.0/24") {
-        let filter = FilterConfig::new()
-            .with_port_filter(PortFilter::new().destination(443))
-            .with_subnet_filter(subnet_filter);
-        analyzer = analyzer.with_filter(filter);
-    }
+    let subnet_filter = SubnetFilter::new().allow("192.168.1.0/24")?;
+    let filter = FilterConfig::new()
+        .with_port_filter(PortFilter::new().destination(443).both_directions())
+        .with_subnet_filter(subnet_filter);
+    analyzer = analyzer.with_filter(filter);
 
     let (sender, receiver) = mpsc::channel::<TcpAnalysisResult>();
 

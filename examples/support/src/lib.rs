@@ -20,6 +20,7 @@ pub const MAX_CONNECTIONS: usize = 1000;
 
 #[derive(clap::Args, Debug)]
 pub struct FilterOptions {
+    /// Source or destination port
     #[arg(short = 'p', long = "port")]
     pub port: Option<u16>,
 
@@ -90,7 +91,7 @@ pub enum LiveMode {
         #[arg(short = 'w', long = "workers")]
         workers: usize,
 
-        #[arg(short = 'q', long = "queue-size", default_value = "100")]
+        #[arg(short = 'q', long = "queue-size", default_value = "1000")]
         queue_size: usize,
     },
 }

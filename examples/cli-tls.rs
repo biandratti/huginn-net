@@ -46,9 +46,9 @@ fn build_filter(port: Option<u16>, ip: Option<String>) -> Option<FilterConfig> {
 
     let mut filter = FilterConfig::new();
 
-    if let Some(dst_port) = port {
-        filter = filter.with_port_filter(PortFilter::new().destination(dst_port));
-        info!("Filter: destination port {}", dst_port);
+    if let Some(port) = port {
+        filter = filter.with_port_filter(PortFilter::new().destination(port).both_directions());
+        info!("Filter: port {port}");
     }
 
     if let Some(ip_str) = ip {

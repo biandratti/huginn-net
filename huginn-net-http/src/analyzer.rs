@@ -29,13 +29,13 @@ use tracing::debug;
 /// use huginn_net_http::HuginnNetHttp;
 /// use std::sync::mpsc;
 ///
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNetHttp::new(1000)
-///     .unwrap()
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
-/// for result in rx {
-///     if let Some(req) = result.http_request { println!("{req}"); }
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let (tx, rx) = mpsc::channel();
+///     HuginnNetHttp::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     for result in rx {
+///         if let Some(req) = result.http_request { println!("{req}"); }
+///     }
+///     Ok(())
 /// }
 /// ```
 ///
@@ -46,14 +46,12 @@ use tracing::debug;
 /// use huginn_net_db::{Database, SharedHttpSignatureMatcher};
 /// use std::sync::{mpsc, Arc};
 ///
-/// let db = Database::load_default().unwrap();
+/// let db = Database::load_default()?;
 /// let matcher = Arc::new(SharedHttpSignatureMatcher::from_database(&db));
 /// let (tx, rx) = mpsc::channel();
-/// HuginnNetHttp::new(1000)
-///     .unwrap()
+/// HuginnNetHttp::new(1000)?
 ///     .with_matcher(matcher)
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
+///     .analyze_pcap("capture.pcap", tx, None)?;
 /// ```
 ///
 /// **Parallel, with statistics:**
