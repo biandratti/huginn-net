@@ -13,14 +13,14 @@ use std::net::IpAddr;
 /// ```text
 /// // Allow only private networks
 /// let filter = SubnetFilter::new()
-///     .allow("192.168.0.0/16").unwrap()
-///     .allow("10.0.0.0/8").unwrap();
+///     .allow("192.168.0.0/16")?
+///     .allow("10.0.0.0/8")?;
 ///
 /// // IPv6 subnet
 /// let filter = SubnetFilter::new()
-///     .allow("2001:db8::/32").unwrap();
+///     .allow("2001:db8::/32")?;
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SubnetFilter {
     /// IPv4 subnets to match
     pub ipv4_subnets: Vec<Ipv4Network>,
@@ -32,10 +32,21 @@ pub struct SubnetFilter {
     pub check_destination: bool,
 }
 
+impl Default for SubnetFilter {
+    fn default() -> Self {
+        Self {
+            ipv4_subnets: Vec::new(),
+            ipv6_subnets: Vec::new(),
+            check_source: true,
+            check_destination: true,
+        }
+    }
+}
+
 impl SubnetFilter {
     /// Create a new subnet filter that checks both source and destination by default
     pub fn new() -> Self {
-        Self { check_source: true, check_destination: true, ..Default::default() }
+        Self::default()
     }
 
     /// Add a subnet in CIDR notation
@@ -48,7 +59,7 @@ impl SubnetFilter {
     ///
     /// ```text
     /// let filter = SubnetFilter::new()
-    ///     .allow("192.168.1.0/24").unwrap();
+    ///     .allow("192.168.1.0/24")?;
     /// ```
     pub fn allow(mut self, cidr: &str) -> Result<Self, String> {
         let network: IpNetwork = cidr.parse().map_err(|e| format!("Invalid CIDR: {e}"))?;
@@ -69,8 +80,7 @@ impl SubnetFilter {
     ///
     /// ```text
     /// let filter = SubnetFilter::new()
-    ///     .allow_list(vec!["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"])
-    ///     .unwrap();
+    ///     .allow_list(vec!["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"])?;
     /// ```
     pub fn allow_list(mut self, cidrs: Vec<&str>) -> Result<Self, String> {
         for cidr in cidrs {
@@ -95,6 +105,11 @@ impl SubnetFilter {
         self.check_source = false;
         self.check_destination = true;
         self
+    }
+
+    /// Whether it has no subnets
+    pub fn is_empty(&self) -> bool {
+        self.ipv4_subnets.is_empty() && self.ipv6_subnets.is_empty()
     }
 
     /// Check if packet matches subnet filter

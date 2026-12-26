@@ -85,7 +85,7 @@ Each iteration starts the pool, dispatches all 43,000 packets (queues large enou
 
 ### Architectural Insights
 
-The pool routes packets by connection, so both directions of a connection always reach the same worker, which keeps its state in its own `TtlCache` (the SYN's MSS for the SYN+ACK, uptime). `max_connections` applies per worker.
+The pool routes packets by connection, so both directions of a connection always reach the same worker, which keeps its state in its own table (the SYN's MSS for the SYN+ACK, uptime). `max_connections` applies per worker.
 
 ## Running Benchmarks
 

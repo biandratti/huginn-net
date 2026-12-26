@@ -57,7 +57,7 @@ fn assert_results_match(stats: &AnalyzerStats, results: &[TcpAnalysisResult]) {
 
 #[test]
 fn test_sequential_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetTcp::new(1000);
+    let mut analyzer = HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
@@ -72,7 +72,9 @@ fn test_sequential_stats_account_for_every_packet() {
 
 #[test]
 fn test_parallel_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetTcp::new(1000).with_parallel(parallel(2));
+    let mut analyzer = HuginnNetTcp::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(parallel(2));
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
@@ -90,7 +92,9 @@ fn test_parallel_stats_account_for_every_packet() {
 #[test]
 fn test_filtered_packets_are_counted() {
     let filter = FilterConfig::new().with_port_filter(PortFilter::new().destination(1));
-    let mut analyzer = HuginnNetTcp::new(1000).with_filter(filter);
+    let mut analyzer = HuginnNetTcp::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_filter(filter);
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
@@ -102,9 +106,12 @@ fn test_filtered_packets_are_counted() {
 
 #[test]
 fn test_counters_accumulate_over_runs() {
-    for mut analyzer in
-        [HuginnNetTcp::new(1000), HuginnNetTcp::new(1000).with_parallel(parallel(2))]
-    {
+    for mut analyzer in [
+        HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}")),
+        HuginnNetTcp::new(1000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_parallel(parallel(2)),
+    ] {
         let first = run(&mut analyzer);
         let after_first = analyzer.stats().snapshot();
         let second = run(&mut analyzer);
@@ -120,7 +127,9 @@ fn test_counters_accumulate_over_runs() {
 /// Live counters never go backwards and end at the final values.
 #[test]
 fn test_stats_readable_from_another_thread() {
-    let mut analyzer = HuginnNetTcp::new(1000).with_parallel(parallel(2));
+    let mut analyzer = HuginnNetTcp::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(parallel(2));
     let handle = analyzer.stats();
     let done = Arc::new(AtomicBool::new(false));
     let reader = {
@@ -146,6 +155,12 @@ fn test_stats_readable_from_another_thread() {
 
     assert_eq!(seen, analyzer.stats().snapshot());
     assert_eq!(seen.packets, pcap_len().saturating_mul(RUNS));
+}
+
+#[test]
+fn test_no_connections_is_refused() {
+    assert!(matches!(HuginnNetTcp::new(0), Err(InvalidConfig::ZeroMaxConnections)));
+    assert!(HuginnNetTcp::new(1).is_ok());
 }
 
 #[test]

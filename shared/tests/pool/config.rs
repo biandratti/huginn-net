@@ -32,6 +32,10 @@ fn test_parallel_config_rejects_zero_queue_size() {
 #[test]
 fn test_invalid_config_display() {
     assert_eq!(
+        InvalidConfig::ZeroMaxConnections.to_string(),
+        "max_connections must be at least 1"
+    );
+    assert_eq!(
         InvalidConfig::ZeroWorkers.to_string(),
         "parallel mode needs at least one worker"
     );

@@ -188,15 +188,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let matcher: SharedHttpMatcher = Arc::new(SharedHttpSignatureMatcher::new(http_db));
 
     // Create analyzer with matching enabled
-    let mut analyzer = HuginnNetHttp::new(1000).with_matcher(matcher);
+    let mut analyzer = HuginnNetHttp::new(1000)?.with_matcher(matcher);
 
     // Optional: Configure filters (can be combined)
-    if let Ok(subnet_filter) = SubnetFilter::new().allow("192.168.1.0/24") {
-        let filter = FilterConfig::new()
-            .with_port_filter(PortFilter::new().destination(80))
-            .with_subnet_filter(subnet_filter);
-        analyzer = analyzer.with_filter(filter);
-    }
+    let subnet_filter = SubnetFilter::new().allow("192.168.1.0/24")?;
+    let filter = FilterConfig::new()
+        .with_port_filter(PortFilter::new().destination(80).both_directions())
+        .with_subnet_filter(subnet_filter);
+    analyzer = analyzer.with_filter(filter);
 
     let (sender, receiver) = mpsc::channel::<HttpAnalysisResult>();
 
@@ -236,7 +235,7 @@ use std::sync::mpsc;
 
 fn main() -> Result<(), HuginnNetHttpError> {
     // No matcher → observation-only mode
-    let mut analyzer = HuginnNetHttp::new(1000);
+    let mut analyzer = HuginnNetHttp::new(1000)?;
 
     let (sender, receiver) = mpsc::channel::<HttpAnalysisResult>();
 
@@ -278,7 +277,7 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 use huginn_net_http::{HuginnNetHttp, ParallelConfig};
 
 let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
-let analyzer = HuginnNetHttp::new(1000).with_parallel(config);
+let analyzer = HuginnNetHttp::new(1000)?.with_parallel(config);
 ```
 
 Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
@@ -299,7 +298,7 @@ connections, and nothing more with the single connection of the benchmark pcap
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[request=1 response=1]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 results[request=1 response=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -308,13 +307,15 @@ sent, per kind. A request or response that is broken, or whose headers take more
 `discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
+`evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
+
 ### Stopping
 
 ```rust
 use huginn_net_http::{HuginnNetHttp, ParallelConfig, ShutdownConfig};
 use std::time::Duration;
 
-let analyzer = HuginnNetHttp::new(1000)
+let analyzer = HuginnNetHttp::new(1000)?
     .with_parallel(ParallelConfig::new(4)?)
     .with_shutdown(ShutdownConfig {
         drain_delay: Duration::from_secs(2),

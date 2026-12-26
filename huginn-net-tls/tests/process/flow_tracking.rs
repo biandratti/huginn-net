@@ -558,3 +558,42 @@ fn test_every_connection_has_its_fingerprint() {
         .count();
     assert_eq!(read, 10);
 }
+
+/// Sends a client packet from each port. Returns how many ClientHellos were read.
+fn from_ports(flows: &mut Flows, ports: std::ops::Range<u16>, bytes: &[u8]) -> usize {
+    ports
+        .filter(|port| {
+            let mut bytes = bytes.to_vec();
+            bytes[20..22].copy_from_slice(&port.to_be_bytes());
+            flows.feed_packet(&bytes).is_some()
+        })
+        .count()
+}
+
+#[test]
+fn test_half_read_client_hellos_lost_for_lack_of_room_are_counted() {
+    let mut flows = Flows::new();
+    let hello = client_hello(0);
+    let (start, end) = hello.split_at(40);
+    let first = CLIENT_ISN.wrapping_add(1);
+    let syn = packet(Dir::ToServer, CLIENT_ISN, TcpFlags::SYN, &[]);
+    let start = packet(Dir::ToServer, first, PSH_ACK, start);
+    let end = packet(Dir::ToServer, offset(first, 40), PSH_ACK, end);
+    from_ports(&mut flows, 1000..1200, &syn);
+    from_ports(&mut flows, 1000..1100, &start);
+    assert_eq!(flows.connections.take_evicted(), 0, "there is room for 100");
+    from_ports(&mut flows, 1100..1200, &start);
+    assert_eq!(from_ports(&mut flows, 1000..1200, &end), 100);
+    assert_eq!(flows.connections.take_evicted(), 100);
+    assert_eq!(flows.connections.take_evicted(), 0, "counted once");
+}
+
+#[test]
+fn test_connections_forgotten_without_a_loss_are_not_counted() {
+    let mut flows = Flows::new();
+    let syn = packet(Dir::ToServer, CLIENT_ISN, TcpFlags::SYN, &[]);
+    let hello = packet(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
+    from_ports(&mut flows, 1000..1200, &syn);
+    assert_eq!(from_ports(&mut flows, 1000..1200, &hello), 200);
+    assert_eq!(flows.connections.take_evicted(), 0);
+}

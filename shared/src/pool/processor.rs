@@ -32,6 +32,9 @@ pub trait Processor: Send + 'static {
     /// Processes one packet.
     fn process(&mut self, packet: &Frame) -> Result<Outcome<Self::Output>, Self::Error>;
 
+    /// Connections evicted with results pending, since the last call.
+    fn take_evicted(&mut self) -> u64;
+
     /// Calls `kind` with the [`Self::RESULT_KINDS`] index of each kind in `output`.
     fn kinds(output: &Self::Output, kind: impl FnMut(usize));
 
@@ -60,7 +63,9 @@ pub fn process_one<P: Processor>(
     counters: &WorkSide,
 ) -> bool {
     counters.processed.incr();
-    match processor.process(packet) {
+    let outcome = processor.process(packet);
+    counters.evicted.add(processor.take_evicted());
+    match outcome {
         Ok(Outcome::Result(output)) => {
             // Counted once sent: `send` takes the output.
             let mut kinds = [0u64; MAX_RESULT_KINDS];

@@ -3,6 +3,7 @@ use crate::error::HuginnNetHttpError;
 use crate::http::observable::ObservableHttpRequest;
 #[cfg(feature = "p0f-response")]
 use crate::http::observable::ObservableHttpResponse;
+use crate::shared::connections::Connections;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::shared::reassembly::{Head, StreamHead};
 use pnet::packet::Packet;
@@ -11,9 +12,7 @@ use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use std::time::Duration;
-use ttl_cache::TtlCache;
 
 /// Address and port of one side of a connection.
 type Endpoint = (IpAddr, u16);
@@ -244,25 +243,33 @@ impl TcpFlow {
 /// cache a burst of them would evict a request that is half read or waits for its response.
 pub struct HttpFlows {
     /// Only opened, or with data that is not HTTP so far.
-    waiting: TtlCache<ConnectionKey, TcpFlow>,
+    waiting: Connections<ConnectionKey, TcpFlow>,
     /// With a request or response read, or being read.
-    reading: TtlCache<ConnectionKey, TcpFlow>,
+    reading: Connections<ConnectionKey, TcpFlow>,
+    evicted: u64,
 }
 
 impl HttpFlows {
     /// Tracks at most `max_connections` connections without HTTP, and as many with it.
     #[must_use]
     pub fn new(max_connections: usize) -> Self {
-        Self { waiting: TtlCache::new(max_connections), reading: TtlCache::new(max_connections) }
+        Self {
+            waiting: Connections::new(max_connections, FLOW_TTL),
+            reading: Connections::new(max_connections, FLOW_TTL),
+            evicted: 0,
+        }
+    }
+
+    /// Connections evicted with results pending, since the last call.
+    #[doc(hidden)]
+    pub fn take_evicted(&mut self) -> u64 {
+        std::mem::take(&mut self.evicted)
     }
 
     /// Connections tracked, with and without HTTP.
     #[doc(hidden)]
     pub fn tracked(&mut self) -> usize {
-        self.waiting
-            .iter()
-            .count()
-            .saturating_add(self.reading.iter().count())
+        self.waiting.count().saturating_add(self.reading.count())
     }
 }
 
@@ -272,7 +279,8 @@ impl HttpFlows {
     /// Starts a connection, over again if the ports are reused.
     fn open(&mut self, key: ConnectionKey, flow: TcpFlow) {
         self.reading.remove(&key);
-        self.waiting.insert(key, flow, FLOW_TTL);
+        let evicted = self.waiting.insert(key, flow);
+        self.count_evicted(evicted);
     }
 
     fn get_mut(&mut self, key: &ConnectionKey) -> Option<&mut TcpFlow> {
@@ -285,7 +293,15 @@ impl HttpFlows {
     /// Marks a connection as carrying HTTP.
     fn read(&mut self, key: ConnectionKey) {
         if let Some(flow) = self.waiting.remove(&key) {
-            self.reading.insert(key, flow, FLOW_TTL);
+            let evicted = self.reading.insert(key, flow);
+            self.count_evicted(evicted);
+        }
+    }
+
+    /// Every connection kept has a request or response pending.
+    fn count_evicted(&mut self, evicted: Option<TcpFlow>) {
+        if evicted.is_some() {
+            self.evicted = self.evicted.saturating_add(1);
         }
     }
 
@@ -346,7 +362,6 @@ pub fn process_http_ipv6(
 
 /// How long a connection is tracked since its SYN, and since its first data. The number is our choice:
 /// HTTP does not say how long a client may wait before its request.
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 const FLOW_TTL: Duration = Duration::from_secs(60);
 
 /// Without `p0f-request` or `p0f-response` there is no HTTP head to read.

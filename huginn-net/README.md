@@ -143,6 +143,12 @@ use huginn_net::{Database, FilterConfig, FingerprintResult, HuginnNet, PortFilte
 use std::sync::mpsc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Optional: Configure filters (can be combined)
+    let subnet_filter = SubnetFilter::new().allow("192.168.1.0/24")?;
+    let filter = FilterConfig::new()
+        .with_port_filter(PortFilter::new().destination(443).both_directions())
+        .with_subnet_filter(subnet_filter);
+
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
 
     std::thread::spawn(move || {
@@ -156,20 +162,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         let mut analyzer = match HuginnNet::new(Some(&db), 1000, None) {
-            Ok(a) => a,
+            Ok(a) => a.with_filter(filter),
             Err(e) => {
                 eprintln!("Failed to create analyzer: {e}");
                 return;
             }
         };
-
-        // Optional: Configure filters (can be combined)
-        if let Ok(subnet_filter) = SubnetFilter::new().allow("192.168.1.0/24") {
-            let filter = FilterConfig::new()
-                .with_port_filter(PortFilter::new().destination(443))
-                .with_subnet_filter(subnet_filter);
-            analyzer = analyzer.with_filter(filter);
-        }
 
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
@@ -258,13 +256,15 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_pcap runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
-// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[request=1 response=1]
-// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 results[client_hello=0]
+// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 results[request=1 response=1]
+// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 results[client_hello=0]
 ```
 
 One block per enabled protocol, with the same counters as that protocol's crate. To export them,
 use `snapshot().metrics()`; `huginn_net::metrics::CATALOG` lists every metric.
+
+`evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 
 ### Stopping
 

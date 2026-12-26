@@ -17,6 +17,7 @@ fn test_sequential_snapshot() {
     block.work.processed.add(5);
     block.work.filtered.add(1);
     block.work.errors.add(2);
+    block.work.evicted.add(6);
     block.work.results[1].add(3);
 
     let stats = counters.snapshot();
@@ -26,6 +27,7 @@ fn test_sequential_snapshot() {
     assert_eq!(stats.processed, 5);
     assert_eq!(stats.filtered, 1);
     assert_eq!(stats.errors, 2);
+    assert_eq!(stats.evicted, 6);
     assert_eq!(results(&stats.results), vec![("a", 0), ("b", 3)]);
     assert!(stats.pool.is_none());
 }
@@ -38,6 +40,7 @@ fn test_parallel_snapshot() {
     assert_eq!(stats.processed, 11);
     assert_eq!(stats.filtered, 1);
     assert_eq!(stats.errors, 0);
+    assert_eq!(stats.evicted, 8, "of both workers");
     assert_eq!(results(&stats.results), vec![("a", 4)]);
 
     let Some(pool) = stats.pool else {
@@ -72,17 +75,17 @@ fn test_sequential_display() {
     }
     assert_eq!(
         counters.snapshot().to_string(),
-        "test: packets=5 ignored=0 processed=5 filtered=1 errors=1 results[a=2 b=1]"
+        "test: packets=5 ignored=0 processed=5 filtered=1 errors=1 evicted=0 results[a=2 b=1]"
     );
 }
 
 #[test]
 fn test_parallel_display() {
-    let expected = "test: packets=22 ignored=7 processed=11 filtered=1 errors=0 results[a=4] \
+    let expected = "test: packets=22 ignored=7 processed=11 filtered=1 errors=0 evicted=8 results[a=4] \
                     dispatched=13 dropped=2 discarded=1\n  \
                     worker 0: queued=3 dispatched=10 dropped=2 discarded=1 processed=6 \
-                    filtered=1 errors=0 results[a=4]\n  \
+                    filtered=1 errors=0 evicted=5 results[a=4]\n  \
                     worker 1: queued=0 dispatched=3 dropped=0 discarded=0 processed=5 \
-                    filtered=0 errors=0 results[a=0]";
+                    filtered=0 errors=0 evicted=3 results[a=0]";
     assert_eq!(parallel_counters().snapshot().to_string(), expected);
 }

@@ -47,9 +47,9 @@ fn build_filter(filter_options: &FilterOptions) -> Option<FilterConfig> {
 
     let mut filter = FilterConfig::new();
 
-    if let Some(dst_port) = filter_options.port {
-        filter = filter.with_port_filter(PortFilter::new().destination(dst_port));
-        info!("Filter: destination port {}", dst_port);
+    if let Some(port) = filter_options.port {
+        filter = filter.with_port_filter(PortFilter::new().destination(port).both_directions());
+        info!("Filter: port {port}");
     }
 
     if let Some(ip_str) = &filter_options.ip {
@@ -104,9 +104,13 @@ fn main() {
         shutdown_timeout: args.shutdown.shutdown_timeout(),
     };
 
-    let mut analyzer = HuginnNetHttp::new(1000)
-        .with_matcher(matcher)
-        .with_shutdown(shutdown);
+    let mut analyzer = match HuginnNetHttp::new(support::MAX_CONNECTIONS) {
+        Ok(analyzer) => analyzer.with_matcher(matcher).with_shutdown(shutdown),
+        Err(e) => {
+            error!("Failed to create the analyzer: {e}");
+            return;
+        }
+    };
     match &args.command {
         Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
             info!("Initializing HTTP analyzer with {workers} worker threads (flow-based routing)");

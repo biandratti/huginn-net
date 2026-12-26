@@ -22,7 +22,12 @@ fn truncated_pcap() -> PathBuf {
 fn test_truncated_pcap_returns_an_error() {
     let path = truncated_pcap();
     let parallel = ParallelConfig::new(2).unwrap_or_else(|e| panic!("invalid config: {e}"));
-    for mut analyzer in [HuginnNetTcp::new(1000), HuginnNetTcp::new(1000).with_parallel(parallel)] {
+    for mut analyzer in [
+        HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}")),
+        HuginnNetTcp::new(1000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_parallel(parallel),
+    ] {
         let (sender, _receiver) = mpsc::channel();
         let result = analyzer.analyze_pcap(&path.to_string_lossy(), sender, None);
         assert!(result.is_err(), "truncated pcap accepted");

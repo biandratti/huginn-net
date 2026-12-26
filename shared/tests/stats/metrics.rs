@@ -25,8 +25,8 @@ fn test_sequential_metrics() {
         block.work.results[1].add(2);
     }
     let metrics: Vec<_> = counters.snapshot().metrics().collect();
-    // ignored, processed, filtered, errors and one results value per kind.
-    assert_eq!(metrics.len(), 6);
+    // ignored, processed, filtered, errors, evicted and one results value per kind.
+    assert_eq!(metrics.len(), 7);
     for metric in &metrics {
         assert_eq!(metric.protocol, "test");
         assert_eq!(metric.worker, None);
@@ -45,9 +45,9 @@ fn test_sequential_metrics() {
 #[test]
 fn test_parallel_metrics() {
     let metrics: Vec<_> = parallel_counters().snapshot().metrics().collect();
-    // The ignored packets. Per worker: seven packet and queue values plus one results value per
-    // kind.
-    assert_eq!(metrics.len(), 17);
+    // The ignored packets. Per worker: seven packet and queue values, evicted and one results
+    // value per kind.
+    assert_eq!(metrics.len(), 19);
     for metric in &metrics {
         let total = metric.name == PACKETS_IGNORED.name;
         assert_eq!(metric.worker.is_none(), total, "{}: {:?}", metric.name, metric.worker);

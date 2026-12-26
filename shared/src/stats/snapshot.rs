@@ -19,6 +19,8 @@ pub struct AnalyzerStats {
     pub filtered: u64,
     /// Processed packets whose processing failed.
     pub errors: u64,
+    /// Connections evicted with results pending: `max_connections` is too low.
+    pub evicted: u64,
     /// Results sent to the result channel, per result kind.
     pub results: Vec<ResultCount>,
     /// Worker pool statistics, `Some` only in parallel mode.
@@ -70,6 +72,8 @@ pub struct WorkerStats {
     pub filtered: u64,
     /// Packets whose processing failed.
     pub errors: u64,
+    /// Connections evicted with results pending.
+    pub evicted: u64,
     /// Results sent, per result kind.
     pub results: Vec<ResultCount>,
 }
@@ -87,8 +91,14 @@ impl fmt::Display for AnalyzerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: packets={} ignored={} processed={} filtered={} errors={}",
-            self.protocol, self.packets, self.ignored, self.processed, self.filtered, self.errors
+            "{}: packets={} ignored={} processed={} filtered={} errors={} evicted={}",
+            self.protocol,
+            self.packets,
+            self.ignored,
+            self.processed,
+            self.filtered,
+            self.errors,
+            self.evicted
         )?;
         write_results(f, &self.results)?;
         if let Some(pool) = &self.pool {
@@ -117,7 +127,7 @@ impl fmt::Display for WorkerStats {
         write!(
             f,
             "worker {}: queued={} dispatched={} dropped={} discarded={} processed={} filtered={} \
-             errors={}",
+             errors={} evicted={}",
             self.id,
             self.queued,
             self.dispatched,
@@ -125,7 +135,8 @@ impl fmt::Display for WorkerStats {
             self.discarded,
             self.processed,
             self.filtered,
-            self.errors
+            self.errors,
+            self.evicted
         )?;
         write_results(f, &self.results)
     }

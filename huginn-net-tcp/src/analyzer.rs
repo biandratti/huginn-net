@@ -4,11 +4,12 @@ use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::process::TcpPacketProcessor;
 use crate::shared::link::{Frame, LinkType, LiveCapture};
-use crate::shared::pool::{self, ParallelConfig};
+use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
 use crate::shared::shutdown::{Next, ShutdownConfig};
 use crate::shared::stats::{Counters, StatsHandle};
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -31,10 +32,13 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// use huginn_net_tcp::HuginnNetTcp;
 /// use std::sync::mpsc;
 ///
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNetTcp::new(1000).analyze_pcap("capture.pcap", tx, None).unwrap();
-/// for result in rx {
-///     if let Some(syn) = result.syn { println!("{syn}"); }
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let (tx, rx) = mpsc::channel();
+///     HuginnNetTcp::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     for result in rx {
+///         if let Some(syn) = result.syn { println!("{syn}"); }
+///     }
+///     Ok(())
 /// }
 /// ```
 ///
@@ -45,13 +49,12 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// use huginn_net_db::{Database, SharedTcpSignatureMatcher};
 /// use std::sync::{mpsc, Arc};
 ///
-/// let db = Database::load_default().unwrap();
+/// let db = Database::load_default()?;
 /// let matcher = Arc::new(SharedTcpSignatureMatcher::from_database(&db));
 /// let (tx, rx) = mpsc::channel();
-/// HuginnNetTcp::new(1000)
+/// HuginnNetTcp::new(1000)?
 ///     .with_matcher(matcher)
-///     .analyze_pcap("capture.pcap", tx, None)
-///     .unwrap();
+///     .analyze_pcap("capture.pcap", tx, None)?;
 /// ```
 ///
 /// **Parallel, with statistics:**
@@ -61,7 +64,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// use std::sync::mpsc;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut analyzer = HuginnNetTcp::new(1000).with_parallel(ParallelConfig::new(4)?);
+/// let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(ParallelConfig::new(4)?);
 /// let stats = analyzer.stats(); // readable from any thread
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_pcap("capture.pcap", tx, None)?;
@@ -71,7 +74,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// ```
 pub struct HuginnNetTcp {
     matcher: Option<SharedTcpMatcher>,
-    max_connections: usize,
+    max_connections: NonZeroUsize,
     parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
     shutdown_config: ShutdownConfig,
@@ -93,15 +96,20 @@ impl HuginnNetTcp {
     ///
     /// # Returns
     /// A new `HuginnNetTcp` instance ready for sequential TCP analysis.
-    pub fn new(max_connections: usize) -> Self {
-        Self {
+    ///
+    /// # Errors
+    /// [`InvalidConfig::ZeroMaxConnections`] if `max_connections` is zero.
+    pub fn new(max_connections: usize) -> Result<Self, InvalidConfig> {
+        let max_connections =
+            NonZeroUsize::new(max_connections).ok_or(InvalidConfig::ZeroMaxConnections)?;
+        Ok(Self {
             matcher: None,
             max_connections,
             parallel: None,
             filter_config: None,
             shutdown_config: ShutdownConfig::default(),
             counters: Counters::for_processor::<TcpPacketProcessor>(None),
-        }
+        })
     }
 
     /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
@@ -153,7 +161,7 @@ impl HuginnNetTcp {
     {
         let processor = || {
             TcpPacketProcessor::new(
-                self.max_connections,
+                self.max_connections.get(),
                 self.matcher.as_ref().map(Arc::clone),
                 self.filter_config.clone(),
             )

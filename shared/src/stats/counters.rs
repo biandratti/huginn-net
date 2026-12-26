@@ -56,6 +56,8 @@ pub struct WorkSide {
     pub filtered: Counter,
     /// Processed packets whose processing failed.
     pub errors: Counter,
+    /// Connections evicted with results pending.
+    pub evicted: Counter,
     /// Packets left unprocessed at the shutdown deadline.
     pub discarded: Counter,
     /// Results sent, one counter per result kind.
@@ -140,6 +142,7 @@ impl Counters {
         let processed = total(|w| w.processed);
         let filtered = total(|w| w.filtered);
         let errors = total(|w| w.errors);
+        let evicted = total(|w| w.evicted);
         let dispatched = total(|w| w.dispatched);
         let dropped = total(|w| w.dropped);
         let discarded = total(|w| w.discarded);
@@ -167,6 +170,7 @@ impl Counters {
             processed,
             filtered,
             errors,
+            evicted,
             results,
             pool,
         }
@@ -192,6 +196,7 @@ fn read_worker(
         processed,
         filtered: counters.work.filtered.get(),
         errors: counters.work.errors.get(),
+        evicted: counters.work.evicted.get(),
         results: kinds
             .iter()
             .zip(counters.work.results.iter())

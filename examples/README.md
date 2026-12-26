@@ -39,7 +39,7 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log pcap -f <TCP_TRAFFIC>.pcap
 
 # Filtering examples
-# Filter by destination port (e.g., HTTPS on port 443)
+# Filter by port, in both directions (e.g., HTTPS on port 443)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 443 live -i <INTERFACE>
 
 # Filter by IP address
@@ -64,17 +64,17 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-cap
 
 # Live capture - Parallel mode (multi-threaded)
 # -w: number of worker threads
-# -q: queue size per worker (default: 100, lower = lower latency)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 4 -q 100
+# -q: queue size per worker (default: 1000)
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 4
 
 # Example for high load scenarios (more workers, larger queues)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 8 -q 200
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 8 -q 10000
 
 # PCAP file analysis
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log pcap -f <PCAP_FILE>
 
 # Filtering examples
-# Filter by destination port (HTTPS only)
+# Filter by port, in both directions (HTTPS only)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log -p 443 live single -i <INTERFACE>
 
 # Filter by IP address
@@ -96,17 +96,17 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-cap
 
 # Live capture - Parallel mode (multi-threaded, hash-based worker assignment)
 # -w: number of worker threads
-# -q: queue size per worker (default: 100, lower = lower latency)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 4 -q 100
+# -q: queue size per worker (default: 1000)
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 4
 
 # Example for high load scenarios (more workers, larger queues)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 8 -q 200
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 8 -q 10000
 
 # PCAP file analysis
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log pcap -f <PCAP_FILE>
 
 # Filtering examples
-# Filter by destination port (e.g., SSH on port 22)
+# Filter by port, in both directions (e.g., SSH on port 22)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log -p 22 live single -i <INTERFACE>
 
 # Filter by IP address
@@ -131,17 +131,17 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 
 # Live capture - Parallel mode (multi-threaded, flow-based routing)
 # -w: number of worker threads (recommended: 2 for optimal performance)
-# -q: queue size per worker (default: 100, lower = lower latency)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 2 -q 100
+# -q: queue size per worker (default: 1000)
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 2
 
 # Example for 10 Gbps traffic (2 workers recommended)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 2 -q 100
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 2
 
 # PCAP file analysis
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log pcap -f <PCAP_FILE>
 
 # Filtering examples
-# Filter by destination port (HTTP on port 80)
+# Filter by port, in both directions (HTTP on port 80)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 live single -i <INTERFACE>
 
 # Filter by IP address
@@ -177,24 +177,25 @@ The table, built from `stats().snapshot().metrics()` (the same values a Promethe
 
 ```
 ── stats · 00:00:31 · parallel, 4 workers ──────────────────────────────────────────────
-        PROCESSED     RATE    IGNORED  FILTERED  ERRORS  DROPPED  DISCARDED  QUEUED   RESULTS
-TCP        48,000  16.0K/s      9,000         0       3       12          0       6   SYN 600  SYNACK 132  MTU-CLIENT 600  MTU-SERVER 132  UPTIME-CLIENT 410  UPTIME-SERVER 98
-  w0        4,800   1.6K/s          0         0       0        0          0       0
-  w1        9,600   3.2K/s          0         0       0        0          0       1
-  w2       14,400   4.8K/s          0         0       3        0          0       2
-  w3       19,200   6.4K/s          0         0       0       12          0       3
+        PROCESSED     RATE    IGNORED  FILTERED  ERRORS  EVICTED  DROPPED  DISCARDED  QUEUED   RESULTS
+TCP        48,000  16.0K/s      9,000         0       3        0       12          0       6   SYN 600  SYNACK 132  MTU-CLIENT 600  MTU-SERVER 132  UPTIME-CLIENT 410  UPTIME-SERVER 98
+  w0        4,800   1.6K/s          0         0       0        0        0          0       0
+  w1        9,600   3.2K/s          0         0       0        0        0          0       1
+  w2       14,400   4.8K/s          0         0       3        0        0          0       2
+  w3       19,200   6.4K/s          0         0       0        0       12          0       3
 ```
 
 - `RATE` is packets processed per second since the previous redraw.
 - `IGNORED` counts the packets that are not TCP, such as UDP. They are not processed and reach no worker, so the worker rows show 0.
-- `ERRORS`, `DROPPED` and `DISCARDED` turn bold red above zero; `QUEUED` (packets waiting in the worker queues) turns yellow.
+- `EVICTED` counts the connections dropped for lack of room with results pending.
+- `ERRORS`, `EVICTED`, `DROPPED` and `DISCARDED` turn bold red above zero; `QUEUED` (packets waiting in the worker queues) turns yellow.
 - Each result kind has the color of its rows above.
 - `DROPPED`, `DISCARDED`, `QUEUED` and the worker rows appear in parallel mode only. In sequential mode there is no queue: each packet is processed as it is read, so those counters are always zero. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
 
 The log lines keep the text form:
 
 ```
-tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
+tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 In parallel mode the line goes on with the pool (`dispatched`, `dropped`, `discarded`) and one line per worker (`queued`, ...).

@@ -3,11 +3,12 @@ use crate::filter::FilterConfig;
 use crate::output::TlsClientOutput;
 use crate::process::TlsPacketProcessor;
 use crate::shared::link::{Frame, LinkType, LiveCapture};
-use crate::shared::pool::{self, ParallelConfig};
+use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
 use crate::shared::shutdown::{Next, ShutdownConfig};
 use crate::shared::stats::{Counters, StatsHandle};
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -29,10 +30,13 @@ use tracing::debug;
 /// use huginn_net_tls::HuginnNetTls;
 /// use std::sync::mpsc;
 ///
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNetTls::new(1000).analyze_pcap("capture.pcap", tx, None).unwrap();
-/// for output in rx {
-///     println!("{output}");
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let (tx, rx) = mpsc::channel();
+///     HuginnNetTls::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     for output in rx {
+///         println!("{output}");
+///     }
+///     Ok(())
 /// }
 /// ```
 ///
@@ -42,8 +46,20 @@ use tracing::debug;
 /// use huginn_net_tls::HuginnNetTls;
 /// use std::sync::mpsc;
 ///
-/// let (tx, rx) = mpsc::channel();
-/// HuginnNetTls::new(10000).analyze_network("eth0", tx, None).unwrap();
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let (tx, rx) = mpsc::channel();
+///     let mut analyzer = HuginnNetTls::new(1000)?;
+///     // Blocks while it captures, so it runs in its own thread
+///     std::thread::spawn(move || {
+///         if let Err(e) = analyzer.analyze_network("eth0", tx, None) {
+///             eprintln!("Analysis error: {e}");
+///         }
+///     });
+///     for output in rx {
+///         println!("{output}");
+///     }
+///     Ok(())
+/// }
 /// ```
 ///
 /// **Parallel, with statistics:**
@@ -53,16 +69,16 @@ use tracing::debug;
 /// use std::sync::mpsc;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut analyzer = HuginnNetTls::new(10000).with_parallel(ParallelConfig::new(4)?);
+/// let mut analyzer = HuginnNetTls::new(1000)?.with_parallel(ParallelConfig::new(4)?);
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
-/// analyzer.analyze_network("eth0", tx, None)?;
+/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
 /// # Ok(())
 /// # }
 /// ```
 pub struct HuginnNetTls {
-    max_connections: usize,
+    max_connections: NonZeroUsize,
     parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
     s1_excluded_extensions: Arc<[u16]>,
@@ -75,15 +91,20 @@ impl HuginnNetTls {
     ///
     /// # Parameters
     /// - `max_connections`: Maximum number of TCP flows to track (per worker in parallel mode)
-    pub fn new(max_connections: usize) -> Self {
-        Self {
+    ///
+    /// # Errors
+    /// [`InvalidConfig::ZeroMaxConnections`] if `max_connections` is zero.
+    pub fn new(max_connections: usize) -> Result<Self, InvalidConfig> {
+        let max_connections =
+            NonZeroUsize::new(max_connections).ok_or(InvalidConfig::ZeroMaxConnections)?;
+        Ok(Self {
             max_connections,
             parallel: None,
             filter_config: None,
             s1_excluded_extensions: Arc::from([]),
             shutdown_config: ShutdownConfig::default(),
             counters: Counters::for_processor::<TlsPacketProcessor>(None),
-        }
+        })
     }
 
     /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
@@ -140,7 +161,7 @@ impl HuginnNetTls {
     {
         let processor = || {
             TlsPacketProcessor::new(
-                self.max_connections,
+                self.max_connections.get(),
                 self.filter_config.clone(),
                 Arc::clone(&self.s1_excluded_extensions),
             )

@@ -329,3 +329,50 @@ fn test_the_syn_ack_gets_the_mss_of_the_syn() {
         assert_eq!(peer_mss, expected);
     }
 }
+
+fn clients(
+    processor: &mut TcpPacketProcessor,
+    clients: std::ops::RangeInclusive<u16>,
+    step: Packet,
+) {
+    for client in clients {
+        process(processor, &Packet { client, ..step });
+    }
+}
+
+#[test]
+fn test_connections_forgotten_before_their_uptime_are_counted() {
+    let mut processor = TcpPacketProcessor::new(100, None, None);
+    clients(&mut processor, 1..=100, syn(0));
+    assert_eq!(processor.take_evicted(), 0, "there is room for 100");
+    clients(&mut processor, 101..=150, syn(0));
+    assert_eq!(processor.take_evicted(), 50, "without their SYN+ACK");
+    clients(&mut processor, 101..=150, syn_ack(10));
+    clients(&mut processor, 51..=100, syn_ack(10));
+    clients(&mut processor, 151..=250, syn(20));
+    assert_eq!(processor.take_evicted(), 100, "without their uptimes");
+    assert_eq!(processor.take_evicted(), 0, "counted once");
+}
+
+#[test]
+fn test_connections_forgotten_after_their_uptimes_are_not_counted() {
+    let mut processor = TcpPacketProcessor::new(100, None, None);
+    for step in [syn(0), syn_ack(10), ack(Client, 100), ack(Server, 200)] {
+        clients(&mut processor, 1..=100, step);
+    }
+    clients(&mut processor, 101..=200, syn(300));
+    assert_eq!(processor.take_evicted(), 0);
+    clients(&mut processor, 201..=201, syn(300));
+    assert_eq!(processor.take_evicted(), 1);
+}
+
+/// The age is by capture time.
+#[test]
+fn test_connections_too_old_are_not_counted() {
+    let mut processor = TcpPacketProcessor::new(100, None, None);
+    clients(&mut processor, 1..=100, syn(0));
+    clients(&mut processor, 101..=150, syn(30_001));
+    assert_eq!(processor.take_evicted(), 0);
+    clients(&mut processor, 151..=250, syn(30_002));
+    assert_eq!(processor.take_evicted(), 50, "the ones that were not too old");
+}

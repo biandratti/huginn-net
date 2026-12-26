@@ -94,6 +94,10 @@ impl Processor for HttpPacketProcessor {
         })
     }
 
+    fn take_evicted(&mut self) -> u64 {
+        self.flows.take_evicted()
+    }
+
     fn kinds(output: &HttpAnalysisResult, mut kind: impl FnMut(usize)) {
         #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
         let _ = output;

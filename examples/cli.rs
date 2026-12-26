@@ -61,9 +61,9 @@ fn build_filter(filter_options: &FilterOptions) -> Option<FilterConfig> {
 
     let mut filter = FilterConfig::new();
 
-    if let Some(dst_port) = filter_options.port {
-        filter = filter.with_port_filter(PortFilter::new().destination(dst_port));
-        info!("Filter: destination port {}", dst_port);
+    if let Some(port) = filter_options.port {
+        filter = filter.with_port_filter(PortFilter::new().destination(port).both_directions());
+        info!("Filter: port {port}");
     }
 
     if let Some(ip_str) = &filter_options.ip {
@@ -115,9 +115,9 @@ fn main() {
     let filter_config = build_filter(&args.filter);
 
     #[cfg(feature = "db")]
-    let built = HuginnNet::new(Some(&db), 100, None);
+    let built = HuginnNet::new(Some(&db), support::MAX_CONNECTIONS, None);
     #[cfg(not(feature = "db"))]
-    let built = HuginnNet::new_observable(100, None);
+    let built = HuginnNet::new_observable(support::MAX_CONNECTIONS, None);
 
     let mut analyzer = match built {
         Ok(analyzer) => analyzer,

@@ -28,19 +28,23 @@ pub(crate) const GATE: u8 = 5;
 /// The processor panics, as a bug in a parser would.
 pub(crate) const PANIC: u8 = 6;
 
+/// Three connections evicted.
+pub(crate) const EVICTED: u8 = 7;
+
 pub(crate) struct TestProcessor {
     gate: Option<mpsc::Receiver<()>>,
+    evicted: u64,
 }
 
 impl TestProcessor {
     pub(crate) fn new() -> Self {
-        Self { gate: None }
+        Self { gate: None, evicted: 0 }
     }
 
     /// A `make` closure whose first processor (worker 0) blocks on `gate` for each `GATE` packet.
     pub(crate) fn gated(gate: mpsc::Receiver<()>) -> impl FnMut() -> Self {
         let mut gate = Some(gate);
-        move || Self { gate: gate.take() }
+        move || Self { gate: gate.take(), evicted: 0 }
     }
 }
 
@@ -62,9 +66,17 @@ impl Processor for TestProcessor {
                 }
                 Ok(Outcome::Nothing)
             }
+            Some(EVICTED) => {
+                self.evicted = 3;
+                Ok(Outcome::Nothing)
+            }
             Some(PANIC) => panic!("test processor panic"),
             _ => Err("bad test packet".to_string()),
         }
+    }
+
+    fn take_evicted(&mut self) -> u64 {
+        std::mem::take(&mut self.evicted)
     }
 
     fn kinds(output: &Vec<usize>, mut kind: impl FnMut(usize)) {
