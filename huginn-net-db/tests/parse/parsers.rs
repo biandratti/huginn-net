@@ -249,7 +249,7 @@ fn parse_ua_os_keeps_multi_word_names_and_bracket_needles() {
     use std::str::FromStr;
 
     let db = match HttpDatabase::from_str(
-        "ua_os = Linux,Windows,iOS=[iPad],iOS=[iPhone],Mac OS X,FreeBSD,OpenBSD,NetBSD,Solaris=[SunOS]",
+        "[http:request]\nua_os = Linux,Windows,iOS=[iPad],iOS=[iPhone],Mac OS X,FreeBSD,OpenBSD,NetBSD,Solaris=[SunOS]",
     ) {
         Ok(db) => db,
         Err(e) => panic!("ua_os line from p0f.fp must parse: {e}"),
@@ -277,19 +277,19 @@ fn parse_ua_os_rejects_truncated_or_unclosed_entries() {
     use std::str::FromStr;
 
     assert!(
-        HttpDatabase::from_str("ua_os = Linux=[x]junk").is_err(),
+        HttpDatabase::from_str("[http:request]\nua_os = Linux=[x]junk").is_err(),
         "trailing junk after a completed entry must fail"
     );
     assert!(
-        HttpDatabase::from_str("ua_os = iOS=[iPad").is_err(),
+        HttpDatabase::from_str("[http:request]\nua_os = iOS=[iPad").is_err(),
         "unclosed =[needle] must fail"
     );
     assert!(
-        HttpDatabase::from_str("ua_os = Windows:NT").is_err(),
+        HttpDatabase::from_str("[http:request]\nua_os = Windows:NT").is_err(),
         "':' is not in p0f NAME_CHARS; leftover must fail"
     );
     assert!(
-        HttpDatabase::from_str("ua_os = Foo@Bar").is_err(),
+        HttpDatabase::from_str("[http:request]\nua_os = Foo@Bar").is_err(),
         "'@' is not in p0f NAME_CHARS; leftover must fail"
     );
 }

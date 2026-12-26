@@ -1,28 +1,22 @@
 use super::common::{impl_from_str, str_parser};
+use crate::error::DatabaseError;
 use crate::http::{Header as HttpHeader, Signature as HttpSignature, Version as HttpVersion};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_until, take_while, take_while1};
+use nom::bytes::complete::{tag, take_until, take_while1};
 use nom::character::complete::{char, space0};
-use nom::combinator::{eof, map, opt, rest};
-use nom::multi::{separated_list0, separated_list1};
-use nom::sequence::{pair, preceded, terminated};
+use nom::combinator::{all_consuming, map, opt, rest};
+use nom::multi::separated_list0;
+use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::{IResult, Parser};
 
 impl_from_str!(HttpSignature, parse_http_signature);
 str_parser!(parse_http_version_str, HttpVersion, parse_http_version);
 str_parser!(parse_http_header_str, HttpHeader, parse_http_header);
 
+/// The value of `ua_os`.
 pub(super) fn parse_ua_os(input: &str) -> IResult<&str, Vec<(String, Option<String>)>> {
-    let (input, (_, _, _, _, values)) = (
-        tag("ua_os"),
-        space0,
-        tag("="),
-        space0,
-        separated_list0(char(','), parse_ua_os_entry),
-    )
-        .parse(input)?;
-    let (input, _) = space0.parse(input)?;
-    let (input, _) = eof.parse(input)?;
+    let (input, values) =
+        all_consuming(separated_list0(char(','), parse_ua_os_entry)).parse(input)?;
 
     let result = values
         .into_iter()
@@ -53,28 +47,43 @@ fn parse_ua_os_entry(input: &str) -> IResult<&str, (&str, Option<&str>)> {
         )));
     }
     let (input, value) =
-        opt(preceded(tag("=["), terminated(take_until("]"), char(']')))).parse(input)?;
+        opt(delimited(tag("=["), take_while1(|c| c != ']'), char(']'))).parse(input)?;
     let (input, _) = space0.parse(input)?;
     Ok((input, (name, value)))
+}
+
+/// The value of a `sig` in `[http:request]` or `[http:response]`.
+///
+/// # Errors
+/// If it cannot be read, has an empty header value, or more fields than a signature, as in p0f
+/// (`http_register_sig`).
+pub(super) fn parse_database_sig(value: &str) -> Result<HttpSignature, DatabaseError> {
+    let sig: HttpSignature = value.parse()?;
+    let reason = if sig
+        .horder
+        .iter()
+        .any(|header| header.value.as_deref() == Some(""))
+    {
+        "empty header value"
+    } else if sig.expsw.contains(':') {
+        "too many fields"
+    } else {
+        return Ok(sig);
+    };
+    Err(DatabaseError::Parse(format!("{reason}: {value}")))
 }
 
 pub(super) fn parse_http_signature(input: &str) -> IResult<&str, HttpSignature> {
     let (input, (version, _, horder, _, habsent, _, expsw)) = (
         parse_http_version,
         tag(":"),
-        separated_list1(tag(","), parse_http_header),
+        separated_list0(tag(","), parse_http_header),
         tag(":"),
-        opt(separated_list0(tag(","), parse_http_header)),
+        separated_list0(tag(","), map(parse_header_name, HttpHeader::new)),
         tag(":"),
         rest,
     )
         .parse(input)?;
-
-    let habsent = habsent
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|h| !h.name.is_empty())
-        .collect();
 
     Ok((input, HttpSignature { version, horder, habsent, expsw: expsw.to_string() }))
 }
@@ -88,9 +97,13 @@ fn parse_http_version(input: &str) -> IResult<&str, HttpVersion> {
     .parse(input)
 }
 
+fn parse_header_name(input: &str) -> IResult<&str, &str> {
+    take_while1(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_').parse(input)
+}
+
 fn parse_header_key_value(input: &str) -> IResult<&str, (&str, Option<&str>)> {
     pair(
-        take_while(|c: char| (c.is_ascii_alphanumeric() || c == '-') && c != ':' && c != '='),
+        parse_header_name,
         opt(preceded(tag("=["), terminated(take_until("]"), char(']')))),
     )
     .parse(input)

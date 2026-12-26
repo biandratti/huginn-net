@@ -57,3 +57,45 @@ fn test_get_highest_quality_language_with_malformed_parts() {
     // Should still work and return Spanish (highest quality = 0.9)
     assert_eq!(result, Some("Spanish".to_string()));
 }
+
+/// The language of a header, for the tests below.
+fn language(accept_language: &str) -> Option<String> {
+    get_highest_quality_language(accept_language.to_string())
+}
+
+/// RFC 9110 (12.4.2): `weight = OWS ";" OWS "q=" qvalue`, and the `q` is case-insensitive.
+#[test]
+fn test_spaces_and_case_of_the_weight() {
+    for header in [
+        "fr; q=0.1, en; q=0.9",
+        "fr ;q=0.1,en ;q=0.9",
+        "fr\t;\tq=0.1 , en;q=0.9 ",
+        "fr;Q=0.1,en;Q=0.9",
+        "fr;q=0.899,en;q=0.9",
+        "fr;q=0,en;q=0.001",
+    ] {
+        assert_eq!(language(header).as_deref(), Some("English"), "{header}");
+    }
+}
+
+/// RFC 9110 (12.4.2): 0 means "not acceptable".
+#[test]
+fn test_language_not_accepted_is_not_the_preferred_one() {
+    assert_eq!(language("fr;q=0"), None);
+    assert_eq!(language("fr;q=0.000, *"), None);
+}
+
+/// A weight that cannot be read is not the highest one.
+#[test]
+fn test_broken_weight_leaves_its_language_out() {
+    for weight in ["q=x", "q=", "q", "q=2", "q=-1", "q=nan", "q=inf", "level=1"] {
+        let header = format!("fr;{weight},en;q=0.1");
+        assert_eq!(language(&header).as_deref(), Some("English"), "{header}");
+    }
+}
+
+/// RFC 9110 (8.5.1): a language tag is case-insensitive.
+#[test]
+fn test_case_of_the_language() {
+    assert_eq!(language("ES-es,en;q=0.9").as_deref(), Some("Spanish"));
+}

@@ -77,6 +77,17 @@ uptime:
 - Reported once per connection and side, no longer in every packet: keep it if you read it later.
 - `freq` is the frequency measured, no longer rounded: for example `942.86` instead of `1000.0`.
 
+### A `p0f.fp` of your own
+
+Only if you load one, instead of the one of the crate. A line that cannot be read is now an error with
+its number, as in p0f: it was skipped with a warning, or read as something else. Correct those lines.
+For example:
+
+- a section or a field with a typo: `[tcp:requst]`, `sgi = ...`
+- a class that is not in `classes`, or a line out of place, such as `ua_os` outside `[http:request]`
+- a signature that no packet can match: the option `?300`, options after `eol`, `df` in IPv6, a header
+  without a name
+
 ### One capture per call
 
 Each `analyze_*` call starts with empty flow state. A connection split across two calls (for

@@ -5,7 +5,7 @@
 //!
 //! Internals are split by responsibility (all submodules are private):
 //! - `common`: parsers and macros shared by both branches (label/type,
-//!   classes, module headers, the `impl_from_str!` / `str_parser!` macros).
+//!   classes, named values, the `impl_from_str!` / `str_parser!` macros).
 //! - `tcp`: TCP-specific leaf parsers and `parse_*_str` helpers
 //!   (gated by `feature = "tcp"`).
 //! - `http`: HTTP-specific leaf parsers, the `ua_os` table, and
@@ -13,7 +13,7 @@
 //!
 //! This module ties everything together by walking the line-oriented input,
 //! tracking the current `[module:direction]` section, and dispatching to the
-//! protocol-specific parsers.
+//! protocol-specific parsers. As in p0f, a line that cannot be read is an error.
 
 mod common;
 
@@ -50,7 +50,7 @@ use crate::tcp::Signature as TcpSignature;
 #[cfg(any(feature = "tcp", feature = "http"))]
 use std::str::FromStr;
 #[cfg(any(feature = "tcp", feature = "http"))]
-use tracing::{info, trace, warn};
+use tracing::{info, trace};
 
 /// Intermediate output of [`parse_sections`]: raw section content extracted
 /// from a `p0f.fp`-formatted input. Per-protocol fields are gated by their
@@ -73,170 +73,200 @@ struct ParsedSections {
     http_response: Vec<(Label, Vec<HttpSignature>)>,
 }
 
-/// Parses a `p0f.fp`-formatted string into [`ParsedSections`]. Sections whose
-/// crate feature is disabled are silently skipped (their `[label] = …` and
-/// `sig = …` lines log a `warn!` and don't contribute to the output).
+/// A section of the file.
+#[cfg(any(feature = "tcp", feature = "http"))]
+#[derive(Clone, Copy, Debug)]
+enum Section {
+    Mtu,
+    TcpRequest,
+    TcpResponse,
+    HttpRequest,
+    HttpResponse,
+}
+
+/// Where in the file the reading is, which says what the next line can be. Same rules as p0f (`state`
+/// in its `readfp.c`). A new section can start at any point.
+#[cfg(any(feature = "tcp", feature = "http"))]
+#[derive(Clone, Copy)]
+enum State {
+    /// Before the first section. Next: `classes`.
+    Start,
+    /// At the start of a section. Next: `label`, or `ua_os` in `[http:request]`.
+    InSection(Section),
+    /// After the label of an application (class `!`). Next: the `sys` where it runs.
+    AfterApp(Section),
+    /// After a label. Next: its `sig` lines, or another `label`.
+    AfterLabel(Section),
+}
+
+/// Parses a `p0f.fp`-formatted string into [`ParsedSections`].
+///
+/// The signatures of a protocol whose crate feature is disabled are skipped.
+///
+/// # Errors
+/// If a line cannot be read, or is not where p0f expects it. The error has the number of the line.
 #[cfg(any(feature = "tcp", feature = "http"))]
 fn parse_sections(s: &str) -> Result<ParsedSections, DatabaseError> {
     let mut out = ParsedSections::default();
-    let mut cur_mod: Option<(String, Option<String>)> = None;
-
-    for line in s.lines() {
+    let mut state = State::Start;
+    for (number, line) in (1_usize..).zip(s.lines()) {
         let line = line.trim();
         if line.is_empty() || line.starts_with(';') {
             continue;
         }
-
-        if line.starts_with("classes") {
-            out.classes.append(
-                &mut common::parse_classes(line)
-                    .map_err(|err| {
-                        DatabaseError::Parse(format!("fail to parse `classes`: {line}, {err}"))
-                    })?
-                    .1,
-            );
-            continue;
-        }
-
-        #[cfg(feature = "http")]
-        if line.starts_with("ua_os") {
-            out.ua_os.append(
-                &mut http::parse_ua_os(line)
-                    .map_err(|err| {
-                        DatabaseError::Parse(format!("fail to parse `ua_os`: {line}, {err}"))
-                    })?
-                    .1,
-            );
-            continue;
-        }
-        #[cfg(not(feature = "http"))]
-        if line.starts_with("ua_os") {
-            // `http` feature disabled: drop UA→OS table silently.
-            continue;
-        }
-
-        if line.starts_with('[') && line.ends_with(']') {
-            cur_mod = Some(
-                common::parse_module(line)
-                    .map_err(|err| {
-                        DatabaseError::Parse(format!("fail to parse `module`: {line}, {err}"))
-                    })?
-                    .1,
-            );
-            continue;
-        }
-
-        let Some((module, direction)) = cur_mod.as_ref() else {
-            return Err(DatabaseError::Parse(format!(
-                "unexpected line outside the module: {line}"
-            )));
-        };
-
-        let (_, (name, value)) = common::parse_named_value(line).map_err(|err| {
-            DatabaseError::Parse(format!("fail to parse named value: {line}, {err}"))
+        state = parse_line(&mut out, state, line).map_err(|err| match err {
+            DatabaseError::Parse(reason) => {
+                DatabaseError::Parse(format!("line {number}: {reason}"))
+            }
+            other => other,
         })?;
+    }
+    Ok(out)
+}
 
-        match name {
-            "label" if module == "mtu" => {
-                #[cfg(feature = "tcp")]
-                out.mtu.push((value.to_string(), vec![]));
-            }
-            "sig" if module == "mtu" => {
-                #[cfg(feature = "tcp")]
-                {
-                    if let Some((_label, values)) = out.mtu.last_mut() {
-                        let sig = value.parse::<u16>().map_err(|err| {
-                            DatabaseError::Parse(format!(
-                                "fail to parse `mtu` value: {value}, {err}"
-                            ))
-                        })?;
-                        values.push(sig);
-                    } else {
-                        return Err(DatabaseError::Parse(format!(
-                            "`mtu` value without `label`: {value}"
-                        )));
-                    }
-                }
-            }
-            "label" => {
-                let label = Label::from_str(value).map_err(|err| {
-                    DatabaseError::Parse(format!("fail to parse `label`: {value}, {err}"))
-                })?;
-                match (module.as_str(), direction.as_deref()) {
-                    #[cfg(feature = "tcp")]
-                    ("tcp", Some("request")) => out.tcp_request.push((label, vec![])),
-                    #[cfg(feature = "tcp")]
-                    ("tcp", Some("response")) => out.tcp_response.push((label, vec![])),
-                    #[cfg(feature = "http")]
-                    ("http", Some("request")) => out.http_request.push((label, vec![])),
-                    #[cfg(feature = "http")]
-                    ("http", Some("response")) => out.http_response.push((label, vec![])),
-                    _ => {
-                        warn!("skip `label` in unknown module `{}`: {}", module, value);
-                    }
-                }
-            }
-            "sig" => match (module.as_str(), direction.as_deref()) {
-                #[cfg(feature = "tcp")]
-                ("tcp", Some("request")) => {
-                    if let Some((label, values)) = out.tcp_request.last_mut() {
-                        let sig: TcpSignature = value.parse()?;
-                        trace!("sig for `{}` tcp request: {}", label, sig);
-                        values.push(sig);
-                    } else {
-                        return Err(DatabaseError::Parse(format!(
-                            "tcp signature without `label`: {value}"
-                        )));
-                    }
-                }
-                #[cfg(feature = "tcp")]
-                ("tcp", Some("response")) => {
-                    if let Some((label, values)) = out.tcp_response.last_mut() {
-                        let sig: TcpSignature = value.parse()?;
-                        trace!("sig for `{}` tcp response: {}", label, sig);
-                        values.push(sig);
-                    } else {
-                        return Err(DatabaseError::Parse(format!(
-                            "tcp signature without `label`: {value}"
-                        )));
-                    }
-                }
-                #[cfg(feature = "http")]
-                ("http", Some("request")) => {
-                    if let Some((label, values)) = out.http_request.last_mut() {
-                        let sig: HttpSignature = value.parse()?;
-                        trace!("sig for `{}` http request: {}", label, sig);
-                        values.push(sig);
-                    } else {
-                        return Err(DatabaseError::Parse(format!(
-                            "http signature without `label`: {value}"
-                        )));
-                    }
-                }
-                #[cfg(feature = "http")]
-                ("http", Some("response")) => {
-                    if let Some((label, values)) = out.http_response.last_mut() {
-                        let sig: HttpSignature = value.parse()?;
-                        trace!("sig for `{}` http response: {}", label, sig);
-                        values.push(sig);
-                    } else {
-                        return Err(DatabaseError::Parse(format!(
-                            "http signature without `label`: {value}"
-                        )));
-                    }
-                }
-                _ => {
-                    warn!("skip `sig` in unknown module `{}`: {}", module, value);
-                }
-            },
-            "sys" if module != "mtu" => {}
-            _ => {
-                warn!("skip unknown named value: {} = {}", name, value);
-            }
-        }
+/// Adds one line to `out`, and gives the state for the next one.
+#[cfg(any(feature = "tcp", feature = "http"))]
+fn parse_line(out: &mut ParsedSections, state: State, line: &str) -> Result<State, DatabaseError> {
+    let error = |reason: String| DatabaseError::Parse(reason);
+    if line.starts_with('[') {
+        return match line {
+            "[mtu]" => Ok(State::InSection(Section::Mtu)),
+            "[tcp:request]" => Ok(State::InSection(Section::TcpRequest)),
+            "[tcp:response]" => Ok(State::InSection(Section::TcpResponse)),
+            "[http:request]" => Ok(State::InSection(Section::HttpRequest)),
+            "[http:response]" => Ok(State::InSection(Section::HttpResponse)),
+            _ => Err(error(format!("unknown section `{line}`"))),
+        };
     }
 
-    Ok(out)
+    let (_, (name, value)) = common::parse_named_value(line)
+        .map_err(|err| error(format!("fail to parse named value: {line}, {err}")))?;
+    match (name, state) {
+        ("classes", State::Start) => {
+            let (_, classes) = common::parse_classes(value)
+                .map_err(|err| error(format!("fail to parse `classes`: {value}, {err}")))?;
+            out.classes.extend(classes);
+            Ok(state)
+        }
+        ("ua_os", State::InSection(Section::HttpRequest)) => {
+            #[cfg(feature = "http")]
+            {
+                let (_, ua_os) = http::parse_ua_os(value)
+                    .map_err(|err| error(format!("fail to parse `ua_os`: {value}, {err}")))?;
+                out.ua_os.extend(ua_os);
+            }
+            Ok(state)
+        }
+        ("label", State::InSection(Section::Mtu) | State::AfterLabel(Section::Mtu)) => {
+            if value.is_empty() {
+                return Err(error("empty `label`".to_string()));
+            }
+            #[cfg(feature = "tcp")]
+            out.mtu.push((value.to_string(), vec![]));
+            Ok(State::AfterLabel(Section::Mtu))
+        }
+        ("label", State::InSection(section) | State::AfterLabel(section)) => {
+            let label: Label = value.parse()?;
+            let next = match &label.class {
+                Some(class) => {
+                    check_class(&out.classes, class)?;
+                    State::AfterLabel(section)
+                }
+                None => State::AfterApp(section),
+            };
+            add_label(out, section, label);
+            Ok(next)
+        }
+        ("sys", State::AfterApp(section)) => {
+            // p0f uses it to find a false User-Agent, which this crate does not do.
+            for system in value.split(',') {
+                if let Some(class) = system.trim_start().strip_prefix('@') {
+                    check_class(&out.classes, class)?;
+                }
+            }
+            Ok(State::AfterLabel(section))
+        }
+        ("sig", State::AfterLabel(section)) => {
+            trace!("{section:?} sig: {value}");
+            add_signature(out, section, value)?;
+            Ok(state)
+        }
+        ("classes" | "ua_os" | "label" | "sys" | "sig", _) => {
+            Err(error(format!("misplaced `{name}`")))
+        }
+        _ => Err(error(format!("unknown field `{name}`"))),
+    }
+}
+
+/// Fails if `class` is not in the `classes` of the file.
+#[cfg(any(feature = "tcp", feature = "http"))]
+fn check_class(classes: &[String], class: &str) -> Result<(), DatabaseError> {
+    if classes
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(class))
+    {
+        Ok(())
+    } else {
+        Err(DatabaseError::Parse(format!("unknown class `{class}`")))
+    }
+}
+
+/// Starts the signatures of `label`.
+#[cfg(any(feature = "tcp", feature = "http"))]
+fn add_label(out: &mut ParsedSections, section: Section, label: Label) {
+    match section {
+        #[cfg(feature = "tcp")]
+        Section::TcpRequest => out.tcp_request.push((label, vec![])),
+        #[cfg(feature = "tcp")]
+        Section::TcpResponse => out.tcp_response.push((label, vec![])),
+        #[cfg(not(feature = "tcp"))]
+        Section::TcpRequest | Section::TcpResponse => {}
+        #[cfg(feature = "http")]
+        Section::HttpRequest => out.http_request.push((label, vec![])),
+        #[cfg(feature = "http")]
+        Section::HttpResponse => out.http_response.push((label, vec![])),
+        #[cfg(not(feature = "http"))]
+        Section::HttpRequest | Section::HttpResponse => {}
+        // Its labels are plain names.
+        Section::Mtu => {}
+    }
+}
+
+/// Adds a `sig` line to the last label of `section`.
+#[cfg(any(feature = "tcp", feature = "http"))]
+fn add_signature(
+    out: &mut ParsedSections,
+    section: Section,
+    value: &str,
+) -> Result<(), DatabaseError> {
+    match section {
+        #[cfg(feature = "tcp")]
+        Section::Mtu => push_last(&mut out.mtu, tcp::parse_mtu(value)?),
+        #[cfg(feature = "tcp")]
+        Section::TcpRequest => push_last(&mut out.tcp_request, tcp::parse_database_sig(value)?),
+        #[cfg(feature = "tcp")]
+        Section::TcpResponse => push_last(&mut out.tcp_response, tcp::parse_database_sig(value)?),
+        #[cfg(not(feature = "tcp"))]
+        Section::Mtu | Section::TcpRequest | Section::TcpResponse => Ok(()),
+        #[cfg(feature = "http")]
+        Section::HttpRequest => push_last(&mut out.http_request, http::parse_database_sig(value)?),
+        #[cfg(feature = "http")]
+        Section::HttpResponse => {
+            push_last(&mut out.http_response, http::parse_database_sig(value)?)
+        }
+        #[cfg(not(feature = "http"))]
+        Section::HttpRequest | Section::HttpResponse => Ok(()),
+    }
+}
+
+/// Adds `sig` to the last label.
+#[cfg(any(feature = "tcp", feature = "http"))]
+fn push_last<L, S>(labels: &mut [(L, Vec<S>)], sig: S) -> Result<(), DatabaseError> {
+    let (_, sigs) = labels
+        .last_mut()
+        .ok_or_else(|| DatabaseError::Parse("`sig` without `label`".to_string()))?;
+    sigs.push(sig);
+    Ok(())
 }
 
 #[cfg(all(feature = "tcp", feature = "http"))]
@@ -267,7 +297,7 @@ impl FromStr for TcpDatabase {
 
     /// Parse a `p0f.fp`-formatted string and keep only the TCP-relevant
     /// sections (`classes`, `[mtu]`, `[tcp:request]`, `[tcp:response]`).
-    /// HTTP-related sections present in the input are silently ignored.
+    /// HTTP-related sections present in the input are not in the result.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let out = parse_sections(s)?;
         Ok(finish_tcp_database(TcpDatabase {
@@ -328,7 +358,7 @@ impl FromStr for HttpDatabase {
 
     /// Parse a `p0f.fp`-formatted string keeping only the HTTP-relevant
     /// sections (`classes`, `ua_os`, `[http:request]`, `[http:response]`).
-    /// TCP-related sections present in the input are silently ignored.
+    /// TCP-related sections present in the input are not in the result.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let out = parse_sections(s)?;
         Ok(finish_http_database(HttpDatabase {
