@@ -496,7 +496,7 @@ fn test_ja4_s1_keeps_unknown_id() {
 
 #[cfg(feature = "stable-v1")]
 #[test]
-fn test_ja4_s1_still_drops_grease() {
+fn test_grease_does_not_change_the_ja4_s1() {
     let mut sig = create_test_signature();
     let baseline = sig.generate_ja4_stable_v1();
 

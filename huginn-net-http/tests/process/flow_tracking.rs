@@ -3,11 +3,13 @@
 use huginn_net_http::HuginnNetHttpError;
 use huginn_net_http::http_process::{
     HttpFlows, HttpProcessors, MAX_BUFFERED_BYTES, ObservableHttpPackage, process_http_ipv4,
+    process_http_ipv6,
 };
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
-use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
+use pnet::packet::ipv6::Ipv6Packet;
+use pnet::packet::tcp::{MutableTcpPacket, TcpFlags, TcpPacket};
 use std::net::Ipv4Addr;
 
 const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
@@ -479,6 +481,38 @@ fn test_later_ip_fragment_is_an_error() {
             .http_request
             .is_some()
     );
+}
+
+/// Not a packet without HTTP: nothing says what it had.
+#[test]
+fn test_cut_off_tcp_header_is_an_error() {
+    let ipv4 = packet(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    let (_, tcp) = ipv4.split_at(Ipv4Packet::minimum_packet_size());
+    let mut ipv6 = vec![0; Ipv6Packet::minimum_packet_size()];
+    ipv6[0] = 0x60;
+    ipv6[4..6].copy_from_slice(&(tcp.len() as u16).to_be_bytes());
+    ipv6[6] = IpNextHeaderProtocols::Tcp.0;
+    ipv6.extend(tcp);
+
+    let cut = |packet: &[u8], header: usize| {
+        packet[..header + TcpPacket::minimum_packet_size() - 1].to_vec()
+    };
+    let ipv4 = cut(&ipv4, Ipv4Packet::minimum_packet_size());
+    let ipv6 = cut(&ipv6, Ipv6Packet::minimum_packet_size());
+    let ipv4 = Ipv4Packet::new(&ipv4).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+    let ipv6 = Ipv6Packet::new(&ipv6).unwrap_or_else(|| panic!("invalid IPv6 packet"));
+    let Flows { connections, processors, .. } = &mut Flows::new();
+    let results = [
+        process_http_ipv4(&ipv4, connections, processors),
+        process_http_ipv6(&ipv6, connections, processors),
+    ];
+    for result in results {
+        assert!(
+            matches!(&result, Err(HuginnNetHttpError::Parse(e)) if e == "Invalid TCP packet"),
+            "{:?}",
+            result.err()
+        );
+    }
 }
 
 /// Sends a client packet from each port. Returns how many requests were read.

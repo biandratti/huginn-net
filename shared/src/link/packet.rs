@@ -21,8 +21,8 @@ impl IpPacket<'_> {
     #[inline]
     pub fn payload(&self) -> Option<IpPayload<'_>> {
         match self {
-            Self::Ipv4(packet) => Some(packet.into()),
-            Self::Ipv6(packet) => Some(packet.into()),
+            Self::Ipv4(packet) => Some(IpPayload::from(packet)),
+            Self::Ipv6(packet) => Some(IpPayload::from(packet)),
             Self::None => None,
         }
     }

@@ -327,17 +327,15 @@ pub fn process_http_ipv4(
     if payload.is_later_fragment {
         return Err(HuginnNetHttpError::Parse("IPv4 fragment without a TCP header".to_string()));
     }
-    if let Some(tcp) = TcpPacket::new(payload.data) {
-        process_tcp_packet(
-            http_flows,
-            tcp,
-            IpAddr::V4(packet.get_source()),
-            IpAddr::V4(packet.get_destination()),
-            processors,
-        )
-    } else {
-        Ok(ObservableHttpPackage::empty())
-    }
+    let tcp = TcpPacket::new(payload.data)
+        .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
+    process_tcp_packet(
+        http_flows,
+        tcp,
+        IpAddr::V4(packet.get_source()),
+        IpAddr::V4(packet.get_destination()),
+        processors,
+    )
 }
 
 #[inline]
@@ -353,17 +351,15 @@ pub fn process_http_ipv6(
     if payload.is_later_fragment {
         return Err(HuginnNetHttpError::Parse("IPv6 fragment without a TCP header".to_string()));
     }
-    if let Some(tcp) = TcpPacket::new(payload.data) {
-        process_tcp_packet(
-            http_flows,
-            tcp,
-            IpAddr::V6(packet.get_source()),
-            IpAddr::V6(packet.get_destination()),
-            processors,
-        )
-    } else {
-        Ok(ObservableHttpPackage::empty())
-    }
+    let tcp = TcpPacket::new(payload.data)
+        .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
+    process_tcp_packet(
+        http_flows,
+        tcp,
+        IpAddr::V6(packet.get_source()),
+        IpAddr::V6(packet.get_destination()),
+        processors,
+    )
 }
 
 /// How long a connection is tracked since its SYN, and since its first data. The number is our choice:
