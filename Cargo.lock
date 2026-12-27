@@ -423,6 +423,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fuzz"
+version = "2.2.2"
+dependencies = [
+ "huginn-net-http",
+ "huginn-net-tcp",
+ "huginn-net-tls",
+ "libfuzzer-sys",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -508,16 +518,6 @@ dependencies = [
  "clap",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "huginn-net-fuzz"
-version = "2.2.2"
-dependencies = [
- "huginn-net-http",
- "huginn-net-tcp",
- "huginn-net-tls",
- "libfuzzer-sys",
 ]
 
 [[package]]

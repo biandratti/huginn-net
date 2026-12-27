@@ -1,5 +1,5 @@
 [package]
-name = "huginn-net-fuzz"
+name = "fuzz"
 description = "Fuzz targets of the parsers"
 publish = false
 version.workspace = true
@@ -29,6 +29,13 @@ bench = false
 [[bin]]
 name = "http2"
 path = "fuzz_targets/http2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tcp"
+path = "fuzz_targets/tcp.rs"
 test = false
 doc = false
 bench = false

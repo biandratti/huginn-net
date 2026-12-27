@@ -79,7 +79,7 @@ jobs:
           cargo clippy --workspace --all-features --all-targets -- -D warnings
       - name: Check default features
         # The fuzz targets turn every feature on.
-        run: cargo check --workspace --exclude huginn-net-fuzz
+        run: cargo check --workspace --exclude fuzz
 
   docs:
     name: Check documentation
@@ -134,9 +134,9 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Check lint
-        run: cargo clippy --workspace --exclude huginn-net-fuzz --all-features --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude fuzz --all-features --all-targets -- -D warnings
       - name: Test workspace
-        run: cargo test --workspace --exclude huginn-net-fuzz --all-features
+        run: cargo test --workspace --exclude fuzz --all-features
       - name: Build CLI
         run: cargo build --example cli -p huginn-net --features full
       - name: Live capture on loopback
@@ -183,7 +183,7 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Check lint
-        run: cargo clippy --workspace --exclude huginn-net-fuzz --all-features --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude fuzz --all-features --all-targets -- -D warnings
       # pnet links to Packet.lib. The driver itself cannot be installed unattended, so its DLL is
       # loaded only when capturing. LNK4199: a binary does not use that DLL.
       - name: Install Npcap SDK
@@ -197,7 +197,7 @@ jobs:
           echo "RUSTDOCFLAGS=$flags" >> "$GITHUB_ENV"
       # The skipped test lists the interfaces, which needs the driver.
       - name: Test workspace
-        run: cargo test --workspace --exclude huginn-net-fuzz --all-features -- --skip test_live_capture_of_an_unknown_interface
+        run: cargo test --workspace --exclude fuzz --all-features -- --skip test_live_capture_of_an_unknown_interface
 
   test-huginn-net-db-features:
     name: Test huginn-net-db individual features
@@ -294,7 +294,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [capture, http1, http2, tls]
+        target: [capture, http1, http2, tcp, tls]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -322,7 +322,7 @@ jobs:
           persist-credentials: false
       - name: Generate code coverage
         run: |
-          cargo +nightly tarpaulin --workspace --exclude huginn-net-fuzz --verbose --all-features --timeout 120 --out xml --output-dir .
+          cargo +nightly tarpaulin --workspace --exclude fuzz --verbose --all-features --timeout 120 --out xml --output-dir .
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
