@@ -61,7 +61,7 @@ fn analyzer(config: AnalysisConfig) -> HuginnNet<'static> {
 fn run(analyzer: &mut HuginnNet<'_>, path: &str) -> Vec<FingerprintResult> {
     let (sender, receiver) = mpsc::channel();
     analyzer
-        .analyze_pcap(path, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("analysis failed: {e}"));
     receiver.try_iter().collect()
 }
@@ -206,7 +206,7 @@ fn test_results_without_a_receiver_are_not_counted() {
     let (sender, receiver) = mpsc::channel();
     drop(receiver);
     analyzer
-        .analyze_pcap(PCAP, sender, None)
+        .analyze_file(PCAP, sender, None)
         .unwrap_or_else(|e| panic!("analysis failed: {e}"));
     for block in analyzer.stats().snapshot().protocols() {
         assert!(block.results.iter().all(|r| r.count == 0), "{block}");
@@ -389,17 +389,17 @@ fn test_blocks_match_the_protocol_crates() {
     let (sender, _tcp_results) = mpsc::channel();
     let mut tcp =
         huginn_net_tcp::HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    tcp.analyze_pcap(&path, sender, None)
+    tcp.analyze_file(&path, sender, None)
         .unwrap_or_else(|e| panic!("TCP analysis failed: {e}"));
     let (sender, _http_results) = mpsc::channel();
     let mut http = huginn_net_http::HuginnNetHttp::new(1000)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    http.analyze_pcap(&path, sender, None)
+    http.analyze_file(&path, sender, None)
         .unwrap_or_else(|e| panic!("HTTP analysis failed: {e}"));
     let (sender, _tls_results) = mpsc::channel();
     let mut tls =
         huginn_net_tls::HuginnNetTls::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    tls.analyze_pcap(&path, sender, None)
+    tls.analyze_file(&path, sender, None)
         .unwrap_or_else(|e| panic!("TLS analysis failed: {e}"));
     let _ = std::fs::remove_file(&file);
 

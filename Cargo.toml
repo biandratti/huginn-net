@@ -1,6 +1,16 @@
 [workspace]
 members = [
     "examples/support",
+    "fuzz",
+    "huginn-net",
+    "huginn-net-db",
+    "huginn-net-http",
+    "huginn-net-tcp",
+    "huginn-net-tls",
+]
+# `fuzz` only with `--workspace`: it turns every feature on.
+default-members = [
+    "examples/support",
     "huginn-net",
     "huginn-net-db",
     "huginn-net-http",
@@ -23,11 +33,13 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"
 httparse = "1.10.1"
+huginn-net = { path = "huginn-net", version = "2.2.2" }
 huginn-net-db = { path = "huginn-net-db", version = "2.2.2" }
 huginn-net-examples-support = { path = "examples/support" }
 huginn-net-http = { path = "huginn-net-http", version = "2.2.2" }
 huginn-net-tcp = { path = "huginn-net-tcp", version = "2.2.2" }
 huginn-net-tls = { path = "huginn-net-tls", version = "2.2.2" }
+libfuzzer-sys = "0.4.13"
 loona-hpack = "0.4.3"
 
 nom = "8.0.0"

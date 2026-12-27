@@ -61,7 +61,7 @@ fn analyze_pcap_file(pcap_path: &str) -> Vec<HttpAnalysisResult> {
 
     let (sender, receiver) = channel();
 
-    if let Err(e) = analyzer.analyze_pcap(pcap_path, sender, None) {
+    if let Err(e) = analyzer.analyze_file(pcap_path, sender, None) {
         panic!("PCAP analysis failed: {e}");
     }
 
@@ -84,6 +84,17 @@ fn assert_connection_matches_snapshot(
     expected: &ConnectionSnapshot,
     connection_index: usize,
 ) {
+    assert_eq!(
+        actual.http_request.is_some(),
+        expected.http_request.is_some(),
+        "Connection {connection_index}: Request presence mismatch"
+    );
+    assert_eq!(
+        actual.http_response.is_some(),
+        expected.http_response.is_some(),
+        "Connection {connection_index}: Response presence mismatch"
+    );
+
     if let Some(expected_request) = &expected.http_request {
         let actual_request = actual.http_request.as_ref().unwrap_or_else(|| {
             panic!("Connection {connection_index}: Expected HTTP request but found none")
@@ -231,6 +242,8 @@ fn test_pcap_with_snapshot(pcap_file: &str) {
 fn test_golden_http_snapshots() {
     let golden_test_cases = [
         "http-simple-get",
+        "twovlan", // Two VLAN tags
+        "v6-http", // IPv6 between other traffic
         "ua-os-divergent-linux-syn-windows-ua",
         "ua-os-consistent-linux-syn-linux-ua",
         "http2-curl-8.5",

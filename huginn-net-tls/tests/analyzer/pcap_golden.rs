@@ -73,7 +73,7 @@ fn analyze_pcap_file(pcap_path: &str) -> (Vec<TlsClientOutput>, u64) {
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
 
     let pcap_file = pcap_path.to_string();
-    let handle = thread::spawn(move || analyzer.analyze_pcap(&pcap_file, sender, None));
+    let handle = thread::spawn(move || analyzer.analyze_file(&pcap_file, sender, None));
 
     let mut results = Vec::new();
     for tls_output in receiver {
@@ -124,6 +124,9 @@ fn assert_connection_matches_snapshot(
         "V1_2" => TlsVersion::V1_2,
         "V1_1" => TlsVersion::V1_1,
         "V1_0" => TlsVersion::V1_0,
+        "Ssl3_0" => TlsVersion::Ssl3_0,
+        // A draft of TLS 1.3.
+        "7f12" => TlsVersion::Unknown(0x7F12),
         _ => panic!("Unknown TLS version: {}", expected.tls.version),
     };
 
@@ -254,7 +257,11 @@ fn assert_connection_matches_snapshot(
 /// Golden test: compares PCAP analysis output against known-good JSON snapshots
 fn test_pcap_with_snapshot(pcap_file: &str) {
     let snapshot = load_snapshot(pcap_file);
-    let (results, errors) = analyze_pcap_file(&snapshot.pcap_path);
+    assert_capture_matches(&snapshot.pcap_path, &snapshot);
+}
+
+fn assert_capture_matches(pcap_file: &str, snapshot: &PcapSnapshot) {
+    let (results, errors) = analyze_pcap_file(pcap_file);
     assert_eq!(errors, snapshot.expected_errors, "Errors in {pcap_file}");
 
     assert_eq!(
@@ -296,9 +303,26 @@ fn test_golden_rare_client_hellos_pcap() {
     test_pcap_with_snapshot("tls-rare-client-hellos.pcap");
 }
 
+/// Written by Wireshark: the same traffic as the pcap files.
+#[test]
+fn test_golden_pcapng() {
+    for (pcapng, pcap) in [
+        ("sigalg-grease.pcapng", "sigalg-grease.pcap"),
+        ("tls-non-ascii-alpn.pcapng", "tls-non-ascii-alpn.pcap"),
+        ("two-interfaces.pcapng", "tls-alpn-h2.pcap"),
+    ] {
+        println!("Running golden test for: {pcapng}");
+        assert_capture_matches(&format!("../pcap/{pcapng}"), &load_snapshot(pcap));
+    }
+}
+
 #[test]
 fn test_golden_pcap_snapshots() {
     let golden_test_cases = [
+        "tls13.pcap",                  // Draft 18 of TLS 1.3, over IPv6
+        "mysql-tls.pcap",              // VLAN tag, and TLS starts inside another protocol
+        "tls-split-client-hello.pcap", // ClientHello in two packets
+        "openssl-ssl3.pcap",           // SSL 3.0, without extensions
         "tls12.pcap",
         "tls-alpn-h2.pcap", // IPv6 TLS 1.2 with NULL datalink format
         // Named for Safari but the traffic is Chromium (ALPS 0x44cd, shuffled
@@ -361,7 +385,7 @@ fn analyze_pcap_with(pcap_path: &str, analyzer: HuginnNetTls) -> Vec<TlsClientOu
     let mut analyzer = analyzer;
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
     let pcap_file = pcap_path.to_string();
-    let handle = thread::spawn(move || analyzer.analyze_pcap(&pcap_file, sender, None));
+    let handle = thread::spawn(move || analyzer.analyze_file(&pcap_file, sender, None));
     let mut results = Vec::new();
     for tls_output in receiver {
         results.push(tls_output);

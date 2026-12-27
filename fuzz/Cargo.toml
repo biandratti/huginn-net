@@ -1,0 +1,59 @@
+[package]
+name = "fuzz"
+description = "Fuzz targets of the parsers"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[package.metadata]
+cargo-fuzz = true
+
+[[bin]]
+name = "capture"
+path = "fuzz_targets/capture.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http1"
+path = "fuzz_targets/http1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http2"
+path = "fuzz_targets/http2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tcp"
+path = "fuzz_targets/tcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tls"
+path = "fuzz_targets/tls.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+huginn-net = { workspace = true, features = ["full"] }
+huginn-net-db = { workspace = true, features = ["full"] }
+huginn-net-http = { workspace = true, features = ["full"] }
+huginn-net-tcp = { workspace = true, features = ["full"] }
+huginn-net-tls = { workspace = true, features = ["full"] }
+libfuzzer-sys = { workspace = true }
+
+[lints]
+workspace = true

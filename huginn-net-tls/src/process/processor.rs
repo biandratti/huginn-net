@@ -9,7 +9,6 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, is_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use pnet::packet::ip::IpNextHeaderProtocols;
 use std::sync::Arc;
 
 /// Processes TLS packets: filter, parse, reassemble the ClientHello, compute JA4.
@@ -47,14 +46,7 @@ impl Processor for TlsPacketProcessor {
         let excluded = self.s1_excluded_extensions.as_ref();
         let output = match parse_packet(&packet.data, packet.link) {
             // Not TCP: not an error.
-            IpPacket::Ipv4(ipv4)
-                if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
-            {
-                return Ok(Outcome::Nothing);
-            }
-            IpPacket::Ipv6(ipv6) if ipv6.get_next_header() != IpNextHeaderProtocols::Tcp => {
-                return Ok(Outcome::Nothing);
-            }
+            packet if !packet.is_tcp() => return Ok(Outcome::Nothing),
             IpPacket::Ipv4(ipv4) => process_ipv4_packet(&ipv4, &mut self.flows, excluded)?,
             IpPacket::Ipv6(ipv6) => process_ipv6_packet(&ipv6, &mut self.flows, excluded)?,
             IpPacket::None => None,

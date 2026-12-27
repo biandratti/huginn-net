@@ -1,6 +1,11 @@
 //! Link layer tests: where each capture type places the IP packet.
 
-use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, TcpEndpoints, parse_packet};
+mod capture;
+mod payload;
+mod pcap;
+mod pcapng;
+
+use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, Next, TcpEndpoints, parse_packet};
 use crate::lib::shared::shutdown::CAPTURE_POLL_INTERVAL;
 use pcap_file::DataLink;
 use pnet::datalink::{DataLinkReceiver, NetworkInterface};
@@ -41,7 +46,7 @@ fn header(link: LinkType, ethertype: [u8; 2]) -> Vec<u8> {
 const WITH_ETHERTYPE: [LinkType; 3] = [LinkType::Ethernet, LinkType::LinuxSll, LinkType::LinuxSll2];
 
 #[test]
-fn test_link_types_of_a_pcap() {
+fn test_link_types_of_a_capture_file() {
     let known = [
         (0, LinkType::Null),
         (108, LinkType::Null),
@@ -53,15 +58,15 @@ fn test_link_types_of_a_pcap() {
         (276, LinkType::LinuxSll2),
     ];
     for (number, link) in known {
-        assert_eq!(LinkType::from_pcap(DataLink::from(number)), Ok(link), "{number}");
+        assert_eq!(LinkType::from_datalink(DataLink::from(number)), Ok(link), "{number}");
     }
 }
 
 /// 802.11 with radiotap: an error, not a capture without results.
 #[test]
 fn test_unsupported_link_type_is_an_error() {
-    match LinkType::from_pcap(DataLink::from(127)) {
-        Err(e) => assert_eq!(e.to_string(), "unsupported pcap link type 127 (IEEE802_11_RADIOTAP)"),
+    match LinkType::from_datalink(DataLink::from(127)) {
+        Err(e) => assert_eq!(e.to_string(), "unsupported link type 127 (IEEE802_11_RADIOTAP)"),
         Ok(link) => panic!("read as {link:?}"),
     }
 }
@@ -114,12 +119,13 @@ fn test_live_capture_waits_while_the_interface_is_down() {
     let mut capture = capture(vec![down(), down(), Ok(packet.clone())], true);
     for _ in 0..2 {
         let start = Instant::now();
-        assert!(matches!(capture.next_frame(), Ok(None)));
+        assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
         assert!(start.elapsed() >= CAPTURE_POLL_INTERVAL, "no pause before the next read");
     }
     match capture.next_frame() {
-        Ok(Some(frame)) => assert_eq!(*frame.data, *packet),
-        other => panic!("no frame once it is up: {other:?}"),
+        Ok(Next::Packet(frame)) => assert_eq!(*frame.data, *packet),
+        Ok(_) => panic!("no frame once it is up"),
+        Err(e) => panic!("no frame once it is up: {e}"),
     }
 }
 
@@ -240,5 +246,26 @@ fn test_tcp_endpoints_of_malformed_headers_do_not_panic() {
         for len in 0..=packet.len() {
             let _ = TcpEndpoints::of(&packet[..len], LinkType::RawIp);
         }
+    }
+}
+
+/// The EtherType of the IP packet is after the last tag.
+#[test]
+fn test_ip_packet_after_vlan_tags() {
+    let ip = ipv4([10, 0, 0, 1]);
+    for link in WITH_ETHERTYPE {
+        for (ethertype, tags) in [
+            ([0x81, 0x00], &[0, 5, 0x08, 0x00][..]),
+            ([0x88, 0xA8], &[0, 5, 0x81, 0x00, 0, 7, 0x08, 0x00]),
+            ([0x91, 0x00], &[0, 5, 0x81, 0x00, 0, 7, 0x08, 0x00]),
+        ] {
+            let frame = [&header(link, ethertype), tags, &ip].concat();
+            assert_eq!(link.ip_packet(&frame), Some(ip.as_slice()), "{link:?} {tags:?}");
+            for len in 0..frame.len().saturating_sub(ip.len()) {
+                assert_eq!(link.ip_packet(&frame[..len]), None, "{link:?} cut at {len}");
+            }
+        }
+        let arp = [&header(link, [0x81, 0x00]), [0, 5, 0x08, 0x06].as_slice(), &ip].concat();
+        assert_eq!(link.ip_packet(&arp), None, "{link:?} ARP");
     }
 }

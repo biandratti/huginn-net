@@ -44,8 +44,8 @@ enum Commands {
         #[arg(short = 'i', long)]
         interface: String,
     },
-    Pcap {
-        /// Path to PCAP file
+    File {
+        /// Path to a pcap or pcapng file
         #[arg(short = 'f', long)]
         file: String,
     },
@@ -162,9 +162,9 @@ fn main() {
                     info!("Starting live capture on interface: {interface}");
                     analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
                 }
-                Commands::Pcap { file } => {
-                    info!("Analyzing PCAP file: {file}");
-                    analyzer.analyze_pcap(&file, sender, Some(thread_cancel_signal))
+                Commands::File { file } => {
+                    info!("Analyzing capture file: {file}");
+                    analyzer.analyze_file(&file, sender, Some(thread_cancel_signal))
                 }
             };
 

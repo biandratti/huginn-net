@@ -1,6 +1,6 @@
 //! The capture loop: reads packets until the end of input or the cancel signal.
 
-use crate::shared::link::Frame;
+use crate::shared::link::{Frame, Next};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tracing::{debug, error};
@@ -8,26 +8,14 @@ use tracing::{debug, error};
 /// Live capture read timeout, so the cancel signal is checked when idle.
 pub const CAPTURE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// What a packet source returned.
-pub enum Next<E> {
-    /// A captured frame.
-    Packet(Frame),
-    /// No packet within the poll interval (live capture only).
-    Idle,
-    /// End of input.
-    End,
-    /// Read error the source cannot recover from; capture stops.
-    Fatal(E),
-}
-
 /// Passes packets from `source` to `handle` until end of input, `handle` returns `false`, or
 /// `drain_delay` after `cancel`.
 ///
 /// # Errors
 ///
-/// The error of `Next::Fatal`.
+/// The error of `source`.
 pub fn run_capture<E>(
-    mut source: impl FnMut() -> Next<E>,
+    mut source: impl FnMut() -> Result<Next, E>,
     cancel: Option<&AtomicBool>,
     drain_delay: Duration,
     mut handle: impl FnMut(Frame) -> bool,
@@ -45,7 +33,7 @@ pub fn run_capture<E>(
                 return Ok(());
             }
         }
-        match source() {
+        match source()? {
             Next::Packet(packet) => {
                 if !handle(packet) {
                     error!("Receiver dropped, stopping packet processing");
@@ -54,7 +42,6 @@ pub fn run_capture<E>(
             }
             Next::Idle => {}
             Next::End => return Ok(()),
-            Next::Fatal(e) => return Err(e),
         }
     }
 }

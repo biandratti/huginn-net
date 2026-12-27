@@ -5,6 +5,7 @@ use crate::mtu;
 use crate::mtu::ObservableMtu;
 #[cfg(feature = "uptime")]
 use crate::output::HostRole;
+use crate::parser::packet::IpPayload;
 use crate::process::ConnectionTracker;
 use crate::process::flow_state::{Event, Segment};
 use crate::tcp;
@@ -15,9 +16,9 @@ use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl, parse_options_raw};
 use crate::tcp::{ParsedTcpOptions, PayloadSize};
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
-use pnet::packet::ip::IpNextHeaderProtocols;
+#[cfg(any(feature = "syn", feature = "syn-ack"))]
+use pnet::packet::Packet;
 use pnet::packet::{
-    Packet,
     ipv4::{Ipv4Flags, Ipv4Packet},
     ipv6::Ipv6Packet,
     tcp::{TcpFlags, TcpPacket},
@@ -25,12 +26,10 @@ use pnet::packet::{
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-/// Congestion encountered
-const IP_TOS_CE: u8 = 0x01;
-/// ECN supported
-const IP_TOS_ECT: u8 = 0x02;
-/// Must be zero
-const IP4_MBZ: u8 = 0b0100;
+/// The two ECN bits (RFC 3168, section 5).
+const ECN: u8 = 0b11;
+/// The reserved flag, which must be zero (RFC 791, section 3.1). `Ipv4Flags` does not have it.
+const IP4_MBZ: u8 = 0b100;
 
 // Internal representation of a TCP package
 pub struct ObservableTCPPackage {
@@ -76,12 +75,12 @@ pub struct IpHeader {
     pub ittl: Ttl,
     /// Type of service (IPv4 DSCP, IPv6 traffic class).
     pub tos: u8,
-    /// IP options length.
+    /// Length of the IPv4 options or the IPv6 extension headers.
     pub olen: u8,
-    /// IP header length in bytes.
+    /// IP header length in bytes, with `olen`.
     pub header_bytes: u16,
-    /// Length of the whole IP packet in bytes, even if the capture cut it.
-    pub packet_bytes: u32,
+    /// Length of what follows the IP header in bytes, even if the capture cut it.
+    pub payload_bytes: usize,
     /// Source address.
     pub source: IpAddr,
     /// Destination address.
@@ -119,13 +118,12 @@ pub fn process_tcp_ipv4(
     received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
-    if packet.get_next_level_protocol() != IpNextHeaderProtocols::Tcp {
+    let payload = IpPayload::from(packet);
+    if !payload.is_tcp() {
         return Err(HuginnNetTcpError::UnsupportedProtocol("IPv4".to_string()));
     }
 
-    if packet.get_fragment_offset() > 0
-        || (packet.get_flags() & Ipv4Flags::MoreFragments) == Ipv4Flags::MoreFragments
-    {
+    if payload.is_fragment {
         return Err(HuginnNetTcpError::UnexpectedPackage("IPv4".to_string()));
     }
 
@@ -136,7 +134,7 @@ pub fn process_tcp_ipv4(
     let olen: u8 = IpOptions::calculate_ipv4_length(packet);
     let mut quirks = QuirkSet::EMPTY;
 
-    if (packet.get_ecn() & (IP_TOS_CE | IP_TOS_ECT)) != 0 {
+    if packet.get_ecn() != 0 {
         quirks.insert(Quirk::Ecn);
     }
 
@@ -161,12 +159,12 @@ pub fn process_tcp_ipv4(
         olen,
         // IHL counts 32-bit words.
         header_bytes: u16::from(packet.get_header_length()).saturating_mul(4),
-        packet_bytes: u32::from(packet.get_total_length()),
+        payload_bytes: payload.length,
         source: IpAddr::V4(packet.get_source()),
         destination: IpAddr::V4(packet.get_destination()),
     };
 
-    TcpPacket::new(packet.payload())
+    TcpPacket::new(payload.data)
         .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
         .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
@@ -177,9 +175,18 @@ pub fn process_tcp_ipv6(
     received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
-    if packet.get_next_header() != IpNextHeaderProtocols::Tcp {
+    let payload = IpPayload::from(packet);
+    if !payload.is_tcp() {
         return Err(HuginnNetTcpError::UnsupportedProtocol("IPv6".to_string()));
     }
+
+    if payload.is_fragment {
+        return Err(HuginnNetTcpError::UnexpectedPackage("IPv6".to_string()));
+    }
+
+    let olen = u8::try_from(payload.extensions).map_err(|_| {
+        HuginnNetTcpError::UnexpectedPackage("IPv6 extension headers too long".to_string())
+    })?;
     let version = IpVersion::V6;
     let ttl_observed: u8 = packet.get_hop_limit();
     let ttl: Ttl = tcp::ttl::calculate_ttl(ttl_observed);
@@ -189,24 +196,23 @@ pub fn process_tcp_ipv6(
     if packet.get_flow_label() != 0 {
         quirks.insert(Quirk::FlowID);
     }
-    if (packet.get_traffic_class() & (IP_TOS_CE | IP_TOS_ECT)) != 0 {
+    if (packet.get_traffic_class() & ECN) != 0 {
         quirks.insert(Quirk::Ecn);
     }
 
-    // The IPv6 header is always 40 bytes.
     let ip = IpHeader {
         version,
         ittl: ttl,
         tos,
-        // Length of the IPv6 extension headers: always 0, packets with any are rejected above.
-        olen: 0,
-        header_bytes: 40,
-        packet_bytes: u32::from(packet.get_payload_length()).saturating_add(40),
+        olen,
+        // The IPv6 header is always 40 bytes.
+        header_bytes: u16::from(olen).saturating_add(40),
+        payload_bytes: payload.length,
         source: IpAddr::V6(packet.get_source()),
         destination: IpAddr::V6(packet.get_destination()),
     };
 
-    TcpPacket::new(packet.payload())
+    TcpPacket::new(payload.data)
         .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
         .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
@@ -300,14 +306,15 @@ fn visit_tcp(
     }
 
     let options = parse_options_raw(tcp.get_options_raw());
-    let headers = u32::from(ip.header_bytes)
-        .saturating_add(u32::from(tcp.get_data_offset()).saturating_mul(4));
+    let tcp_header = usize::from(tcp.get_data_offset()).saturating_mul(4);
+    let payload_len = u32::try_from(ip.payload_bytes.saturating_sub(tcp_header))
+        .map_err(|_| HuginnNetTcpError::UnexpectedPackage("TCP segment too long".to_string()))?;
     let event = connection_tracker.flows.follow(&Segment {
         sender: (ip.source, tcp.get_source()),
         receiver: (ip.destination, tcp.get_destination()),
         tcp_type,
         sequence: tcp.get_sequence(),
-        payload_len: ip.packet_bytes.saturating_sub(headers),
+        payload_len,
         mss: options.mss,
         #[cfg(feature = "uptime")]
         timestamp: options.timestamp,

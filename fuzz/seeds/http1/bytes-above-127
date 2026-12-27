@@ -1,0 +1,4 @@
+GET /ÿ HTTP/1.1
+Host: é.b
+User-Agent: €þ
+

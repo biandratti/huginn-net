@@ -1,0 +1,40 @@
+{
+  "pcap_file": "twovlan.pcap",
+  "pcap_path": "../pcap/twovlan.pcap",
+  "expected_connections": 2,
+  "connections": [
+    {
+      "source": {
+        "ip": "10.0.0.1",
+        "port": 54422
+      },
+      "destination": {
+        "ip": "10.0.0.2",
+        "port": 80
+      },
+      "http_request": {
+        "lang": null,
+        "user_agent": "Wget/1.15 (linux-gnu)",
+        "method": "GET",
+        "uri": "/",
+        "raw_signature": "1:User-Agent,Accept=[*/*],Host,Connection=[Keep-Alive]:Accept-Encoding,Accept-Language,Accept-Charset,Keep-Alive:Wget/1.15 (linux-gnu)"
+      },
+      "http_response": null
+    },
+    {
+      "source": {
+        "ip": "10.0.0.2",
+        "port": 80
+      },
+      "destination": {
+        "ip": "10.0.0.1",
+        "port": 54422
+      },
+      "http_request": null,
+      "http_response": {
+        "status_code": 200,
+        "headers_count": 20
+      }
+    }
+  ]
+}

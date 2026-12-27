@@ -334,10 +334,11 @@ fn generate_final_report(_c: &mut Criterion) {
 fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Frame>, Box<dyn Error>> {
     let file = File::open(pcap_path)?;
     let mut pcap_reader = PcapReader::new(file)?;
-    let link = LinkType::from_pcap(pcap_reader.header().datalink)?;
+    let link = LinkType::from_datalink(pcap_reader.header().datalink)?;
     let mut packets = Vec::new();
     while let Some(pkt) = pcap_reader.next_packet() {
-        packets.push(Frame::from_pcap(link, &pkt?)?);
+        let pkt = pkt?;
+        packets.push(Frame::captured(link, pkt.timestamp(), pkt.data())?);
     }
     Ok(packets)
 }

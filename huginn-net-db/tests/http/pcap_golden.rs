@@ -70,7 +70,7 @@ fn run_pcap_with_matcher(pcap_path: &str) -> Vec<HttpAnalysisResult> {
 
     let (tx, rx) = channel();
     analyzer
-        .analyze_pcap(pcap_path, tx, None)
+        .analyze_file(pcap_path, tx, None)
         .unwrap_or_else(|e| panic!("PCAP analysis failed: {e}"));
 
     let mut results = Vec::new();

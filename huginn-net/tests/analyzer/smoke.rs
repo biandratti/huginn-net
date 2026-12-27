@@ -23,7 +23,7 @@ fn collect_results(pcap_path: &str) -> Vec<huginn_net::output::FingerprintResult
         .unwrap_or_else(|e| panic!("construct HuginnNet: {e}"));
     let (tx, rx) = mpsc::channel();
     analyzer
-        .analyze_pcap(pcap_path, tx, None)
+        .analyze_file(pcap_path, tx, None)
         .unwrap_or_else(|e| panic!("analyze pcap {pcap_path}: {e}"));
     rx.into_iter().collect()
 }

@@ -1,0 +1,99 @@
+{
+  "pcap_file": "twovlan.pcap",
+  "pcap_path": "../pcap/twovlan.pcap",
+  "expected_connections": 4,
+  "connections": [
+    {
+      "source": {
+        "ip": "10.0.0.1",
+        "port": 54422
+      },
+      "destination": {
+        "ip": "10.0.0.2",
+        "port": 80
+      },
+      "tcp_analysis": {
+        "syn": {
+          "raw_signature": "4:64+0:0:1460:mss*20,7:mss,sok,ts,nop,ws:df,id+:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "10.0.0.2",
+        "port": 80
+      },
+      "destination": {
+        "ip": "10.0.0.1",
+        "port": 54422
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": {
+          "raw_signature": "4:54+10:0:1460:mss*20,9:mss,sok,ts,nop,ws:df:0"
+        },
+        "client_mtu": null,
+        "server_mtu": {
+          "raw_mtu": 1500
+        },
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "10.0.0.1",
+        "port": 54422
+      },
+      "destination": {
+        "ip": "10.0.0.2",
+        "port": 80
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": null,
+        "client_mtu": null,
+        "server_mtu": null,
+        "client_uptime": {
+          "uptime_days": 48,
+          "uptime_hours": 22,
+          "uptime_minutes": 37,
+          "modulo_days": 198,
+          "raw_frequency": "250.00"
+        },
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "10.0.0.2",
+        "port": 80
+      },
+      "destination": {
+        "ip": "10.0.0.1",
+        "port": 54422
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": null,
+        "client_mtu": null,
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": {
+          "uptime_days": 104,
+          "uptime_hours": 23,
+          "uptime_minutes": 53,
+          "modulo_days": 198,
+          "raw_frequency": "250.00"
+        }
+      }
+    }
+  ]
+}

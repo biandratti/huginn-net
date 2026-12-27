@@ -78,7 +78,7 @@ jobs:
         run: |
           cargo clippy --workspace --all-features --all-targets -- -D warnings
       - name: Check default features
-        run: cargo check --workspace
+        run: cargo check
 
   docs:
     name: Check documentation
@@ -133,7 +133,7 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Check lint
-        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
+        run: cargo clippy --all-features --all-targets -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --all-features
       - name: Build CLI
@@ -182,7 +182,7 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Check lint
-        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
+        run: cargo clippy --all-features --all-targets -- -D warnings
       # pnet links to Packet.lib. The driver itself cannot be installed unattended, so its DLL is
       # loaded only when capturing. LNK4199: a binary does not use that DLL.
       - name: Install Npcap SDK
@@ -254,6 +254,22 @@ jobs:
       - name: Check benchmarks
         run: cargo check --benches -p huginn-net --features full
 
+  nix:
+    name: Nix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build CLIs
+        run: nix build
+      - name: The CLI reads TCP, HTTP and TLS
+        run: |
+          ./result/bin/cli file -f pcap/two-interfaces.pcapng > cli.txt
+          for protocol in TCP HTTP TLS; do grep "^$protocol " cli.txt; done
+
   package:
     name: Package ${{ matrix.crate }}
     runs-on: ubuntu-latest
@@ -287,6 +303,26 @@ jobs:
       - name: Run feature matrix
         run: ./scripts/feature-matrix.sh
 
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [capture, http1, http2, tcp, tls]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust nightly
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: nightly
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz for one minute
+        run: ./scripts/fuzz.sh ${{ matrix.target }}
+
   test:
     runs-on: ubuntu-latest
     permissions:
@@ -301,7 +337,7 @@ jobs:
           persist-credentials: false
       - name: Generate code coverage
         run: |
-          cargo +nightly tarpaulin --workspace --verbose --all-features --timeout 120 --out xml --output-dir .
+          cargo +nightly tarpaulin --workspace --exclude fuzz --verbose --all-features --timeout 120 --out xml --output-dir .
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:

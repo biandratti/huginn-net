@@ -25,7 +25,7 @@ fn test_truncated_pcap_returns_an_error() {
     let mut analyzer = HuginnNet::new(None, 1000, Some(config))
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, _receiver) = mpsc::channel();
-    let result = analyzer.analyze_pcap(&path.to_string_lossy(), sender, None);
+    let result = analyzer.analyze_file(&path.to_string_lossy(), sender, None);
     let _ = std::fs::remove_file(&path);
 
     assert!(result.is_err(), "truncated pcap accepted");

@@ -1,5 +1,6 @@
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
+use huginn_net_tcp::tcp::{Quirk, QuirkSet};
 use huginn_net_tcp::{
     FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
 };
@@ -132,7 +133,7 @@ fn test_sequential_analyzer_sends_no_empty_results() {
     let (sender, receiver) = mpsc::channel();
     HuginnNetTcp::new(100)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .analyze_pcap(SOURCE_PCAP, sender, None)
+        .analyze_file(SOURCE_PCAP, sender, None)
         .unwrap_or_else(|e| panic!("analysis failed: {e}"));
     let results: Vec<TcpAnalysisResult> = receiver.try_iter().collect();
     assert!(!results.is_empty());
@@ -181,7 +182,8 @@ fn ipv6_syn(next_header: u8, extension: &[u8]) -> Frame {
     packet[7] = 64; // hop limit
     packet.extend_from_slice(extension);
     packet.extend_from_slice(&tcp);
-    packet[5] = packet.len().saturating_sub(40) as u8; // payload length
+    let length = u16::try_from(packet.len().saturating_sub(40)).unwrap_or_else(|e| panic!("{e}"));
+    packet[4..6].copy_from_slice(&length.to_be_bytes());
     Frame::new(LinkType::RawIp, packet)
 }
 
@@ -200,17 +202,41 @@ fn test_ipv6_syn_has_no_ip_options() {
     assert_eq!(syn.sig.matching.mss, Some(1440));
 }
 
-/// Only TCP right after the IPv6 header is read: that is why `olen` is always 0.
+/// `olen` is the length of the IPv6 extension headers, as p0f defines it.
 #[test]
-fn test_ipv6_syn_behind_an_extension_header_is_ignored() {
-    // Fragment header, next header TCP.
+fn test_ipv6_syn_behind_an_extension_header() {
+    // Fragment header of a packet that is whole, next header TCP.
     let packet = ipv6_syn(44, &[6, 0, 0, 0, 0, 0, 0, 1]);
-    // Not accepted: the analyzer counts it as ignored.
-    assert!(!TcpPacketProcessor::accepts(&packet));
-    assert_eq!(TcpPacketProcessor::route(&packet), None);
+    assert!(TcpPacketProcessor::accepts(&packet));
+    assert_eq!(TcpPacketProcessor::route(&packet), TcpPacketProcessor::route(&ipv6_syn(6, &[])));
 
     let mut processor = TcpPacketProcessor::new(100, None, None);
-    assert!(matches!(processor.process(&packet), Ok(Outcome::Nothing)));
+    let syn = match processor.process(&packet) {
+        Ok(Outcome::Result(result)) => result.syn,
+        _ => None,
+    }
+    .unwrap_or_else(|| panic!("no SYN fingerprint"));
+    assert_eq!(syn.sig.matching.olen, 8);
+    assert_eq!(syn.sig.matching.mss, Some(1440));
+}
+
+/// As in IPv4: a fragment is an error. So are extension headers that `olen` cannot count.
+#[test]
+fn test_ipv6_syn_that_cannot_be_read_is_an_error() {
+    let mut options = [0u8; 256];
+    options[..2].copy_from_slice(&[6, 31]);
+    for packet in [
+        ipv6_syn(44, &[6, 0, 0, 1, 0, 0, 0, 1]),
+        ipv6_syn(44, &[6, 0, 0, 8, 0, 0, 0, 1]),
+        ipv6_syn(60, &options),
+    ] {
+        assert!(TcpPacketProcessor::accepts(&packet));
+        assert!(
+            TcpPacketProcessor::new(100, None, None)
+                .process(&packet)
+                .is_err()
+        );
+    }
 }
 
 /// An IPv4 SYN with a window of 5472, which is 4 * (1380 - 12).
@@ -255,5 +281,33 @@ fn test_window_of_a_syn_with_an_odd_timestamp() {
             _ => None,
         };
         assert_eq!(signature.as_deref(), Some(expected));
+    }
+}
+
+/// The quirks of a SYN over IPv4 (first 20 bytes) or IPv6 (first 40).
+fn syn_quirks(ip: &[u8]) -> QuirkSet {
+    let tcp = [0, 80, 0, 80, 0, 0, 0, 1, 0, 0, 0, 0, 0x50, 2, 1, 0, 0, 0, 0, 0];
+    let frame = Frame::new(LinkType::RawIp, [ip, &tcp].concat());
+    match TcpPacketProcessor::new(1, None, None).process(&frame) {
+        Ok(Outcome::Result(TcpAnalysisResult { syn: Some(syn), .. })) => syn.sig.matching.quirks,
+        _ => panic!("no SYN"),
+    }
+}
+
+#[test]
+fn test_ecn_is_the_last_two_bits_of_the_type_of_service() {
+    for (service, ecn) in [(0, false), (1, true), (2, true), (3, true), (4, false)] {
+        let ipv4 = [&[0x45, service, 0, 40, 0, 1, 0, 0, 64, 6], [0; 10].as_slice()].concat();
+        assert_eq!(syn_quirks(&ipv4).contains(Quirk::Ecn), ecn, "IPv4, {service}");
+        let ipv6 = [&[0x60, service << 4, 0, 0, 0, 20, 6, 64], [0; 32].as_slice()].concat();
+        assert_eq!(syn_quirks(&ipv6).contains(Quirk::Ecn), ecn, "IPv6, {service}");
+    }
+}
+
+#[test]
+fn test_the_flag_that_must_be_zero_is_the_first_one() {
+    for (flags, must_be_zero) in [(0, false), (0x40, false), (0x80, true)] {
+        let ipv4 = [&[0x45, 0, 0, 40, 0, 1, flags, 0, 64, 6], [0; 10].as_slice()].concat();
+        assert_eq!(syn_quirks(&ipv4).contains(Quirk::MustBeZero), must_be_zero, "{flags}");
     }
 }

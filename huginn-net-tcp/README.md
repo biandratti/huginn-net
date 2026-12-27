@@ -39,11 +39,11 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
   - Works best on: Legacy systems, embedded devices, IoT hardware, and some server distributions
 - **Quality Scoring** - Confidence metrics for all matches
 - **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
-- **Sequential Mode** - Single-threaded processing (for PCAP files and low-resource environments)
+- **Sequential Mode** - Single-threaded processing (for capture files and low-resource environments)
 
 ## Quick Start
 
-> **Note:** Live packet capture requires `libpcap` (usually pre-installed on Linux/macOS).
+> **Note:** Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.
 
 ### Installation
 
@@ -141,9 +141,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // Or PCAP analysis (sequential or parallel)
+    // Or a pcap or pcapng file (sequential or parallel)
     // std::thread::spawn(move || {
-    //     if let Err(e) = analyzer.analyze_pcap("capture.pcap", sender, None) {
+    //     if let Err(e) = analyzer.analyze_file("capture.pcap", sender, None) {
     //         eprintln!("Analysis error: {e}");
     //     }
     // });
@@ -200,7 +200,7 @@ For a complete working example with signal handling, error management, and CLI o
 
 ### Capture formats
 
-The pcap header says what comes before each IP packet: Ethernet, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_pcap` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
+`analyze_file` reads pcap and pcapng files, the format of Wireshark. The file says what comes before each IP packet: Ethernet, with or without VLAN tags, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_file` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
 
 ### Filtering
 
@@ -222,7 +222,7 @@ let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if
 let analyzer = HuginnNetTcp::new(1000)?.with_parallel(config);
 ```
 
-Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
+Each `analyze_network` / `analyze_file` call starts the worker threads and stops them before
 returning. Both directions of a connection always go to the same worker, which keeps that
 connection's state (the SYN's MSS for the SYN+ACK, uptime samples); `max_connections` applies per worker. When a worker's queue (default 1000 packets) is
 full, the packet is dropped and counted rather than slowing capture down.
@@ -237,7 +237,7 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
-// ... analyze_network / analyze_pcap runs ...
+// ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
 // tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
@@ -314,6 +314,8 @@ on purpose:
 | Connections that are not HTTP, such as TLS, or whose HTTP was already read | no longer followed, so mostly without uptime | followed, with uptime |
 | SYN+ACK without its SYN | ignored | signature and MTU, without uptime: the capture may only have one direction |
 | SYN of NMap | no MTU | MTU |
+| IPv6 packet with extension headers (RFC 8200) | ignored | read, with their length in `olen` |
+| Packet without a length, captured before the network card splits it | ignored | read |
 | MTU above 65535 | reported | not reported |
 | TCP options | stops after 24 and reports the quirk `bad`; `opt+` skips the last byte | all are read; `opt+` counts the last byte too |
 | Signature for IPv4 only (`4:...`) | also matched with IPv6 packets | only with IPv4 packets, as the format says |

@@ -16,16 +16,16 @@
 //!      | queues empty, or shutdown_timeout elapsed
 //!      | (packets still queued are discarded)
 //!      v
-//!   STOPPED      analyze_network / analyze_pcap returns
+//!   STOPPED      analyze_network / analyze_file returns
 //! ```
 //!
 //! - DRAINING is skipped when `drain_delay` is zero.
 //! - FINISHING is immediate in sequential mode (no queue).
 //! - Packets cut at the `shutdown_timeout` deadline are counted as `discarded`.
-//! - After a pcap read error, `analyze_pcap` returns that error once STOPPED.
+//! - After a pcap read error, `analyze_file` returns that error once STOPPED.
 
 mod capture;
 mod config;
 
-pub use capture::{CAPTURE_POLL_INTERVAL, Next, run_capture};
+pub use capture::{CAPTURE_POLL_INTERVAL, run_capture};
 pub use config::ShutdownConfig;

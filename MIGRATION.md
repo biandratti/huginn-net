@@ -21,6 +21,16 @@ Same in `HuginnNetHttp` and `HuginnNetTls`: `InvalidConfig` if `max_connections`
 
 `HuginnNet::new` also refuses an `AnalysisConfig` with every protocol off.
 
+### Capture files
+
+```rust
+// before
+analyzer.analyze_pcap(path, sender, None)?;
+
+// after: pcap and pcapng
+analyzer.analyze_file(path, sender, None)?;
+```
+
 ### Filters
 
 `PortFilter::any_port()` and its field `match_any` are now `both_directions`.
@@ -38,7 +48,7 @@ analyzer.analyze_pcap(path, sender, None)?;
 
 // after
 let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(ParallelConfig::new(4)?);
-analyzer.analyze_pcap(path, sender, None)?;
+analyzer.analyze_file(path, sender, None)?;
 ```
 
 - `ParallelConfig::new(workers)` and `.with_queue_size(n)` (default 1000) return
@@ -56,7 +66,7 @@ let stats: Option<PoolStats> = analyzer.stats();
 
 // after: both modes; take the handle before the run, read it from any thread
 let stats = analyzer.stats();
-analyzer.analyze_pcap(path, sender, None)?;
+analyzer.analyze_file(path, sender, None)?;
 let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.pool
 ```
 
@@ -128,8 +138,8 @@ Only if you call these directly:
 |---|---|
 | `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet, link) -> Option<usize>`: a hash, take it modulo the workers |
 | `HuginnNet::analyze_tcp(packet)`, `ObservablePackage::extract(packet, ..)` | `CapturedPacket { data: packet, link, received }` instead of the bytes: `link` as in the next row, `received` is the `SystemTime` when it was captured |
-| `parse_packet(packet)`, `raw_filter::apply(packet, &filter)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_pcap(datalink)`, with the `datalink` of the `pcap-file` header, gives it |
-| `IpOptions::calculate_ipv6_length(packet)` | removed: it was always 0 for the packets that are read |
+| `parse_packet(packet)`, `raw_filter::apply(packet, &filter)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_datalink(datalink)`, with the `DataLink` of `pcap-file`, gives it |
+| `IpOptions::calculate_ipv6_length(packet)` | removed: use `IpPayload::from(packet).extensions` |
 | `mtu::extract_from_ipv4(tcp, header_len, mss)`, `mtu::extract_from_ipv6(tcp, header_len, mss)` | `mtu::mtu_from_mss(IpVersion::V4, mss)`, `mtu::mtu_from_mss(IpVersion::V6, mss)`; check yourself that the packet is a SYN or SYN+ACK |
 | `tcp_process::is_packet_from_client(flags, src_port, dst_port)` | removed: the ports do not tell the client. In a handshake use `tcp_process::from_client(flags)` |
 | `huginn_net_tcp`: `process_ipv4_packet`, `process_ipv6_packet`, `tcp_process::process_tcp_ipv4`, `process_tcp_ipv6`; `huginn_net`: `process::process_ipv4`, `process_ipv6` | one more argument after the packet, the `SystemTime` when it was captured |
@@ -146,6 +156,7 @@ Only if you call these directly:
 | `huginn_net_tls::Signature.alpn: Option<String>` | `Option<Vec<u8>>`, the bytes as sent. `ObservableTlsClient.alpn` is still a `String` |
 | `huginn_net_tls::first_last_alpn(alpn)` | removed: they are the last two characters of `signature.generate_ja4().ja4_a` |
 | `process_tls_ipv4`, `process_tls_ipv6`, `process_tls_tcp` returning `Ok` without a `tls_client` when the ClientHello or the TCP header is broken, or the ClientHello does not end in the packet | they return `Err`. `Ok` without a `tls_client` only if the packet has no ClientHello |
+| `process_http_ipv4`, `process_http_ipv6` returning `Ok` without results when the TCP header is cut off | they return `Err` |
 | `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning a signature when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read, or one of those extensions is repeated | they return `Err`: the JA4 would be wrong |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |
 | `huginn_net_http`: `process_ipv4_packet`, `process_ipv6_packet`, `process_http_ipv4`, `process_http_ipv6` with `TtlCache<FlowKey, TcpFlow>`; types `FlowKey`, `TcpFlow` | `HttpFlows::new(max_connections)`; the types are removed |

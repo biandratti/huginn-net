@@ -76,7 +76,7 @@ fn analyze_pcap_file(pcap_path: &str) -> Result<Vec<TcpAnalysisResult>, HuginnNe
     let mut analyzer = HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, receiver) = mpsc::channel::<TcpAnalysisResult>();
 
-    analyzer.analyze_pcap(pcap_path, sender, None)?;
+    analyzer.analyze_file(pcap_path, sender, None)?;
 
     Ok(receiver.into_iter().collect())
 }
@@ -86,6 +86,19 @@ fn assert_connection_matches_snapshot(
     expected: &ConnectionSnapshot,
     connection_index: usize,
 ) {
+    #[cfg(feature = "syn")]
+    assert_eq!(
+        actual.syn.is_some(),
+        expected.tcp_analysis.syn.is_some(),
+        "Connection {connection_index}: SYN presence mismatch"
+    );
+    #[cfg(feature = "syn-ack")]
+    assert_eq!(
+        actual.syn_ack.is_some(),
+        expected.tcp_analysis.syn_ack.is_some(),
+        "Connection {connection_index}: SYN-ACK presence mismatch"
+    );
+
     #[cfg(feature = "syn")]
     if let (Some(actual_syn), Some(expected_syn)) = (&actual.syn, &expected.tcp_analysis.syn) {
         assert_eq!(
@@ -194,9 +207,10 @@ fn test_pcap_with_snapshot(pcap_file: &str) {
 fn test_golden_tcp_snapshots() {
     let golden_test_cases = [
         "macos_tcp_flags.pcap",
-        // Add more PCAP files here as golden tests:
-        // "linux_syn.pcap",
-        // "windows_tcp.pcap",
+        "twovlan.pcap",   // Two VLAN tags
+        "mysql-tls.pcap", // One VLAN tag
+        "tls13.pcap",     // IPv6
+        "v6-http.pcap",   // IPv6 between other traffic
     ];
 
     for pcap_file in golden_test_cases {

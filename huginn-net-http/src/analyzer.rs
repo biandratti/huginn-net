@@ -2,12 +2,10 @@ use crate::error::HuginnNetHttpError;
 use crate::filter::FilterConfig;
 use crate::output::HttpAnalysisResult;
 use crate::process::{HttpPacketProcessor, SharedHttpMatcher, SharedObservedOsSource};
-use crate::shared::link::{Frame, LinkType, LiveCapture};
+use crate::shared::link::Capture;
 use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
-use crate::shared::shutdown::{Next, ShutdownConfig};
+use crate::shared::shutdown::ShutdownConfig;
 use crate::shared::stats::{Counters, StatsHandle};
-use pcap_file::pcap::PcapReader;
-use std::fs::File;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -31,7 +29,7 @@ use tracing::debug;
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let (tx, rx) = mpsc::channel();
-///     HuginnNetHttp::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     HuginnNetHttp::new(1000)?.analyze_file("capture.pcap", tx, None)?;
 ///     for result in rx {
 ///         if let Some(req) = result.http_request { println!("{req}"); }
 ///     }
@@ -51,7 +49,7 @@ use tracing::debug;
 /// let (tx, rx) = mpsc::channel();
 /// HuginnNetHttp::new(1000)?
 ///     .with_matcher(matcher)
-///     .analyze_pcap("capture.pcap", tx, None)?;
+///     .analyze_file("capture.pcap", tx, None)?;
 /// ```
 ///
 /// **Parallel, with statistics:**
@@ -64,7 +62,7 @@ use tracing::debug;
 /// let mut analyzer = HuginnNetHttp::new(1000)?.with_parallel(ParallelConfig::new(2)?);
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
-/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
+/// analyzer.analyze_file("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
 /// # Ok(())
 /// # }
@@ -149,15 +147,12 @@ impl HuginnNetHttp {
     }
 
     /// Runs one analysis, sequentially or with a fresh worker pool.
-    fn process_with<F>(
+    fn process_with(
         &mut self,
-        packet_fn: F,
+        mut capture: Capture,
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetHttpError>
-    where
-        F: FnMut() -> Next<HuginnNetHttpError>,
-    {
+    ) -> Result<(), HuginnNetHttpError> {
         let processor = || {
             HttpPacketProcessor::new(
                 self.max_connections.get(),
@@ -167,7 +162,11 @@ impl HuginnNetHttp {
             )
         };
         pool::run(
-            packet_fn,
+            || {
+                capture
+                    .next_frame()
+                    .map_err(|e| HuginnNetHttpError::Parse(format!("Error reading packet: {e}")))
+            },
             cancel_signal.as_deref(),
             &self.shutdown_config,
             self.parallel.as_ref(),
@@ -190,58 +189,29 @@ impl HuginnNetHttp {
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
-        let mut capture = LiveCapture::open(interface_name)
+        let capture = Capture::interface(interface_name)
             .map_err(|e| HuginnNetHttpError::Parse(e.to_string()))?;
         debug!("Using network interface: {interface_name}");
 
-        self.process_with(
-            move || match capture.next_frame() {
-                Ok(Some(frame)) => Next::Packet(frame),
-                Ok(None) => Next::Idle,
-                Err(e) => {
-                    Next::Fatal(HuginnNetHttpError::Parse(format!("Error receiving packet: {e}")))
-                }
-            },
-            sender,
-            cancel_signal,
-        )
+        self.process_with(capture, sender, cancel_signal)
     }
 
-    /// Analyzes HTTP packets from a PCAP file.
+    /// Analyzes HTTP packets from a pcap or pcapng file.
     ///
     /// # Errors
     ///
-    /// If the file cannot be opened, its link type is not supported (see [`LinkType`]), a packet
-    /// cannot be read (for example a truncated file), or a worker panicked in parallel mode.
-    /// Packets read before the error are still processed.
-    pub fn analyze_pcap(
+    /// If the file cannot be opened, its link type is not supported (see
+    /// [`LinkType`](crate::LinkType)), a packet cannot be read (for example a truncated file), or a
+    /// worker panicked in parallel mode. Packets read before the error are still processed.
+    pub fn analyze_file(
         &mut self,
-        pcap_path: &str,
+        path: &str,
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
-        let file = File::open(pcap_path)
-            .map_err(|e| HuginnNetHttpError::Parse(format!("Failed to open PCAP file: {e}")))?;
-        let mut pcap_reader = PcapReader::new(file)
-            .map_err(|e| HuginnNetHttpError::Parse(format!("Failed to create PCAP reader: {e}")))?;
-        let link = LinkType::from_pcap(pcap_reader.header().datalink)
-            .map_err(|e| HuginnNetHttpError::Parse(e.to_string()))?;
+        let capture = Capture::file(path)
+            .map_err(|e| HuginnNetHttpError::Parse(format!("Failed to open capture file: {e}")))?;
 
-        self.process_with(
-            move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => match Frame::from_pcap(link, &packet) {
-                    Ok(frame) => Next::Packet(frame),
-                    Err(e) => Next::Fatal(HuginnNetHttpError::Parse(format!(
-                        "Error reading PCAP packet: {e}"
-                    ))),
-                },
-                Some(Err(e)) => Next::Fatal(HuginnNetHttpError::Parse(format!(
-                    "Error reading PCAP packet: {e}"
-                ))),
-                None => Next::End,
-            },
-            sender,
-            cancel_signal,
-        )
+        self.process_with(capture, sender, cancel_signal)
     }
 }

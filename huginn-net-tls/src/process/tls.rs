@@ -1,7 +1,7 @@
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::{ObservableTlsPackage, Signature, TLS_GREASE_VALUES, TlsVersion};
+use crate::parser::packet::IpPayload;
 use pnet::packet::Packet;
-use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
@@ -38,16 +38,17 @@ pub(crate) const MAX_CLIENT_HELLO: usize = MAX_PLAINTEXT as usize + 5;
 pub fn process_tls_ipv4(
     packet: &Ipv4Packet<'_>,
 ) -> Result<ObservableTlsPackage, HuginnNetTlsError> {
-    if packet.get_next_level_protocol() != IpNextHeaderProtocols::Tcp {
-        debug!("IPv4 packet with non-TCP protocol: {:?}", packet.get_next_level_protocol());
+    let payload = IpPayload::from(packet);
+    if !payload.is_tcp() {
+        debug!("IPv4 packet with non-TCP protocol: {:?}", payload.protocol);
         return Ok(ObservableTlsPackage { tls_client: None });
     }
-    if packet.get_fragment_offset() > 0 {
+    if payload.is_later_fragment {
         debug!("IPv4 fragment without a TCP header");
         return Ok(ObservableTlsPackage { tls_client: None });
     }
 
-    let tcp = TcpPacket::new(packet.payload())
+    let tcp = TcpPacket::new(payload.data)
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
     process_tls_tcp(&tcp)
 }
@@ -59,12 +60,17 @@ pub fn process_tls_ipv4(
 pub fn process_tls_ipv6(
     packet: &Ipv6Packet<'_>,
 ) -> Result<ObservableTlsPackage, HuginnNetTlsError> {
-    if packet.get_next_header() != IpNextHeaderProtocols::Tcp {
-        debug!("IPv6 packet with non-TCP protocol: {:?}", packet.get_next_header());
+    let payload = IpPayload::from(packet);
+    if !payload.is_tcp() {
+        debug!("IPv6 packet with non-TCP protocol: {:?}", payload.protocol);
+        return Ok(ObservableTlsPackage { tls_client: None });
+    }
+    if payload.is_later_fragment {
+        debug!("IPv6 fragment without a TCP header");
         return Ok(ObservableTlsPackage { tls_client: None });
     }
 
-    let tcp = TcpPacket::new(packet.payload())
+    let tcp = TcpPacket::new(payload.data)
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
     process_tls_tcp(&tcp)
 }

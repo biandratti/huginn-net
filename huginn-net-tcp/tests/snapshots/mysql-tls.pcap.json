@@ -1,0 +1,51 @@
+{
+  "pcap_file": "mysql-tls.pcap",
+  "pcap_path": "../pcap/mysql-tls.pcap",
+  "expected_connections": 2,
+  "connections": [
+    {
+      "source": {
+        "ip": "10.10.10.10",
+        "port": 41324
+      },
+      "destination": {
+        "ip": "10.10.10.11",
+        "port": 3306
+      },
+      "tcp_analysis": {
+        "syn": {
+          "raw_signature": "4:61+3:0:1460:mss*20,7:mss,sok,ts,nop,ws:df,id+:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "10.10.10.11",
+        "port": 3306
+      },
+      "destination": {
+        "ip": "10.10.10.10",
+        "port": 41324
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": {
+          "raw_signature": "4:60+4:0:1460:mss*10,9:mss,sok,ts,nop,ws:df:0"
+        },
+        "client_mtu": null,
+        "server_mtu": {
+          "raw_mtu": 1500
+        },
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}

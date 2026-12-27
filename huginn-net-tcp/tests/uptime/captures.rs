@@ -22,7 +22,7 @@ fn uptimes(file: &str) -> Vec<String> {
     let (sender, results) = mpsc::channel();
     HuginnNetTcp::new(100)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .analyze_pcap(&format!("../pcap/{file}"), sender, None)
+        .analyze_file(&format!("../pcap/{file}"), sender, None)
         .unwrap_or_else(|e| panic!("{file}: {e}"));
     let mut uptimes: Vec<String> = results
         .iter()

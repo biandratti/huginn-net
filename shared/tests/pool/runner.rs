@@ -5,9 +5,9 @@ use crate::cases::support::{
     ERROR, EVICTED, FILTERED, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet,
     source,
 };
-use crate::lib::shared::link::Frame;
+use crate::lib::shared::link::{Frame, Next};
 use crate::lib::shared::pool::run;
-use crate::lib::shared::shutdown::{Next, ShutdownConfig};
+use crate::lib::shared::shutdown::ShutdownConfig;
 use crate::lib::shared::stats::Counters;
 use std::io;
 use std::sync::mpsc;
@@ -195,7 +195,7 @@ fn test_parallel_run_stops_when_receiver_gone() {
     let mut route = 0u8;
     let endless = move || {
         route ^= 1;
-        Next::<io::Error>::Packet(packet(route, RESULT_A))
+        Ok::<_, io::Error>(Next::Packet(packet(route, RESULT_A)))
     };
     run(
         endless,
@@ -218,7 +218,7 @@ fn test_sequential_run_stops_when_receiver_gone() {
     let (tx, rx) = mpsc::channel();
     drop(rx);
     let counters = Counters::for_processor::<TestProcessor>(None);
-    let endless = || Next::<io::Error>::Packet(packet(0, RESULT_A));
+    let endless = || Ok::<_, io::Error>(Next::Packet(packet(0, RESULT_A)));
     run(endless, None, &shutdown(LONG), None, TestProcessor::new, &tx, &counters)
         .unwrap_or_else(|e| panic!("run failed: {e}"));
 
@@ -234,14 +234,14 @@ fn test_fatal_read_error_ends_the_run_after_the_queues() {
         let (tx, rx) = mpsc::channel();
         let counters = Counters::for_processor::<TestProcessor>(parallel_config.as_ref());
         let mut steps = vec![
-            Next::Packet(packet(0, RESULT_A)),
-            Next::Packet(packet(1, RESULT_A)),
-            Next::Fatal(io::Error::from(io::ErrorKind::UnexpectedEof)),
-            Next::Packet(packet(0, RESULT_A)),
+            Ok(Next::Packet(packet(0, RESULT_A))),
+            Ok(Next::Packet(packet(1, RESULT_A))),
+            Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            Ok(Next::Packet(packet(0, RESULT_A))),
         ]
         .into_iter();
         let result = run(
-            || steps.next().unwrap_or(Next::End),
+            || steps.next().unwrap_or(Ok(Next::End)),
             None,
             &shutdown(LONG),
             parallel_config.as_ref(),

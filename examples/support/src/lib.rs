@@ -28,7 +28,7 @@ pub struct FilterOptions {
     pub ip: Option<String>,
 }
 
-/// How the analyzer stops after Ctrl-C or at the end of a pcap.
+/// How the analyzer stops after Ctrl-C or at the end of a capture file.
 #[derive(clap::Args, Debug)]
 pub struct ShutdownOptions {
     /// Seconds to keep capturing after Ctrl-C
@@ -72,7 +72,8 @@ pub enum Commands {
         #[command(subcommand)]
         mode: LiveMode,
     },
-    Pcap {
+    File {
+        /// Path to a pcap or pcapng file
         #[arg(short = 'f', long = "file")]
         file: String,
     },

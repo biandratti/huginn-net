@@ -8,3 +8,6 @@ cobertura.xml
 /data
 /benches/reports/
 /result
+/fuzz/artifacts
+/fuzz/corpus
+/fuzz/coverage

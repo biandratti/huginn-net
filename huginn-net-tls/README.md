@@ -43,11 +43,11 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **SNI & ALPN** - Server Name Indication and ALPN parsing
 - **Extension Analysis** - Comprehensive TLS extension parsing
 - **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
-- **Sequential Mode** - Single-threaded processing (for PCAP files and low-resource environments)
+- **Sequential Mode** - Single-threaded processing (for capture files and low-resource environments)
 
 ## Quick Start
 
-> **Note:** Live packet capture requires `libpcap` (usually pre-installed on Linux/macOS).
+> **Note:** Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.
 
 ### Installation
 
@@ -125,9 +125,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     
-    // Or PCAP analysis (sequential or parallel)
+    // Or a pcap or pcapng file (sequential or parallel)
     // std::thread::spawn(move || {
-    //     if let Err(e) = analyzer.analyze_pcap("capture.pcap", sender, None) {
+    //     if let Err(e) = analyzer.analyze_file("capture.pcap", sender, None) {
     //         eprintln!("Analysis error: {e}");
     //     }
     // });
@@ -144,7 +144,7 @@ For a complete working example with signal handling, error management, and CLI o
 
 ### Capture formats
 
-The pcap header says what comes before each IP packet: Ethernet, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_pcap` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
+`analyze_file` reads pcap and pcapng files, the format of Wireshark. The file says what comes before each IP packet: Ethernet, with or without VLAN tags, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_file` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
 
 ### Filtering
 
@@ -166,7 +166,7 @@ let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if
 let analyzer = HuginnNetTls::new(1000)?.with_parallel(config);
 ```
 
-Each `analyze_network` / `analyze_pcap` call starts the worker threads and stops them before
+Each `analyze_network` / `analyze_file` call starts the worker threads and stops them before
 returning. Both directions of a connection always go to the same worker, which keeps the
 ClientHello reassembly state; `max_connections` applies per worker. When a worker's queue
 (default 1000 packets) is full, the packet is dropped and counted rather than slowing capture
@@ -183,7 +183,7 @@ one
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
-// ... analyze_network / analyze_pcap runs ...
+// ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
 // tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 evicted=0 results[client_hello=1]
 ```

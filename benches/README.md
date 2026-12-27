@@ -64,7 +64,7 @@ Each iteration starts a worker pool, dispatches every packet (each packet is clo
 
 ### Many flows
 
-The Criterion pcaps hold one or a few flows. To see what the pool does with real fan-out, a separate harness (not Criterion) rewrites the IPv4 addresses of every repetition of the pcap, so each one is a different flow and different hosts, and processes every packet. Median of 15 runs, same machine and power state. Sequential is `analyze_pcap` on the rewritten pcap (including reading it); the pool columns are dispatch plus processing.
+The Criterion pcaps hold one or a few flows. To see what the pool does with real fan-out, a separate harness (not Criterion) rewrites the IPv4 addresses of every repetition of the pcap, so each one is a different flow and different hosts, and processes every packet. Median of 15 runs, same machine and power state. Sequential is `analyze_file` on the rewritten pcap (including reading it); the pool columns are dispatch plus processing.
 
 | Packets per second | Sequential | 1 worker | 2 workers | 4 workers | 8 workers |
 |---|---|---|---|---|---|

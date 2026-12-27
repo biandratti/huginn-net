@@ -34,10 +34,9 @@
         craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
 
         commonArgs = {
+          pname = "huginn-net-examples";
           src = ./.;
           strictDeps = true;
-          nativeBuildInputs = [ pkgs.pkg-config ];
-          buildInputs = [ pkgs.libpcap ];
         };
 
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
@@ -46,10 +45,9 @@
         packages.default = craneLib.buildPackage (
           commonArgs
           // {
-            pname = "huginn-net-examples";
             doCheck = false;
             inherit cargoArtifacts;
-            cargoBuildExtraArgs = "--workspace --examples";
+            cargoBuildExtraArgs = "--examples --all-features";
             installPhase = ''
               runHook preInstall
               mkdir -p $out/bin
@@ -68,8 +66,6 @@
             cargo-deny
             cargo-sort
             jq
-            libpcap
-            pkg-config
           ]);
         };
 

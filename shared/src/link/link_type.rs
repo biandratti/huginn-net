@@ -1,9 +1,10 @@
 //! Link types and where each one places the IP packet.
 
 use pcap_file::DataLink;
-use pnet::packet::ethernet::{EtherTypes, EthernetPacket};
+use pnet::packet::ethernet::{EtherType, EtherTypes, EthernetPacket};
 use pnet::packet::sll::SLLPacket;
 use pnet::packet::sll2::SLL2Packet;
+use pnet::packet::vlan::VlanPacket;
 use std::fmt;
 
 /// Size of the address family before the IP packet in [`LinkType::Null`] frames.
@@ -31,12 +32,12 @@ pub enum LinkType {
 }
 
 impl LinkType {
-    /// From the link type in the header of a pcap file.
+    /// From the link type in a capture file.
     ///
     /// # Errors
     ///
     /// If frames of that type cannot be read.
-    pub fn from_pcap(datalink: DataLink) -> Result<Self, UnsupportedLinkType> {
+    pub fn from_datalink(datalink: DataLink) -> Result<Self, UnsupportedLinkType> {
         match datalink {
             DataLink::ETHERNET => Ok(Self::Ethernet),
             DataLink::RAW | DataLink::IPV4 | DataLink::IPV6 => Ok(Self::RawIp),
@@ -44,7 +45,7 @@ impl LinkType {
             DataLink::LINUX_SLL => Ok(Self::LinuxSll),
             DataLink::LINUX_SLL2 => Ok(Self::LinuxSll2),
             other => Err(UnsupportedLinkType(format!(
-                "unsupported pcap link type {} ({other:?})",
+                "unsupported link type {} ({other:?})",
                 u32::from(other)
             ))),
         }
@@ -54,7 +55,7 @@ impl LinkType {
     #[inline]
     pub fn ip_packet(self, frame: &[u8]) -> Option<&[u8]> {
         // The EtherType, if the header has one, and the size of the header.
-        let (ethertype, header_size) = match self {
+        let (mut ethertype, header_size) = match self {
             Self::Ethernet => (
                 Some(EthernetPacket::new(frame)?.get_ethertype()),
                 EthernetPacket::minimum_packet_size(),
@@ -70,11 +71,26 @@ impl LinkType {
             Self::Null => (None, ADDRESS_FAMILY_SIZE),
             Self::RawIp => (None, 0),
         };
+        let mut packet = frame.get(header_size..)?;
+        if let Some(EtherTypes::Vlan | EtherTypes::PBridge | EtherTypes::QinQ) = ethertype {
+            (ethertype, packet) = skip_vlan_tags(packet)?;
+        }
         if !matches!(ethertype, None | Some(EtherTypes::Ipv4 | EtherTypes::Ipv6)) {
             return None;
         }
-        let packet = frame.get(header_size..)?;
         matches!(packet.first()? >> 4, 4 | 6).then_some(packet)
+    }
+}
+
+/// The EtherType after the VLAN tags that `packet` starts with, and what follows them.
+#[cold]
+fn skip_vlan_tags(mut packet: &[u8]) -> Option<(Option<EtherType>, &[u8])> {
+    loop {
+        let ethertype = VlanPacket::new(packet)?.get_ethertype();
+        packet = packet.get(VlanPacket::minimum_packet_size()..)?;
+        if !matches!(ethertype, EtherTypes::Vlan | EtherTypes::PBridge | EtherTypes::QinQ) {
+            return Some((Some(ethertype), packet));
+        }
     }
 }
 

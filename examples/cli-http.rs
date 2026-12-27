@@ -122,7 +122,7 @@ fn main() {
                 }
             }
         }
-        Commands::Live { mode: LiveMode::Single { .. } } | Commands::Pcap { .. } => {
+        Commands::Live { mode: LiveMode::Single { .. } } | Commands::File { .. } => {
             info!("Initializing HTTP analyzer in sequential mode");
         }
     }
@@ -154,9 +154,9 @@ fn main() {
                 info!("Starting HTTP live capture on interface: {interface}");
                 analyzer.analyze_network(interface, sender, Some(thread_cancel_signal))
             }
-            Commands::Pcap { file } => {
-                info!("Analyzing PCAP file: {file}");
-                analyzer.analyze_pcap(file, sender, Some(thread_cancel_signal))
+            Commands::File { file } => {
+                info!("Analyzing capture file: {file}");
+                analyzer.analyze_file(file, sender, Some(thread_cancel_signal))
             }
         };
         if let Err(e) = result {

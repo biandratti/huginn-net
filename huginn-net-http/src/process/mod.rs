@@ -23,7 +23,7 @@ use crate::output::{HttpAnalysisResult, IpPort};
 use crate::output::{HttpResponseOutput, WebServerQualityMatched};
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::output::{MatchQuality, OsKind};
-use pnet::packet::Packet;
+use crate::parser::packet::IpPayload;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
@@ -63,7 +63,7 @@ fn create_observable_package_ipv4(
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
 ) -> Result<ObservablePackage, HuginnNetHttpError> {
-    let tcp = TcpPacket::new(ipv4.payload())
+    let tcp = TcpPacket::new(IpPayload::from(ipv4).data)
         .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V4(ipv4.get_source()), port: tcp.get_source() };
@@ -98,7 +98,7 @@ fn create_observable_package_ipv6(
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
 ) -> Result<ObservablePackage, HuginnNetHttpError> {
-    let tcp = TcpPacket::new(ipv6.payload())
+    let tcp = TcpPacket::new(IpPayload::from(ipv6).data)
         .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V6(ipv6.get_source()), port: tcp.get_source() };

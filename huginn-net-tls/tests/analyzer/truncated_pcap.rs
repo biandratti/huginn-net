@@ -29,7 +29,7 @@ fn test_truncated_pcap_returns_an_error() {
             .with_parallel(parallel),
     ] {
         let (sender, _receiver) = mpsc::channel();
-        let result = analyzer.analyze_pcap(&path.to_string_lossy(), sender, None);
+        let result = analyzer.analyze_file(&path.to_string_lossy(), sender, None);
         assert!(result.is_err(), "truncated pcap accepted");
         assert_eq!(analyzer.stats().snapshot().processed, WHOLE_PACKETS);
     }

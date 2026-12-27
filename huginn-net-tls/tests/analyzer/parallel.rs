@@ -98,7 +98,7 @@ fn analyze_sequential(path: &Path) -> Vec<TlsClientOutput> {
         HuginnNetTls::new(MAX_CONNECTIONS).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, receiver) = channel();
     analyzer
-        .analyze_pcap(&path, sender, None)
+        .analyze_file(&path, sender, None)
         .unwrap_or_else(|e| panic!("sequential analysis failed: {e}"));
     receiver.try_iter().collect()
 }
@@ -129,7 +129,7 @@ fn analyze_parallel(
         .with_shutdown(shutdown);
     let (sender, receiver) = channel();
     analyzer
-        .analyze_pcap(&path, sender, None)
+        .analyze_file(&path, sender, None)
         .unwrap_or_else(|e| panic!("parallel analysis failed: {e}"));
 
     // Workers have stopped: stats are final.
