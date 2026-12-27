@@ -2,6 +2,7 @@
 
 use crate::http::Version;
 use crate::http::observable::ObservableHttpRequest;
+use crate::shared::parsed::Parsed;
 
 /// The part of a body that comes next. Its bytes are not read, only counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,14 +60,13 @@ impl Body {
             .map_err(|e| format!("Content-Length {length}: {e}"))
     }
 
-    /// Reads this part at the start of `data`. Returns its size, and the part after it. `None` if it
-    /// has not arrived.
+    /// Reads this part at the start of `data`. Returns its size, and the part after it.
     ///
     /// # Errors
     /// If the chunks are broken (RFC 9112, 7.1).
-    pub(crate) fn read(self, data: &[u8]) -> Result<Option<(usize, Option<Self>)>, String> {
+    pub(crate) fn read(self, data: &[u8]) -> Result<Parsed<(usize, Option<Self>)>, String> {
         match self {
-            Self::Bytes(count) => Ok(Some((count, None))),
+            Self::Bytes(count) => Ok(Parsed::Complete((count, None))),
             Self::ChunkSize => {
                 // `parse_chunk_size` takes a line without a number as 0.
                 if data.first().is_some_and(|byte| !byte.is_ascii_hexdigit()) {
@@ -74,7 +74,7 @@ impl Body {
                 }
                 let (line, size) = match httparse::parse_chunk_size(data) {
                     Ok(httparse::Status::Complete(read)) => read,
-                    Ok(httparse::Status::Partial) => return Ok(None),
+                    Ok(httparse::Status::Partial) => return Ok(Parsed::Incomplete),
                     Err(_) => return Err("chunk with a broken size".to_string()),
                 };
                 let next = if size == 0 {
@@ -85,18 +85,21 @@ impl Body {
                 usize::try_from(size)
                     .ok()
                     .and_then(|size| size.checked_add(line))
-                    .map(|count| Some((count, Some(next))))
+                    .map(|count| Parsed::Complete((count, Some(next))))
                     .ok_or_else(|| format!("chunk of {size} bytes"))
             }
-            Self::ChunkEnd if data.starts_with(b"\r\n") => Ok(Some((2, Some(Self::ChunkSize)))),
-            Self::ChunkEnd if b"\r\n".starts_with(data) => Ok(None),
+            Self::ChunkEnd if data.starts_with(b"\r\n") => {
+                Ok(Parsed::Complete((2, Some(Self::ChunkSize))))
+            }
+            Self::ChunkEnd if b"\r\n".starts_with(data) => Ok(Parsed::Incomplete),
             Self::ChunkEnd => Err("chunk longer than its size".to_string()),
             Self::Trailers => {
                 let line = data.split_inclusive(|&byte| byte == b'\n').next();
-                Ok(line.filter(|line| line.ends_with(b"\n")).map(|line| {
-                    let is_last = matches!(line, b"\r\n" | b"\n");
-                    (line.len(), (!is_last).then_some(Self::Trailers))
-                }))
+                let Some(line) = line.filter(|line| line.ends_with(b"\n")) else {
+                    return Ok(Parsed::Incomplete);
+                };
+                let is_last = matches!(line, b"\r\n" | b"\n");
+                Ok(Parsed::Complete((line.len(), (!is_last).then_some(Self::Trailers))))
             }
         }
     }

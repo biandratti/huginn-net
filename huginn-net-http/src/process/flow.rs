@@ -1,6 +1,4 @@
 use crate::error::HuginnNetHttpError;
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
-use crate::http::common::Parsed;
 #[cfg(feature = "p0f-request")]
 use crate::http::observable::ObservableHttpRequest;
 #[cfg(feature = "p0f-response")]
@@ -9,6 +7,8 @@ use crate::parser::packet::IpPayload;
 #[cfg(feature = "p0f-request")]
 use crate::process::requests::RequestReader;
 use crate::shared::connections::Connections;
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+use crate::shared::parsed::Parsed;
 #[cfg(feature = "p0f-response")]
 use crate::shared::reassembly::Head;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]

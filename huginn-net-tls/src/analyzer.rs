@@ -162,11 +162,7 @@ impl HuginnNetTls {
             )
         };
         pool::run(
-            || {
-                capture
-                    .next_frame()
-                    .map_err(|e| HuginnNetTlsError::Parse(format!("Error reading packet: {e}")))
-            },
+            || capture.next_frame(),
             cancel_signal.as_deref(),
             &self.shutdown_config,
             self.parallel.as_ref(),
@@ -189,8 +185,7 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let capture = Capture::interface(interface_name)
-            .map_err(|e| HuginnNetTlsError::Parse(e.to_string()))?;
+        let capture = Capture::interface(interface_name)?;
         debug!("Using network interface: {interface_name}");
 
         self.process_with(capture, sender, cancel_signal)
@@ -209,8 +204,7 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let capture = Capture::file(path)
-            .map_err(|e| HuginnNetTlsError::Parse(format!("Failed to open capture file: {e}")))?;
+        let capture = Capture::file(path)?;
 
         self.process_with(capture, sender, cancel_signal)
     }

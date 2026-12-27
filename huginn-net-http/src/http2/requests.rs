@@ -2,7 +2,7 @@
 
 use super::frames::{Http2Frame, Http2FrameType, header_blocks};
 use super::parser::{Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, Http2Request};
-use crate::http::common::Parsed;
+use crate::shared::parsed::Parsed;
 use loona_hpack::Decoder;
 
 /// Largest HPACK table of a connection. The number is our choice, to bound its memory: a client uses

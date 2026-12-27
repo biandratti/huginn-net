@@ -1,8 +1,9 @@
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, Parsed, header_value, is_interim,
+    HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, header_value, is_interim,
     parse_cookie_values,
 };
+use crate::shared::parsed::Parsed;
 
 /// Options of the HTTP/1 parser.
 ///

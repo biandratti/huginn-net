@@ -1,61 +1,36 @@
-use pnet::packet::ethernet::EtherType;
 use thiserror::Error;
 
-/// Error handling during network packet analysis and Database parsing.
+/// Why an analysis failed. What failed in one protocol is in
+/// [`ProtocolErrors`](crate::process::ProtocolErrors).
 #[derive(Error, Debug)]
 pub enum HuginnNetError {
-    /// An error occurred while parsing data.
-    ///
-    /// This variant is used when a parsing operation fails.
-    /// The associated string provides additional context about the error.
+    /// The packet cannot be read.
     #[error("Parse error: {0}")]
     Parse(String),
 
-    /// An unsupported protocol was encountered.
-    ///
-    /// This variant is used when a protocol is not supported by the application.
-    /// The associated string specifies the unsupported protocol.
+    /// The IP packet does not carry TCP.
     #[error("Unsupported protocol: {0}")]
     UnsupportedProtocol(String),
 
-    /// Invalid TCP flags were detected.
-    ///
-    /// This variant is used when TCP flags are invalid or unexpected.
-    /// The associated value provides the invalid flags.
-    #[error("Invalid TCP flags: {0}")]
-    InvalidTcpFlags(u8),
+    /// No protocol is enabled: there would never be a result.
+    #[error("At least one protocol must be enabled")]
+    NoProtocol,
 
-    /// An invalid package was encountered.
-    ///
-    /// This variant is used when a package is deemed invalid.
-    /// The associated string provides details about the invalid package.
-    #[error("Invalid package: {0}")]
-    UnexpectedPackage(String),
+    /// `matcher_enabled` needs a database.
+    #[error("A database is required when the matcher is enabled")]
+    NoDatabase,
 
-    /// An unsupported Ethernet type was encountered.
-    ///
-    /// This variant is used when an Ethernet type is not supported.
-    /// The associated value specifies the unsupported Ethernet type.
-    #[error("Unsupported ethernet type: {0}")]
-    UnsupportedEthernetType(EtherType),
+    /// The database cannot be loaded.
+    #[cfg(feature = "db")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "db")))]
+    #[error("Database error: {0}")]
+    Database(#[from] huginn_net_db::error::DatabaseError),
 
-    /// Unacceptable configuration.
-    ///
-    /// This variant is used when the configuration is unacceptable.
-    /// The associated value specifies the unacceptable configuration.
-    #[error("Unacceptable configuration: {0}")]
-    MissConfiguration(String),
+    /// The analyzer cannot be built like this.
+    #[error("Invalid configuration: {0}")]
+    InvalidConfig(#[from] huginn_net_tcp::InvalidConfig),
 
-    /// An unknown error occurred.
-    ///
-    /// This variant is used as a catch-all for errors that do not fit other categories.
-    #[error("Unknown error")]
-    Unknown,
-}
-
-#[cfg(feature = "db")]
-impl From<huginn_net_db::error::DatabaseError> for HuginnNetError {
-    fn from(err: huginn_net_db::error::DatabaseError) -> Self {
-        HuginnNetError::MissConfiguration(format!("Database error: {err}"))
-    }
+    /// The interface or the capture file cannot be read.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
 }

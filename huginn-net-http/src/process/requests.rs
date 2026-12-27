@@ -2,11 +2,11 @@
 
 use super::flow::{HttpProcessors, MAX_BUFFERED_BYTES, may_start_request};
 use crate::error::HuginnNetHttpError;
-use crate::http::common::Parsed;
 use crate::http::observable::ObservableHttpRequest;
 use crate::http1::body::Body;
 use crate::http2::HTTP2_CONNECTION_PREFACE;
 use crate::http2::requests::Http2Requests;
+use crate::shared::parsed::Parsed;
 use crate::shared::reassembly::StreamHead;
 
 /// What comes next in the data of the client.
@@ -151,14 +151,14 @@ impl RequestReader {
                 }
                 &mut Next::Body(body, is_http) => {
                     match body.read(data).map_err(HuginnNetHttpError::Parse)? {
-                        Some((size, next)) => {
+                        Parsed::Complete((size, next)) => {
                             self.next = match next {
                                 Some(body) => Next::Body(body, is_http),
                                 None => Next::Request { is_http },
                             };
                             Progress::Read(size)
                         }
-                        None => Progress::Wait,
+                        Parsed::Incomplete => Progress::Wait,
                     }
                 }
                 Next::Frame(http2) => match processors.http2.read_request(http2, data)? {

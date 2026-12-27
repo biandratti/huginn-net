@@ -1,7 +1,7 @@
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
-use crate::process::tls::{MAX_CLIENT_HELLO, read_client_hello};
-use tracing::debug;
+use crate::process::tls::{MAX_CLIENT_HELLO, parse_tls_client_hello};
+use crate::shared::parsed::Parsed;
 
 /// TLS ClientHello reader with incremental parsing support
 ///
@@ -25,6 +25,8 @@ use tracing::debug;
 pub struct TlsClientHelloReader {
     buffer: Vec<u8>,
     signature: Option<Signature>,
+    /// The ClientHello was read, or an error ended the reading: later bytes are ignored.
+    finished: bool,
 }
 
 impl TlsClientHelloReader {
@@ -34,7 +36,7 @@ impl TlsClientHelloReader {
     /// A new `TlsClientHelloReader` instance ready to process TLS ClientHello data
     #[must_use]
     pub fn new() -> Self {
-        Self { buffer: Vec::with_capacity(8192), signature: None }
+        Self { buffer: Vec::with_capacity(8192), signature: None, finished: false }
     }
 
     /// Add bytes to the buffer and attempt to parse ClientHello
@@ -46,36 +48,40 @@ impl TlsClientHelloReader {
     /// - `data`: New bytes to add to the buffer
     ///
     /// # Returns
-    /// - `Ok(Some(Signature))` if ClientHello was successfully parsed
-    /// - `Ok(None)` if more data is needed, or the signature was already returned
-    /// - `Err(HuginnNetTlsError::NotClientHello)` if the data is not a ClientHello. The bytes are
-    ///   discarded
+    /// - `Ok(Parsed::Complete(Signature))` from the call that completes the ClientHello. Later calls
+    ///   give the same
+    /// - `Ok(Parsed::Incomplete)` if more data is needed
+    /// - `Err(HuginnNetTlsError::NotClientHello)` if the data is not a ClientHello
     /// - `Err(HuginnNetTlsError)` if parsing fails, or the ClientHello is not complete after 16 KB
-    ///   (the longest TLS record, RFC 9846, 5.1). The bytes are discarded
-    pub fn add_bytes(&mut self, data: &[u8]) -> Result<Option<Signature>, HuginnNetTlsError> {
-        if self.signature.is_some() {
-            debug!("Signature already parsed, skipping new bytes.");
-            return Ok(None);
+    ///   (the longest TLS record, RFC 9846, 5.1)
+    ///
+    /// After an error every call is an error, until [`Self::reset`].
+    pub fn add_bytes(&mut self, data: &[u8]) -> Result<Parsed<Signature>, HuginnNetTlsError> {
+        if self.finished {
+            return self.signature.clone().map(Parsed::Complete).ok_or_else(|| {
+                HuginnNetTlsError::Parse("the reader failed before: reset it".to_string())
+            });
         }
-
         self.buffer.extend_from_slice(data);
 
-        match read_client_hello(&self.buffer) {
-            Ok(Some(signature)) => {
-                self.buffer.clear();
-                self.signature = Some(signature.clone());
-                Ok(Some(signature))
-            }
-            Ok(None) if self.buffer.len() > MAX_CLIENT_HELLO => {
-                self.reset();
-                Err(HuginnNetTlsError::Parse("ClientHello too large".to_string()))
-            }
-            Ok(None) => Ok(None),
-            Err(e) => {
-                self.reset();
-                Err(e)
-            }
+        let result = self.read();
+        match &result {
+            Ok(Parsed::Incomplete) => return result,
+            Ok(Parsed::Complete(signature)) => self.signature = Some(signature.clone()),
+            Err(_) => {}
         }
+        self.finished = true;
+        self.buffer.clear();
+        result
+    }
+
+    /// The ClientHello of what has arrived.
+    fn read(&self) -> Result<Parsed<Signature>, HuginnNetTlsError> {
+        let signature = parse_tls_client_hello(&self.buffer)?;
+        if matches!(signature, Parsed::Incomplete) && self.buffer.len() > MAX_CLIENT_HELLO {
+            return Err(HuginnNetTlsError::Parse("ClientHello too large".to_string()));
+        }
+        Ok(signature)
     }
 
     /// Get the parsed signature if available
@@ -103,6 +109,7 @@ impl TlsClientHelloReader {
     pub fn reset(&mut self) {
         self.buffer.clear();
         self.signature = None;
+        self.finished = false;
     }
 
     /// Get the current buffer size

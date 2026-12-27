@@ -14,7 +14,7 @@
 //! - only the pseudo-header order (Safari, Jetty): `settings` is null. The test sends a SETTINGS
 //!   frame, because there is no fingerprint without one, and compares the order.
 
-use huginn_net_http::{Http2Frame, HuginnNetHttpError, extract_akamai_fingerprint};
+use huginn_net_http::{Http2Frame, Parsed, extract_akamai_fingerprint};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -138,8 +138,8 @@ fn test_paper_fingerprints() {
         let context = format!("{} ({user_agent}; {})", case.name, case.source);
         let frames = connection_start(&case);
         let fingerprint = match extract_akamai_fingerprint(&frames) {
-            Ok(fingerprint) => fingerprint.to_string(),
-            Err(e) => panic!("{context}: {e}"),
+            Ok(Parsed::Complete(fingerprint)) => fingerprint.to_string(),
+            other => panic!("{context}: {other:?}"),
         };
         let Some((three_parts, order)) = fingerprint.rsplit_once('|') else {
             panic!("{context}: {fingerprint}");
@@ -163,6 +163,6 @@ fn test_paper_fingerprints_need_the_request() {
         let mut frames = connection_start(&case);
         frames.pop();
         let result = extract_akamai_fingerprint(&frames);
-        assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{}", case.name);
+        assert!(matches!(result, Ok(Parsed::Incomplete)), "{}", case.name);
     }
 }

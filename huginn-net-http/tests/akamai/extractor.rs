@@ -1,3 +1,4 @@
+use crate::complete;
 use huginn_net_http::akamai_extractor::{
     extract_akamai_fingerprint, parse_priority_payload, parse_settings_payload,
     parse_window_update_payload,
@@ -152,8 +153,7 @@ fn test_headers_priority_flag_pseudo_headers_not_empty_regression() {
     ];
     let headers_frame = Http2Frame::new(0x1, 0x24, 1, headers_payload);
 
-    let fp = extract_akamai_fingerprint(&[settings_frame, headers_frame])
-        .unwrap_or_else(|e| panic!("fingerprint must be produced from SETTINGS + HEADERS: {e}"));
+    let fp = complete(&[settings_frame, headers_frame]);
 
     assert!(
         !fp.pseudo_header_order.is_empty(),
@@ -190,8 +190,7 @@ fn test_headers_no_priority_flag_pseudo_headers_decoded() {
         vec![0x82, 0x84, 0x86], // :method GET, :path /, :scheme https
     );
 
-    let fp = extract_akamai_fingerprint(&[settings_frame, headers_frame])
-        .unwrap_or_else(|e| panic!("fingerprint must be produced: {e}"));
+    let fp = complete(&[settings_frame, headers_frame]);
 
     assert!(!fp.pseudo_header_order.is_empty(), "fingerprint='{fp}'");
     assert!(!fp.to_string().ends_with('|'), "fingerprint='{fp}'");
@@ -243,10 +242,7 @@ fn request() -> Http2Frame {
 }
 
 fn fingerprint_of(frames: &[Http2Frame]) -> String {
-    match extract_akamai_fingerprint(frames) {
-        Ok(fingerprint) => fingerprint.to_string(),
-        Err(e) => panic!("expected a fingerprint, got: {e}"),
-    }
+    complete(frames).to_string()
 }
 
 #[test]
@@ -300,10 +296,7 @@ fn test_window_update_of_zero_is_kept_as_sent() {
     let settings = Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec());
     let zero = Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x00, 0x00]);
 
-    let fingerprint = match extract_akamai_fingerprint(&[settings, zero, request()]) {
-        Ok(fingerprint) => fingerprint,
-        Err(e) => panic!("expected a fingerprint, got: {e}"),
-    };
+    let fingerprint = complete(&[settings, zero, request()]);
     assert_eq!(fingerprint.window_update, Some(0));
     assert_eq!(fingerprint.to_string(), "3:100|0|0|m,s,p");
 }
@@ -344,23 +337,14 @@ fn test_frames_after_the_first_request_are_not_part_of_the_fingerprint() {
 
     let through_request = [settings.clone(), window_update.clone(), request.clone()];
     let expected = "1:65536|1000|0|m,s,p";
-    match extract_akamai_fingerprint(&through_request) {
-        Ok(fingerprint) => assert_eq!(fingerprint.to_string(), expected),
-        Err(e) => panic!("{e}"),
-    }
+    assert_eq!(fingerprint_of(&through_request), expected);
 
     // Frames a caller happened to read after the request change nothing.
     let later_window_update = Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x00, 0x07]);
     let with_later = [settings.clone(), request.clone(), priority.clone(), later_window_update];
-    match extract_akamai_fingerprint(&with_later) {
-        Ok(fingerprint) => assert_eq!(fingerprint.to_string(), "1:65536|00|0|m,s,p"),
-        Err(e) => panic!("{e}"),
-    }
+    assert_eq!(fingerprint_of(&with_later), "1:65536|00|0|m,s,p");
 
     // Before the request, the same PRIORITY frame is part of it.
     let with_earlier = [settings, window_update, priority, request];
-    match extract_akamai_fingerprint(&with_earlier) {
-        Ok(fingerprint) => assert_eq!(fingerprint.to_string(), "1:65536|1000|3:0:0:201|m,s,p"),
-        Err(e) => panic!("{e}"),
-    }
+    assert_eq!(fingerprint_of(&with_earlier), "1:65536|1000|3:0:0:201|m,s,p");
 }

@@ -69,9 +69,7 @@ impl AnalysisConfig {
         if self.tcp_enabled || self.http_enabled || self.tls_enabled {
             Ok(())
         } else {
-            Err(HuginnNetError::MissConfiguration(
-                "at least one protocol must be enabled".to_string(),
-            ))
+            Err(HuginnNetError::NoProtocol)
         }
     }
 }
@@ -188,7 +186,7 @@ impl<'a> HuginnNet<'a> {
     /// A new `HuginnNet` instance initialized with the given database, max connections, and configuration.
     ///
     /// # Errors
-    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero, no protocol is enabled, or `matcher_enabled` is true but no database is provided.
+    /// `InvalidConfig` if `max_connections` is zero, `NoProtocol` if no protocol is enabled, `NoDatabase` if `matcher_enabled` is true but no database is provided.
     ///
     /// Available only with the `db` feature (enabled by default). Without
     /// `db`, use `HuginnNet::new_observable` for an observation-only
@@ -199,9 +197,8 @@ impl<'a> HuginnNet<'a> {
         max_connections: usize,
         config: Option<AnalysisConfig>,
     ) -> Result<Self, HuginnNetError> {
-        let max_connections = NonZeroUsize::new(max_connections).ok_or_else(|| {
-            HuginnNetError::MissConfiguration(InvalidConfig::ZeroMaxConnections.to_string())
-        })?;
+        let max_connections =
+            NonZeroUsize::new(max_connections).ok_or(InvalidConfig::ZeroMaxConnections)?;
         let config = config.unwrap_or_default();
         config.check()?;
 
@@ -209,9 +206,7 @@ impl<'a> HuginnNet<'a> {
             && (config.tcp_enabled || config.http_enabled)
             && database.is_none()
         {
-            return Err(HuginnNetError::MissConfiguration(
-                "Database is required when matcher is enabled".to_string(),
-            ));
+            return Err(HuginnNetError::NoDatabase);
         }
 
         let tcp_matcher = if config.matcher_enabled && config.tcp_enabled {
@@ -258,15 +253,14 @@ impl<'a> HuginnNet<'a> {
     /// [`HuginnNet::new`] and pass `None` as the database to disable matching.
     ///
     /// # Errors
-    /// Returns `HuginnNetError::MissConfiguration` if `max_connections` is zero or no protocol is enabled.
+    /// `InvalidConfig` if `max_connections` is zero, `NoProtocol` if no protocol is enabled.
     #[cfg(not(feature = "db"))]
     pub fn new_observable(
         max_connections: usize,
         config: Option<AnalysisConfig>,
     ) -> Result<Self, HuginnNetError> {
-        let max_connections = NonZeroUsize::new(max_connections).ok_or_else(|| {
-            HuginnNetError::MissConfiguration(InvalidConfig::ZeroMaxConnections.to_string())
-        })?;
+        let max_connections =
+            NonZeroUsize::new(max_connections).ok_or(InvalidConfig::ZeroMaxConnections)?;
         let config = config.unwrap_or_default();
         config.check()?;
         Ok(Self {
@@ -411,12 +405,10 @@ impl<'a> HuginnNet<'a> {
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError> {
-        let capture = Capture::interface(interface_name)
-            .map_err(|e| HuginnNetError::MissConfiguration(e.to_string()))?;
+        let capture = Capture::interface(interface_name)?;
         debug!("Using network interface: {interface_name}");
 
-        self.process_with(capture, sender, cancel_signal)
-            .map_err(|e| HuginnNetError::MissConfiguration(format!("Error receiving packet: {e}")))
+        Ok(self.process_with(capture, sender, cancel_signal)?)
     }
 
     /// Analyzes packets from a pcap or pcapng file.
@@ -436,12 +428,9 @@ impl<'a> HuginnNet<'a> {
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError> {
-        let capture = Capture::file(path).map_err(|e| {
-            HuginnNetError::MissConfiguration(format!("Failed to open capture file: {e}"))
-        })?;
+        let capture = Capture::file(path)?;
 
-        self.process_with(capture, sender, cancel_signal)
-            .map_err(|e| HuginnNetError::Parse(format!("Error reading packet: {e}")))
+        Ok(self.process_with(capture, sender, cancel_signal)?)
     }
 
     /// Analyzes one packet. Empty for unreadable or non-TCP packets; a protocol that fails leaves

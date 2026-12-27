@@ -56,25 +56,6 @@ pub struct HttpCookie {
     pub position: usize,
 }
 
-/// What a parser found at the start of the data.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Parsed<T> {
-    /// All of it has arrived.
-    Complete(T),
-    /// Its end has not arrived: call again with more data.
-    Incomplete,
-}
-
-impl<T> Parsed<T> {
-    /// Applies `convert` to a complete one.
-    pub fn map<O>(self, convert: impl FnOnce(T) -> O) -> Parsed<O> {
-        match self {
-            Self::Complete(value) => Parsed::Complete(convert(value)),
-            Self::Incomplete => Parsed::Incomplete,
-        }
-    }
-}
-
 /// Whether another response follows this one (RFC 9110, 15.2). After a 101 the connection is no longer
 /// HTTP/1, and HTTP/2 does not have it (RFC 9113, 8.6).
 pub(crate) const fn is_interim(status: u16) -> bool {
@@ -187,10 +168,10 @@ pub fn extract_traffic_classification(value: Option<&str>) -> String {
 
 /// Turns a parser result into an observation, logging and wrapping parse errors.
 pub(crate) fn observe<T, O, E: std::fmt::Display>(
-    parsed: Result<Parsed<T>, E>,
+    parsed: Result<crate::shared::parsed::Parsed<T>, E>,
     what: &str,
     convert: impl FnOnce(T) -> O,
-) -> Result<Parsed<O>, crate::error::HuginnNetHttpError> {
+) -> Result<crate::shared::parsed::Parsed<O>, crate::error::HuginnNetHttpError> {
     parsed.map(|message| message.map(convert)).map_err(|e| {
         tracing::debug!("Failed to parse {what}: {e}");
         crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {e}"))

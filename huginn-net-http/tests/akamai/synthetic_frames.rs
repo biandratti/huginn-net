@@ -3,7 +3,8 @@
 //! These frames are not captures of real clients: real ones are in `tests/http2/real_clients.rs`
 //! and the values of the paper in `paper_golden.rs`.
 
-use huginn_net_http::{Http2Frame, extract_akamai_fingerprint};
+use crate::complete;
+use huginn_net_http::{Http2Frame, Parsed, extract_akamai_fingerprint};
 use serde::{Deserialize, Serialize};
 use std::fs;
 
@@ -95,7 +96,7 @@ fn test_synthetic_snapshots() {
         let fingerprint = extract_akamai_fingerprint(&frames);
 
         match (&fingerprint, &test_case.expected_fingerprint) {
-            (Ok(actual_fp), Some(expected)) => {
+            (Ok(Parsed::Complete(actual_fp)), Some(expected)) => {
                 let actual = ActualFingerprint {
                     signature: &actual_fp.to_string(),
                     settings_count: actual_fp.settings.len(),
@@ -105,12 +106,9 @@ fn test_synthetic_snapshots() {
                 };
                 assert_fingerprint_matches(&actual, expected, &test_case.name);
             }
-            (Err(_), None) => { /* expected: no fingerprint */ }
-            (Ok(actual), None) => {
-                panic!("[{}] Expected no fingerprint, but got: {}", test_case.name, actual);
-            }
-            (Err(e), Some(_)) => {
-                panic!("[{}] Expected fingerprint, but got error: {e}", test_case.name);
+            (Ok(Parsed::Incomplete) | Err(_), None) => { /* expected: no fingerprint */ }
+            (result, expected) => {
+                panic!("[{}] expected {expected:?}, got: {result:?}", test_case.name);
             }
         }
     }
@@ -147,8 +145,7 @@ fn test_fingerprint_with_a_priority_frame() {
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let fingerprint = extract_akamai_fingerprint(&first_frames)
-        .unwrap_or_else(|e| panic!("Failed to extract fingerprint: {e}"));
+    let fingerprint = complete(&first_frames);
 
     assert_eq!(fingerprint.settings.len(), 2);
     assert_eq!(fingerprint.window_update, Some(15662849));
@@ -181,8 +178,7 @@ fn test_fingerprint_without_priority_frames() {
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let fingerprint = extract_akamai_fingerprint(&second_frames)
-        .unwrap_or_else(|e| panic!("Failed to extract fingerprint: {e}"));
+    let fingerprint = complete(&second_frames);
 
     assert_eq!(fingerprint.settings.len(), 3);
     assert_eq!(fingerprint.window_update, Some(12517121));
@@ -201,10 +197,8 @@ fn test_fingerprint_deterministic() {
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let fp1 = extract_akamai_fingerprint(&frames)
-        .unwrap_or_else(|e| panic!("First fingerprint extraction failed: {e}"));
-    let fp2 = extract_akamai_fingerprint(&frames)
-        .unwrap_or_else(|e| panic!("Second fingerprint extraction failed: {e}"));
+    let fp1 = complete(&frames);
+    let fp2 = complete(&frames);
 
     assert_eq!(fp1.to_string(), fp2.to_string(), "Signatures must be deterministic");
 }
@@ -225,10 +219,8 @@ fn test_different_settings_give_different_fingerprints() {
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let first = extract_akamai_fingerprint(&first_frames)
-        .unwrap_or_else(|e| panic!("First fingerprint failed: {e}"));
-    let second = extract_akamai_fingerprint(&second_frames)
-        .unwrap_or_else(|e| panic!("Second fingerprint failed: {e}"));
+    let first = complete(&first_frames);
+    let second = complete(&second_frames);
 
     assert_ne!(
         first.to_string(),
@@ -245,8 +237,7 @@ fn test_minimal_frames() {
         Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
-    let fingerprint = extract_akamai_fingerprint(&minimal_frames)
-        .unwrap_or_else(|e| panic!("Should generate fingerprint with minimal frames: {e}"));
+    let fingerprint = complete(&minimal_frames);
 
     assert_eq!(fingerprint.settings.len(), 1);
     assert_eq!(fingerprint.window_update, None);
@@ -256,17 +247,16 @@ fn test_minimal_frames() {
 
 #[test]
 fn test_settings_without_a_request_is_not_a_fingerprint() {
-    use huginn_net_http::HuginnNetHttpError;
     let settings = Http2Frame::new(0x4, 0x0, 0, vec![0x00, 0x03, 0x00, 0x00, 0x00, 0x64]);
 
     // No request yet.
     let result = extract_akamai_fingerprint(std::slice::from_ref(&settings));
-    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
+    assert!(matches!(result, Ok(Parsed::Incomplete)), "{result:?}");
 
     // A request whose header block is still open (HEADERS without END_HEADERS).
     let open_request = Http2Frame::new(0x1, 0x0, 1, vec![0x82]);
     let result = extract_akamai_fingerprint(&[settings, open_request]);
-    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
+    assert!(matches!(result, Ok(Parsed::Incomplete)), "{result:?}");
 }
 
 #[test]

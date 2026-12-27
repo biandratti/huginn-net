@@ -82,9 +82,34 @@ let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.p
 
 ### Errors
 
-`Misconfiguration` is removed from `HuginnNetTcpError`, `HuginnNetHttpError` and
-`HuginnNetTlsError`. New variants: `InvalidConfig(InvalidConfig)` and `Io(std::io::Error)`; an
-exhaustive `match` needs both arms.
+The four error types have the same variants for the same problems:
+
+| Variant | What failed |
+|---|---|
+| `Parse(reason)` | the packet, or what it carries, cannot be read |
+| `UnsupportedProtocol(name)` | the packet is not TCP |
+| `InvalidConfig(reason)` | the analyzer cannot be built like this |
+| `Io(error)` | the interface, the capture file or a thread |
+
+| Before | After |
+|---|---|
+| `Misconfiguration` of the TCP, HTTP and TLS errors | `InvalidConfig` or `Io` |
+| `Parse` for an interface or a file that cannot be read | `Io` |
+| `HuginnNetTcpError::UnexpectedPackage` | `Parse` |
+| `HuginnNetTlsError::Unknown` | removed, never returned |
+| `HuginnNetError::MissConfiguration` | `InvalidConfig`, `Io`, `Database`, `NoProtocol` or `NoDatabase` |
+| `HuginnNetError::{UnexpectedPackage, InvalidTcpFlags, UnsupportedEthernetType, Unknown}` | removed. What fails in one protocol is in `ObservablePackage::errors`, with the error of its crate |
+
+### Data that has not fully arrived
+
+Every parser gives the same answers, in HTTP, TLS and Akamai:
+
+| Answer | Meaning |
+|---|---|
+| `Ok(Parsed::Complete(value))` | all of it has arrived |
+| `Ok(Parsed::Incomplete)` | read more and call again |
+| `Err(NotHttp)` (from `HttpProcessors`), `Err(NotClientHello)` | another protocol |
+| another `Err` | broken |
 
 ### Result channel
 
@@ -177,11 +202,12 @@ Only if you call these directly:
 | `Http1Config { max_headers, max_request_line_length, max_header_length, .. }` | remove the fields: the parser has no limits. If you call it with data you do not control, bound the data |
 | `Http1ParseError::{HeaderTooLong, TooManyHeaders, IncompleteData}` | removed, never returned: drop those match arms |
 | `HttpProcessors::parse_request(data)` / `parse_response(data)` returning `Option` | `Result<Parsed<_>, HuginnNetHttpError>`: `Err(NotHttp)` if it is not HTTP, another `Err` if the message is broken |
-| `Ok(Some(message))` / `Ok(None)` from `parse_request`, `parse_response`, `process_request`, `process_response`, `parse_http1_request`, `parse_http1_response`, `parse_http2_request` | `Ok(Parsed::Complete(message))` / `Ok(Parsed::Incomplete)` |
+| `Ok(Some(value))` / `Ok(None)` from `parse_request`, `parse_response`, `process_request`, `process_response`, `parse_http1_request`, `parse_http1_response`, `parse_http2_request`, `TlsClientHelloReader::add_bytes`, `Http2FingerprintExtractor::add_bytes` | `Ok(Parsed::Complete(value))` / `Ok(Parsed::Incomplete)` |
 | `Http2Parser::parse_request` / `parse_response` returning `Ok(None)` for a frame over `max_frame_size` | they return `Err(FrameTooLarge(size))` |
-| `TlsClientHelloReader::add_bytes` returning `Ok(None)` for data that is not a ClientHello | it returns `Err(NotClientHello)`: `Ok(None)` means more data is needed |
-| `parse_tls_client_hello_ja4(data)` returning `Option<String>` | `Result<String, HuginnNetTlsError>` |
-| exhaustive `match` on `HuginnNetTlsError` | add an arm for `IncompleteClientHello`: `parse_tls_client_hello` returns it when more data is needed |
+| `add_bytes` of those two, called again after the fingerprint or an error: `Ok(None)` | the same fingerprint, or an error until `reset()` |
+| `TlsClientHelloReader::add_bytes` returning `Ok(None)` for data that is not a ClientHello | `Err(NotClientHello)` |
+| `parse_tls_client_hello(data)` returning `Ok(signature)`, and `Err(Parse)` if more data is needed | `Ok(Parsed::Complete(signature))`, `Ok(Parsed::Incomplete)` |
+| `parse_tls_client_hello_ja4(data)` returning `Option<String>` | `Result<Parsed<String>, HuginnNetTlsError>` |
 | `Http2ParseError::{IncompleteFrame, InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
 | exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
 | exhaustive `match` on `HuginnNetHttpError` | add arms for `NotHttp`, `NoRequestHeaders` and `MalformedFrame(reason)` |
@@ -189,8 +215,8 @@ Only if you call these directly:
 | `AkamaiFingerprint.fingerprint`, `AkamaiFingerprint::generate_fingerprint_string(..)` | `akamai_http.to_string()`, which printed a report of several lines |
 | `AkamaiFingerprint.hash`, `AkamaiFingerprint::hash_fingerprint(s)` | removed, and the `akamai` feature no longer pulls in `sha2`. If you need a short key, hash `akamai_http.to_string()` yourself: it was the first 16 bytes of its SHA-256, in hex |
 | struct literals of `AkamaiFingerprint` | remove the `hash` and `fingerprint` fields, or build it with `AkamaiFingerprint::new(..)` |
-| `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok` with an empty pseudo-header order when the first request had not arrived | they return `Err(NoRequestHeaders)`: a fingerprint is complete or there is none. Treat that error as "read more and call again", or use `Http2FingerprintExtractor`, which waits |
-| `Http2FingerprintExtractor::add_bytes` returning `Some` on the call that brings SETTINGS | it returns `Some` on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame` and `NoRequestHeaders` are now errors of `add_bytes`; after an error call `reset()` |
+| `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok(fingerprint)`, with an empty pseudo-header order when the first request had not arrived | `Ok(Parsed::Complete(fingerprint))`, `Ok(Parsed::Incomplete)` |
+| `Http2FingerprintExtractor::add_bytes` returning the fingerprint on the call that brings SETTINGS | on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame`, and `NoRequestHeaders` if there is no request within its limit of bytes, are errors |
 | `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |
 | `Http1ParseError::InvalidMethod` | removed: any RFC 9110 token is a method; an invalid one is `InvalidRequestLine` |

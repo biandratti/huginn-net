@@ -148,10 +148,12 @@ impl ProtocolCounters {
 
     /// Counts each error under its protocol.
     pub(crate) fn protocol_errors(&self, errors: &ProtocolErrors) {
-        for (counters, error) in
-            [(&self.tcp, &errors.tcp), (&self.http, &errors.http), (&self.tls, &errors.tls)]
-        {
-            if error.is_some() {
+        for (counters, failed) in [
+            (&self.tcp, errors.tcp.is_some()),
+            (&self.http, errors.http.is_some()),
+            (&self.tls, errors.tls.is_some()),
+        ] {
+            if failed {
                 with_work(counters, |work| work.errors.incr());
             }
         }

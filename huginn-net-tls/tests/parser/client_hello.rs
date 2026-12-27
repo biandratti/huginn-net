@@ -1,6 +1,5 @@
-use huginn_net_tls::error::HuginnNetTlsError;
-use huginn_net_tls::parse_tls_client_hello;
 use huginn_net_tls::tls_client_hello_reader::TlsClientHelloReader;
+use huginn_net_tls::{HuginnNetTlsError, Parsed, parse_tls_client_hello};
 
 /// Helper function to create a minimal valid TLS ClientHello record
 ///
@@ -104,10 +103,7 @@ fn test_default() {
 fn test_add_bytes_empty() {
     let mut reader = TlsClientHelloReader::new();
     let result = reader.add_bytes(&[]);
-    assert!(result.is_ok());
-    if let Ok(value) = result {
-        assert!(value.is_none());
-    }
+    assert!(matches!(result, Ok(Parsed::Incomplete)), "{result:?}");
     assert!(!reader.signature_parsed());
 }
 
@@ -116,10 +112,7 @@ fn test_add_bytes_insufficient_data() {
     let mut reader = TlsClientHelloReader::new();
     // Less than 5 bytes (minimum TLS record header)
     let result = reader.add_bytes(&[0x16, 0x03, 0x03]);
-    assert!(result.is_ok());
-    if let Ok(value) = result {
-        assert!(value.is_none());
-    }
+    assert!(matches!(result, Ok(Parsed::Incomplete)), "{result:?}");
     assert!(!reader.signature_parsed());
 }
 
@@ -133,11 +126,7 @@ fn test_add_bytes_complete_record() {
     let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
     let result = reader.add_bytes(&record);
-    assert!(result.is_ok());
-    // Should parse successfully
-    if let Ok(signature_result) = result {
-        assert!(signature_result.is_some());
-    }
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
     assert!(reader.signature_parsed());
     assert!(reader.get_signature().is_some());
 }
@@ -158,19 +147,12 @@ fn test_add_bytes_incremental() {
 
     // Add first part
     let result1 = reader.add_bytes(part1);
-    assert!(result1.is_ok());
-    if let Ok(value) = result1 {
-        assert!(value.is_none());
-    }
+    assert!(matches!(result1, Ok(Parsed::Incomplete)), "{result1:?}");
     assert!(!reader.signature_parsed());
 
     // Add second part
     let result2 = reader.add_bytes(part2);
-    assert!(result2.is_ok());
-    // Should parse successfully now
-    if let Ok(signature_result) = result2 {
-        assert!(signature_result.is_some());
-    }
+    assert!(matches!(result2, Ok(Parsed::Complete(_))), "{result2:?}");
     assert!(reader.signature_parsed());
 }
 
@@ -188,11 +170,8 @@ fn test_add_bytes_after_signature_parsed() {
     // Try to add more data after signature is parsed
     let more_data = vec![0x16, 0x03, 0x03, 0x00, 0x10];
     let result = reader.add_bytes(&more_data);
-    assert!(result.is_ok());
-    // Should return None and not process the new data
-    if let Ok(value) = result {
-        assert!(value.is_none());
-    }
+    // The new data is not read: the answer stays the same.
+    assert!(matches!(&result, Ok(Parsed::Complete(s)) if s.cipher_suites == cipher_suites));
     // Signature should still be available
     assert!(reader.signature_parsed());
 }
@@ -206,7 +185,7 @@ fn test_add_bytes_record_too_large() {
         start.extend_from_slice(&len.to_be_bytes());
         start.push(0x01);
         match reader.add_bytes(&start) {
-            Ok(None) if fits => {}
+            Ok(Parsed::Incomplete) if fits => {}
             Err(HuginnNetTlsError::Parse(reason)) if !fits => {
                 assert!(reason.contains("too large"), "{reason}");
                 assert_eq!(reader.buffer_len(), 0);
@@ -226,11 +205,7 @@ fn test_add_bytes_incomplete_record() {
     incomplete_record.extend_from_slice(&[0u8; 10]); // Only 10 bytes, not 1000
 
     let result = reader.add_bytes(&incomplete_record);
-    assert!(result.is_ok());
-    // Should return None (need more data)
-    if let Ok(value) = result {
-        assert!(value.is_none());
-    }
+    assert!(matches!(result, Ok(Parsed::Incomplete)), "{result:?}");
     assert!(!reader.signature_parsed());
 }
 
@@ -311,21 +286,13 @@ fn test_multiple_add_bytes_calls() {
 
     // Add parts incrementally
     let result1 = reader.add_bytes(part1);
-    assert!(result1.is_ok());
-    if let Ok(value) = result1 {
-        assert!(value.is_none());
-    }
+    assert!(matches!(result1, Ok(Parsed::Incomplete)), "{result1:?}");
 
     let result2 = reader.add_bytes(part2);
-    assert!(result2.is_ok());
-    // May or may not have enough data yet
-    let sig2 = result2.unwrap_or_default();
+    assert!(matches!(result2, Ok(Parsed::Incomplete)), "{result2:?}");
 
     let result3 = reader.add_bytes(part3);
-    assert!(result3.is_ok());
-    // Should parse successfully now
-    let sig3 = result3.unwrap_or_default();
-    assert!(sig2.is_some() || sig3.is_some());
+    assert!(matches!(result3, Ok(Parsed::Complete(_))), "{result3:?}");
     assert!(reader.signature_parsed());
 }
 
@@ -344,10 +311,7 @@ fn test_record_length_calculation() {
 
     // Should parse successfully
     let result = reader.add_bytes(&record);
-    assert!(result.is_ok());
-    if let Ok(value) = result {
-        assert!(value.is_some());
-    }
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
 }
 
 #[test]
@@ -360,8 +324,8 @@ fn test_tls_1_2_version() {
     let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
     let result = reader.add_bytes(&record);
-    assert!(result.is_ok());
-    if let Ok(Some(signature)) = result {
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
+    if let Ok(Parsed::Complete(signature)) = result {
         assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_2);
     }
 }
@@ -385,11 +349,12 @@ fn test_tls_1_3_version() {
     let handshake = create_client_hello_handshake((0x03, 0x03), &cipher_suites, Some(&extensions));
     let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
-    let signature = reader
-        .add_bytes(&record)
-        .unwrap_or_else(|e| panic!("not read: {e}"))
-        .unwrap_or_else(|| panic!("no ClientHello"));
-    assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_3);
+    match reader.add_bytes(&record) {
+        Ok(Parsed::Complete(signature)) => {
+            assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_3);
+        }
+        other => panic!("not read: {other:?}"),
+    }
 }
 
 #[test]
@@ -399,7 +364,7 @@ fn test_invalid_tls_record() {
     // Invalid TLS record (not a handshake - 0x17 is Application Data)
     let invalid_record = vec![0x17, 0x03, 0x03, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00];
     let result = reader.add_bytes(&invalid_record);
-    // Not the same as `Ok(None)`: more data will not help.
+    // Not the same as `Ok(Parsed::Incomplete)`: more data will not help.
     assert!(matches!(result, Err(HuginnNetTlsError::NotClientHello)), "{result:?}");
     assert!(!reader.signature_parsed());
 }
@@ -414,8 +379,8 @@ fn test_grease_filtering() {
     let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
     let result = reader.add_bytes(&record);
-    assert!(result.is_ok());
-    if let Ok(Some(sig)) = result {
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
+    if let Ok(Parsed::Complete(sig)) = result {
         // GREASE should be filtered out
         assert_eq!(sig.cipher_suites.len(), 2);
         assert!(sig.cipher_suites.contains(&0x1301));
@@ -458,8 +423,8 @@ fn test_client_hello_with_extensions() {
     let result = reader.add_bytes(&record);
     // The parsing should succeed (even if extension parsing fails)
     // The important thing is that the reader handles ClientHello with extensions gracefully
-    assert!(result.is_ok());
-    if let Ok(Some(sig)) = result {
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
+    if let Ok(Parsed::Complete(sig)) = result {
         // Verify basic signature fields are present
         assert_eq!(sig.cipher_suites.len(), 1);
         assert!(sig.cipher_suites.contains(&0x1301));
@@ -479,11 +444,7 @@ fn test_buffer_capacity() {
     let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
     let result = reader2.add_bytes(&record);
-    assert!(result.is_ok());
-    // Should handle larger records without issues
-    // The result may be Some or None depending on parsing success, both are valid
-    let _signature = result.unwrap_or_default();
-    // Signature parsed or not, both are valid outcomes
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
 }
 
 #[test]
@@ -497,11 +458,7 @@ fn test_exact_record_length() {
 
     // Add exactly the record length
     let result = reader.add_bytes(&record);
-    assert!(result.is_ok());
-    // Should parse successfully
-    if let Ok(value) = result {
-        assert!(value.is_some());
-    }
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
     assert!(reader.signature_parsed());
 }
 
@@ -604,7 +561,7 @@ fn test_tcp_segmentation_realistic() {
         let result = reader.add_bytes(segment);
         assert!(result.is_ok(), "Failed to add segment {}: {:?}", i, result);
 
-        if let Ok(Some(signature)) = result {
+        if let Ok(Parsed::Complete(signature)) = result {
             // Should parse successfully on the last segment
             assert_eq!(i, segments.len() - 1, "Should only parse on the last segment");
             assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_2);
@@ -612,7 +569,7 @@ fn test_tcp_segmentation_realistic() {
             assert!(!signature.cipher_suites.is_empty(), "Should have at least some cipher suites");
             // SNI and ALPN may or may not parse correctly with large extensions, so we don't assert them
             parsed = true;
-        } else if let Ok(None) = result {
+        } else if let Ok(Parsed::Incomplete) = result {
             // Expected for all segments except the last
             assert!(i < segments.len() - 1, "Should return None for all segments except the last");
         }
@@ -664,38 +621,24 @@ fn test_tcp_segmentation_three_segments_reassembly() {
 
     // Add first segment (should not parse yet)
     let result1 = reader.add_bytes(segment1);
-    assert!(result1.is_ok());
-    if let Ok(value) = result1 {
-        assert!(value.is_none(), "First segment should not complete parsing");
-    }
+    assert!(matches!(result1, Ok(Parsed::Incomplete)), "{result1:?}");
     assert!(!reader.signature_parsed());
 
     // Add second segment (should not parse yet if record is large enough)
     if !segment2.is_empty() {
         let result2 = reader.add_bytes(segment2);
-        assert!(result2.is_ok());
-        if let Ok(result2_value) = result2 {
-            if segment3.is_empty() {
-                // If only 2 segments, should parse now
-                assert!(result2_value.is_some() || reader.signature_parsed());
-            } else {
-                // If 3 segments, should not parse yet
-                assert!(
-                    result2_value.is_none(),
-                    "Second segment should not complete parsing if there's a third"
-                );
-                assert!(!reader.signature_parsed());
-            }
+        if segment3.is_empty() {
+            assert!(matches!(result2, Ok(Parsed::Complete(_))), "{result2:?}");
+        } else {
+            assert!(matches!(result2, Ok(Parsed::Incomplete)), "{result2:?}");
         }
+        assert_eq!(reader.signature_parsed(), segment3.is_empty());
     }
 
     // Add third segment (should parse now)
     if !segment3.is_empty() {
         let result3 = reader.add_bytes(segment3);
-        assert!(result3.is_ok());
-        if let Ok(value) = result3 {
-            assert!(value.is_some(), "Third segment should complete parsing");
-        }
+        assert!(matches!(result3, Ok(Parsed::Complete(_))), "{result3:?}");
         assert!(reader.signature_parsed());
 
         if let Some(signature) = reader.get_signature() {
@@ -775,8 +718,8 @@ fn test_mixed_packet_types_after_client_hello() {
     let client_hello_record = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
     let result1 = reader.add_bytes(&client_hello_record);
-    assert!(result1.is_ok(), "ClientHello should parse successfully");
-    if let Ok(Some(signature)) = result1 {
+    assert!(matches!(result1, Ok(Parsed::Complete(_))), "{result1:?}");
+    if let Ok(Parsed::Complete(signature)) = result1 {
         assert_eq!(signature.cipher_suites.len(), 2);
         assert!(signature.cipher_suites.contains(&0x1301));
         assert!(signature.cipher_suites.contains(&0x1302));
@@ -807,8 +750,8 @@ fn test_mixed_packet_types_after_client_hello() {
     reader.reset();
 
     let result4 = reader.add_bytes(&client_hello_record);
-    assert!(result4.is_ok(), "Second ClientHello should parse successfully");
-    if let Ok(Some(signature)) = result4 {
+    assert!(matches!(result4, Ok(Parsed::Complete(_))), "{result4:?}");
+    if let Ok(Parsed::Complete(signature)) = result4 {
         assert_eq!(signature.cipher_suites.len(), 2);
     } else {
         panic!("Expected second ClientHello to parse successfully");
@@ -829,8 +772,8 @@ fn test_sequence_client_hello_then_server_hello() {
     let client_hello = create_tls_client_hello_record((0x03, 0x03), &handshake);
 
     let result1 = reader.add_bytes(&client_hello);
-    assert!(result1.is_ok());
-    if let Ok(Some(_sig)) = result1 {
+    assert!(matches!(result1, Ok(Parsed::Complete(_))), "{result1:?}");
+    if let Ok(Parsed::Complete(_sig)) = result1 {
         // ClientHello parsed successfully
         // In real scenario, flow would be removed from cache here
         // Subsequent packets from same flow would be ignored
@@ -853,12 +796,26 @@ fn test_sequence_client_hello_then_server_hello() {
 fn test_a_client_hello_cut_anywhere_is_incomplete() {
     let handshake = create_client_hello_handshake((0x03, 0x03), &[0x1301], None);
     let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
-    assert!(parse_tls_client_hello(&record).is_ok());
+    assert!(matches!(parse_tls_client_hello(&record), Ok(Parsed::Complete(_))));
     for cut in 0..record.len() {
         let result = parse_tls_client_hello(&record[..cut]);
-        assert!(
-            matches!(result, Err(HuginnNetTlsError::IncompleteClientHello)),
-            "cut at {cut}: {result:?}"
-        );
+        assert!(matches!(result, Ok(Parsed::Incomplete)), "cut at {cut}: {result:?}");
     }
+}
+
+/// After an error the reader does not ask for more data: it fails until it is reset.
+#[test]
+fn test_reader_fails_until_reset() {
+    let handshake = create_client_hello_handshake((0x03, 0x03), &[0x1301], None);
+    let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
+    let mut reader = TlsClientHelloReader::new();
+
+    let result = reader.add_bytes(b"GET / HTTP/1.1\r\n");
+    assert!(matches!(result, Err(HuginnNetTlsError::NotClientHello)), "{result:?}");
+    let result = reader.add_bytes(&record);
+    assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))), "{result:?}");
+
+    reader.reset();
+    let result = reader.add_bytes(&record);
+    assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
 }

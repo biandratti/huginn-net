@@ -117,8 +117,8 @@ fn akamai_golden_snapshots_of_real_clients() {
     assert_eq!(clients.len(), CLIENTS.len(), "one snapshot per capture");
     for AkamaiClient { name, pcap, expected_fingerprint: expected } in clients {
         let actual = match extract_akamai_fingerprint_from_bytes(&client_stream(&pcap)) {
-            Ok(fingerprint) => fingerprint,
-            Err(e) => panic!("{name}: {e}"),
+            Ok(Parsed::Complete(fingerprint)) => fingerprint,
+            other => panic!("{name}: {other:?}"),
         };
         let settings: Vec<String> = actual.settings.iter().map(ToString::to_string).collect();
         let pseudo_headers: Vec<String> = actual
@@ -155,8 +155,8 @@ fn akamai_fingerprint_is_the_same_when_headers_continue() {
         assert!(!splits.is_empty(), "{pcap}");
         for split in splits {
             match extract_akamai_fingerprint_from_bytes(&split) {
-                Ok(fp) => assert_eq!(fp.to_string(), *expected, "{pcap}"),
-                Err(e) => panic!("{pcap}: {e}"),
+                Ok(Parsed::Complete(fp)) => assert_eq!(fp.to_string(), *expected, "{pcap}"),
+                other => panic!("{pcap}: {other:?}"),
             }
         }
     }

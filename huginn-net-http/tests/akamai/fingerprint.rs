@@ -1,6 +1,6 @@
 use huginn_net_http::akamai_extractor::extract_akamai_fingerprint;
 use huginn_net_http::{
-    AkamaiFingerprint, Http2Frame, Http2Priority, PseudoHeader, SettingId, SettingParameter,
+    AkamaiFingerprint, Http2Frame, Http2Priority, Parsed, PseudoHeader, SettingId, SettingParameter,
 };
 
 #[test]
@@ -119,9 +119,8 @@ fn test_pseudo_header_display() {
 
 #[test]
 fn test_no_frames_need_more_data() {
-    use huginn_net_http::HuginnNetHttpError;
     let result = extract_akamai_fingerprint(&[]);
-    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
+    assert!(matches!(result, Ok(Parsed::Incomplete)), "{result:?}");
 }
 
 #[test]

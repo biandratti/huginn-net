@@ -1,6 +1,7 @@
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::{ObservableTlsPackage, Signature, TLS_GREASE_VALUES, TlsVersion};
 use crate::parser::packet::IpPayload;
+use crate::shared::parsed::Parsed;
 use pnet::packet::Packet;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
@@ -87,9 +88,12 @@ pub fn process_tls_tcp(tcp: &TcpPacket<'_>) -> Result<ObservableTlsPackage, Hugi
         return Ok(ObservableTlsPackage { tls_client: None });
     }
     match parse_tls_client_hello(payload) {
-        Ok(signature) => {
+        Ok(Parsed::Complete(signature)) => {
             Ok(ObservableTlsPackage { tls_client: Some(super::observe(signature, &[])) })
         }
+        Ok(Parsed::Incomplete) => Err(HuginnNetTlsError::Parse(
+            "the ClientHello does not end in the packet".to_string(),
+        )),
         Err(HuginnNetTlsError::NotClientHello) => Ok(ObservableTlsPackage { tls_client: None }),
         Err(e) => Err(e),
     }
@@ -119,25 +123,19 @@ pub(super) fn has_tls_version(header: &TlsRecordHeader) -> bool {
 /// Parse TLS ClientHello from raw bytes, in one TLS record or split over several
 ///
 /// # Returns
-/// - `Ok(Signature)` if ClientHello was found and parsed successfully
-/// - `Err(HuginnNetTlsError::NotClientHello)` if TLS record is valid but not a ClientHello
-/// - `Err(HuginnNetTlsError::IncompleteClientHello)` if its end has not arrived
+/// - `Ok(Parsed::Complete(Signature))` if ClientHello was found and parsed successfully
+/// - `Ok(Parsed::Incomplete)` if its end has not arrived
+/// - `Err(HuginnNetTlsError::NotClientHello)` if the data is not a ClientHello
 /// - `Err(HuginnNetTlsError)` if something that the fingerprint needs cannot be read
-pub fn parse_tls_client_hello(data: &[u8]) -> Result<Signature, HuginnNetTlsError> {
-    read_client_hello(data)?.ok_or(HuginnNetTlsError::IncompleteClientHello)
-}
-
-/// Reads the ClientHello that `data` starts with. `None` if its end is still to come.
-///
-/// Usually it is one record, but it can be split over several, with no other record in between
-/// (RFC 9846, 5.1).
-pub(crate) fn read_client_hello(data: &[u8]) -> Result<Option<Signature>, HuginnNetTlsError> {
+pub fn parse_tls_client_hello(data: &[u8]) -> Result<Parsed<Signature>, HuginnNetTlsError> {
+    // Usually it is one record, but it can be split over several, with no other record in between
+    // (RFC 9846, 5.1).
     let error = |reason: &str| Err(HuginnNetTlsError::Parse(reason.to_string()));
     let mut message: Cow<'_, [u8]> = Cow::Borrowed(&[]);
     let mut remaining = data;
     loop {
         let Ok((body, header)) = parse_tls_record_header(remaining) else {
-            return Ok(None);
+            return Ok(Parsed::Incomplete);
         };
         if header.record_type != TlsRecordType::Handshake {
             return if message.is_empty() {
@@ -150,7 +148,7 @@ pub(crate) fn read_client_hello(data: &[u8]) -> Result<Option<Signature>, Huginn
             return error("TLS record too large");
         }
         let Some((fragment, next)) = body.split_at_checked(usize::from(header.len)) else {
-            return Ok(None);
+            return Ok(Parsed::Incomplete);
         };
         if fragment.is_empty() {
             return error("empty TLS record");
@@ -176,7 +174,7 @@ pub(crate) fn read_client_hello(data: &[u8]) -> Result<Option<Signature>, Huginn
             return error("ClientHello too large");
         }
         if let Some(content) = usize::try_from(len).ok().and_then(|len| content.get(..len)) {
-            return parse_client_hello_message(content).map(Some);
+            return parse_client_hello_message(content).map(Parsed::Complete);
         }
     }
 }
@@ -204,16 +202,18 @@ fn broken(what: &str, error: nom::Err<nom::error::Error<&[u8]>>) -> HuginnNetTls
 ///
 /// # Example
 /// ```no_run
-/// use huginn_net_tls::parse_tls_client_hello_ja4;
+/// use huginn_net_tls::{Parsed, parse_tls_client_hello_ja4};
 ///
 /// let client_hello_bytes = b"\x16\x03\x01\x00\x4a...";
 /// match parse_tls_client_hello_ja4(client_hello_bytes) {
-///     Ok(ja4) => println!("JA4 fingerprint: {ja4}"),
+///     Ok(Parsed::Complete(ja4)) => println!("JA4 fingerprint: {ja4}"),
+///     Ok(Parsed::Incomplete) => println!("Read more and call again"),
 ///     Err(e) => eprintln!("No fingerprint: {e}"),
 /// }
 /// ```
-pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Result<String, HuginnNetTlsError> {
-    parse_tls_client_hello(data).map(|sig| sig.generate_ja4().full.value().to_string())
+pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Result<Parsed<String>, HuginnNetTlsError> {
+    let signature = parse_tls_client_hello(data)?;
+    Ok(signature.map(|signature| signature.generate_ja4().full.value().to_string()))
 }
 
 /// Reads what the fingerprint needs from a ClientHello.

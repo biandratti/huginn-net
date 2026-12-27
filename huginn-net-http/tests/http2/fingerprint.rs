@@ -1,6 +1,6 @@
-use huginn_net_http::HuginnNetHttpError;
 use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
+use huginn_net_http::{HuginnNetHttpError, Parsed};
 
 const SETTINGS: u8 = 0x04;
 const HEADERS: u8 = 0x01;
@@ -68,11 +68,8 @@ fn feed(extractor: &mut Http2FingerprintExtractor, pieces: &[&[u8]]) -> Option<S
     let mut found = None;
     for piece in pieces {
         match extractor.add_bytes(piece) {
-            Ok(Some(fingerprint)) => {
-                assert!(found.is_none(), "the fingerprint is returned once");
-                found = Some(fingerprint.to_string());
-            }
-            Ok(None) => {}
+            Ok(Parsed::Complete(fingerprint)) => found = Some(fingerprint.to_string()),
+            Ok(Parsed::Incomplete) => assert_eq!(found, None, "it was complete"),
             Err(e) => panic!("add_bytes failed: {e}"),
         }
     }
@@ -175,7 +172,7 @@ fn test_second_preface_is_never_skipped() {
         let mut extractor = Http2FingerprintExtractor::new();
         // Read as a frame, it is too large.
         let result = match extractor.add_bytes(first) {
-            Ok(None) => extractor.add_bytes(second),
+            Ok(Parsed::Incomplete) => extractor.add_bytes(second),
             result => result,
         };
         assert!(matches!(result, Err(HuginnNetHttpError::MalformedFrame(_))), "{at}: {result:?}");
@@ -240,12 +237,8 @@ fn test_bytes_after_the_fingerprint_are_ignored() {
     assert!(feed(&mut extractor, &[&connection_start()]).is_some());
 
     let more = [settings_frame(&[(3, 100)]), frame(HEADERS, END_HEADERS, 3, REQUEST_BLOCK)];
-    assert_eq!(feed(&mut extractor, &[&more[0], &more[1]]), None);
     assert_eq!(
-        extractor
-            .get_fingerprint()
-            .map(ToString::to_string)
-            .as_deref(),
+        feed(&mut extractor, &[&more[0], &more[1]]).as_deref(),
         Some(CONNECTION_START_FINGERPRINT)
     );
 }
@@ -257,9 +250,6 @@ fn test_request_without_settings_is_an_error() {
     let mut extractor = Http2FingerprintExtractor::new();
     let result = extractor.add_bytes(&headers_frame());
     assert!(matches!(result, Err(HuginnNetHttpError::NoSettingsFrame)), "{result:?}");
-
-    // The capture is over: later bytes give nothing, not the error again.
-    assert_eq!(feed(&mut extractor, &[&connection_start()]), None);
     assert!(!extractor.fingerprint_extracted());
 }
 
@@ -295,8 +285,8 @@ fn test_capture_without_a_request_ends_at_the_limit() {
     let mut fed = settings_frame(&[(1, 65536)]).len();
     let error = loop {
         match extractor.add_bytes(&ping) {
-            Ok(None) => fed = fed.saturating_add(ping.len()),
-            Ok(Some(fingerprint)) => panic!("no request was sent: {fingerprint:?}"),
+            Ok(Parsed::Incomplete) => fed = fed.saturating_add(ping.len()),
+            Ok(Parsed::Complete(fingerprint)) => panic!("no request was sent: {fingerprint:?}"),
             Err(error) => break error,
         }
         assert!(fed <= limit, "the capture must end at the limit");
@@ -304,7 +294,8 @@ fn test_capture_without_a_request_ends_at_the_limit() {
     assert!(matches!(error, HuginnNetHttpError::NoRequestHeaders), "{error:?}");
 
     // Over: a request that arrives now is not read.
-    assert_eq!(feed(&mut extractor, &[&headers_frame()]), None);
+    let result = extractor.add_bytes(&headers_frame());
+    assert!(matches!(result, Err(HuginnNetHttpError::Parse(_))), "{result:?}");
 }
 
 #[test]
@@ -378,7 +369,26 @@ fn test_a_frame_too_large_is_an_error_at_once() {
     // The header of a HEADERS frame of 2^14 + 1 bytes: more than a client may send (RFC 9113, 4.2).
     let too_large = [0x00, 0x40, 0x01, HEADERS, END_HEADERS, 0x00, 0x00, 0x00, 0x01];
     let mut extractor = Http2FingerprintExtractor::new();
-    assert!(matches!(extractor.add_bytes(&settings_frame(&[(3, 100)])), Ok(None)));
+    assert!(matches!(
+        extractor.add_bytes(&settings_frame(&[(3, 100)])),
+        Ok(Parsed::Incomplete)
+    ));
     let result = extractor.add_bytes(&too_large);
     assert!(matches!(result, Err(HuginnNetHttpError::MalformedFrame(_))), "{result:?}");
+}
+
+/// After an error the extractor does not ask for more data: it fails until it is reset.
+#[test]
+fn test_extractor_fails_until_reset() {
+    let mut extractor = Http2FingerprintExtractor::new();
+    let result = extractor.add_bytes(&[0xff; 9]);
+    assert!(matches!(result, Err(HuginnNetHttpError::MalformedFrame(_))), "{result:?}");
+    let result = extractor.add_bytes(&connection_start());
+    assert!(matches!(result, Err(HuginnNetHttpError::Parse(_))), "{result:?}");
+
+    extractor.reset();
+    assert_eq!(
+        feed(&mut extractor, &[&connection_start()]).as_deref(),
+        Some(CONNECTION_START_FINGERPRINT)
+    );
 }

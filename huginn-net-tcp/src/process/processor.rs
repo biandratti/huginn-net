@@ -61,7 +61,7 @@ impl Processor for TcpPacketProcessor {
         let matcher = self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
         let result = match parse_packet(&packet.data, packet.link) {
             IpPacket::CutOff => {
-                return Err(HuginnNetTcpError::UnexpectedPackage("IP header cut off".to_string()));
+                return Err(HuginnNetTcpError::Parse("IP header cut off".to_string()));
             }
             // Not TCP: nothing to report, not an error.
             packet if !packet.is_tcp() => return Ok(Outcome::Nothing),

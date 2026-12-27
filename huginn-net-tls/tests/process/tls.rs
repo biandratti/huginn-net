@@ -120,8 +120,9 @@ fn test_parse_client_hello_success() {
     record.extend_from_slice(&handshake);
 
     let result = parse_tls_client_hello(&record);
-    let sig =
-        result.unwrap_or_else(|e| panic!("Expected Ok(sig) for valid ClientHello, got: {e:?}"));
+    let Ok(Parsed::Complete(sig)) = result else {
+        panic!("Expected a complete ClientHello, got: {result:?}");
+    };
     assert_eq!(sig.cipher_suites, cipher_suites);
     assert!(sig.sni == Ok(None));
     assert!(sig.alpn.is_none());

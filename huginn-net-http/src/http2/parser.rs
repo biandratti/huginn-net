@@ -3,8 +3,9 @@ use super::frames::{
 };
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, Parsed, header_value, is_interim, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
+use crate::shared::parsed::Parsed;
 use loona_hpack::Decoder;
 
 /// The parameters of SETTINGS (RFC 9113, 6.5.2). `None` for one that was not sent.

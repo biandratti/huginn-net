@@ -2,11 +2,12 @@
 
 use super::FlowKey;
 use super::tls::{
-    MAX_CLIENT_HELLO, MAX_PLAINTEXT, has_tls_version, is_handshake_record, read_client_hello,
+    MAX_CLIENT_HELLO, MAX_PLAINTEXT, has_tls_version, is_handshake_record, parse_tls_client_hello,
 };
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::Signature;
 use crate::shared::connections::Connections;
+use crate::shared::parsed::Parsed;
 use crate::shared::reassembly::{Head, StreamHead};
 use std::time::Duration;
 use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};
@@ -204,12 +205,12 @@ fn read_head(data: &[u8]) -> Head<Result<Signature, HuginnNetTlsError>> {
     if is_other {
         return Head::Rejected;
     }
-    match read_client_hello(hello) {
-        Ok(Some(signature)) => Head::Parsed(Ok(signature)),
-        Ok(None) if data.len() > MAX_CLIENT_HELLO => {
+    match parse_tls_client_hello(hello) {
+        Ok(Parsed::Complete(signature)) => Head::Parsed(Ok(signature)),
+        Ok(Parsed::Incomplete) if data.len() > MAX_CLIENT_HELLO => {
             Head::Parsed(Err(HuginnNetTlsError::Parse("ClientHello too large".to_string())))
         }
-        Ok(None) => Head::Incomplete,
+        Ok(Parsed::Incomplete) => Head::Incomplete,
         Err(e) => Head::Parsed(Err(e)),
     }
 }

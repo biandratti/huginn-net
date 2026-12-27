@@ -6,9 +6,7 @@ pub mod languages;
 pub mod observable;
 pub mod ua_os;
 
-pub use common::{
-    HeaderSource, HttpCookie, HttpHeader, MatchedSignatureNotes, Parsed, build_params,
-};
+pub use common::{HeaderSource, HttpCookie, HttpHeader, MatchedSignatureNotes, build_params};
 pub use languages::get_highest_quality_language;
 pub use observable::*;
 pub use ua_os::{

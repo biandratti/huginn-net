@@ -122,7 +122,7 @@ pub fn process_tcp_ipv4(
     }
 
     if payload.is_fragment {
-        return Err(HuginnNetTcpError::UnexpectedPackage("IPv4".to_string()));
+        return Err(HuginnNetTcpError::Parse("IPv4 fragment".to_string()));
     }
 
     let version = IpVersion::V4;
@@ -165,9 +165,7 @@ pub fn process_tcp_ipv4(
     payload
         .tcp()
         .ok_or_else(|| {
-            HuginnNetTcpError::UnexpectedPackage(
-                "TCP header cut off or with a wrong length".to_string(),
-            )
+            HuginnNetTcpError::Parse("TCP header cut off or with a wrong length".to_string())
         })
         .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
@@ -184,12 +182,11 @@ pub fn process_tcp_ipv6(
     }
 
     if payload.is_fragment {
-        return Err(HuginnNetTcpError::UnexpectedPackage("IPv6".to_string()));
+        return Err(HuginnNetTcpError::Parse("IPv6 fragment".to_string()));
     }
 
-    let olen = u8::try_from(payload.extensions).map_err(|_| {
-        HuginnNetTcpError::UnexpectedPackage("IPv6 extension headers too long".to_string())
-    })?;
+    let olen = u8::try_from(payload.extensions)
+        .map_err(|_| HuginnNetTcpError::Parse("IPv6 extension headers too long".to_string()))?;
     let version = IpVersion::V6;
     let ttl_observed: u8 = packet.get_hop_limit();
     let ttl: Ttl = tcp::ttl::calculate_ttl(ttl_observed);
@@ -218,9 +215,7 @@ pub fn process_tcp_ipv6(
     payload
         .tcp()
         .ok_or_else(|| {
-            HuginnNetTcpError::UnexpectedPackage(
-                "TCP header cut off or with a wrong length".to_string(),
-            )
+            HuginnNetTcpError::Parse("TCP header cut off or with a wrong length".to_string())
         })
         .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
@@ -320,9 +315,7 @@ fn visit_tcp(
         .payload_bytes
         .checked_sub(tcp_header)
         .and_then(|len| u32::try_from(len).ok())
-        .ok_or_else(|| {
-            HuginnNetTcpError::UnexpectedPackage("wrong TCP segment length".to_string())
-        })?;
+        .ok_or_else(|| HuginnNetTcpError::Parse("wrong TCP segment length".to_string()))?;
     let event = connection_tracker.flows.follow(&Segment {
         sender: (ip.source, tcp.get_source()),
         receiver: (ip.destination, tcp.get_destination()),

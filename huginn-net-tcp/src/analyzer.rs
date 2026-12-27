@@ -162,11 +162,7 @@ impl HuginnNetTcp {
             )
         };
         pool::run(
-            || {
-                capture
-                    .next_frame()
-                    .map_err(|e| HuginnNetTcpError::Parse(format!("Error reading packet: {e}")))
-            },
+            || capture.next_frame(),
             cancel_signal.as_deref(),
             &self.shutdown_config,
             self.parallel.as_ref(),
@@ -189,8 +185,7 @@ impl HuginnNetTcp {
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let capture = Capture::interface(interface_name)
-            .map_err(|e| HuginnNetTcpError::Parse(e.to_string()))?;
+        let capture = Capture::interface(interface_name)?;
         debug!("Using network interface: {interface_name}");
 
         self.process_with(capture, sender, cancel_signal)
@@ -209,8 +204,7 @@ impl HuginnNetTcp {
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let capture = Capture::file(path)
-            .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to open capture file: {e}")))?;
+        let capture = Capture::file(path)?;
 
         self.process_with(capture, sender, cancel_signal)
     }

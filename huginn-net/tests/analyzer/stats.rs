@@ -3,7 +3,7 @@
 use huginn_net::output::FingerprintResult;
 use huginn_net::{
     AnalysisConfig, AnalyzerStats, FilterConfig, HuginnNet, HuginnNetError, HuginnNetStats,
-    PortFilter,
+    InvalidConfig, PortFilter,
 };
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::collections::BTreeSet;
@@ -330,9 +330,7 @@ fn test_connections_forgotten_for_lack_of_room_are_counted() {
 fn test_no_connections_is_refused() {
     let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
     match HuginnNet::new(None, 0, Some(config)) {
-        Err(HuginnNetError::MissConfiguration(reason)) => {
-            assert_eq!(reason, "max_connections must be at least 1");
-        }
+        Err(HuginnNetError::InvalidConfig(InvalidConfig::ZeroMaxConnections)) => {}
         Err(e) => panic!("other error: {e}"),
         Ok(_) => panic!("zero connections accepted"),
     }
@@ -347,9 +345,7 @@ fn test_no_protocol_is_refused() {
         matcher_enabled: false,
     };
     match HuginnNet::new(None, 1000, Some(config)) {
-        Err(HuginnNetError::MissConfiguration(reason)) => {
-            assert_eq!(reason, "at least one protocol must be enabled");
-        }
+        Err(HuginnNetError::NoProtocol) => {}
         Err(e) => panic!("other error: {e}"),
         Ok(_) => panic!("an analyzer without protocols accepted"),
     }

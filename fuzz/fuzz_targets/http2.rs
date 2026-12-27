@@ -7,7 +7,7 @@ mod http;
 use http::check_http;
 use huginn_net_http::akamai_extractor::extract_akamai_fingerprint;
 use huginn_net_http::{
-    Http2FingerprintExtractor, Http2Frame, Http2FrameType, Http2Parser, Http2Processor,
+    Http2FingerprintExtractor, Http2Frame, Http2FrameType, Http2Parser, Http2Processor, Parsed,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -21,15 +21,20 @@ const PRIORITY: u8 = 0x20;
 /// The Akamai fingerprint of `data`, received in pieces of `size` bytes.
 fn received(data: &[u8], size: usize) -> Option<String> {
     let mut extractor = Http2FingerprintExtractor::new();
-    data.chunks(size)
-        .find_map(|piece| extractor.add_bytes(piece).transpose())?
-        .ok()
-        .map(|akamai| akamai.to_string())
+    let mut akamai = None;
+    for piece in data.chunks(size) {
+        if let Parsed::Complete(fingerprint) = extractor.add_bytes(piece).ok()? {
+            akamai = Some(fingerprint.to_string());
+        }
+    }
+    akamai
 }
 
 fn fingerprint(frames: &[Http2Frame]) -> Option<String> {
-    let akamai = extract_akamai_fingerprint(frames).ok()?;
-    Some(akamai.to_string())
+    match extract_akamai_fingerprint(frames) {
+        Ok(Parsed::Complete(akamai)) => Some(akamai.to_string()),
+        Ok(Parsed::Incomplete) | Err(_) => None,
+    }
 }
 
 /// The same frames, with half of each HEADERS in a CONTINUATION.

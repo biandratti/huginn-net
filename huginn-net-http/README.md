@@ -113,6 +113,7 @@ Due to this requirement for preserving original header order, the Akamai fingerp
 **Usage:**
 
 ```rust
+use huginn_net_http::Parsed;
 use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
 
 let mut extractor = Http2FingerprintExtractor::new();
@@ -120,14 +121,12 @@ let mut extractor = Http2FingerprintExtractor::new();
 // Add the client bytes as they arrive, from the start of the connection (the preface is
 // skipped). The fingerprint is ready once the first request HEADERS has arrived, however
 // the bytes were split.
-extractor.add_bytes(&http2_data)?;
-
-if let Some(akamai_http) = extractor.get_fingerprint() {
+if let Parsed::Complete(akamai_http) = extractor.add_bytes(&http2_data)? {
     println!("Akamai fingerprint: {akamai_http}");
 }
 ```
 
-A fingerprint is complete or there is none: without the first request there is no pseudo-header order, so `add_bytes` keeps returning `None` and `extract_akamai_fingerprint` returns `NoRequestHeaders`. `Http2FingerprintExtractor::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB).
+The answers are the ones of [the parsers](#only-the-parser): `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `Http2FingerprintExtractor::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB); then it is `Err(NoRequestHeaders)`.
 
 This design allows you to extract Akamai fingerprints **before TLS termination** or in scenarios where you need to preserve the exact original frame structure, while still using the main pipeline for standard HTTP/1.x and HTTP/2 analysis with p0f-style fingerprinting.
 

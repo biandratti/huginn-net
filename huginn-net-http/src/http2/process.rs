@@ -4,9 +4,10 @@ use super::parser as http2_parser;
 #[cfg(feature = "p0f-request")]
 use super::requests::Http2Requests;
 use crate::error::HuginnNetHttpError;
-use crate::http::common::{self as http_common, Parsed};
+use crate::http::common as http_common;
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
+use crate::shared::parsed::Parsed;
 
 pub use crate::http::common::extract_traffic_classification;
 

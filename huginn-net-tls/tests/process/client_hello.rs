@@ -6,8 +6,8 @@
 
 use huginn_net_tls::tls_process::parse_tls_client_hello;
 use huginn_net_tls::{
-    HuginnNetTlsError, ObservableTlsPackage, TlsClientHelloReader, TlsClientOutput, TlsFlows,
-    process_ipv4_packet, process_tls_ipv4, process_tls_ipv6,
+    HuginnNetTlsError, ObservableTlsPackage, Parsed, Signature, TlsClientHelloReader,
+    TlsClientOutput, TlsFlows, process_ipv4_packet, process_tls_ipv4, process_tls_ipv6,
 };
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
@@ -125,10 +125,15 @@ fn with_extension(third: Vec<u8>) -> Vec<u8> {
     ])
 }
 
+fn whole(record: &[u8]) -> Signature {
+    match parse_tls_client_hello(record) {
+        Ok(Parsed::Complete(signature)) => signature,
+        other => panic!("ClientHello not read: {other:?}"),
+    }
+}
+
 fn ja4(record: &[u8]) -> String {
-    let signature =
-        parse_tls_client_hello(record).unwrap_or_else(|e| panic!("ClientHello not read: {e}"));
-    signature.generate_ja4().full.value().to_string()
+    whole(record).generate_ja4().full.value().to_string()
 }
 
 /// The content of these extensions is not what their RFC says. JA4 only has their type.
@@ -182,7 +187,7 @@ fn test_broken_supported_groups_are_not_hidden() {
             supported_versions(),
         ]);
         assert_eq!(ja4(&record), "t13d0305h2_5559582ccdc4_beb9f91c6f80", "{content:?}");
-        let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
+        let signature = whole(&record);
         assert_eq!(signature.elliptic_curves, Err(content.to_vec()));
         assert_eq!(signature.elliptic_curve_point_formats, Ok(vec![]), "not sent");
         assert_eq!(signature.extensions, [0, 10, 13, 16, 43]);
@@ -201,8 +206,7 @@ fn test_only_grease_is_left_out() {
         ja4(&with_extension(extension(0x1a2a, &[0]))),
         "t13d0306h2_5559582ccdc4_b8b7bf050783"
     );
-    let signature = parse_tls_client_hello(&with_extension(extension(0x3a3a, &[0])))
-        .unwrap_or_else(|e| panic!("not read: {e}"));
+    let signature = whole(&with_extension(extension(0x3a3a, &[0])));
     assert_eq!(signature.extensions, [0, 10, 13, 16, 43]);
 }
 
@@ -261,7 +265,7 @@ fn test_broken_client_hello_is_an_error() {
     for (name, record) in cases {
         match parse_tls_client_hello(&record) {
             Err(HuginnNetTlsError::Parse(_)) => {}
-            other => panic!("{name}: {:?}", other.map(|s| s.generate_ja4().full)),
+            other => panic!("{name}: {:?}", other),
         }
     }
 }
@@ -347,7 +351,7 @@ fn test_one_packet_gives_the_client_hello_or_the_error() {
         assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))));
     }
     for result in one_packet(&whole[..100]) {
-        assert!(matches!(result, Err(HuginnNetTlsError::IncompleteClientHello)));
+        assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))));
     }
     // Not a ClientHello: nothing, and no error.
     for other in [&b""[..], b"GET / HTTP/1.1\r\n", &[0x16, 3, 3, 0, 4, 14, 0, 0, 0]] {
@@ -395,7 +399,7 @@ fn test_names_that_are_not_utf8_are_reported() {
     assert_eq!(output.sig.ja4.full.value(), "t13d03056b_5559582ccdc4_beb9f91c6f80");
 
     let empty = client_hello(&[extension(0, &[]), signature_algorithms()]);
-    let signature = parse_tls_client_hello(&empty).unwrap_or_else(|e| panic!("not read: {e}"));
+    let signature = whole(&empty);
     assert_eq!(signature.sni, Err(Vec::new()));
     assert!(signature.generate_ja4().ja4_a.starts_with("t12d"));
 }
@@ -519,7 +523,7 @@ fn test_sni_is_the_name_of_the_host() {
     ] {
         let [_, extensions @ ..] = usual_extensions();
         let record = client_hello(&[&[extension(0, &vec16(&names))][..], &extensions[..]].concat());
-        let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
+        let signature = whole(&record);
         assert_eq!(signature.sni, expected, "{names:?}");
         assert_eq!(ja4(&record), USUAL_JA4);
     }
@@ -593,12 +597,13 @@ fn test_client_hello_split_over_two_records_at_any_byte_is_read() {
         assert_eq!(flows.ja4(&records[1]), expected, "cut at {cut}");
 
         let mut reader = TlsClientHelloReader::new();
-        assert!(matches!(reader.add_bytes(&records[0]), Ok(None)), "cut at {cut}");
-        let signature = reader
-            .add_bytes(&records[1])
-            .unwrap_or_else(|e| panic!("cut at {cut}: {e}"))
-            .unwrap_or_else(|| panic!("cut at {cut}: no ClientHello"));
-        assert_eq!(signature.generate_ja4().full.value(), expected);
+        assert!(matches!(reader.add_bytes(&records[0]), Ok(Parsed::Incomplete)), "cut at {cut}");
+        match reader.add_bytes(&records[1]) {
+            Ok(Parsed::Complete(signature)) => {
+                assert_eq!(signature.generate_ja4().full.value(), expected);
+            }
+            other => panic!("cut at {cut}: {other:?}"),
+        }
     }
 }
 
@@ -644,7 +649,7 @@ fn test_split_client_hello_that_does_not_go_on_is_an_error() {
 #[test]
 fn test_split_client_hello_over_the_limit_is_an_error() {
     let whole = with_extension(extension(21, &[0; 3000]));
-    assert!(parse_tls_client_hello(&whole).is_ok());
+    assert!(matches!(parse_tls_client_hello(&whole), Ok(Parsed::Complete(_))));
     let cuts: Vec<usize> = (1..whole.len() - RECORD_HEADER).collect();
     let records = split_records(&whole, &cuts).concat();
     let mut flows = Flow::new();
@@ -699,7 +704,7 @@ fn test_point_formats() {
         [(&[1, 0][..], Ok(vec![0])), (&[], Err(vec![])), (&[2, 0], Err(vec![2, 0]))]
     {
         let record = with_extension(extension(11, content));
-        let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
+        let signature = whole(&record);
         assert_eq!(signature.elliptic_curve_point_formats, expected);
     }
 }
