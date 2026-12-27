@@ -1,6 +1,6 @@
 use super::parser as http1_parser;
 use crate::error::HuginnNetHttpError;
-use crate::http::common as http_common;
+use crate::http::common::{self as http_common, Parsed};
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 
@@ -16,6 +16,7 @@ impl Default for Http1Processor {
 }
 
 impl Http1Processor {
+    /// A processor with the default parser.
     pub fn new() -> Self {
         Self { parser: http1_parser::Http1Parser::new() }
     }
@@ -43,20 +44,35 @@ impl Http1Processor {
         is_http1_version(version) && status.len() == 3 && status.iter().all(u8::is_ascii_digit)
     }
 
+    /// The request at the start of `data`.
     pub fn process_request(
         &self,
         data: &[u8],
-    ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
+    ) -> Result<Parsed<ObservableHttpRequest>, HuginnNetHttpError> {
         parse_http1_request(data, &self.parser)
     }
 
+    /// As [`Self::process_request`], with the size of the head.
+    #[cfg(feature = "p0f-request")]
+    pub(crate) fn read_request(
+        &self,
+        data: &[u8],
+    ) -> Result<Parsed<(ObservableHttpRequest, usize)>, HuginnNetHttpError> {
+        http_common::observe(self.parser.read_request(data), HTTP1_REQUEST, |(request, size)| {
+            (convert_http1_request_to_observable(request), size)
+        })
+    }
+
+    /// The final response at the start of `data`.
     pub fn process_response(
         &self,
         data: &[u8],
-    ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
+    ) -> Result<Parsed<ObservableHttpResponse>, HuginnNetHttpError> {
         parse_http1_response(data, &self.parser)
     }
 }
+
+const HTTP1_REQUEST: &str = "HTTP/1.x request";
 
 fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> ObservableHttpRequest {
     let lang = req
@@ -98,21 +114,23 @@ fn convert_http1_response_to_observable(
     }
 }
 
+/// The request at the start of `data`.
 pub fn parse_http1_request(
     data: &[u8],
     parser: &http1_parser::Http1Parser,
-) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
+) -> Result<Parsed<ObservableHttpRequest>, HuginnNetHttpError> {
     http_common::observe(
         parser.parse_request(data),
-        "HTTP/1.x request",
+        HTTP1_REQUEST,
         convert_http1_request_to_observable,
     )
 }
 
+/// The final response at the start of `data`.
 pub fn parse_http1_response(
     data: &[u8],
     parser: &http1_parser::Http1Parser,
-) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
+) -> Result<Parsed<ObservableHttpResponse>, HuginnNetHttpError> {
     http_common::observe(
         parser.parse_response(data),
         "HTTP/1.x response",

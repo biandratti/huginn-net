@@ -106,7 +106,7 @@ impl Default for AnalysisConfig {
 ///     HuginnNet::new(Some(&db), 1000, None)?.analyze_file("capture.pcap", tx, None)?;
 ///     for result in rx {
 ///         if let Some(syn) = result.tcp_syn { println!("{syn}"); }
-///         if let Some(req) = result.http_request { println!("{req}"); }
+///         for req in result.http_requests { println!("{req}"); }
 ///         if let Some(tls) = result.tls_client { println!("{tls}"); }
 ///     }
 ///     Ok(())
@@ -158,6 +158,8 @@ pub struct HuginnNet<'a> {
     pub http_matcher: Option<huginn_net_db::HttpSignatureMatcher<'a>>,
     connection_tracker: ConnectionTracker,
     http_flows: HttpFlows,
+    #[cfg(feature = "http-p0f-request")]
+    all_http_requests: bool,
     http_processors: HttpProcessors,
     tls_flows: huginn_net_tls::TlsFlows,
     #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
@@ -229,6 +231,8 @@ impl<'a> HuginnNet<'a> {
             http_matcher,
             connection_tracker: ConnectionTracker::new(max_connections.get()),
             http_flows: HttpFlows::new(max_connections.get()),
+            #[cfg(feature = "http-p0f-request")]
+            all_http_requests: false,
             tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
             #[cfg(all(feature = "tcp-syn", feature = "http-p0f-request"))]
@@ -268,6 +272,8 @@ impl<'a> HuginnNet<'a> {
         Ok(Self {
             connection_tracker: ConnectionTracker::new(max_connections.get()),
             http_flows: HttpFlows::new(max_connections.get()),
+            #[cfg(feature = "http-p0f-request")]
+            all_http_requests: false,
             tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
             counters: ProtocolCounters::new(&config),
@@ -294,6 +300,17 @@ impl<'a> HuginnNet<'a> {
         self
     }
 
+    /// Reads every HTTP request of a connection, not only the first.
+    ///
+    /// Also of the connections already open when the capture starts, from their next HTTP/1 request.
+    #[cfg(feature = "http-p0f-request")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http-p0f-request")))]
+    pub fn with_all_http_requests(mut self) -> Self {
+        self.all_http_requests = true;
+        self.http_flows = self.http_flows.with_all_requests();
+        self
+    }
+
     /// Set how analysis stops. Only `drain_delay` applies; `shutdown_timeout` is ignored
     /// (sequential, no queue). See [`ShutdownConfig`].
     pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
@@ -312,6 +329,10 @@ impl<'a> HuginnNet<'a> {
         let max_connections = self.max_connections.get();
         self.connection_tracker = ConnectionTracker::new(max_connections);
         self.http_flows = HttpFlows::new(max_connections);
+        #[cfg(feature = "http-p0f-request")]
+        if self.all_http_requests {
+            self.http_flows = HttpFlows::new(max_connections).with_all_requests();
+        }
         self.tls_flows = huginn_net_tls::TlsFlows::new(max_connections);
         #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
         {
@@ -576,52 +597,53 @@ impl<'a> HuginnNet<'a> {
             });
 
         #[cfg(feature = "http-p0f-request")]
-        let http_request: Option<HttpRequestOutput> =
-            observable_package
-                .http_request
-                .map(|observable_http_request| {
-                    #[cfg(all(feature = "db", feature = "tcp-syn"))]
-                    let observed_os = if self.config.tcp_enabled {
-                        self.observed_os
-                            .lookup(observable_package.source.ip, observable_package.source.port)
-                    } else {
-                        None
-                    };
-                    #[cfg(all(feature = "db", feature = "tcp-syn"))]
-                    let observed = if self.config.tcp_enabled {
-                        match observed_os.as_ref() {
-                            Some(os) => huginn_net_http::ObservedOsInput::Present(os),
-                            None => huginn_net_http::ObservedOsInput::Missing,
-                        }
-                    } else {
-                        huginn_net_http::ObservedOsInput::NoSource
-                    };
-                    #[cfg(not(all(feature = "db", feature = "tcp-syn")))]
-                    let observed = huginn_net_http::ObservedOsInput::NoSource;
-
-                    #[cfg(feature = "db")]
-                    let HttpRequestMatchResult { browser_quality, params, ua_os } =
-                        self.match_http_request(&observable_http_request, observed);
-                    #[cfg(not(feature = "db"))]
-                    let HttpRequestMatchResult { browser_quality, params, ua_os } =
-                        Self::match_http_request(&observable_http_request, observed);
-
-                    HttpRequestOutput {
-                        source: huginn_net_http::output::IpPort::new(
-                            observable_package.source.ip,
-                            observable_package.source.port,
-                        ),
-                        destination: huginn_net_http::output::IpPort::new(
-                            observable_package.destination.ip,
-                            observable_package.destination.port,
-                        ),
-                        lang: observable_http_request.lang.clone(),
-                        browser_matched: browser_quality,
-                        params,
-                        ua_os,
-                        sig: observable_http_request,
+        let http_requests: Vec<HttpRequestOutput> = observable_package
+            .http_requests
+            .into_iter()
+            .map(|observable_http_request| {
+                #[cfg(all(feature = "db", feature = "tcp-syn"))]
+                let observed_os = if self.config.tcp_enabled {
+                    self.observed_os
+                        .lookup(observable_package.source.ip, observable_package.source.port)
+                } else {
+                    None
+                };
+                #[cfg(all(feature = "db", feature = "tcp-syn"))]
+                let observed = if self.config.tcp_enabled {
+                    match observed_os.as_ref() {
+                        Some(os) => huginn_net_http::ObservedOsInput::Present(os),
+                        None => huginn_net_http::ObservedOsInput::Missing,
                     }
-                });
+                } else {
+                    huginn_net_http::ObservedOsInput::NoSource
+                };
+                #[cfg(not(all(feature = "db", feature = "tcp-syn")))]
+                let observed = huginn_net_http::ObservedOsInput::NoSource;
+
+                #[cfg(feature = "db")]
+                let HttpRequestMatchResult { browser_quality, params, ua_os } =
+                    self.match_http_request(&observable_http_request, observed);
+                #[cfg(not(feature = "db"))]
+                let HttpRequestMatchResult { browser_quality, params, ua_os } =
+                    Self::match_http_request(&observable_http_request, observed);
+
+                HttpRequestOutput {
+                    source: huginn_net_http::output::IpPort::new(
+                        observable_package.source.ip,
+                        observable_package.source.port,
+                    ),
+                    destination: huginn_net_http::output::IpPort::new(
+                        observable_package.destination.ip,
+                        observable_package.destination.port,
+                    ),
+                    lang: observable_http_request.lang.clone(),
+                    browser_matched: browser_quality,
+                    params,
+                    ua_os,
+                    sig: observable_http_request,
+                }
+            })
+            .collect();
 
         #[cfg(feature = "http-p0f-response")]
         let http_response: Option<HttpResponseOutput> =
@@ -679,7 +701,7 @@ impl<'a> HuginnNet<'a> {
             #[cfg(feature = "tcp-uptime")]
             tcp_server_uptime: server_uptime,
             #[cfg(feature = "http-p0f-request")]
-            http_request,
+            http_requests,
             #[cfg(feature = "http-p0f-response")]
             http_response,
             tls_client,

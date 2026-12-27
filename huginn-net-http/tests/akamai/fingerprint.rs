@@ -118,10 +118,10 @@ fn test_pseudo_header_display() {
 }
 
 #[test]
-fn test_no_settings_returns_error() {
+fn test_no_frames_need_more_data() {
     use huginn_net_http::HuginnNetHttpError;
     let result = extract_akamai_fingerprint(&[]);
-    assert!(matches!(result, Err(HuginnNetHttpError::NoSettingsFrame)));
+    assert!(matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)), "{result:?}");
 }
 
 #[test]

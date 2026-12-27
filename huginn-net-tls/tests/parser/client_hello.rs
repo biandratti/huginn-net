@@ -1,4 +1,5 @@
 use huginn_net_tls::error::HuginnNetTlsError;
+use huginn_net_tls::parse_tls_client_hello;
 use huginn_net_tls::tls_client_hello_reader::TlsClientHelloReader;
 
 /// Helper function to create a minimal valid TLS ClientHello record
@@ -398,11 +399,8 @@ fn test_invalid_tls_record() {
     // Invalid TLS record (not a handshake - 0x17 is Application Data)
     let invalid_record = vec![0x17, 0x03, 0x03, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00];
     let result = reader.add_bytes(&invalid_record);
-    // Should return Ok(None) because it's not a handshake record (we only care about ClientHello)
-    assert!(result.is_ok());
-    if let Ok(value) = result {
-        assert!(value.is_none(), "Non-handshake records should return None");
-    }
+    // Not the same as `Ok(None)`: more data will not help.
+    assert!(matches!(result, Err(HuginnNetTlsError::NotClientHello)), "{result:?}");
     assert!(!reader.signature_parsed());
 }
 
@@ -765,8 +763,8 @@ fn create_tls_application_data_record() -> Vec<u8> {
 fn test_mixed_packet_types_after_client_hello() {
     // Test that validates parsing behavior when we receive:
     // 1. ClientHello (should parse successfully)
-    // 2. ServerHello (should return Ok(None), not an error)
-    // 3. Application Data (should return Ok(None), not an error)
+    // 2. ServerHello (should return Err(NotClientHello))
+    // 3. Application Data (should return Err(NotClientHello))
     // 4. Another ClientHello (should parse successfully after reset)
 
     let mut reader = TlsClientHelloReader::new();
@@ -787,28 +785,22 @@ fn test_mixed_packet_types_after_client_hello() {
     }
     assert!(reader.signature_parsed(), "Signature should be marked as parsed");
 
-    // 2. Process ServerHello - should return Ok(None), not error
+    // 2. Process ServerHello
     // Note: After ClientHello is parsed, reader should ignore subsequent data
     // But if we reset, we can test ServerHello handling
     reader.reset();
 
     let server_hello_record = create_tls_server_hello_record();
     let result2 = reader.add_bytes(&server_hello_record);
-    assert!(result2.is_ok(), "ServerHello should not cause an error");
-    if let Ok(value) = result2 {
-        assert!(value.is_none(), "ServerHello should return None (not a ClientHello)");
-    }
+    assert!(matches!(result2, Err(HuginnNetTlsError::NotClientHello)), "{result2:?}");
     assert!(!reader.signature_parsed(), "ServerHello should not be parsed as ClientHello");
 
-    // 3. Process Application Data - should return Ok(None), not error
+    // 3. Process Application Data
     reader.reset();
 
     let app_data_record = create_tls_application_data_record();
     let result3 = reader.add_bytes(&app_data_record);
-    assert!(result3.is_ok(), "Application Data should not cause an error");
-    if let Ok(value) = result3 {
-        assert!(value.is_none(), "Application Data should return None (not a handshake)");
-    }
+    assert!(matches!(result3, Err(HuginnNetTlsError::NotClientHello)), "{result3:?}");
     assert!(!reader.signature_parsed(), "Application Data should not be parsed");
 
     // 4. Process another ClientHello - should succeed after reset
@@ -848,14 +840,25 @@ fn test_sequence_client_hello_then_server_hello() {
 
     // Second packet: ServerHello (simulating server response)
     // After ClientHello is parsed, reader is reset or flow is removed
-    // If a new reader is created for subsequent packets, ServerHello should return None
+    // If a new reader is created for subsequent packets, ServerHello is not one
     reader.reset();
 
     let server_hello = create_tls_server_hello_record();
     let result2 = reader.add_bytes(&server_hello);
-    assert!(result2.is_ok(), "ServerHello should not cause an error");
-    if let Ok(value) = result2 {
-        assert!(value.is_none(), "ServerHello should return None (not a ClientHello)");
-    }
+    assert!(matches!(result2, Err(HuginnNetTlsError::NotClientHello)), "{result2:?}");
     assert!(!reader.signature_parsed(), "ServerHello should not be parsed as ClientHello");
+}
+
+#[test]
+fn test_a_client_hello_cut_anywhere_is_incomplete() {
+    let handshake = create_client_hello_handshake((0x03, 0x03), &[0x1301], None);
+    let record = create_tls_client_hello_record((0x03, 0x03), &handshake);
+    assert!(parse_tls_client_hello(&record).is_ok());
+    for cut in 0..record.len() {
+        let result = parse_tls_client_hello(&record[..cut]);
+        assert!(
+            matches!(result, Err(HuginnNetTlsError::IncompleteClientHello)),
+            "cut at {cut}: {result:?}"
+        );
+    }
 }

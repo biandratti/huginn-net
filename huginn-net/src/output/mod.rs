@@ -55,11 +55,12 @@ pub struct FingerprintResult {
     #[cfg(feature = "tcp-uptime")]
     pub tcp_server_uptime: Option<UptimeOutput>,
 
-    /// Information derived from HTTP request headers.
+    /// The HTTP requests that end in the packet: at most one, unless
+    /// [every request is read](crate::HuginnNet::with_all_http_requests).
     ///
     /// Present only when the `http-p0f-request` feature is enabled.
     #[cfg(feature = "http-p0f-request")]
-    pub http_request: Option<HttpRequestOutput>,
+    pub http_requests: Vec<HttpRequestOutput>,
 
     /// Information derived from HTTP response headers.
     ///
@@ -89,7 +90,7 @@ impl FingerprintResult {
             #[cfg(feature = "tcp-uptime")]
             self.tcp_server_uptime.is_none(),
             #[cfg(feature = "http-p0f-request")]
-            self.http_request.is_none(),
+            self.http_requests.is_empty(),
             #[cfg(feature = "http-p0f-response")]
             self.http_response.is_none(),
             self.tls_client.is_none(),

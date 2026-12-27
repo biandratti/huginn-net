@@ -1,0 +1,227 @@
+//! The requests that a client sends over one connection.
+
+use super::flow::{HttpProcessors, MAX_BUFFERED_BYTES, may_start_request};
+use crate::error::HuginnNetHttpError;
+use crate::http::common::Parsed;
+use crate::http::observable::ObservableHttpRequest;
+use crate::http1::body::Body;
+use crate::http2::HTTP2_CONNECTION_PREFACE;
+use crate::http2::requests::Http2Requests;
+use crate::shared::reassembly::StreamHead;
+
+/// What comes next in the data of the client.
+enum Next {
+    /// A request. `is_http` if data that is not one would be broken, and not another protocol.
+    Request { is_http: bool },
+    /// A part of the body of an HTTP/1 request, and `is_http` for what follows the body.
+    Body(Body, bool),
+    /// A frame of HTTP/2.
+    Frame(Box<Http2Requests>),
+}
+
+/// What reading the next part gave.
+enum Progress {
+    /// This many bytes are done.
+    Read(usize),
+    /// The part has not arrived.
+    Wait,
+    /// Nothing else is read.
+    End,
+}
+
+/// Reads the first request, or every one.
+pub(super) struct RequestReader {
+    stream: StreamHead,
+    next: Next,
+    all: bool,
+    /// Why the reading ended, until it is reported.
+    error: Option<HuginnNetHttpError>,
+}
+
+impl RequestReader {
+    pub(super) fn new(stream: StreamHead, all: bool) -> Self {
+        Self { stream, next: Next::Request { is_http: false }, all, error: None }
+    }
+
+    /// Whether there is nothing else to read or report.
+    pub(super) fn is_done(&self) -> bool {
+        self.stream.is_done() && self.error.is_none()
+    }
+
+    pub(super) fn close(&mut self) {
+        self.stream.close();
+    }
+
+    /// Reads again from `sequence`, once done.
+    pub(super) fn restart(&mut self, sequence: u32) {
+        if self.is_done() && self.stream.restart(sequence) {
+            self.next = Next::Request { is_http: false };
+        }
+    }
+
+    /// The requests that end in this segment.
+    ///
+    /// # Errors
+    /// If a request is broken. After requests that are not, the next call has the error.
+    pub(super) fn feed(
+        &mut self,
+        sequence: u32,
+        payload: &[u8],
+        processors: &HttpProcessors,
+    ) -> Result<Vec<ObservableHttpRequest>, HuginnNetHttpError> {
+        let mut requests = Vec::new();
+        // The first request can still be complete without this segment.
+        let is_lost =
+            self.all && !payload.is_empty() && self.stream.is_too_far(sequence, MAX_BUFFERED_BYTES);
+        if self.stream.push(sequence, payload, MAX_BUFFERED_BYTES) {
+            if let Err(error) = self.read(processors, &mut requests) {
+                self.error = Some(error);
+                self.close();
+            }
+        }
+        let read = self.stream.head().len().saturating_add(self.open_block());
+        let is_full = read > MAX_BUFFERED_BYTES || self.stream.held() > MAX_BUFFERED_BYTES;
+        if !self.stream.is_done() && (is_lost || is_full) {
+            if self.is_http(processors) {
+                let error = if read > MAX_BUFFERED_BYTES {
+                    "HTTP head too large"
+                } else {
+                    "Part of an HTTP request is missing"
+                };
+                self.error = Some(HuginnNetHttpError::Parse(error.to_string()));
+            }
+            self.close();
+        }
+        if requests.is_empty() {
+            self.error.take().map_or(Ok(requests), Err)
+        } else {
+            Ok(requests)
+        }
+    }
+
+    /// Bytes of an HTTP/2 header block that has not ended.
+    fn open_block(&self) -> usize {
+        match &self.next {
+            Next::Frame(http2) => http2.held(),
+            Next::Request { .. } | Next::Body(..) => 0,
+        }
+    }
+
+    /// Whether the data is HTTP, for certain.
+    fn is_http(&self, processors: &HttpProcessors) -> bool {
+        match self.next {
+            Next::Request { is_http } => is_http || processors.is_request(self.stream.head()),
+            Next::Body(..) | Next::Frame(_) => true,
+        }
+    }
+
+    /// Reads the data that has arrived.
+    fn read(
+        &mut self,
+        processors: &HttpProcessors,
+        requests: &mut Vec<ObservableHttpRequest>,
+    ) -> Result<(), HuginnNetHttpError> {
+        loop {
+            let arrived = self.stream.head().len();
+            let mut done = 0;
+            let progress = self.read_parts(&mut done, processors, requests);
+            self.stream.consume(done);
+            if matches!(progress?, Progress::End) {
+                self.close();
+            }
+            // After a body that goes past a gap, what was held may be next.
+            if done <= arrived || self.stream.head().is_empty() {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Reads parts until one has not arrived, or nothing else is read. `done` has the bytes read.
+    fn read_parts(
+        &mut self,
+        done: &mut usize,
+        processors: &HttpProcessors,
+        requests: &mut Vec<ObservableHttpRequest>,
+    ) -> Result<Progress, HuginnNetHttpError> {
+        loop {
+            let data = self.stream.head().get(*done..).unwrap_or_default();
+            let progress = match &mut self.next {
+                &mut Next::Request { is_http } => {
+                    self.read_start(*done, is_http, processors, requests)?
+                }
+                &mut Next::Body(body, is_http) => {
+                    match body.read(data).map_err(HuginnNetHttpError::Parse)? {
+                        Some((size, next)) => {
+                            self.next = match next {
+                                Some(body) => Next::Body(body, is_http),
+                                None => Next::Request { is_http },
+                            };
+                            Progress::Read(size)
+                        }
+                        None => Progress::Wait,
+                    }
+                }
+                Next::Frame(http2) => match processors.http2.read_request(http2, data)? {
+                    Parsed::Complete((_, Some(request))) if !self.all => {
+                        requests.push(request);
+                        Progress::End
+                    }
+                    Parsed::Complete((size, request)) => {
+                        requests.extend(request);
+                        Progress::Read(size)
+                    }
+                    Parsed::Incomplete => Progress::Wait,
+                },
+            };
+            match progress {
+                Progress::Read(size) => *done = done.saturating_add(size),
+                Progress::Wait | Progress::End => return Ok(progress),
+            }
+        }
+    }
+
+    /// Reads the head of an HTTP/1 request, or the preface of HTTP/2.
+    fn read_start(
+        &mut self,
+        done: usize,
+        is_http: bool,
+        processors: &HttpProcessors,
+        requests: &mut Vec<ObservableHttpRequest>,
+    ) -> Result<Progress, HuginnNetHttpError> {
+        let data = self.stream.head().get(done..).unwrap_or_default();
+        // Some clients send an empty line after a body (RFC 9112, 2.2).
+        if is_http && data.starts_with(b"\r\n") {
+            return Ok(Progress::Read(2));
+        }
+        if data.starts_with(HTTP2_CONNECTION_PREFACE) {
+            self.next = Next::Frame(Box::new(Http2Requests::new()));
+            return Ok(Progress::Read(HTTP2_CONNECTION_PREFACE.len()));
+        }
+        if !processors.http1.can_process_request(data) {
+            return if may_start_request(data) || (is_http && data == b"\r") {
+                Ok(Progress::Wait)
+            } else if is_http {
+                Err(HuginnNetHttpError::Parse("Not a request after the last one".to_string()))
+            } else {
+                Ok(Progress::End)
+            };
+        }
+        let Parsed::Complete((request, size)) = processors.http1.read_request(data)? else {
+            return Ok(Progress::Wait);
+        };
+        if !self.all {
+            requests.push(request);
+            return Ok(Progress::End);
+        }
+        let body = Body::of(&request);
+        // Another protocol may follow (RFC 9110, 7.8 and 9.3.6).
+        let may_switch = request.method.as_deref() == Some("CONNECT")
+            || request
+                .headers
+                .iter()
+                .any(|header| header.name.eq_ignore_ascii_case("upgrade"));
+        requests.push(request);
+        self.next = Next::Body(body.map_err(HuginnNetHttpError::Parse)?, !may_switch);
+        Ok(Progress::Read(size))
+    }
+}

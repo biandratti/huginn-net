@@ -1,9 +1,14 @@
+/// Headers, cookies, and the parts of a signature that both versions share.
 pub mod common;
+/// The language of `Accept-Language`.
 pub mod languages;
+/// What is observed of a request or response.
 pub mod observable;
 pub mod ua_os;
 
-pub use common::{HeaderSource, HttpCookie, HttpHeader, MatchedSignatureNotes, build_params};
+pub use common::{
+    HeaderSource, HttpCookie, HttpHeader, MatchedSignatureNotes, Parsed, build_params,
+};
 pub use languages::get_highest_quality_language;
 pub use observable::*;
 pub use ua_os::{
@@ -11,6 +16,7 @@ pub use ua_os::{
     check_ua_os_agreement,
 };
 
+/// An HTTP version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Version {
     /// HTTP/1.0
@@ -43,26 +49,33 @@ impl core::fmt::Display for Version {
 /// if absent".
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
+    /// Whether the header can be missing: written with a `?`.
     pub optional: bool,
+    /// Its name.
     pub name: String,
+    /// Its value, if the signature has it.
     pub value: Option<String>,
 }
 
 impl Header {
+    /// A header without a value.
     pub fn new<S: AsRef<str>>(name: S) -> Self {
         Header { optional: false, name: name.as_ref().to_owned(), value: None }
     }
 
+    /// Adds a value.
     pub fn with_value<S: AsRef<str>>(mut self, value: S) -> Self {
         self.value = Some(value.as_ref().to_owned());
         self
     }
 
+    /// Adds a value, if there is one.
     pub fn with_optional_value<S: AsRef<str>>(mut self, value: Option<S>) -> Self {
         self.value = value.map(|v| v.as_ref().to_owned());
         self
     }
 
+    /// Marks it as optional.
     pub fn optional(mut self) -> Self {
         self.optional = true;
         self

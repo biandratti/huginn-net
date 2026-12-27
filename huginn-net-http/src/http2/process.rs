@@ -1,8 +1,10 @@
 #[cfg(feature = "p0f-response")]
 use super::frames::Http2FrameType;
 use super::parser as http2_parser;
+#[cfg(feature = "p0f-request")]
+use super::requests::Http2Requests;
 use crate::error::HuginnNetHttpError;
-use crate::http::common as http_common;
+use crate::http::common::{self as http_common, Parsed};
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 
@@ -20,6 +22,7 @@ impl Default for Http2Processor {
 }
 
 impl Http2Processor {
+    /// A processor with the default parser.
     pub fn new() -> Self {
         Self { parser: http2_parser::Http2Parser::new() }
     }
@@ -44,21 +47,38 @@ impl Http2Processor {
         })
     }
 
+    /// The first request of a connection, from its preface.
     pub fn process_request(
         &self,
         data: &[u8],
-    ) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
+    ) -> Result<Parsed<ObservableHttpRequest>, HuginnNetHttpError> {
         parse_http2_request(data, &self.parser)
     }
 
+    /// Reads the next frame of a connection. Returns its size, and the request if it ends one.
+    #[cfg(feature = "p0f-request")]
+    pub(crate) fn read_request(
+        &self,
+        requests: &mut Http2Requests,
+        data: &[u8],
+    ) -> Result<Parsed<(usize, Option<ObservableHttpRequest>)>, HuginnNetHttpError> {
+        http_common::observe(requests.read(&self.parser, data), HTTP2_REQUEST, |(size, request)| {
+            (size, request.map(convert_http2_request_to_observable))
+        })
+    }
+
+    /// The first final response of a connection.
     pub fn process_response(
         &self,
         data: &[u8],
-    ) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
+    ) -> Result<Parsed<ObservableHttpResponse>, HuginnNetHttpError> {
         parse_http2_response(data, &self.parser)
     }
 }
 
+const HTTP2_REQUEST: &str = "HTTP/2 request";
+
+/// What is observed of a parsed request.
 pub fn convert_http2_request_to_observable(
     req: http2_parser::Http2Request,
 ) -> ObservableHttpRequest {
@@ -91,6 +111,7 @@ pub fn convert_http2_request_to_observable(
     }
 }
 
+/// What is observed of a parsed response.
 pub fn convert_http2_response_to_observable(
     res: http2_parser::Http2Response,
 ) -> ObservableHttpResponse {
@@ -111,10 +132,10 @@ pub fn convert_http2_response_to_observable(
 pub fn parse_http2_request(
     data: &[u8],
     parser: &http2_parser::Http2Parser,
-) -> Result<Option<ObservableHttpRequest>, HuginnNetHttpError> {
+) -> Result<Parsed<ObservableHttpRequest>, HuginnNetHttpError> {
     http_common::observe(
         parser.parse_request(data),
-        "HTTP/2 request",
+        HTTP2_REQUEST,
         convert_http2_request_to_observable,
     )
 }
@@ -122,7 +143,7 @@ pub fn parse_http2_request(
 fn parse_http2_response(
     data: &[u8],
     parser: &http2_parser::Http2Parser,
-) -> Result<Option<ObservableHttpResponse>, HuginnNetHttpError> {
+) -> Result<Parsed<ObservableHttpResponse>, HuginnNetHttpError> {
     http_common::observe(
         parser.parse_response(data),
         "HTTP/2 response",

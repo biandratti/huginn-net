@@ -1,3 +1,4 @@
+use huginn_net_http::Parsed;
 use huginn_net_http::http;
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 use huginn_net_http::http2_process::{
@@ -191,11 +192,11 @@ fn test_parse_http2_request_error_handling() {
     let result = processor.process_request(invalid_data);
     assert!(result.is_err());
 
-    // Valid preface but no frames should return Ok(None)
+    // Valid preface but no frames should return Ok(Parsed::Incomplete)
     let result = processor.process_request(HTTP2_CONNECTION_PREFACE);
     match result {
-        Ok(None) => {} // Expected
-        Ok(Some(_)) => panic!("Should return None for preface without frames"),
+        Ok(Parsed::Incomplete) => {} // Expected
+        Ok(Parsed::Complete(_)) => panic!("Should return None for preface without frames"),
         Err(e) => panic!("Should not error for valid preface: {e:?}"),
     }
 }
@@ -204,11 +205,11 @@ fn test_parse_http2_request_error_handling() {
 fn test_parse_http2_response_error_handling() {
     let processor = Http2Processor::new();
 
-    // Empty data should return Ok(None)
+    // Empty data should return Ok(Parsed::Incomplete)
     let result = processor.process_response(&[]);
     match result {
-        Ok(None) => {} // Expected
-        Ok(Some(_)) => panic!("Should return None for empty data"),
+        Ok(Parsed::Incomplete) => {} // Expected
+        Ok(Parsed::Complete(_)) => panic!("Should return None for empty data"),
         Err(e) => panic!("Should not error for empty data: {e:?}"),
     }
 
@@ -217,9 +218,9 @@ fn test_parse_http2_response_error_handling() {
     let result = processor.process_response(&invalid_frame);
     // Should handle gracefully (either error or None)
     match result {
-        Ok(None) => {} // Acceptable
-        Err(_) => {}   // Also acceptable
-        Ok(Some(_)) => panic!("Should not return valid response for invalid frame"),
+        Ok(Parsed::Incomplete) => {} // Acceptable
+        Err(_) => {}                 // Also acceptable
+        Ok(Parsed::Complete(_)) => panic!("Should not return valid response for invalid frame"),
     }
 }
 
@@ -319,7 +320,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     // user-agent is in the signature without its value.
     let curl = match parse_http2_request(&client_stream("http2-curl-8.5.pcap"), &Http2Parser::new())
     {
-        Ok(Some(req)) => req.matching,
+        Ok(Parsed::Complete(req)) => req.matching,
         other => panic!("{other:?}"),
     };
     let Some(ua) = curl.horder.iter().find(|h| h.name == "user-agent") else {
@@ -335,7 +336,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     block.extend_from_slice(b"test");
     let observation =
         match parse_http2_request(&connection_with_headers(&block), &Http2Parser::new()) {
-            Ok(Some(req)) => req.matching,
+            Ok(Parsed::Complete(req)) => req.matching,
             other => panic!("{other:?}"),
         };
     let Some(cache_control) = observation

@@ -50,7 +50,35 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **The first request and the first response.** Later ones on the same connection (keep-alive, HTTP/2 streams) are not reported.
 - **Only if the capture sees the client's SYN.** It tells the client from the server and where the data starts, so connections already open when the capture starts are not read.
 
-This applies to `HuginnNetHttp` and to HTTP in `huginn-net`. If you reassemble the data yourself, `Http1Processor` parses any message, passed from its start.
+To read **every request**, for example behind a proxy, where one connection carries several users:
+
+```rust
+let analyzer = HuginnNetHttp::new(1000)?.with_all_requests();
+```
+
+| With every request | HTTP/1 | HTTP/2 |
+|--------------------|--------|--------|
+| Connection already open when the capture starts, or idle for more than 60 s | read from its next request | not read |
+| Packet missing in the capture | an error, and read again from a later request | an error, and not read again |
+
+Bodies are skipped, not stored. Of the responses, only the first is read.
+
+This applies to `HuginnNetHttp` and to HTTP in `huginn-net` (`with_all_http_requests`).
+
+### Only the parser
+
+If you reassemble the data yourself, pass each message from its start:
+
+```rust
+use huginn_net_http::{HttpProcessors, HuginnNetHttpError, Parsed};
+
+match HttpProcessors::new().parse_request(&data) {
+    Ok(Parsed::Complete(request)) => println!("{:?}", request.user_agent),
+    Ok(Parsed::Incomplete) => println!("read more and call again"),
+    Err(HuginnNetHttpError::NotHttp) => println!("not HTTP"),
+    Err(e) => println!("broken: {e}"),
+}
+```
 
 ### What works on HTTPS
 
@@ -214,7 +242,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // });
 
     for result in receiver {
-        if let Some(http_request) = result.http_request { println!("{http_request}"); }
+        for http_request in result.http_requests { println!("{http_request}"); }
         if let Some(http_response) = result.http_response { println!("{http_response}"); }
     }
 
@@ -246,7 +274,7 @@ fn main() -> Result<(), HuginnNetHttpError> {
     });
 
     for result in receiver {
-        if let Some(http_request) = result.http_request { println!("{http_request}"); }
+        for http_request in result.http_requests { println!("{http_request}"); }
         if let Some(http_response) = result.http_response { println!("{http_response}"); }
     }
 

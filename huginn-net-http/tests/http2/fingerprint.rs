@@ -173,7 +173,12 @@ fn test_second_preface_is_never_skipped() {
     for at in 0..data.len() {
         let (first, second) = data.split_at(at);
         let mut extractor = Http2FingerprintExtractor::new();
-        assert_eq!(feed(&mut extractor, &[first, second]), None, "split at {at}");
+        // Read as a frame, it is too large.
+        let result = match extractor.add_bytes(first) {
+            Ok(None) => extractor.add_bytes(second),
+            result => result,
+        };
+        assert!(matches!(result, Err(HuginnNetHttpError::MalformedFrame(_))), "{at}: {result:?}");
     }
 }
 
@@ -366,4 +371,14 @@ fn test_capture_limit_is_configurable_and_kept_by_reset() {
 
     let mut extractor = Http2FingerprintExtractor::with_max_captured_bytes(data.len());
     assert_eq!(feed(&mut extractor, &[&data]).as_deref(), Some(CONNECTION_START_FINGERPRINT));
+}
+
+#[test]
+fn test_a_frame_too_large_is_an_error_at_once() {
+    // The header of a HEADERS frame of 2^14 + 1 bytes: more than a client may send (RFC 9113, 4.2).
+    let too_large = [0x00, 0x40, 0x01, HEADERS, END_HEADERS, 0x00, 0x00, 0x00, 0x01];
+    let mut extractor = Http2FingerprintExtractor::new();
+    assert!(matches!(extractor.add_bytes(&settings_frame(&[(3, 100)])), Ok(None)));
+    let result = extractor.add_bytes(&too_large);
+    assert!(matches!(result, Err(HuginnNetHttpError::MalformedFrame(_))), "{result:?}");
 }

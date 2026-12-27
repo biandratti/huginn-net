@@ -275,6 +275,7 @@ fn test_no_settings_frame_returns_error() {
     let no_settings_frames = vec![
         Http2Frame::new(0x8, 0x0, 0, vec![0x00, 0xEE, 0xFF, 0x01]),
         Http2Frame::new(0x2, 0x0, 3, vec![0x00, 0x00, 0x00, 0x00, 0xC8]),
+        Http2Frame::new(0x1, 0x5, 1, vec![0x82, 0x86, 0x84]),
     ];
 
     let result = extract_akamai_fingerprint(&no_settings_frames);

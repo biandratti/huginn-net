@@ -38,6 +38,13 @@ impl<K: Eq + Hash + Clone, C> Connections<K, C> {
         evicted
     }
 
+    /// Counts the age of a connection from now.
+    pub fn renew(&mut self, key: &K) {
+        if let Some(connection) = self.cache.remove(key) {
+            self.cache.insert(key.clone(), connection, self.max_age);
+        }
+    }
+
     /// Removes a connection.
     pub fn remove(&mut self, key: &K) -> Option<C> {
         self.cache.remove(key)

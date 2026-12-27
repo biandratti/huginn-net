@@ -121,10 +121,10 @@ pub(super) fn has_tls_version(header: &TlsRecordHeader) -> bool {
 /// # Returns
 /// - `Ok(Signature)` if ClientHello was found and parsed successfully
 /// - `Err(HuginnNetTlsError::NotClientHello)` if TLS record is valid but not a ClientHello
+/// - `Err(HuginnNetTlsError::IncompleteClientHello)` if its end has not arrived
 /// - `Err(HuginnNetTlsError)` if something that the fingerprint needs cannot be read
 pub fn parse_tls_client_hello(data: &[u8]) -> Result<Signature, HuginnNetTlsError> {
-    read_client_hello(data)?
-        .ok_or_else(|| HuginnNetTlsError::Parse("incomplete ClientHello".to_string()))
+    read_client_hello(data)?.ok_or(HuginnNetTlsError::IncompleteClientHello)
 }
 
 /// Reads the ClientHello that `data` starts with. `None` if its end is still to come.
@@ -199,20 +199,21 @@ fn broken(what: &str, error: nom::Err<nom::error::Error<&[u8]>>) -> HuginnNetTls
 
 /// Parse TLS ClientHello and extract JA4 fingerprint string directly
 ///
+/// # Errors
+/// The ones of [`parse_tls_client_hello`].
+///
 /// # Example
 /// ```no_run
 /// use huginn_net_tls::parse_tls_client_hello_ja4;
 ///
 /// let client_hello_bytes = b"\x16\x03\x01\x00\x4a...";
-/// if let Some(ja4) = parse_tls_client_hello_ja4(client_hello_bytes) {
-///     println!("JA4 fingerprint: {}", ja4);
+/// match parse_tls_client_hello_ja4(client_hello_bytes) {
+///     Ok(ja4) => println!("JA4 fingerprint: {ja4}"),
+///     Err(e) => eprintln!("No fingerprint: {e}"),
 /// }
 /// ```
-#[must_use]
-pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Option<String> {
-    parse_tls_client_hello(data)
-        .ok()
-        .map(|sig| sig.generate_ja4().full.value().to_string())
+pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Result<String, HuginnNetTlsError> {
+    parse_tls_client_hello(data).map(|sig| sig.generate_ja4().full.value().to_string())
 }
 
 /// Reads what the fingerprint needs from a ClientHello.

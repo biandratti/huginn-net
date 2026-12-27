@@ -1,3 +1,4 @@
+/// From the frames or bytes of a connection to the fingerprint.
 pub mod extractor;
 pub use extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
 
@@ -7,13 +8,21 @@ use std::fmt;
 /// registered name is `SETTINGS_NO_RFC7540_PRIORITIES`, hence the variant name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingId {
+    /// `SETTINGS_HEADER_TABLE_SIZE` (1).
     HeaderTableSize,
+    /// `SETTINGS_ENABLE_PUSH` (2).
     EnablePush,
+    /// `SETTINGS_MAX_CONCURRENT_STREAMS` (3).
     MaxConcurrentStreams,
+    /// `SETTINGS_INITIAL_WINDOW_SIZE` (4).
     InitialWindowSize,
+    /// `SETTINGS_MAX_FRAME_SIZE` (5).
     MaxFrameSize,
+    /// `SETTINGS_MAX_HEADER_LIST_SIZE` (6).
     MaxHeaderListSize,
+    /// `SETTINGS_NO_RFC7540_PRIORITIES` (9, RFC 9218).
     NoRfc7540Priorities,
+    /// Any other one.
     Unknown(u16),
 }
 
@@ -67,7 +76,9 @@ impl SettingId {
 /// HTTP/2 Setting parameter (ID and value)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingParameter {
+    /// Which setting.
     pub id: SettingId,
+    /// Its value.
     pub value: u32,
 }
 
@@ -82,10 +93,14 @@ impl fmt::Display for SettingParameter {
 /// Weight in HTTP/2 spec is 0-255, but represents 1-256 (add 1 to value)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Http2Priority {
+    /// Stream that the priority is for.
     pub stream_id: u32,
+    /// Whether it is the only stream that depends on `depends_on`.
     pub exclusive: bool,
+    /// Stream it depends on. 0 is the root.
     pub depends_on: u32,
-    pub weight: u8, // 0-255 in frame, represents 1-256
+    /// Its weight as sent: 0 to 255, for 1 to 256.
+    pub weight: u8,
 }
 
 impl fmt::Display for Http2Priority {
@@ -109,11 +124,17 @@ impl fmt::Display for Http2Priority {
 /// - curl (no PRIORITY flag): `:method`, `:scheme`, `:authority`, `:path` → `m,s,a,p`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PseudoHeader {
+    /// `:method`.
     Method,
+    /// `:path`.
     Path,
+    /// `:authority`.
     Authority,
+    /// `:scheme`.
     Scheme,
+    /// `:status`, of a response.
     Status,
+    /// Any other one, with its colon.
     Unknown(String),
 }
 

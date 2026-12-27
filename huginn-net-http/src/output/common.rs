@@ -1,14 +1,18 @@
 use std::fmt;
 use std::fmt::Formatter;
 
+/// One side of a connection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct IpPort {
+    /// Its address.
     pub ip: std::net::IpAddr,
+    /// Its TCP port.
     pub port: u16,
 }
 
 impl IpPort {
+    /// The side with this address and port.
     pub fn new(ip: std::net::IpAddr, port: u16) -> Self {
         Self { ip, port }
     }
@@ -21,7 +25,9 @@ impl IpPort {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub enum OsKind {
+    /// A concrete product.
     Specified,
+    /// A catch-all entry.
     Generic,
 }
 
@@ -64,8 +70,11 @@ impl MatchRank {
 /// - `Disabled` matching was disabled (no matcher plugged in).
 #[derive(Clone, Debug)]
 pub enum MatchQuality {
+    /// A signature matched.
     Matched(MatchRank),
+    /// No signature matched.
     NotMatched,
+    /// There is no matcher.
     Disabled,
 }
 
@@ -94,9 +103,13 @@ impl serde::Serialize for MatchQuality {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct Browser {
+    /// Its name, such as `Firefox`.
     pub name: String,
+    /// The OS it belongs to. `None` for an application that runs on several.
     pub family: Option<String>,
+    /// Its version or variant.
     pub variant: Option<String>,
+    /// Whether the signature names a concrete product.
     pub kind: OsKind,
 }
 
@@ -104,8 +117,12 @@ pub struct Browser {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct WebServer {
+    /// Its name, such as `Apache`.
     pub name: String,
+    /// The OS it belongs to. `None` for an application that runs on several.
     pub family: Option<String>,
+    /// Its version or variant.
     pub variant: Option<String>,
+    /// Whether the signature names a concrete product.
     pub kind: OsKind,
 }

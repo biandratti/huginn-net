@@ -1,6 +1,9 @@
+/// What requests and responses share.
 pub mod common;
+/// Requests.
 #[cfg(feature = "p0f-request")]
 pub mod request;
+/// Responses.
 #[cfg(feature = "p0f-response")]
 pub mod response;
 
@@ -26,7 +29,7 @@ pub use response::*;
 /// `HuginnNetHttp::analyze_*`.
 ///
 /// Field availability depends on the enabled HTTP features:
-/// - [`Self::http_request`] requires the `p0f-request` feature.
+/// - [`Self::http_requests`] requires the `p0f-request` feature.
 /// - [`Self::http_response`] requires the `p0f-response` feature.
 ///
 /// Use [`Self::empty`] to construct a fallback value that is valid under any
@@ -34,30 +37,33 @@ pub use response::*;
 #[derive(Debug)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct HttpAnalysisResult {
-    /// Information derived from HTTP request packets.
+    /// The requests that end in the packet: at most one, unless
+    /// [every request is read](crate::HuginnNetHttp::with_all_requests).
     #[cfg(feature = "p0f-request")]
-    pub http_request: Option<HttpRequestOutput>,
+    pub http_requests: Vec<HttpRequestOutput>,
     /// Information derived from HTTP response packets.
     #[cfg(feature = "p0f-response")]
     pub http_response: Option<HttpResponseOutput>,
 }
 
 impl HttpAnalysisResult {
+    /// A result with nothing.
     #[must_use]
     pub const fn empty() -> Self {
         Self {
             #[cfg(feature = "p0f-request")]
-            http_request: None,
+            http_requests: Vec::new(),
             #[cfg(feature = "p0f-response")]
             http_response: None,
         }
     }
 
+    /// Whether it has nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         [
             #[cfg(feature = "p0f-request")]
-            self.http_request.is_none(),
+            self.http_requests.is_empty(),
             #[cfg(feature = "p0f-response")]
             self.http_response.is_none(),
         ]

@@ -1,17 +1,24 @@
 use super::HttpParams;
 
+/// Where a header was read from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeaderSource {
+    /// A header line of HTTP/1.
     Http1Line,
+    /// A pseudo-header of HTTP/2, such as `:method`.
     Http2PseudoHeader,
+    /// A header of HTTP/2.
     Http2Header,
+    /// A header of HTTP/3.
     Http3Header,
 }
 
 /// Represents an HTTP header with metadata
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpHeader {
+    /// Its name, as sent.
     pub name: String,
+    /// Its value, as sent. `None` if it is empty in HTTP/2.
     pub value: Option<String>,
     /// Position in the original header sequence (0-based)
     pub position: usize,
@@ -20,6 +27,7 @@ pub struct HttpHeader {
 }
 
 impl HttpHeader {
+    /// A header at the given position.
     pub fn new(name: &str, value: Option<&str>, position: usize, source: HeaderSource) -> Self {
         Self { name: name.to_string(), value: value.map(String::from), position, source }
     }
@@ -40,10 +48,31 @@ pub struct MalformedHeaderLine {
 /// Represents an HTTP cookie
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpCookie {
+    /// Its name.
     pub name: String,
+    /// Its value. `None` without a `=`.
     pub value: Option<String>,
     /// Position in the cookie header (0-based)
     pub position: usize,
+}
+
+/// What a parser found at the start of the data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parsed<T> {
+    /// All of it has arrived.
+    Complete(T),
+    /// Its end has not arrived: call again with more data.
+    Incomplete,
+}
+
+impl<T> Parsed<T> {
+    /// Applies `convert` to a complete one.
+    pub fn map<O>(self, convert: impl FnOnce(T) -> O) -> Parsed<O> {
+        match self {
+            Self::Complete(value) => Parsed::Complete(convert(value)),
+            Self::Incomplete => Parsed::Incomplete,
+        }
+    }
 }
 
 /// Whether another response follows this one (RFC 9110, 15.2). After a 101 the connection is no longer
@@ -102,7 +131,9 @@ pub fn build_params(software: &str, matched: Option<MatchedSignatureNotes>) -> H
 
 /// What the winning signature contributes to [`HttpParams`].
 pub struct MatchedSignatureNotes {
+    /// Whether its software contradicts the traffic.
     pub dishonest: bool,
+    /// Whether it is a generic one, not of a concrete product.
     pub generic: bool,
 }
 
@@ -156,10 +187,10 @@ pub fn extract_traffic_classification(value: Option<&str>) -> String {
 
 /// Turns a parser result into an observation, logging and wrapping parse errors.
 pub(crate) fn observe<T, O, E: std::fmt::Display>(
-    parsed: Result<Option<T>, E>,
+    parsed: Result<Parsed<T>, E>,
     what: &str,
     convert: impl FnOnce(T) -> O,
-) -> Result<Option<O>, crate::error::HuginnNetHttpError> {
+) -> Result<Parsed<O>, crate::error::HuginnNetHttpError> {
     parsed.map(|message| message.map(convert)).map_err(|e| {
         tracing::debug!("Failed to parse {what}: {e}");
         crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {e}"))

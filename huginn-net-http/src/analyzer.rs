@@ -31,7 +31,7 @@ use tracing::debug;
 ///     let (tx, rx) = mpsc::channel();
 ///     HuginnNetHttp::new(1000)?.analyze_file("capture.pcap", tx, None)?;
 ///     for result in rx {
-///         if let Some(req) = result.http_request { println!("{req}"); }
+///         for req in result.http_requests { println!("{req}"); }
 ///     }
 ///     Ok(())
 /// }
@@ -73,6 +73,8 @@ pub struct HuginnNetHttp {
     max_connections: NonZeroUsize,
     parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
+    #[cfg(feature = "p0f-request")]
+    all_requests: bool,
     shutdown_config: ShutdownConfig,
     counters: Arc<Counters>,
 }
@@ -94,6 +96,8 @@ impl HuginnNetHttp {
             max_connections,
             parallel: None,
             filter_config: None,
+            #[cfg(feature = "p0f-request")]
+            all_requests: false,
             shutdown_config: ShutdownConfig::default(),
             counters: Counters::for_processor::<HttpPacketProcessor>(None),
         })
@@ -141,6 +145,16 @@ impl HuginnNetHttp {
         self
     }
 
+    /// Reads every request of a connection, not only the first (builder pattern).
+    ///
+    /// Also of the connections already open when the capture starts, from their next HTTP/1 request.
+    #[cfg(feature = "p0f-request")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "p0f-request")))]
+    pub fn with_all_requests(mut self) -> Self {
+        self.all_requests = true;
+        self
+    }
+
     /// Handle on the analyzer's statistics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
@@ -154,12 +168,17 @@ impl HuginnNetHttp {
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
         let processor = || {
-            HttpPacketProcessor::new(
+            let processor = HttpPacketProcessor::new(
                 self.max_connections.get(),
                 self.matcher.as_ref().map(Arc::clone),
                 self.os_source.as_ref().map(Arc::clone),
                 self.filter_config.clone(),
-            )
+            );
+            #[cfg(feature = "p0f-request")]
+            if self.all_requests {
+                return processor.with_all_requests();
+            }
+            processor
         };
         pool::run(
             || {

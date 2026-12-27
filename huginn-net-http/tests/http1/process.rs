@@ -1,3 +1,4 @@
+use huginn_net_http::Parsed;
 use huginn_net_http::http;
 use huginn_net_http::http::Header;
 use huginn_net_http::http1_process::{parse_http1_request, parse_http1_response};
@@ -18,7 +19,7 @@ fn test_parse_http1_request() {
         \r\n";
     let parser = http1_parser::Http1Parser::new();
     match parse_http1_request(valid_request, &parser) {
-        Ok(Some(request)) => {
+        Ok(Parsed::Complete(request)) => {
             assert_eq!(request.lang, Some("English".to_string()));
             assert_eq!(request.user_agent, Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string()));
             assert_eq!(request.matching.version, http::Version::V11);
@@ -48,7 +49,7 @@ fn test_parse_http1_request() {
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
             );
         }
-        Ok(None) => panic!("Incomplete HTTP request"),
+        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP request"),
         Err(e) => panic!("Failed to parse HTTP request: {e}"),
     }
 }
@@ -65,7 +66,7 @@ fn test_parse_http1_response() {
 
     let parser = http1_parser::Http1Parser::new();
     match parse_http1_response(valid_response, &parser) {
-        Ok(Some(response)) => {
+        Ok(Parsed::Complete(response)) => {
             assert_eq!(response.matching.expsw, "Apache");
             assert_eq!(response.matching.version, http::Version::V11);
 
@@ -81,7 +82,7 @@ fn test_parse_http1_response() {
                 vec![Header::new("Keep-Alive"), Header::new("Accept-Ranges"), Header::new("Date")];
             assert_eq!(response.matching.habsent, expected_absent);
         }
-        Ok(None) => panic!("Incomplete HTTP response"),
+        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP response"),
         Err(e) => panic!("Failed to parse HTTP response: {e}"),
     }
 }
@@ -133,7 +134,7 @@ fn test_malformed_header_line_reaches_the_observation() {
     let data = b"GET / HTTP/1.1\r\nHost : example.com\r\nAccept: */*\r\n\r\n";
 
     let request = match parse_http1_request(data, &parser) {
-        Ok(Some(request)) => request,
+        Ok(Parsed::Complete(request)) => request,
         other => panic!("request must parse, got {other:?}"),
     };
     // The signature only has the valid header; the line httparse skipped is still visible.
@@ -148,7 +149,7 @@ fn test_cookie_and_referer_are_in_the_signature_at_their_place() {
     let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nReferer: https://example.org/\r\nAccept: */*\r\nCookie: session=abc123\r\n\r\n";
 
     let request = match parse_http1_request(data, &parser) {
-        Ok(Some(request)) => request,
+        Ok(Parsed::Complete(request)) => request,
         other => panic!("request must parse, got {other:?}"),
     };
     // Both are optional headers in p0f: the name with `?`, never the value.

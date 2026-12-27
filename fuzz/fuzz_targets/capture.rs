@@ -40,15 +40,17 @@ macro_rules! results {
     }};
 }
 
+fn analyzer(database: Option<&Database>) -> HuginnNet<'_> {
+    let config = AnalysisConfig { matcher_enabled: database.is_some(), ..Default::default() };
+    HuginnNet::new(database, MAX_CONNECTIONS, Some(config)).unwrap_or_else(|e| panic!("{e}"))
+}
+
 /// The result of each packet in `huginn-net`.
-fn unified(data: &[u8], database: Option<&Database>) -> Vec<FingerprintResult> {
+fn unified(data: &[u8], mut analyzer: HuginnNet<'_>) -> Vec<FingerprintResult> {
     let mut results = Vec::new();
     let Ok(mut file) = Capture::read(Cursor::new(data.to_vec())) else {
         return results;
     };
-    let config = AnalysisConfig { matcher_enabled: database.is_some(), ..Default::default() };
-    let mut analyzer =
-        HuginnNet::new(database, MAX_CONNECTIONS, Some(config)).unwrap_or_else(|e| panic!("{e}"));
     while let Ok(Next::Packet(frame)) = file.next_frame() {
         let packet =
             CapturedPacket { data: &frame.data, link: frame.link, received: frame.received };
@@ -64,22 +66,24 @@ fn print(result: &FingerprintResult) {
     let _ = result.tcp_server_mtu.as_ref().map(ToString::to_string);
     let _ = result.tcp_client_uptime.as_ref().map(ToString::to_string);
     let _ = result.tcp_server_uptime.as_ref().map(ToString::to_string);
-    let _ = result.http_request.as_ref().map(ToString::to_string);
+    let _ = result.http_requests.first().map(ToString::to_string);
     let _ = result.http_response.as_ref().map(ToString::to_string);
     let _ = result.tls_client.as_ref().map(ToString::to_string);
 }
 
 fuzz_target!(|data: &[u8]| {
-    unified(data, Some(&DATABASE)).iter().for_each(print);
+    unified(data, analyzer(Some(&DATABASE)))
+        .iter()
+        .for_each(print);
 
     // The three crates give the same as `huginn-net`.
     let tcp = TcpPacketProcessor::new(MAX_CONNECTIONS, None, None);
-    let http = HttpPacketProcessor::new(MAX_CONNECTIONS, None, None, None);
+    let http = HttpPacketProcessor::new(MAX_CONNECTIONS, None, None, None).with_all_requests();
     let tls = TlsPacketProcessor::new(MAX_CONNECTIONS, None, Arc::from([]));
     let tcp = results!(huginn_net_tcp, data, tcp);
     let http = results!(huginn_net_http, data, http);
     let tls = results!(huginn_net_tls, data, tls);
-    let unified = unified(data, None);
+    let unified = unified(data, analyzer(None).with_all_http_requests());
     assert_eq!([tcp.len(), http.len(), tls.len()], [unified.len(); 3]);
     for (((tcp, http), tls_client), unified) in tcp.into_iter().zip(http).zip(tls).zip(unified) {
         let mut separate = FingerprintResult { tls_client, ..Default::default() };
@@ -92,7 +96,7 @@ fuzz_target!(|data: &[u8]| {
             separate.tcp_server_uptime = tcp.server_uptime;
         }
         if let Some(http) = http {
-            separate.http_request = http.http_request;
+            separate.http_requests = http.http_requests;
             separate.http_response = http.http_response;
         }
         assert_eq!(format!("{unified:?}"), format!("{separate:?}"));

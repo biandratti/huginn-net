@@ -1,5 +1,6 @@
 use huginn_net_db::HttpDatabase;
 use huginn_net_db::db_matching_trait::FingerprintDb;
+use huginn_net_http::Parsed;
 use huginn_net_http::http1_parser::Http1Parser;
 use huginn_net_http::http1_process::parse_http1_request;
 
@@ -10,7 +11,7 @@ fn matched_label(request: &str) -> Option<(String, Option<String>)> {
         Err(e) => panic!("Failed to create default database: {e}"),
     };
     let observed = match parse_http1_request(request.as_bytes(), &Http1Parser::new()) {
-        Ok(Some(observed)) => observed,
+        Ok(Parsed::Complete(observed)) => observed,
         other => panic!("request must parse, got {other:?}"),
     };
     db.http_request

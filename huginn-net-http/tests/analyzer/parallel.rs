@@ -87,7 +87,10 @@ fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
 
 /// Number of results with a request and with a response.
 fn count(results: &[HttpAnalysisResult]) -> (usize, usize) {
-    let requests = results.iter().filter(|r| r.http_request.is_some()).count();
+    let requests = results
+        .iter()
+        .filter(|r| !r.http_requests.is_empty())
+        .count();
     let responses = results.iter().filter(|r| r.http_response.is_some()).count();
     (requests, responses)
 }

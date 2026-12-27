@@ -43,28 +43,39 @@ pub struct HttpResponseObservation {
 /// raw signal fields useful to consumers (lang, UA, headers, cookies, …).
 #[derive(Debug, Clone)]
 pub struct ObservableHttpRequest {
+    /// The part that is matched with the signatures.
     pub matching: HttpRequestObservation,
+    /// The preferred language of `Accept-Language`.
     pub lang: Option<String>,
+    /// Value of the `User-Agent` header.
     pub user_agent: Option<String>,
     /// Every header of the request in wire order, `Cookie` and `Referer` included.
     pub headers: Vec<HttpHeader>,
+    /// Header lines of HTTP/1 that are not valid.
     pub malformed_lines: Vec<MalformedHeaderLine>,
     /// The cookies of every `Cookie` header, parsed. The headers themselves are in `headers`.
     pub cookies: Vec<HttpCookie>,
     /// Value of the `Referer` header, which is also in `headers`.
     pub referer: Option<String>,
+    /// The method, such as `GET`.
     pub method: Option<String>,
+    /// The target of the request, as sent: its path and query in most cases.
     pub uri: Option<String>,
     /// Value of `:authority`, the host of an HTTP/2 request (RFC 9113, 8.3.1). `None` in HTTP/1,
     /// where the host is the `Host` header in `headers`.
     pub authority: Option<String>,
 }
 
+/// What is observed of a response.
 #[derive(Debug, Clone)]
 pub struct ObservableHttpResponse {
+    /// The part that is matched with the signatures.
     pub matching: HttpResponseObservation,
+    /// Every header of the response in wire order.
     pub headers: Vec<HttpHeader>,
+    /// Header lines of HTTP/1 that are not valid.
     pub malformed_lines: Vec<MalformedHeaderLine>,
+    /// The status code, such as 200.
     pub status_code: Option<u16>,
 }
 
@@ -74,11 +85,16 @@ pub struct ObservableHttpResponse {
 /// `huginn-net-db` implements this trait for its own `http::Signature` and
 /// reuses the same shape, so observations and DB signatures print identically.
 pub trait HttpDisplayFormat {
+    /// The `version` field.
     fn get_version(&self) -> Version;
+    /// The `horder` field: the headers in order.
     fn get_horder(&self) -> &[Header];
+    /// The `habsent` field: the headers that are missing.
     fn get_habsent(&self) -> &[Header];
+    /// The `expsw` field: the software.
     fn get_expsw(&self) -> &str;
 
+    /// Writes the signature.
     fn format_http_display(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}:", self.get_version())?;
 

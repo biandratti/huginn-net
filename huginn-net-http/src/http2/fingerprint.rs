@@ -1,7 +1,7 @@
 use super::frames::{HTTP2_CONNECTION_PREFACE, Http2Frame, first_request_end};
 use super::parser::Http2Parser;
 use crate::akamai::AkamaiFingerprint;
-use crate::akamai::extractor::extract_akamai_fingerprint;
+use crate::akamai::extractor::{check_next_frame, extract_akamai_fingerprint};
 use crate::error::HuginnNetHttpError;
 
 /// HTTP/2 fingerprint extractor with incremental parsing support
@@ -97,7 +97,8 @@ impl Http2FingerprintExtractor {
     /// - `Ok(None)` if more data is needed, or the extractor has finished: the fingerprint was
     ///   already returned, or an earlier call returned an error
     /// - `Err(NoSettingsFrame)` if the first request arrived with no SETTINGS frame before it
-    /// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size
+    /// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size, or a
+    ///   frame is too large
     /// - `Err(MalformedPseudoHeaders)` if the HEADERS frame is present but its payload is
     ///   corrupt, or the request has no pseudo-header
     /// - `Err(NoRequestHeaders)` if the first request did not arrive within the limit of
@@ -154,6 +155,10 @@ impl Http2FingerprintExtractor {
         }
 
         if first_request_end(&self.frames).is_none() {
+            if let Err(error) = check_next_frame(&self.parser, &self.pending) {
+                self.finish();
+                return Err(error);
+            }
             if self.received < self.max_captured_bytes {
                 return Ok(None);
             }

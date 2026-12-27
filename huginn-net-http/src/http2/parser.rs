@@ -3,23 +3,69 @@ use super::frames::{
 };
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, Parsed, header_value, is_interim, parse_cookie_values,
 };
 use loona_hpack::Decoder;
 
+/// The parameters of SETTINGS (RFC 9113, 6.5.2). `None` for one that was not sent.
 #[derive(Debug, Clone, Default)]
 pub struct Http2Settings {
+    /// `SETTINGS_HEADER_TABLE_SIZE`.
     pub header_table_size: Option<u32>,
+    /// `SETTINGS_ENABLE_PUSH`.
     pub enable_push: Option<bool>,
+    /// `SETTINGS_MAX_CONCURRENT_STREAMS`.
     pub max_concurrent_streams: Option<u32>,
+    /// `SETTINGS_INITIAL_WINDOW_SIZE`.
     pub initial_window_size: Option<u32>,
+    /// `SETTINGS_MAX_FRAME_SIZE`.
     pub max_frame_size: Option<u32>,
+    /// `SETTINGS_MAX_HEADER_LIST_SIZE`.
     pub max_header_list_size: Option<u32>,
+}
+
+/// The 9 bytes before the payload of a frame.
+pub(super) struct Http2FrameHeader {
+    length: u32,
+    pub(super) frame_type: Http2FrameType,
+    flags: u8,
+    pub(super) stream_id: u32,
+}
+
+impl Http2FrameHeader {
+    const SIZE: usize = 9;
+
+    /// The one at the start of `data` (RFC 9113, 4.1). `None` if it has not arrived.
+    pub(super) fn read(data: &[u8]) -> Option<Self> {
+        // Length (24), type, flags, R + stream id (31).
+        let [l0, l1, l2, frame_type, flags, s0, s1, s2, s3, ..] = data else {
+            return None;
+        };
+        Some(Self {
+            length: u32::from_be_bytes([0, *l0, *l1, *l2]),
+            frame_type: Http2FrameType::from(*frame_type),
+            flags: *flags,
+            stream_id: u32::from_be_bytes([*s0, *s1, *s2, *s3]) & 0x7FFF_FFFF,
+        })
+    }
+
+    /// Size of the frame, header included.
+    pub(super) fn total_size(&self) -> usize {
+        Self::SIZE.saturating_add(self.length as usize)
+    }
+
+    /// The frame, which starts `data`, and what follows it. `None` if its payload has not arrived.
+    pub(super) fn with_payload(self, data: &[u8]) -> Option<(Http2Frame, &[u8])> {
+        let (frame, rest) = data.split_at_checked(self.total_size())?;
+        let payload = frame.get(Self::SIZE..)?.to_vec();
+        let Self { frame_type, flags, stream_id, .. } = self;
+        Some((Http2Frame { frame_type, stream_id, flags, payload }, rest))
+    }
 }
 
 /// The headers of a request or response.
 #[derive(Debug, Default)]
-struct Http2Message {
+pub(super) struct Http2Message {
     stream_id: u32,
     headers: Vec<HttpHeader>,
     method: Option<String>,
@@ -30,7 +76,7 @@ struct Http2Message {
 }
 
 impl Http2Message {
-    fn new(stream_id: u32, fields: Vec<HttpHeader>) -> Self {
+    pub(super) fn new(stream_id: u32, fields: Vec<HttpHeader>) -> Self {
         let mut message = Self { stream_id, ..Self::default() };
         for field in fields {
             // A pseudo-header without a value was sent empty.
@@ -76,41 +122,65 @@ impl Default for Http2Config {
     }
 }
 
+/// A request.
 #[derive(Debug, Clone)]
 pub struct Http2Request {
+    /// `:method`.
     pub method: String,
+    /// `:path`.
     pub path: String,
+    /// `:authority`.
     pub authority: Option<String>,
+    /// `:scheme`.
     pub scheme: Option<String>,
+    /// HTTP/2.
     pub version: http::Version,
+    /// The headers in wire order, without the pseudo-headers.
     pub headers: Vec<HttpHeader>,
+    /// The cookies of every `cookie` header.
     pub cookies: Vec<HttpCookie>,
+    /// The last `referer` header.
     pub referer: Option<String>,
+    /// Its stream.
     pub stream_id: u32,
+    /// Types of the frames it was read from.
     pub frame_sequence: Vec<Http2FrameType>,
     /// The parameters of its SETTINGS frames. `Err` has the payload of the first one that is not a
     /// whole number of parameters.
     pub settings: Result<Http2Settings, Vec<u8>>,
 }
 
+/// A response.
 #[derive(Debug, Clone)]
 pub struct Http2Response {
+    /// `:status`.
     pub status: u16,
+    /// HTTP/2.
     pub version: http::Version,
+    /// The headers in wire order, without the pseudo-headers.
     pub headers: Vec<HttpHeader>,
+    /// Its stream.
     pub stream_id: u32,
+    /// Types of the frames it was read from.
     pub frame_sequence: Vec<Http2FrameType>,
+    /// The first `server` header.
     pub server: Option<String>,
+    /// The first `content-type` header.
     pub content_type: Option<String>,
 }
 
+/// Why a request or response cannot be read.
 #[derive(Debug, Clone)]
 pub enum Http2ParseError {
+    /// A request does not start with the connection preface.
     InvalidPreface,
+    /// A frame is larger than `max_frame_size`: its size.
     FrameTooLarge(u32),
+    /// A pseudo-header that every request or response has is missing.
     MissingRequiredHeaders,
-    IncompleteFrame,
+    /// The header block is broken.
     HpackDecodingFailed,
+    /// The headers are larger than `max_header_list_size`: that limit.
     HeaderListTooLarge(usize),
 }
 
@@ -120,7 +190,6 @@ impl std::fmt::Display for Http2ParseError {
             Self::InvalidPreface => write!(f, "Invalid HTTP/2 connection preface"),
             Self::FrameTooLarge(size) => write!(f, "Frame too large: {size} bytes"),
             Self::MissingRequiredHeaders => write!(f, "Missing required pseudo-headers"),
-            Self::IncompleteFrame => write!(f, "Incomplete HTTP/2 frame"),
             Self::HpackDecodingFailed => write!(f, "HPACK decoding failed"),
             Self::HeaderListTooLarge(limit) => {
                 write!(f, "Header list larger than {limit} bytes")
@@ -149,24 +218,33 @@ impl Default for Http2Parser {
 }
 
 impl Http2Parser {
+    /// A parser with the default limits.
     pub fn new() -> Self {
         Self::with_config(Http2Config::default())
     }
 
+    /// A parser with other limits.
     pub fn with_config(config: Http2Config) -> Self {
         Self { config }
     }
 
-    /// Parse HTTP/2 request from binary data
-    pub fn parse_request(&self, data: &[u8]) -> Result<Option<Http2Request>, Http2ParseError> {
+    /// The first request of the connection that `data` starts, from its preface.
+    pub fn parse_request(&self, data: &[u8]) -> Result<Parsed<Http2Request>, Http2ParseError> {
         if !data.starts_with(HTTP2_CONNECTION_PREFACE) {
             return Err(Http2ParseError::InvalidPreface);
         }
-        let (frames, _) = self.parse_frames(data);
+        let (frames, consumed) = self.parse_frames(data);
         let Some(message) = self.first_message(&frames)? else {
-            return Ok(None);
+            return self.incomplete(data, consumed);
         };
+        Self::request(message, &frames).map(Parsed::Complete)
+    }
 
+    /// The request of a message that came in `frames`.
+    pub(super) fn request(
+        message: Http2Message,
+        frames: &[Http2Frame],
+    ) -> Result<Http2Request, Http2ParseError> {
         let method = message
             .method
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
@@ -189,7 +267,7 @@ impl Http2Parser {
             .find(|h| is(h, "referer"))
             .and_then(|h| h.value.clone());
 
-        Ok(Some(Http2Request {
+        Ok(Http2Request {
             method,
             path,
             authority: message.authority,
@@ -200,23 +278,22 @@ impl Http2Parser {
             referer,
             stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
-            settings: Self::extract_settings(&frames),
-        }))
+            settings: Self::extract_settings(frames),
+        })
     }
 
-    /// The final response at the start of `data`, after the interim ones (1xx). `None` if its header
-    /// block has not ended.
-    pub fn parse_response(&self, data: &[u8]) -> Result<Option<Http2Response>, Http2ParseError> {
-        let (frames, _) = self.parse_frames(data);
+    /// The final response at the start of `data`, after the interim ones (1xx).
+    pub fn parse_response(&self, data: &[u8]) -> Result<Parsed<Http2Response>, Http2ParseError> {
+        let (frames, consumed) = self.parse_frames(data);
         let Some(message) = self.first_message(&frames)? else {
-            return Ok(None);
+            return self.incomplete(data, consumed);
         };
 
         let status = message
             .status
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
 
-        Ok(Some(Http2Response {
+        Ok(Parsed::Complete(Http2Response {
             status,
             version: http::Version::V20,
             server: header_value(&message.headers, "server"),
@@ -225,6 +302,23 @@ impl Http2Parser {
             stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
         }))
+    }
+
+    /// `data` has no whole message after `consumed`.
+    fn incomplete<T>(&self, data: &[u8], consumed: usize) -> Result<Parsed<T>, Http2ParseError> {
+        self.check_next(data.get(consumed..).unwrap_or_default())?;
+        Ok(Parsed::Incomplete)
+    }
+
+    /// # Errors
+    /// If the frame that `data` starts is too large: [`Self::parse_frames`] never returns it, however
+    /// much data arrives.
+    pub(crate) fn check_next(&self, data: &[u8]) -> Result<(), Http2ParseError> {
+        // A preface that is cut off is not a frame.
+        if HTTP2_CONNECTION_PREFACE.starts_with(data) {
+            return Ok(());
+        }
+        Http2FrameHeader::read(data).map_or(Ok(()), |header| self.check_size(&header))
     }
 
     /// Parses the complete frames at the start of `data`, after the connection preface if
@@ -258,38 +352,26 @@ impl Http2Parser {
     pub(crate) fn parse_frames_only(&self, data: &[u8]) -> (Vec<Http2Frame>, usize) {
         let mut frames = Vec::new();
         let mut remaining = data;
-        while let Ok((rest, frame)) = self.parse_single_frame(remaining) {
+        while let Some(header) = Http2FrameHeader::read(remaining) {
+            if self.check_size(&header).is_err() {
+                break;
+            }
+            let Some((frame, rest)) = header.with_payload(remaining) else {
+                break;
+            };
             frames.push(frame);
             remaining = rest;
         }
         (frames, data.len().saturating_sub(remaining.len()))
     }
 
-    fn parse_single_frame<'b>(
-        &self,
-        data: &'b [u8],
-    ) -> Result<(&'b [u8], Http2Frame), Http2ParseError> {
-        // Frame header (RFC 9113 section 4.1): length (24), type, flags, R + stream id (31).
-        let [l0, l1, l2, frame_type, flags, s0, s1, s2, s3, rest @ ..] = data else {
-            return Err(Http2ParseError::IncompleteFrame);
-        };
-        let length = u32::from_be_bytes([0, *l0, *l1, *l2]);
-        if length > self.config.max_frame_size {
-            return Err(Http2ParseError::FrameTooLarge(length));
+    /// # Errors
+    /// If the frame is larger than `max_frame_size`.
+    pub(super) fn check_size(&self, header: &Http2FrameHeader) -> Result<(), Http2ParseError> {
+        if header.length > self.config.max_frame_size {
+            return Err(Http2ParseError::FrameTooLarge(header.length));
         }
-        let payload_len =
-            usize::try_from(length).map_err(|_| Http2ParseError::FrameTooLarge(length))?;
-        let (payload, rest) = rest
-            .split_at_checked(payload_len)
-            .ok_or(Http2ParseError::IncompleteFrame)?;
-
-        let frame = Http2Frame {
-            frame_type: Http2FrameType::from(*frame_type),
-            stream_id: u32::from_be_bytes([*s0, *s1, *s2, *s3]) & 0x7FFF_FFFF,
-            flags: *flags,
-            payload: payload.to_vec(),
-        };
-        Ok((rest, frame))
+        Ok(())
     }
 
     /// The first message, on any stream, that is not an interim response. What comes after it, such as
@@ -315,7 +397,7 @@ impl Http2Parser {
     }
 
     /// Decodes one header block, up to `max_header_list_size`.
-    fn decode_block(
+    pub(super) fn decode_block(
         &self,
         decoder: &mut Decoder<'_>,
         block: &[u8],
@@ -369,6 +451,7 @@ impl Http2Parser {
     }
 }
 
+/// Whether the data starts with the connection preface.
 pub fn is_http2_traffic(data: &[u8]) -> bool {
     data.starts_with(HTTP2_CONNECTION_PREFACE)
 }

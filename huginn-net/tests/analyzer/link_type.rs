@@ -20,7 +20,7 @@ fn analyze(path: &str, filter: FilterConfig) -> Result<Vec<String>, String> {
         .try_iter()
         .filter_map(|r| {
             let tcp = r.tcp_syn.map(|r| r.to_string());
-            tcp.or(r.http_request.map(|r| r.to_string()))
+            tcp.or(r.http_requests.first().map(|r| r.to_string()))
         })
         .collect())
 }

@@ -8,5 +8,13 @@ The files that come from other projects:
 | [JA4](https://github.com/FoxIO-LLC/ja4/tree/main/pcap) | `macos_tcp_flags.pcap`, `sigalg-grease.*`, `tls12.pcap`, `tls-non-ascii-alpn.*` |
 | `mergecap` of `twovlan.pcap` and `tls-alpn-h2.pcap` | `two-interfaces.pcapng` |
 
+Several requests in one connection, sent by a real client to a local server. The IP and TCP headers were
+added later:
+
+| From | Files |
+|---|---|
+| curl 8.5: GET, POST, POST in chunks, GET | `http-keep-alive.pcap` |
+| Node 24, 10 requests, 2 of them with trailers | `http2-requests.pcap` |
+
 The expected values in the snapshots of a new capture come from other tools, not from our output:
 p0f 3.09b for TCP and HTTP (without the VLAN tags, which it cannot read) and tshark for JA4.

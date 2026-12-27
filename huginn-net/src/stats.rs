@@ -220,7 +220,7 @@ impl ResultKinds {
             note(&mut kinds.tcp, TCP, "server_uptime");
         }
         #[cfg(feature = "http-p0f-request")]
-        if result.http_request.is_some() {
+        for _ in &result.http_requests {
             note(&mut kinds.http, HTTP, "request");
         }
         #[cfg(feature = "http-p0f-response")]

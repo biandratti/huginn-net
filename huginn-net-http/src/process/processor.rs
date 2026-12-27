@@ -40,6 +40,14 @@ impl HttpPacketProcessor {
             filter,
         }
     }
+
+    /// See [`HttpFlows::with_all_requests`].
+    #[cfg(feature = "p0f-request")]
+    #[must_use]
+    pub fn with_all_requests(mut self) -> Self {
+        self.flows = self.flows.with_all_requests();
+        self
+    }
 }
 
 impl Processor for HttpPacketProcessor {
@@ -96,17 +104,15 @@ impl Processor for HttpPacketProcessor {
     fn kinds(output: &HttpAnalysisResult, mut kind: impl FnMut(usize)) {
         #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
         let _ = output;
-        // One entry per `RESULT_KINDS` entry, in the same order.
-        let present = [
+        // The number of results of each `RESULT_KINDS` entry, in the same order.
+        let counts = [
             #[cfg(feature = "p0f-request")]
-            output.http_request.is_some(),
+            output.http_requests.len(),
             #[cfg(feature = "p0f-response")]
-            output.http_response.is_some(),
+            usize::from(output.http_response.is_some()),
         ];
-        for (index, present) in present.into_iter().enumerate() {
-            if present {
-                kind(index);
-            }
+        for (index, count) in counts.into_iter().enumerate() {
+            (0..count).for_each(|_| kind(index));
         }
     }
 

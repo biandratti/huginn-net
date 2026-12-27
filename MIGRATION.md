@@ -160,6 +160,7 @@ Only if you call these directly:
 | `huginn_net_tcp::tcp::WindowSize::Mss(u8)`, `Mtu(u8)` | `Mss(u16)`, `Mtu(u16)` |
 | `elliptic_curves: Vec<u16>` in `ObservableTlsClient` and `Signature`, `elliptic_curve_point_formats: Vec<u8>` in `Signature` | `Result<Vec<_>, Vec<u8>>`: `Err` has the content of an extension that cannot be read |
 | `sni: Option<String>` in `ObservableTlsClient` and `Signature` | `Result<Option<String>, Vec<u8>>`: `Err` has the content of an extension that cannot be read. In the JSON output it is `sni_unreadable`, instead of `sni` |
+| `http_request: Option<_>` in `HttpAnalysisResult`, `FingerprintResult` and `ObservableHttpPackage` (also in JSON) | `http_requests: Vec<_>`: `for request in result.http_requests`. At most one, unless you turn on `with_all_requests()` |
 | `Http2Request::settings: Http2Settings` | `Result<Http2Settings, Vec<u8>>`: `Err` has the payload of a SETTINGS frame that cannot be read |
 | `packet_parser::IpPacket::None` for an IP packet whose header is cut off | `IpPacket::CutOff` |
 | `Http1Request::content_length`, `Http1Response::content_length`: `Option<usize>` | `Option<String>`, as sent |
@@ -168,17 +169,22 @@ Only if you call these directly:
 | `huginn_net_http`: `process_ipv4_packet`, `process_ipv6_packet`, `process_http_ipv4`, `process_http_ipv6` with `TtlCache<FlowKey, TcpFlow>`; types `FlowKey`, `TcpFlow` | `HttpFlows::new(max_connections)`; the types are removed |
 | `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | `&mut huginn_net_http::HttpFlows` instead of `TtlCache<FlowKey, TcpFlow>`, and one more argument after the HTTP processors: `&mut huginn_net_tls::TlsFlows` |
 | `huginn_net`: `Err` from those functions when TCP, HTTP or TLS failed on the packet | `Ok`, with the error in `ObservablePackage::errors` and the results of the other protocols. `Err` only if the packet is not TCP or its headers are unreadable |
-| `has_complete_data` (processors), `http1_process::has_complete_headers`, `http2_process::has_complete_data` | removed: `process_request` / `process_response` return `Ok(None)` while the data is incomplete |
+| `has_complete_data` (processors), `http1_process::has_complete_headers`, `http2_process::has_complete_data` | removed: `process_request` / `process_response` return `Ok(Parsed::Incomplete)` |
 | `http1_process::looks_like_http1_response` | removed: `Http1Processor::can_process_response` |
 | `Http2Parser<'a>`, e.g. `Http2Parser<'static>` | `Http2Parser` |
 | `Http2Config { max_frame_size, max_streams, enable_hpack, strict_parsing }` | `Http2Config { max_frame_size, max_header_list_size }` (or `..Http2Config::default()`): the removed fields had no effect; `max_header_list_size` (default 65536) bounds the decoded header list |
 | `Http1Config { preserve_header_order, .. }` | remove the field: header order is always kept |
 | `Http1Config { max_headers, max_request_line_length, max_header_length, .. }` | remove the fields: the parser has no limits. If you call it with data you do not control, bound the data |
-| `Http1ParseError::{HeaderTooLong, TooManyHeaders}` | removed, never returned: drop those match arms |
-| `HttpProcessors::parse_request(data)` / `parse_response(data)` returning `Option` | `Result<Option<_>, HuginnNetHttpError>`: `Err` if the message is broken. For the same as before: `.ok().flatten()` |
-| `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
+| `Http1ParseError::{HeaderTooLong, TooManyHeaders, IncompleteData}` | removed, never returned: drop those match arms |
+| `HttpProcessors::parse_request(data)` / `parse_response(data)` returning `Option` | `Result<Parsed<_>, HuginnNetHttpError>`: `Err(NotHttp)` if it is not HTTP, another `Err` if the message is broken |
+| `Ok(Some(message))` / `Ok(None)` from `parse_request`, `parse_response`, `process_request`, `process_response`, `parse_http1_request`, `parse_http1_response`, `parse_http2_request` | `Ok(Parsed::Complete(message))` / `Ok(Parsed::Incomplete)` |
+| `Http2Parser::parse_request` / `parse_response` returning `Ok(None)` for a frame over `max_frame_size` | they return `Err(FrameTooLarge(size))` |
+| `TlsClientHelloReader::add_bytes` returning `Ok(None)` for data that is not a ClientHello | it returns `Err(NotClientHello)`: `Ok(None)` means more data is needed |
+| `parse_tls_client_hello_ja4(data)` returning `Option<String>` | `Result<String, HuginnNetTlsError>` |
+| exhaustive `match` on `HuginnNetTlsError` | add an arm for `IncompleteClientHello`: `parse_tls_client_hello` returns it when more data is needed |
+| `Http2ParseError::{IncompleteFrame, InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
 | exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
-| exhaustive `match` on `HuginnNetHttpError` | add arms for `NoRequestHeaders` and `MalformedFrame(reason)` |
+| exhaustive `match` on `HuginnNetHttpError` | add arms for `NotHttp`, `NoRequestHeaders` and `MalformedFrame(reason)` |
 | `AkamaiFingerprint.window_update: u32`, `0` when the client sent no WINDOW_UPDATE | `Option<u32>`, `None` when it sent none. `AkamaiFingerprint::new` takes the `Option` too |
 | `AkamaiFingerprint.fingerprint`, `AkamaiFingerprint::generate_fingerprint_string(..)` | `akamai_http.to_string()`, which printed a report of several lines |
 | `AkamaiFingerprint.hash`, `AkamaiFingerprint::hash_fingerprint(s)` | removed, and the `akamai` feature no longer pulls in `sha2`. If you need a short key, hash `akamai_http.to_string()` yourself: it was the first 16 bytes of its SHA-256, in hex |

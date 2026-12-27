@@ -77,7 +77,7 @@ pub struct ObservablePackage {
     #[cfg(feature = "tcp-uptime")]
     pub server_uptime: Option<ObservableUptime>,
     #[cfg(feature = "http-p0f-request")]
-    pub http_request: Option<ObservableHttpRequest>,
+    pub http_requests: Vec<ObservableHttpRequest>,
     #[cfg(feature = "http-p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
     pub tls_client: Option<ObservableTlsClient>,
@@ -259,6 +259,7 @@ fn http_error(error: HuginnNetHttpError) -> HuginnNetError {
         }
         e @ (HuginnNetHttpError::InvalidConfig(_)
         | HuginnNetHttpError::Io(_)
+        | HuginnNetHttpError::NotHttp
         | HuginnNetHttpError::NoRequestHeaders) => HuginnNetError::Parse(e.to_string()),
     }
 }
@@ -283,9 +284,9 @@ fn tls_error(error: HuginnNetTlsError) -> HuginnNetError {
             HuginnNetError::Parse("TLS record is not a ClientHello".to_string())
         }
         HuginnNetTlsError::Unknown => HuginnNetError::Parse("Unknown TLS error".to_string()),
-        e @ (HuginnNetTlsError::InvalidConfig(_) | HuginnNetTlsError::Io(_)) => {
-            HuginnNetError::Parse(e.to_string())
-        }
+        e @ (HuginnNetTlsError::IncompleteClientHello
+        | HuginnNetTlsError::InvalidConfig(_)
+        | HuginnNetTlsError::Io(_)) => HuginnNetError::Parse(e.to_string()),
     }
 }
 
@@ -386,7 +387,7 @@ fn process_ip<P: IpPacketProcessor>(
         #[cfg(feature = "tcp-uptime")]
         server_uptime: tcp_package.server_uptime,
         #[cfg(feature = "http-p0f-request")]
-        http_request: http_package.http_request,
+        http_requests: http_package.http_requests,
         #[cfg(feature = "http-p0f-response")]
         http_response: http_package.http_response,
         tls_client: tls_client.map(|output| output.sig),

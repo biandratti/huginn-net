@@ -93,7 +93,7 @@ fn assert_results_match(stats: &HuginnNetStats, results: &[FingerprintResult]) {
     assert_eq!(kind(tcp, "client_uptime"), sent(results, |r| r.tcp_client_uptime.is_some()));
     assert_eq!(kind(tcp, "server_uptime"), sent(results, |r| r.tcp_server_uptime.is_some()));
     let http = block(&stats.http, "http");
-    assert_eq!(kind(http, "request"), sent(results, |r| r.http_request.is_some()));
+    assert_eq!(kind(http, "request"), sent(results, |r| !r.http_requests.is_empty()));
     assert_eq!(kind(http, "response"), sent(results, |r| r.http_response.is_some()));
     let tls = block(&stats.tls, "tls");
     assert_eq!(kind(tls, "client_hello"), sent(results, |r| r.tls_client.is_some()));
@@ -256,7 +256,7 @@ fn test_failing_protocol_does_not_stop_the_others() {
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
-    assert_eq!(sent(&results, |r| r.http_request.is_some()), 1);
+    assert_eq!(sent(&results, |r| !r.http_requests.is_empty()), 1);
     assert_results_match(&stats, &results);
     assert_eq!(block(&stats.tcp, "tcp").errors, 1);
     assert_eq!(block(&stats.http, "http").errors, 0);
@@ -319,7 +319,7 @@ fn test_connections_forgotten_for_lack_of_room_are_counted() {
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
-    assert_eq!(sent(&results, |r| r.http_request.is_some()), 100);
+    assert_eq!(sent(&results, |r| !r.http_requests.is_empty()), 100);
     assert_eq!(block(&stats.http, "http").evicted, 100);
     assert_eq!(block(&stats.tcp, "tcp").evicted, 100, "without their SYN+ACK");
     assert_eq!(block(&stats.tls, "tls").evicted, 0, "no ClientHello was being read");
@@ -407,4 +407,25 @@ fn test_blocks_match_the_protocol_crates() {
     assert_eq!(block(&stats.http, "http").to_string(), http.stats().snapshot().to_string());
     assert_eq!(block(&stats.tls, "tls").to_string(), tls.stats().snapshot().to_string());
     assert_eq!(block(&stats.tcp, "tcp").to_string(), tcp.stats().snapshot().to_string());
+}
+
+#[test]
+fn test_every_http_request_is_an_option() {
+    for (path, requests) in
+        [("../pcap/http-keep-alive.pcap", 4), ("../pcap/http2-requests.pcap", 10)]
+    {
+        let read = |mut analyzer: HuginnNet<'static>, expected: u64| {
+            // Each run starts with the same options.
+            for runs in 1..=2 {
+                let results = run(&mut analyzer, path);
+                let sent: usize = results.iter().map(|r| r.http_requests.len()).sum();
+                assert_eq!(u64::try_from(sent), Ok(expected), "{path}");
+                let stats = analyzer.stats().snapshot();
+                assert_eq!(kind(block(&stats.http, "http"), "request"), expected * runs, "{path}");
+                assert!(stats.protocols().all(|block| block.errors == 0), "{path}");
+            }
+        };
+        read(analyzer(AnalysisConfig::default()), 1);
+        read(analyzer(AnalysisConfig::default()).with_all_http_requests(), requests);
+    }
 }

@@ -12,6 +12,7 @@ use std::net::IpAddr;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct ObservedOs {
+    /// Its name, as in the TCP signatures: `Linux`, `Windows`.
     pub name: String,
 }
 
@@ -33,6 +34,7 @@ pub enum ObservedOsInput<'a> {
     NoSource,
     /// A source was plugged in and returned `None`.
     Missing,
+    /// The OS that the source has.
     Present(&'a ObservedOs),
 }
 
@@ -44,12 +46,19 @@ pub enum ObservedOsInput<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub enum NotCheckedReason {
+    /// No signature matched the request.
     NoMatch,
+    /// The signature is of a system, not of an application.
     NotUserlandApp,
+    /// The request has no `User-Agent`.
     NoUserAgent,
+    /// The `User-Agent` contradicts the signature.
     Dishonest,
+    /// The `User-Agent` names no known OS.
     UaNotInTable,
+    /// There is no [`ObservedOsSource`].
     NoSource,
+    /// The source has no OS for the client.
     NoObservedOs,
 }
 
@@ -74,9 +83,20 @@ impl fmt::Display for NotCheckedReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub enum UaOsAgreement {
+    /// They were not compared.
     NotChecked(NotCheckedReason),
-    Consistent { os: String },
-    Divergent { ua_os: String, network_os: String },
+    /// Both are the same.
+    Consistent {
+        /// The OS.
+        os: String,
+    },
+    /// They are not the same.
+    Divergent {
+        /// The one of the `User-Agent`.
+        ua_os: String,
+        /// The one seen on the network.
+        network_os: String,
+    },
 }
 
 impl fmt::Display for UaOsAgreement {
@@ -98,6 +118,7 @@ fn usable_user_agent(ua: Option<&str>) -> Option<&str> {
     Some(ua)
 }
 
+/// Compares the OS that the `User-Agent` claims with the one seen on the network.
 pub fn check_ua_os_agreement(
     ua: Option<&str>,
     matched: Option<&HttpRequestMatch>,

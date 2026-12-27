@@ -65,7 +65,7 @@ consume, or use `full` to opt into everything this version offers:
 | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
 | `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU of both client and server (`FingerprintResult::tcp_client_mtu` / `tcp_server_mtu`). |
 | `tcp-uptime` | No | Pass-through for `huginn-net-tcp/uptime`: uptime estimation for both client and server (`FingerprintResult::tcp_client_uptime` / `tcp_server_uptime`). |
-| `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_request`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
+| `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
 | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, `HttpResponseOutput`, `WebServer`, `WebServerQualityMatched`). |
 | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1`: official JA4 minus the session / resumption extension types. |
 | `json` | No | Derives `serde::Serialize` on all output types (`FingerprintResult` and its fields). Enables JSON serialization via `serde_json`. Independent of `full` — opt in explicitly: `features = ["full", "json"]`. |
@@ -188,7 +188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
         if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
         if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
-        if let Some(http_request)       = result.http_request       { println!("{http_request}"); }
+        for http_request in result.http_requests           { println!("{http_request}"); }
         if let Some(http_response)      = result.http_response      { println!("{http_response}"); }
         if let Some(tls_client)         = result.tls_client         { println!("{tls_client}"); }
     }

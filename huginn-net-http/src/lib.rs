@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! Standalone HTTP fingerprinting (p0f-style) analyzer.
@@ -54,28 +55,38 @@
 //! huginn-net-http = { version = "2.0.0", features = ["akamai"] }
 //! ```
 //!
-//! ## Parallel mode and statistics
+//! ## Options and statistics
 //!
 //! - [`HuginnNetHttp::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers
 //!   by connection.
 //! - [`HuginnNetHttp::stats`] returns a [`StatsHandle`]. [`StatsHandle::snapshot`] gives an
 //!   [`AnalyzerStats`], with [`PoolStats`] in parallel mode.
 //! - [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] are for exporting to a telemetry backend.
+//! - [`HuginnNetHttp::with_all_requests`] reads every request of a connection, not only the first.
 //! - [`HuginnNetHttp::with_shutdown`] takes a [`ShutdownConfig`].
 
 // ---------------------------------------------------------------------------
 // Domain modules (canonical locations)
 // ---------------------------------------------------------------------------
+/// The Akamai fingerprint of an HTTP/2 client.
 #[cfg(feature = "akamai")]
 pub mod akamai;
+/// The analyzer: [`HuginnNetHttp`].
 pub mod analyzer;
+/// The error: [`HuginnNetHttpError`].
 pub mod error;
+/// What HTTP/1 and HTTP/2 share: headers, signatures and the OS of the `User-Agent`.
 pub mod http;
+/// HTTP/1.
 pub mod http1;
+/// HTTP/2.
 pub mod http2;
 pub mod matcher_api;
+/// The results.
 pub mod output;
+/// From a raw frame to its IP packet.
 pub mod parser;
+/// From an IP packet to its results.
 pub mod process;
 #[doc(hidden)]
 pub mod shared;
@@ -90,6 +101,7 @@ pub use akamai::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, Sett
 pub use analyzer::HuginnNetHttp;
 pub use error::*;
 pub use filter::*;
+pub use http::common::Parsed;
 pub use http::observable::*;
 pub use http1::process::{Http1Processor, parse_http1_request};
 #[cfg(feature = "akamai")]
@@ -118,61 +130,75 @@ pub use ua_os::{
 // Convenience paths that expose domain sub-modules at well-known names.
 // ---------------------------------------------------------------------------
 
+/// Same as [`akamai::extractor`].
 #[cfg(feature = "akamai")]
 pub mod akamai_extractor {
     pub use crate::akamai::extractor::*;
 }
 
+/// Same as [`http::observable`].
 pub mod display {
     pub use crate::http::observable::*;
 }
 
+/// Same as [`http::common`].
 pub mod http_common {
     pub use crate::http::common::*;
 }
 
+/// Same as [`http::ua_os`].
 pub mod ua_os {
     pub use crate::http::ua_os::*;
 }
 
+/// Same as [`http::languages`].
 pub mod http_languages {
     pub use crate::http::languages::*;
 }
 
+/// Same as [`http::observable`].
 pub mod observable {
     pub use crate::http::observable::*;
 }
 
+/// Same as [`process::flow`].
 pub mod http_process {
     pub use crate::process::flow::*;
 }
 
+/// Same as [`http1::parser`].
 pub mod http1_parser {
     pub use crate::http1::parser::*;
 }
 
+/// Same as [`http1::process`].
 pub mod http1_process {
     pub use crate::http1::process::*;
 }
 
+/// [`http2::frames`] and [`http2::parser`].
 pub mod http2_parser {
     pub use crate::http2::frames::*;
     pub use crate::http2::parser::*;
 }
 
+/// Same as [`http2::process`].
 pub mod http2_process {
     pub use crate::http2::process::*;
 }
 
+/// Same as [`http2::fingerprint`].
 #[cfg(feature = "akamai")]
 pub mod http2_fingerprint_extractor {
     pub use crate::http2::fingerprint::*;
 }
 
+/// Same as [`parser::hash`].
 pub mod packet_hash {
     pub use crate::parser::hash::*;
 }
 
+/// Same as [`parser::packet`].
 pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
@@ -186,6 +212,7 @@ pub mod metrics {
     };
 }
 
+/// Same as [`filter::raw`].
 pub mod raw_filter {
     pub use crate::filter::raw::*;
 }

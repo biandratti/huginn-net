@@ -1,19 +1,31 @@
+/// What a client sends first (RFC 9113, 3.4).
 pub const HTTP2_CONNECTION_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
 /// Frame type (RFC 9113 section 6). Types without a variant, such as ALTSVC or ORIGIN, are
 /// `Unknown` and are ignored, as section 4.1 requires.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Http2FrameType {
+    /// DATA (0).
     Data,
+    /// HEADERS (1).
     Headers,
+    /// PRIORITY (2).
     Priority,
+    /// RST_STREAM (3).
     RstStream,
+    /// SETTINGS (4).
     Settings,
+    /// PUSH_PROMISE (5).
     PushPromise,
+    /// PING (6).
     Ping,
+    /// GOAWAY (7).
     GoAway,
+    /// WINDOW_UPDATE (8).
     WindowUpdate,
+    /// CONTINUATION (9).
     Continuation,
+    /// Any other one.
     Unknown(u8),
 }
 
@@ -35,11 +47,16 @@ impl From<u8> for Http2FrameType {
     }
 }
 
+/// A frame (RFC 9113, 4.1).
 #[derive(Debug, Clone)]
 pub struct Http2Frame {
+    /// Its type.
     pub frame_type: Http2FrameType,
+    /// Its stream. 0 is the connection.
     pub stream_id: u32,
+    /// Its flags. Their meaning depends on the type.
     pub flags: u8,
+    /// What follows its header, as sent.
     pub payload: Vec<u8>,
 }
 

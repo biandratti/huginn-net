@@ -1,10 +1,13 @@
+/// The connections and the HTTP data of their packets.
 pub mod flow;
 pub mod processor;
+#[cfg(feature = "p0f-request")]
+mod requests;
 
 pub use flow::{HttpFlows, HttpProcessors, ObservableHttpPackage};
 pub use processor::HttpPacketProcessor;
 
-use self::flow as http_process;
+use self::flow::{Segment, process_segment};
 use crate::error::HuginnNetHttpError;
 use crate::http::ObservedOsSource;
 #[cfg(feature = "p0f-request")]
@@ -23,10 +26,8 @@ use crate::output::{HttpAnalysisResult, IpPort};
 use crate::output::{HttpResponseOutput, WebServerQualityMatched};
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::output::{MatchQuality, OsKind};
-use crate::parser::packet::IpPayload;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
-use std::net::IpAddr;
 use std::sync::Arc;
 
 /// Thread-safe HTTP matcher, e.g. `huginn_net_db::SharedHttpSignatureMatcher`.
@@ -35,13 +36,10 @@ pub type SharedHttpMatcher = Arc<dyn HttpMatcher + Send + Sync>;
 /// Thread-safe observed-OS source.
 pub type SharedObservedOsSource = Arc<dyn ObservedOsSource + Send + Sync>;
 
-pub struct ObservablePackage {
-    pub source: IpPort,
-    pub destination: IpPort,
-    pub http_result: HttpAnalysisResult,
-}
-
-/// Processes an IPv4 packet for HTTP content.
+/// Reads the HTTP data of an IPv4 packet and matches it.
+///
+/// # Errors
+/// If the packet has no whole TCP header, or ends a broken request or response.
 #[inline]
 pub fn process_ipv4_packet(
     ipv4: &Ipv4Packet<'_>,
@@ -50,34 +48,13 @@ pub fn process_ipv4_packet(
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
 ) -> Result<HttpAnalysisResult, HuginnNetHttpError> {
-    let observable_package =
-        create_observable_package_ipv4(ipv4, http_flows, http_processors, matcher, os_source)?;
-    Ok(observable_package.http_result)
+    process(&Segment::ipv4(ipv4)?, http_flows, http_processors, matcher, os_source)
 }
 
-fn create_observable_package_ipv4(
-    ipv4: &Ipv4Packet<'_>,
-    http_flows: &mut HttpFlows,
-    http_processors: &HttpProcessors,
-    matcher: Option<&dyn HttpMatcher>,
-    os_source: Option<&dyn ObservedOsSource>,
-) -> Result<ObservablePackage, HuginnNetHttpError> {
-    let tcp = IpPayload::from(ipv4)
-        .tcp()
-        .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
-
-    let source = IpPort { ip: IpAddr::V4(ipv4.get_source()), port: tcp.get_source() };
-    let destination =
-        IpPort { ip: IpAddr::V4(ipv4.get_destination()), port: tcp.get_destination() };
-
-    let http_package = http_process::process_http_ipv4(ipv4, http_flows, http_processors)?;
-
-    let http_result = build_http_result(http_package, source, destination, matcher, os_source);
-
-    Ok(ObservablePackage { source, destination, http_result })
-}
-
-/// Processes an IPv6 packet for HTTP content.
+/// Reads the HTTP data of an IPv6 packet and matches it.
+///
+/// # Errors
+/// If the packet has no whole TCP header, or ends a broken request or response.
 #[inline]
 pub fn process_ipv6_packet(
     ipv6: &Ipv6Packet<'_>,
@@ -86,31 +63,20 @@ pub fn process_ipv6_packet(
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
 ) -> Result<HttpAnalysisResult, HuginnNetHttpError> {
-    let observable_package =
-        create_observable_package_ipv6(ipv6, http_flows, http_processors, matcher, os_source)?;
-    Ok(observable_package.http_result)
+    process(&Segment::ipv6(ipv6)?, http_flows, http_processors, matcher, os_source)
 }
 
-fn create_observable_package_ipv6(
-    ipv6: &Ipv6Packet<'_>,
+fn process(
+    segment: &Segment<'_>,
     http_flows: &mut HttpFlows,
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
-) -> Result<ObservablePackage, HuginnNetHttpError> {
-    let tcp = IpPayload::from(ipv6)
-        .tcp()
-        .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
-
-    let source = IpPort { ip: IpAddr::V6(ipv6.get_source()), port: tcp.get_source() };
-    let destination =
-        IpPort { ip: IpAddr::V6(ipv6.get_destination()), port: tcp.get_destination() };
-
-    let http_package = http_process::process_http_ipv6(ipv6, http_flows, http_processors)?;
-
-    let http_result = build_http_result(http_package, source, destination, matcher, os_source);
-
-    Ok(ObservablePackage { source, destination, http_result })
+) -> Result<HttpAnalysisResult, HuginnNetHttpError> {
+    let http_package = process_segment(segment, http_flows, http_processors)?;
+    let port = |(ip, port)| IpPort { ip, port };
+    let (source, destination) = (port(segment.source), port(segment.destination));
+    Ok(build_http_result(http_package, source, destination, matcher, os_source))
 }
 
 fn build_http_result(
@@ -127,9 +93,11 @@ fn build_http_result(
 
     HttpAnalysisResult {
         #[cfg(feature = "p0f-request")]
-        http_request: http_package.http_request.map(|http_request| {
-            request_output(http_request, source, destination, matcher, os_source)
-        }),
+        http_requests: http_package
+            .http_requests
+            .into_iter()
+            .map(|request| request_output(request, source, destination, matcher, os_source))
+            .collect(),
         #[cfg(feature = "p0f-response")]
         http_response: http_package
             .http_response

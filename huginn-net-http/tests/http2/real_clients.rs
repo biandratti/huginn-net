@@ -1,6 +1,7 @@
 //! Requests of real browsers and curl (`pcap/http2-*.pcap`).
 
 use crate::captures::{client_stream, connection_with_headers, request_pseudo_headers};
+use huginn_net_http::Parsed;
 use huginn_net_http::http2_parser::{Http2ParseError, Http2Parser};
 
 struct Client {
@@ -28,7 +29,7 @@ const CLIENTS: &[Client] = &[
 fn p0f_parser_reads_real_browser_requests() {
     for client in CLIENTS {
         let request = match Http2Parser::new().parse_request(&client_stream(client.pcap)) {
-            Ok(Some(request)) => request,
+            Ok(Parsed::Complete(request)) => request,
             other => panic!("{}: {other:?}", client.pcap),
         };
         assert_eq!(request.method, "GET", "{}", client.pcap);
@@ -56,7 +57,7 @@ fn p0f_parser_does_not_share_hpack_state_between_connections() {
     block_a.push(0x03);
     block_a.extend_from_slice(b"aaa");
     match parser.parse_request(&connection_with_headers(&block_a)) {
-        Ok(Some(request)) => {
+        Ok(Parsed::Complete(request)) => {
             assert!(request.headers.iter().any(|h| h.name == "x-secret"));
         }
         other => panic!("connection A: {other:?}"),

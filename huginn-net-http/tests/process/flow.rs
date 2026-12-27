@@ -1,3 +1,4 @@
+use huginn_net_http::Parsed;
 use huginn_net_http::http;
 use huginn_net_http::http_common;
 use huginn_net_http::http1_process;
@@ -16,7 +17,7 @@ fn test_parse_http1_request() {
         User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n\
         \r\n";
     match http1_process::Http1Processor::new().process_request(valid_request) {
-        Ok(Some(request)) => {
+        Ok(Parsed::Complete(request)) => {
             assert_eq!(request.lang, Some("English".to_string()));
             assert_eq!(request.user_agent, Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string()));
             assert_eq!(request.matching.version, http::Version::V11);
@@ -46,7 +47,7 @@ fn test_parse_http1_request() {
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
             );
         }
-        Ok(None) => panic!("Incomplete HTTP request"),
+        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP request"),
         Err(e) => panic!("Failed to parse HTTP request: {e}"),
     }
 }
@@ -62,7 +63,7 @@ fn test_parse_http1_response() {
         <html><body><h1>It works!</h1></body></html>";
 
     match http1_process::Http1Processor::new().process_response(valid_response) {
-        Ok(Some(response)) => {
+        Ok(Parsed::Complete(response)) => {
             assert_eq!(response.matching.expsw, "Apache");
             assert_eq!(response.matching.version, http::Version::V11);
 
@@ -81,7 +82,7 @@ fn test_parse_http1_response() {
             ];
             assert_eq!(response.matching.habsent, expected_absent);
         }
-        Ok(None) => panic!("Incomplete HTTP response"),
+        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP response"),
         Err(e) => panic!("Failed to parse HTTP response: {e}"),
     }
 }

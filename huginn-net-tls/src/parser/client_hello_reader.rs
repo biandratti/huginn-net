@@ -47,7 +47,9 @@ impl TlsClientHelloReader {
     ///
     /// # Returns
     /// - `Ok(Some(Signature))` if ClientHello was successfully parsed
-    /// - `Ok(None)` if more data is needed or signature already parsed
+    /// - `Ok(None)` if more data is needed, or the signature was already returned
+    /// - `Err(HuginnNetTlsError::NotClientHello)` if the data is not a ClientHello. The bytes are
+    ///   discarded
     /// - `Err(HuginnNetTlsError)` if parsing fails, or the ClientHello is not complete after 16 KB
     ///   (the longest TLS record, RFC 9846, 5.1). The bytes are discarded
     pub fn add_bytes(&mut self, data: &[u8]) -> Result<Option<Signature>, HuginnNetTlsError> {
@@ -69,11 +71,6 @@ impl TlsClientHelloReader {
                 Err(HuginnNetTlsError::Parse("ClientHello too large".to_string()))
             }
             Ok(None) => Ok(None),
-            Err(HuginnNetTlsError::NotClientHello) => {
-                debug!("Not a ClientHello, discarding the buffer");
-                self.reset();
-                Ok(None)
-            }
             Err(e) => {
                 self.reset();
                 Err(e)

@@ -76,7 +76,7 @@ fn analyze_pcap_file(pcap_path: &str) -> Vec<HttpAnalysisResult> {
 }
 
 fn has_meaningful_http_data(result: &HttpAnalysisResult) -> bool {
-    result.http_request.is_some() || result.http_response.is_some()
+    !result.http_requests.is_empty() || result.http_response.is_some()
 }
 
 fn assert_connection_matches_snapshot(
@@ -85,7 +85,7 @@ fn assert_connection_matches_snapshot(
     connection_index: usize,
 ) {
     assert_eq!(
-        actual.http_request.is_some(),
+        !actual.http_requests.is_empty(),
         expected.http_request.is_some(),
         "Connection {connection_index}: Request presence mismatch"
     );
@@ -96,7 +96,7 @@ fn assert_connection_matches_snapshot(
     );
 
     if let Some(expected_request) = &expected.http_request {
-        let actual_request = actual.http_request.as_ref().unwrap_or_else(|| {
+        let actual_request = actual.http_requests.first().unwrap_or_else(|| {
             panic!("Connection {connection_index}: Expected HTTP request but found none")
         });
 

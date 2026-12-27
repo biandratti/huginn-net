@@ -1,8 +1,14 @@
+/// The Akamai fingerprint, as the bytes of a client arrive.
 #[cfg(feature = "akamai")]
 pub mod fingerprint;
+/// Frames and header blocks.
 pub mod frames;
+/// The parser.
 pub mod parser;
+/// From the parsed message to what is observed.
 pub mod process;
+#[cfg(feature = "p0f-request")]
+pub(crate) mod requests;
 
 #[cfg(feature = "akamai")]
 pub use fingerprint::Http2FingerprintExtractor;

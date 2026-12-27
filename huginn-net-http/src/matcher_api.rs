@@ -13,8 +13,11 @@ use crate::output::{Browser, MatchRank, WebServer};
 /// `dishonest` is set when the User-Agent does not back the matched signature.
 #[derive(Debug, Clone)]
 pub struct HttpRequestMatch {
+    /// The browser or application of the signature.
     pub browser: Browser,
+    /// How specific the signature is.
     pub rank: MatchRank,
+    /// Whether the `User-Agent` contradicts the signature.
     pub dishonest: bool,
 }
 
@@ -22,8 +25,11 @@ pub struct HttpRequestMatch {
 /// `dishonest` is set when the Server header does not back the matched signature.
 #[derive(Debug, Clone)]
 pub struct HttpResponseMatch {
+    /// The server of the signature.
     pub web_server: WebServer,
+    /// How specific the signature is.
     pub rank: MatchRank,
+    /// Whether the `Server` header contradicts the signature.
     pub dishonest: bool,
 }
 
@@ -33,7 +39,9 @@ pub struct HttpResponseMatch {
 /// optional sub-variant (e.g. `"7 or 8"`).
 #[derive(Debug, Clone)]
 pub struct UaOsMatch {
+    /// The OS.
     pub family: String,
+    /// Its version, if the table has it.
     pub flavor: Option<String>,
 }
 

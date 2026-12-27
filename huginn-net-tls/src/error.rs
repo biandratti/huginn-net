@@ -14,6 +14,10 @@ pub enum HuginnNetTlsError {
     #[error("TLS record is not a ClientHello")]
     NotClientHello,
 
+    /// The ClientHello has not ended: call again with more data.
+    #[error("The ClientHello has not ended")]
+    IncompleteClientHello,
+
     /// An unknown error occurred.
     #[error("Unknown error")]
     Unknown,

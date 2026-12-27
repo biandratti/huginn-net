@@ -6,27 +6,38 @@ use huginn_net_http::shared::pool::{Outcome, Processor};
 use huginn_net_http::{HttpPacketProcessor, LinkType};
 use std::time::SystemTime;
 
-/// Checks that the result of `data`, sent by either side, does not depend on its segments.
+/// Checks that the results of `data`, sent by either side, do not depend on its segments.
 pub(crate) fn check_http(data: &[u8]) {
-    check_segments(Side::Client, data, read);
-    check_segments(Side::Server, data, read);
+    let first = |packets| {
+        let results = read(HttpPacketProcessor::new(1, None, None, None), packets);
+        assert!(results.len() <= 1, "the first message only: {results:?}");
+        results.into_iter().next()
+    };
+    let all = |packets| {
+        let http = HttpPacketProcessor::new(1, None, None, None).with_all_requests();
+        Some(read(http, packets).join("\n\n"))
+    };
+    let request = check_segments(Side::Client, data, first);
+    check_segments(Side::Server, data, first);
+    let requests = check_segments(Side::Client, data, all).unwrap_or_default();
+    match request {
+        Some(request) => assert!(requests.starts_with(&request)),
+        None => assert_eq!(requests, ""),
+    }
 }
 
-fn read(packets: Vec<Vec<u8>>) -> Option<String> {
-    let mut http = HttpPacketProcessor::new(1, None, None, None);
-    let mut results = packets.into_iter().filter_map(|packet| {
+fn read(mut http: HttpPacketProcessor, packets: Vec<Vec<u8>>) -> Vec<String> {
+    let mut results = Vec::new();
+    for packet in packets {
         let frame =
             Frame { link: LinkType::RawIp, received: SystemTime::UNIX_EPOCH, data: packet.into() };
         let Ok(Outcome::Result(result)) = http.process(&frame) else {
-            return None;
+            continue;
         };
-        Some(match (result.http_request, result.http_response) {
-            (Some(request), None) => format!("{request}\n{request:?}"),
-            (None, Some(response)) => format!("{response}\n{response:?}"),
-            both => panic!("one side gives one result: {both:?}"),
-        })
-    });
-    let first = results.next();
-    assert_eq!(results.next(), None, "the first message only");
-    first
+        let requests = result.http_requests.iter();
+        results.extend(requests.map(|request| format!("{request}\n{request:?}")));
+        let response = result.http_response.iter();
+        results.extend(response.map(|response| format!("{response}\n{response:?}")));
+    }
+    results
 }

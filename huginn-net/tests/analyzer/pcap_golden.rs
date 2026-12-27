@@ -158,8 +158,8 @@ fn assert_connection(
 
     if let Some(expected_req) = &expected.http_request {
         let req = actual
-            .http_request
-            .as_ref()
+            .http_requests
+            .first()
             .unwrap_or_else(|| panic!("{name}[{idx}]: expected an HTTP request"));
         assert_endpoints(
             endpoint(req.source.ip, req.source.port),

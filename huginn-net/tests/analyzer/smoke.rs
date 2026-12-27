@@ -87,8 +87,8 @@ fn e2e_http_pcap_produces_both_tcp_and_http_results() {
 
     let req = results
         .iter()
-        .find(|r| r.http_request.is_some())
-        .and_then(|r| r.http_request.as_ref())
+        .find(|r| !r.http_requests.is_empty())
+        .and_then(|r| r.http_requests.first())
         .unwrap_or_else(|| panic!("expected an HTTP request result"));
 
     let browser = req

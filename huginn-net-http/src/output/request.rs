@@ -4,10 +4,13 @@ use crate::observable::ObservableHttpRequest;
 use std::fmt;
 use std::fmt::Formatter;
 
+/// The browser that matched, and how well.
 #[derive(Debug)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct BrowserQualityMatched {
+    /// The browser. `None` if no signature matched.
     pub browser: Option<Browser>,
+    /// How well it matched.
     pub quality: MatchQuality,
 }
 

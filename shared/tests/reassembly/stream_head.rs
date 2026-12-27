@@ -163,3 +163,68 @@ fn test_held_segments_merge_and_keep_the_first_bytes() {
     assert_eq!(stream.feed(105, b"XbcX", LIMIT, reader(10)), None);
     assert_eq!(stream.feed(100, b"GET ", LIMIT, reader(10)), Some(b"GET /abc!!".to_vec()));
 }
+
+/// Pushes the segments and consumes `count` bytes after the first one. Returns the head at the end.
+fn head_after_consuming(count: usize, segments: &[(u32, &[u8])]) -> Vec<u8> {
+    let mut stream = StreamHead::starting_at(100);
+    for (index, (sequence, data)) in segments.iter().enumerate() {
+        stream.push(*sequence, data, LIMIT);
+        if index == 0 {
+            stream.consume(count);
+        }
+    }
+    stream.head().to_vec()
+}
+
+#[test]
+fn test_consumed_bytes_are_dropped() {
+    // Held already.
+    assert_eq!(head_after_consuming(3, &[(100, b"abcdef")]), b"def");
+    assert_eq!(head_after_consuming(3, &[(100, b"abcdef"), (106, b"gh")]), b"defgh");
+    // Still to come: in one segment, in several, out of order, or lost.
+    assert_eq!(head_after_consuming(8, &[(100, b"abcdef"), (106, b"ghij")]), b"ij");
+    assert_eq!(head_after_consuming(8, &[(100, b"abcdef"), (106, b"gh"), (108, b"ij")]), b"ij");
+    assert_eq!(head_after_consuming(8, &[(100, b"abcdef"), (108, b"ij"), (106, b"gh")]), b"ij");
+    assert_eq!(head_after_consuming(8, &[(100, b"abcdef"), (108, b"ij")]), b"ij");
+    assert_eq!(head_after_consuming(8, &[(100, b"abcdef"), (107, b"hij")]), b"ij");
+    // A copy that goes on past what was consumed.
+    assert_eq!(head_after_consuming(3, &[(100, b"abc"), (101, b"bcde")]), b"de");
+}
+
+#[test]
+fn test_bytes_past_a_gap_can_be_consumed() {
+    for (count, head) in [(2, &b"c"[..]), (5, b"fgh"), (6, b"gh"), (8, b"")] {
+        let mut stream = StreamHead::starting_at(100);
+        stream.push(105, b"fgh", LIMIT);
+        stream.push(100, b"abc", LIMIT);
+        assert_eq!((stream.head(), stream.held()), (&b"abc"[..], 6));
+        stream.consume(count);
+        assert_eq!(stream.head(), head, "{count} bytes consumed");
+        stream.push(103, b"de", LIMIT);
+        assert_eq!(stream.head(), &b"abcdefgh"[count..], "{count} bytes consumed");
+    }
+}
+
+#[test]
+fn test_restart_goes_only_forward() {
+    let mut stream = StreamHead::starting_at(100);
+    assert!(!stream.restart(200), "not closed");
+    stream.push(100, b"abc", LIMIT);
+    stream.consume(3);
+    stream.close();
+    assert!(!stream.restart(102));
+    assert!(stream.restart(110));
+    assert!(stream.push(110, b"def", LIMIT));
+    assert_eq!(stream.head(), b"def");
+}
+
+#[test]
+fn test_segments_too_far_ahead() {
+    let mut stream = StreamHead::starting_at(100);
+    assert!(!stream.is_too_far(99, LIMIT));
+    assert!(!stream.is_too_far(164, LIMIT));
+    assert!(stream.is_too_far(165, LIMIT));
+    stream.consume(1000);
+    assert!(!stream.is_too_far(1164, LIMIT));
+    assert!(stream.is_too_far(1165, LIMIT));
+}

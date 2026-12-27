@@ -28,6 +28,11 @@ struct Args {
     #[command(flatten)]
     stats: StatsOptions,
 
+    /// Read every HTTP request of a connection, not only the first
+    #[cfg(feature = "http-p0f-request")]
+    #[arg(long = "all-requests")]
+    all_requests: bool,
+
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
@@ -129,6 +134,11 @@ fn main() {
 
     if let Some(filter_cfg) = filter_config {
         analyzer = analyzer.with_filter(filter_cfg);
+    }
+
+    #[cfg(feature = "http-p0f-request")]
+    if args.all_requests {
+        analyzer = analyzer.with_all_http_requests();
     }
 
     // Sequential: only the drain delay applies.
@@ -258,7 +268,7 @@ fn print_human(output: &FingerprintResult) {
         }
     }
     #[cfg(feature = "http-p0f-request")]
-    if let Some(request) = &output.http_request {
+    for request in &output.http_requests {
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,

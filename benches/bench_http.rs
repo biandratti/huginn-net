@@ -405,7 +405,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
         if let Some(result) =
             process_http_packet(packet, &mut http_flows, &http_processors, Some(&matcher))
         {
-            if let Some(request) = &result.http_request {
+            for request in &result.http_requests {
                 request_count = request_count.saturating_add(1);
                 if request.browser_matched.browser.is_some() {
                     browser_detections = browser_detections.saturating_add(1);
@@ -693,7 +693,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
 
     for packet in &packets {
         if let Some(result) = process_http_packet(packet, &mut http_flows, &http_processors, None) {
-            if let Some(request) = result.http_request {
+            for request in result.http_requests {
                 match request.sig.matching.version {
                     huginn_net_http::http::Version::V10 | huginn_net_http::http::Version::V11 => {
                         http1_requests = http1_requests.saturating_add(1);
@@ -721,7 +721,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     // Access protocol version information
-                    if let Some(request) = &result.http_request {
+                    for request in &result.http_requests {
                         let _ = request.sig.matching.version;
                     }
                     if let Some(response) = &result.http_response {
@@ -739,7 +739,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
             let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
-                    if let Some(request) = &result.http_request {
+                    for request in &result.http_requests {
                         // Access header information to ensure full processing
                         let _ = &request.sig.headers;
                         let _ = &request.lang;
@@ -782,7 +782,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
             let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
-                    if let Some(request) = &result.http_request {
+                    for request in &result.http_requests {
                         let _ = request.sig.matching.version;
                     }
                     if let Some(response) = &result.http_response {
@@ -800,7 +800,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
             let mut flows = HttpFlows::new(1000);
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
-                    if let Some(request) = &result.http_request {
+                    for request in &result.http_requests {
                         let _ = &request.sig.headers;
                         let _ = &request.lang;
                     }
@@ -877,7 +877,7 @@ fn bench_http2_requests(c: &mut Criterion) {
         let requests = packets
             .iter()
             .filter_map(|p| process_http_packet(p, &mut flows, &processors, None))
-            .filter(|r| r.http_request.is_some())
+            .filter(|r| !r.http_requests.is_empty())
             .count();
         println!("HTTP/2 {client}: {requests} requests in {} packets", packets.len());
 
@@ -958,9 +958,9 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
                 {
                     // Collect all HTTP analysis results
                     results.push((
-                        result.http_request.is_some(),
+                        !result.http_requests.is_empty(),
                         result.http_response.is_some(),
-                        result.http_request.as_ref().and_then(|r| {
+                        result.http_requests.first().and_then(|r| {
                             r.browser_matched.browser.as_ref().map(|b| b.name.clone())
                         }),
                         result.http_response.as_ref().and_then(|r| {
@@ -1013,9 +1013,9 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
                     process_http_packet(packet, &mut flows, &processors, Some(&matcher))
                 {
                     results.push((
-                        result.http_request.is_some(),
+                        !result.http_requests.is_empty(),
                         result.http_response.is_some(),
-                        result.http_request.as_ref().and_then(|r| {
+                        result.http_requests.first().and_then(|r| {
                             r.browser_matched.browser.as_ref().map(|b| b.name.clone())
                         }),
                         result.http_response.as_ref().and_then(|r| {

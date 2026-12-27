@@ -241,7 +241,7 @@ fn test_broken_client_hello_is_an_error() {
     let whole = with_alpn(alpn(&[b"h2"]));
     let mut cut_block = vec![0, 200];
     cut_block.extend_from_slice(&sni);
-    let mut longer_than_record = whole.clone();
+    let mut longer_than_record = whole;
     longer_than_record[RECORD_HEADER + 3] ^= 1;
     let cases = [
         ("ALPN list cut", with_alpn(extension(16, b"\0\x09\x02h2"))),
@@ -256,7 +256,6 @@ fn test_broken_client_hello_is_an_error() {
         ("half an extension header", client_hello(&[sni, vec![0, 43]])),
         ("extensions cut", client_hello_ending_in(&cut_block)),
         ("message longer than its record", longer_than_record),
-        ("record cut", whole[..whole.len() - 1].to_vec()),
         ("record without data", vec![0x16, 0x03, 0x01, 0, 0]),
     ];
     for (name, record) in cases {
@@ -344,10 +343,11 @@ fn test_one_packet_gives_the_client_hello_or_the_error() {
             .unwrap_or_else(|| panic!("no ClientHello"));
         assert_eq!(hello.ja4.full.value(), ja4(&whole));
     }
-    for broken in [&with_alpn(extension(16, &[]))[..], &whole[..100]] {
-        for result in one_packet(broken) {
-            assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))));
-        }
+    for result in one_packet(&with_alpn(extension(16, &[]))) {
+        assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))));
+    }
+    for result in one_packet(&whole[..100]) {
+        assert!(matches!(result, Err(HuginnNetTlsError::IncompleteClientHello)));
     }
     // Not a ClientHello: nothing, and no error.
     for other in [&b""[..], b"GET / HTTP/1.1\r\n", &[0x16, 3, 3, 0, 4, 14, 0, 0, 0]] {

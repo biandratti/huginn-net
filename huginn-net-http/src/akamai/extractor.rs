@@ -17,10 +17,10 @@ use loona_hpack::Decoder;
 ///
 /// # Returns
 /// - `Ok(AkamaiFingerprint)` if the data holds a SETTINGS frame and a complete first request
-/// - `Err(NoSettingsFrame)` if no SETTINGS frame was found
-/// - `Err(NoRequestHeaders)` if the first request has not fully arrived: there is no fingerprint
-///   without its pseudo-header order
-/// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size
+/// - `Err(NoRequestHeaders)` if the first request has not fully arrived: call again with more data
+/// - `Err(NoSettingsFrame)` if there is no SETTINGS frame before the first request
+/// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size, or a
+///   frame is too large
 /// - `Err(MalformedPseudoHeaders)` if a HEADERS frame was present but its payload is corrupt, or
 ///   the request has no pseudo-header
 ///
@@ -37,8 +37,13 @@ use loona_hpack::Decoder;
 pub fn extract_akamai_fingerprint_from_bytes(
     data: &[u8],
 ) -> Result<AkamaiFingerprint, HuginnNetHttpError> {
-    let (frames, _) = Http2Parser::new().parse_frames(data);
-    extract_akamai_fingerprint(&frames)
+    let parser = Http2Parser::new();
+    let (frames, consumed) = parser.parse_frames(data);
+    let result = extract_akamai_fingerprint(&frames);
+    if matches!(result, Err(HuginnNetHttpError::NoRequestHeaders)) {
+        check_next_frame(&parser, data.get(consumed..).unwrap_or_default())?;
+    }
+    result
 }
 
 /// Builds the [`AkamaiFingerprint`] of an HTTP/2 client from the frames it sent, starting at the
@@ -49,8 +54,8 @@ pub fn extract_akamai_fingerprint_from_bytes(
 /// [`Http2FingerprintExtractor`](crate::http2_fingerprint_extractor::Http2FingerprintExtractor).
 ///
 /// # Errors
-/// - `NoSettingsFrame`: there is no SETTINGS frame
 /// - `NoRequestHeaders`: the first request has not fully arrived, more data is needed
+/// - `NoSettingsFrame`: there is no SETTINGS frame before the first request
 /// - `MalformedFrame`: a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size
 /// - `MalformedPseudoHeaders`: the request headers cannot be decoded or have no pseudo-header
 ///
@@ -67,15 +72,9 @@ pub fn extract_akamai_fingerprint_from_bytes(
 pub fn extract_akamai_fingerprint(
     frames: &[Http2Frame],
 ) -> Result<AkamaiFingerprint, HuginnNetHttpError> {
-    let first_request = first_request_end(frames);
-    let frames = match first_request {
-        Some(end) => frames.split_at(end).0,
-        None => frames,
-    };
+    let end = first_request_end(frames).ok_or(HuginnNetHttpError::NoRequestHeaders)?;
+    let frames = frames.split_at(end).0;
     let settings = extract_settings_parameters(frames)?;
-    if first_request.is_none() {
-        return Err(HuginnNetHttpError::NoRequestHeaders);
-    }
     let window_update = extract_window_update(frames)?;
     let priority_frames = extract_priority_frames(frames)?;
     let pseudo_header_order = extract_pseudo_header_order(frames)?;
@@ -85,6 +84,17 @@ pub fn extract_akamai_fingerprint(
         priority_frames,
         pseudo_header_order,
     ))
+}
+
+/// # Errors
+/// If the frame that `data` starts is too large: no more data will bring the request.
+pub(crate) fn check_next_frame(
+    parser: &Http2Parser,
+    data: &[u8],
+) -> Result<(), HuginnNetHttpError> {
+    parser
+        .check_next(data)
+        .map_err(|error| HuginnNetHttpError::MalformedFrame(error.to_string()))
 }
 
 fn malformed_frame(frame: &Http2Frame, name: &str) -> HuginnNetHttpError {
