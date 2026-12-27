@@ -1,5 +1,6 @@
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
+use huginn_net_tcp::tcp::{Quirk, QuirkSet};
 use huginn_net_tcp::{
     FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
 };
@@ -280,5 +281,33 @@ fn test_window_of_a_syn_with_an_odd_timestamp() {
             _ => None,
         };
         assert_eq!(signature.as_deref(), Some(expected));
+    }
+}
+
+/// The quirks of a SYN over IPv4 (first 20 bytes) or IPv6 (first 40).
+fn syn_quirks(ip: &[u8]) -> QuirkSet {
+    let tcp = [0, 80, 0, 80, 0, 0, 0, 1, 0, 0, 0, 0, 0x50, 2, 1, 0, 0, 0, 0, 0];
+    let frame = Frame::new(LinkType::RawIp, [ip, &tcp].concat());
+    match TcpPacketProcessor::new(1, None, None).process(&frame) {
+        Ok(Outcome::Result(TcpAnalysisResult { syn: Some(syn), .. })) => syn.sig.matching.quirks,
+        _ => panic!("no SYN"),
+    }
+}
+
+#[test]
+fn test_ecn_is_the_last_two_bits_of_the_type_of_service() {
+    for (service, ecn) in [(0, false), (1, true), (2, true), (3, true), (4, false)] {
+        let ipv4 = [&[0x45, service, 0, 40, 0, 1, 0, 0, 64, 6], [0; 10].as_slice()].concat();
+        assert_eq!(syn_quirks(&ipv4).contains(Quirk::Ecn), ecn, "IPv4, {service}");
+        let ipv6 = [&[0x60, service << 4, 0, 0, 0, 20, 6, 64], [0; 32].as_slice()].concat();
+        assert_eq!(syn_quirks(&ipv6).contains(Quirk::Ecn), ecn, "IPv6, {service}");
+    }
+}
+
+#[test]
+fn test_the_flag_that_must_be_zero_is_the_first_one() {
+    for (flags, must_be_zero) in [(0, false), (0x40, false), (0x80, true)] {
+        let ipv4 = [&[0x45, 0, 0, 40, 0, 1, flags, 0, 64, 6], [0; 10].as_slice()].concat();
+        assert_eq!(syn_quirks(&ipv4).contains(Quirk::MustBeZero), must_be_zero, "{flags}");
     }
 }

@@ -26,12 +26,10 @@ use pnet::packet::{
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-/// Congestion encountered
-const IP_TOS_CE: u8 = 0x01;
-/// ECN supported
-const IP_TOS_ECT: u8 = 0x02;
-/// Must be zero
-const IP4_MBZ: u8 = 0b0100;
+/// The two ECN bits (RFC 3168, section 5).
+const ECN: u8 = 0b11;
+/// The reserved flag, which must be zero (RFC 791, section 3.1). `Ipv4Flags` does not have it.
+const IP4_MBZ: u8 = 0b100;
 
 // Internal representation of a TCP package
 pub struct ObservableTCPPackage {
@@ -136,7 +134,7 @@ pub fn process_tcp_ipv4(
     let olen: u8 = IpOptions::calculate_ipv4_length(packet);
     let mut quirks = QuirkSet::EMPTY;
 
-    if (packet.get_ecn() & (IP_TOS_CE | IP_TOS_ECT)) != 0 {
+    if packet.get_ecn() != 0 {
         quirks.insert(Quirk::Ecn);
     }
 
@@ -198,7 +196,7 @@ pub fn process_tcp_ipv6(
     if packet.get_flow_label() != 0 {
         quirks.insert(Quirk::FlowID);
     }
-    if (packet.get_traffic_class() & (IP_TOS_CE | IP_TOS_ECT)) != 0 {
+    if (packet.get_traffic_class() & ECN) != 0 {
         quirks.insert(Quirk::Ecn);
     }
 
