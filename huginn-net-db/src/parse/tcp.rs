@@ -10,6 +10,10 @@ use nom::combinator::{map, map_res};
 use nom::multi::separated_list0;
 use nom::sequence::{preceded, separated_pair, terminated};
 use nom::{IResult, Parser};
+use std::ops::RangeInclusive;
+
+/// Multiples of the MSS or MTU that p0f accepts (`tcp_register_sig` in `fp_tcp.c`).
+const WINDOW_MULTIPLES: RangeInclusive<u16> = 1..=1000;
 
 impl_from_str!(TcpSignature, parse_tcp_signature);
 str_parser!(parse_ip_version_str, IpVersion, parse_ip_version);
@@ -31,8 +35,7 @@ pub(super) fn parse_mtu(value: &str) -> Result<u16, DatabaseError> {
 /// The value of a `sig` in `[tcp:request]` or `[tcp:response]`.
 ///
 /// # Errors
-/// If it cannot be read, or if p0f does not accept it either (`tcp_register_sig`), for example a
-/// window of more than 1000 times the MSS.
+/// If it cannot be read, or if p0f does not accept it either (`tcp_register_sig`).
 pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseError> {
     let sig: TcpSignature = value.parse()?;
     let valid_ttl = match sig.ittl {
@@ -43,7 +46,7 @@ pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseEr
     };
     let valid_window = match sig.wsize {
         WindowSize::Mod(divisor) => divisor > 1,
-        WindowSize::Mss(times) | WindowSize::Mtu(times) => (1..=1000).contains(&times),
+        WindowSize::Mss(times) | WindowSize::Mtu(times) => WINDOW_MULTIPLES.contains(&times),
         WindowSize::Value(_) | WindowSize::Any => true,
     };
     let eol = sig
