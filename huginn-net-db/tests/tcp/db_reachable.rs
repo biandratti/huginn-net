@@ -18,10 +18,8 @@ fn replay(sig: &Signature) -> ObservableTcp {
     let wsize = match sig.wsize {
         WindowSize::Value(value) => value,
         WindowSize::Mod(modulus) => modulus,
-        WindowSize::Mss(multiple) => mss.saturating_mul(u16::from(multiple)),
-        WindowSize::Mtu(multiple) => mss
-            .saturating_add(TYPICAL_TOT_HDR)
-            .saturating_mul(u16::from(multiple)),
+        WindowSize::Mss(multiple) => mss.saturating_mul(multiple),
+        WindowSize::Mtu(multiple) => mss.saturating_add(TYPICAL_TOT_HDR).saturating_mul(multiple),
         WindowSize::Any => 65535,
     };
 

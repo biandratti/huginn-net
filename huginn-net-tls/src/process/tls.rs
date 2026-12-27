@@ -48,7 +48,8 @@ pub fn process_tls_ipv4(
         return Ok(ObservableTlsPackage { tls_client: None });
     }
 
-    let tcp = TcpPacket::new(payload.data)
+    let tcp = payload
+        .tcp()
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
     process_tls_tcp(&tcp)
 }
@@ -70,7 +71,8 @@ pub fn process_tls_ipv6(
         return Ok(ObservableTlsPackage { tls_client: None });
     }
 
-    let tcp = TcpPacket::new(payload.data)
+    let tcp = payload
+        .tcp()
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
     process_tls_tcp(&tcp)
 }

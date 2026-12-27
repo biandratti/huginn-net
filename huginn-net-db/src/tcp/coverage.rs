@@ -47,14 +47,14 @@ fn synthetic_observation(sig: &Signature) -> Option<TcpObservation> {
         }
         WindowSize::Mss(multiple) => {
             let m = sig.mss?;
-            m.checked_mul(u16::from(*multiple))?
+            m.checked_mul(*multiple)?
         }
         WindowSize::Mtu(multiple) => {
             // Prefer the `mss + tot_hdr` MTU divisor so `detect_win_multi`
             // recovers `mtu*n` with `of_mtu = true`.
             let m = mss?;
             let mtu = m.checked_add(tot_hdr)?;
-            mtu.checked_mul(u16::from(*multiple))?
+            mtu.checked_mul(*multiple)?
         }
     };
 

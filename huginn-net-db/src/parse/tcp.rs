@@ -10,6 +10,10 @@ use nom::combinator::{map, map_res};
 use nom::multi::separated_list0;
 use nom::sequence::{preceded, separated_pair, terminated};
 use nom::{IResult, Parser};
+use std::ops::RangeInclusive;
+
+/// Multiples of the MSS or MTU that p0f accepts (`tcp_register_sig` in `fp_tcp.c`).
+const WINDOW_MULTIPLES: RangeInclusive<u16> = 1..=1000;
 
 impl_from_str!(TcpSignature, parse_tcp_signature);
 str_parser!(parse_ip_version_str, IpVersion, parse_ip_version);
@@ -42,7 +46,7 @@ pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseEr
     };
     let valid_window = match sig.wsize {
         WindowSize::Mod(divisor) => divisor > 1,
-        WindowSize::Mss(times) | WindowSize::Mtu(times) => times > 0,
+        WindowSize::Mss(times) | WindowSize::Mtu(times) => WINDOW_MULTIPLES.contains(&times),
         WindowSize::Value(_) | WindowSize::Any => true,
     };
     let eol = sig
@@ -134,8 +138,8 @@ fn parse_ttl(input: &str) -> IResult<&str, Ttl> {
 fn parse_window_size(input: &str) -> IResult<&str, WindowSize> {
     alt((
         map(tag("*"), |_| WindowSize::Any),
-        map_res(preceded(tag("mss*"), digit1), |s: &str| s.parse::<u8>().map(WindowSize::Mss)),
-        map_res(preceded(tag("mtu*"), digit1), |s: &str| s.parse::<u8>().map(WindowSize::Mtu)),
+        map_res(preceded(tag("mss*"), digit1), |s: &str| s.parse::<u16>().map(WindowSize::Mss)),
+        map_res(preceded(tag("mtu*"), digit1), |s: &str| s.parse::<u16>().map(WindowSize::Mtu)),
         map_res(preceded(tag("%"), digit1), |s: &str| s.parse::<u16>().map(WindowSize::Mod)),
         map_res(digit1, |s: &str| s.parse::<u16>().map(WindowSize::Value)),
     ))

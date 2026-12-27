@@ -44,7 +44,8 @@ pub fn process_ipv4_packet(
         return Err(HuginnNetTlsError::Parse("IPv4 fragment without a TCP header".to_string()));
     }
 
-    let tcp = TcpPacket::new(payload.data)
+    let tcp = payload
+        .tcp()
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
 
     process_tcp_packet(
@@ -70,7 +71,8 @@ pub fn process_ipv6_packet(
         return Err(HuginnNetTlsError::Parse("IPv6 fragment without a TCP header".to_string()));
     }
 
-    let tcp = TcpPacket::new(payload.data)
+    let tcp = payload
+        .tcp()
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
 
     process_tcp_packet(

@@ -28,7 +28,6 @@ use crate::parser::packet::IpPayload;
 use crate::uptime::ObservableUptime;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
-use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -78,7 +77,8 @@ fn create_observable_package_ipv4(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = TcpPacket::new(IpPayload::from(ipv4).data)
+    let tcp = IpPayload::from(ipv4)
+        .tcp()
         .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V4(ipv4.get_source()), port: tcp.get_source() };
@@ -111,7 +111,8 @@ fn create_observable_package_ipv6(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = TcpPacket::new(IpPayload::from(ipv6).data)
+    let tcp = IpPayload::from(ipv6)
+        .tcp()
         .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V6(ipv6.get_source()), port: tcp.get_source() };

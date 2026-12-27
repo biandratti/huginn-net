@@ -89,12 +89,12 @@ pub fn window_size_matches(
 
 /// Whether the observed window is a multiple of the right divisor family, by the
 /// factor the signature declares.
-fn multiple_matches(observed: Option<WindowMultiplier>, declared: u8, of_mtu: bool) -> bool {
+fn multiple_matches(observed: Option<WindowMultiplier>, declared: u16, of_mtu: bool) -> bool {
     let Some(observed) = observed else {
         debug!("window size is not a multiple of any mss or mtu divisor");
         return false;
     };
-    observed.of_mtu == of_mtu && observed.multiple == u16::from(declared)
+    observed.of_mtu == of_mtu && observed.multiple == declared
 }
 
 /// Whether an observed `PayloadSize` satisfies the one a signature declares.

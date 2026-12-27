@@ -47,10 +47,10 @@ pub enum Ttl {
 #[derive(Clone, Debug, PartialEq)]
 pub enum WindowSize {
     /// Window size is a multiple of MSS (Maximum Segment Size).
-    /// The `u8` value is the multiplier (e.g. `Mss(4)` ⇒ window = MSS · 4).
-    Mss(u8),
+    /// The value is the multiplier (e.g. `Mss(4)` ⇒ window = MSS · 4).
+    Mss(u16),
     /// Window size is a multiple of MTU.
-    Mtu(u8),
+    Mtu(u16),
     /// Raw window size value when it doesn't match any pattern.
     Value(u16),
     /// Window size follows a modulo pattern (e.g. `Mod(1024)` ⇒ window % 1024 == 0).

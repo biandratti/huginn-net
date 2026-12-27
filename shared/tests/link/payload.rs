@@ -152,3 +152,46 @@ fn test_cut_off_or_malformed_packets_do_not_panic() {
         }
     }
 }
+
+/// The length of the TCP header is in the upper 4 bits of its 13th byte, in units of 4 bytes.
+#[test]
+fn test_tcp_header_that_cannot_be_read() {
+    let segment = |words: u8, size: usize| {
+        let mut segment = vec![0; size];
+        segment[12] = words << 4;
+        segment
+    };
+    let is_read = |packet: &[u8]| {
+        let packet = parse_packet(packet, LinkType::RawIp);
+        packet
+            .payload()
+            .is_some_and(|payload| payload.tcp().is_some())
+    };
+    for (words, size, expected) in [
+        (5, 20, true),
+        (5, 30, true),
+        (6, 24, true),
+        (15, 60, true),
+        (4, 20, false),
+        (0, 20, false),
+        (6, 23, false),
+        (15, 59, false),
+    ] {
+        assert_eq!(is_read(&ipv6(TCP, &segment(words, size))), expected, "{words}, {size}");
+    }
+    let whole = ipv6(TCP, &segment(6, 24));
+    assert!(!is_read(&whole[..whole.len() - 1]), "cut by the capture");
+    assert!(!is_read(&ipv6(UDP, &segment(6, 24))), "not TCP");
+}
+
+/// 4 words are less than the IPv4 header has.
+#[test]
+fn test_wrong_ipv4_header_length_has_no_data() {
+    let mut packet = vec![0u8; 40];
+    packet[0] = 0x44;
+    packet[9] = TCP;
+    for length in [0, 40] {
+        packet[3] = length;
+        assert_eq!(read(&packet), (TCP, Vec::new(), 0, 0, false, false));
+    }
+}

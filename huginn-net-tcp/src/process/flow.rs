@@ -16,8 +16,6 @@ use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl, parse_options_raw};
 use crate::tcp::{ParsedTcpOptions, PayloadSize};
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
-#[cfg(any(feature = "syn", feature = "syn-ack"))]
-use pnet::packet::Packet;
 use pnet::packet::{
     ipv4::{Ipv4Flags, Ipv4Packet},
     ipv6::Ipv6Packet,
@@ -164,8 +162,13 @@ pub fn process_tcp_ipv4(
         destination: IpAddr::V4(packet.get_destination()),
     };
 
-    TcpPacket::new(payload.data)
-        .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
+    payload
+        .tcp()
+        .ok_or_else(|| {
+            HuginnNetTcpError::UnexpectedPackage(
+                "TCP header cut off or with a wrong length".to_string(),
+            )
+        })
         .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
 
@@ -212,8 +215,13 @@ pub fn process_tcp_ipv6(
         destination: IpAddr::V6(packet.get_destination()),
     };
 
-    TcpPacket::new(payload.data)
-        .ok_or_else(|| HuginnNetTcpError::UnexpectedPackage("TCP packet too short".to_string()))
+    payload
+        .tcp()
+        .ok_or_else(|| {
+            HuginnNetTcpError::UnexpectedPackage(
+                "TCP header cut off or with a wrong length".to_string(),
+            )
+        })
         .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
 }
 
@@ -225,6 +233,7 @@ fn tcp_observation(
     options: ParsedTcpOptions,
     quirks: QuirkSet,
     peer_mss: Option<u16>,
+    payload_len: u32,
 ) -> TcpObservation {
     let tot_hdr = ip
         .header_bytes
@@ -241,7 +250,7 @@ fn tcp_observation(
         timestamp: options.timestamp,
         olayout: options.olayout,
         quirks,
-        pclass: if tcp.payload().is_empty() {
+        pclass: if payload_len == 0 {
             PayloadSize::Zero
         } else {
             PayloadSize::NonZero
@@ -307,8 +316,13 @@ fn visit_tcp(
 
     let options = parse_options_raw(tcp.get_options_raw());
     let tcp_header = usize::from(tcp.get_data_offset()).saturating_mul(4);
-    let payload_len = u32::try_from(ip.payload_bytes.saturating_sub(tcp_header))
-        .map_err(|_| HuginnNetTcpError::UnexpectedPackage("TCP segment too long".to_string()))?;
+    let payload_len = ip
+        .payload_bytes
+        .checked_sub(tcp_header)
+        .and_then(|len| u32::try_from(len).ok())
+        .ok_or_else(|| {
+            HuginnNetTcpError::UnexpectedPackage("wrong TCP segment length".to_string())
+        })?;
     let event = connection_tracker.flows.follow(&Segment {
         sender: (ip.source, tcp.get_source()),
         receiver: (ip.destination, tcp.get_destination()),
@@ -350,7 +364,7 @@ fn visit_tcp(
             #[cfg(feature = "syn")]
             {
                 let quirks = quirks | tcp_quirks(tcp, tcp_type, &options);
-                let matching = tcp_observation(ip, tcp, options, quirks, None);
+                let matching = tcp_observation(ip, tcp, options, quirks, None, payload_len);
                 package.tcp_request = Some(ObservableTcp { matching });
             }
         }
@@ -364,7 +378,7 @@ fn visit_tcp(
             #[cfg(feature = "syn-ack")]
             {
                 let quirks = quirks | tcp_quirks(tcp, tcp_type, &options);
-                let matching = tcp_observation(ip, tcp, options, quirks, peer_mss);
+                let matching = tcp_observation(ip, tcp, options, quirks, peer_mss, payload_len);
                 package.tcp_response = Some(ObservableTcp { matching });
             }
             #[cfg(not(feature = "syn-ack"))]

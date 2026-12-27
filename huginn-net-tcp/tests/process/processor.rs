@@ -1,3 +1,4 @@
+use huginn_net_tcp::HuginnNetTcpError;
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::tcp::{Quirk, QuirkSet};
@@ -7,6 +8,7 @@ use huginn_net_tcp::{
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
 use std::sync::mpsc;
+use std::time::UNIX_EPOCH;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 
@@ -309,5 +311,68 @@ fn test_the_flag_that_must_be_zero_is_the_first_one() {
     for (flags, must_be_zero) in [(0, false), (0x40, false), (0x80, true)] {
         let ipv4 = [&[0x45, 0, 0, 40, 0, 1, flags, 0, 64, 6], [0; 10].as_slice()].concat();
         assert_eq!(syn_quirks(&ipv4).contains(Quirk::MustBeZero), must_be_zero, "{flags}");
+    }
+}
+
+/// `packet` with `data` after the TCP header, and its length in the IP header.
+fn with_data(packet: &Frame, data: &[u8]) -> Vec<u8> {
+    let mut packet = [&packet.data, data].concat();
+    let is_ipv4 = packet[0] >> 4 == 4;
+    // The one of IPv6 does not count its header.
+    let length = packet.len().saturating_sub(if is_ipv4 { 0 } else { 40 }) as u16;
+    let field = if is_ipv4 { 2..4 } else { 4..6 };
+    packet[field].copy_from_slice(&length.to_be_bytes());
+    packet
+}
+
+/// The printed result of a raw IP packet, if it has one.
+fn result(packet: &[u8]) -> Result<Option<String>, HuginnNetTcpError> {
+    let frame = Frame { link: LinkType::RawIp, received: UNIX_EPOCH, data: packet.into() };
+    TcpPacketProcessor::new(100, None, None)
+        .process(&frame)
+        .map(|outcome| match outcome {
+            Outcome::Result(result) => Some(format!("{result:?}")),
+            _ => None,
+        })
+}
+
+/// With only some of its options, the signature would be the one of another system.
+#[test]
+fn test_syn_cut_by_the_capture_gives_the_same_or_nothing() {
+    let data = b"data in the SYN";
+    for syn in [ipv4_syn(&[2, 4, 5, 180, 1, 3, 3, 7]), ipv6_syn(6, &[])] {
+        let packet = with_data(&syn, data);
+        let whole = result(&packet).unwrap_or_else(|e| panic!("{e}"));
+        assert!(whole.is_some());
+        let headers = syn.data.len();
+        for len in 0..packet.len() {
+            let cut = result(&packet[..len]);
+            if len < headers {
+                assert!(!matches!(cut, Ok(Some(_))), "{len} of {headers}: {cut:?}");
+            } else {
+                assert_eq!(cut.unwrap_or_else(|e| panic!("{e}")), whole, "{len} bytes");
+            }
+        }
+    }
+}
+
+/// p0f drops them too (`process.c`).
+#[test]
+fn test_wrong_header_length_is_an_error() {
+    let syn = with_data(&ipv4_syn(&[2, 4, 5, 180]), &[0; 40]);
+    assert!(matches!(result(&syn), Ok(Some(_))));
+    let changed = |at: usize, value: u8| {
+        let mut packet = syn.clone();
+        packet[at] = value;
+        packet
+    };
+    let cases = [
+        ("TCP header of 16 bytes", changed(32, 4 << 4)),
+        ("TCP header without length", changed(32, 0)),
+        ("TCP header longer than the IP packet", changed(3, 40)),
+        ("IPv4 header of 16 bytes", changed(0, 0x44)),
+    ];
+    for (name, packet) in cases {
+        assert!(result(&packet).is_err(), "{name}: {:?}", result(&packet));
     }
 }

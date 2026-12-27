@@ -106,6 +106,8 @@ fn test_tcp_signature_that_no_packet_matches_is_an_error() {
         ("*:64:0:*:%1,0:mss::0", "window"),
         ("*:64:0:*:mss*0,0:mss::0", "window"),
         ("*:64:0:*:mtu*0,0:mss::0", "window"),
+        ("*:64:0:*:mss*1001,0:mss::0", "window"),
+        ("*:64:0:*:mtu*1001,0:mss::0", "window"),
         ("4:64:0:*:8192,0:mss:flow:0", "IP version"),
         ("6:64:0:*:8192,0:mss:df:0", "IP version"),
         ("6:64:0:*:8192,0:mss:id+:0", "IP version"),
@@ -113,6 +115,14 @@ fn test_tcp_signature_that_no_packet_matches_is_an_error() {
         ("6:64:0:*:8192,0:mss:0+:0", "IP version"),
     ] {
         assert_error(&format!("{TCP}sig = {sig}\n"), 4, reason);
+    }
+}
+
+/// p0f accepts multiples from 1 to 1000 (`tcp_register_sig`).
+#[test]
+fn test_window_multiples() {
+    for sig in ["mss*1", "mss*256", "mss*1000", "mtu*1", "mtu*256", "mtu*1000"] {
+        load(&format!("{TCP}sig = *:64:0:*:{sig},0:mss::0\n"));
     }
 }
 
