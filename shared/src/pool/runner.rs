@@ -3,7 +3,8 @@
 use super::config::ParallelConfig;
 use super::processor::{Processor, process_one};
 use super::worker::WorkerPool;
-use crate::shared::shutdown::{Next, ShutdownConfig, run_capture};
+use crate::shared::link::Next;
+use crate::shared::shutdown::{ShutdownConfig, run_capture};
 use crate::shared::stats::Counters;
 use std::fmt;
 use std::io;
@@ -16,9 +17,9 @@ use std::sync::{Arc, mpsc};
 /// # Errors
 ///
 /// `InvalidInput` if `counters` do not match the mode, the thread spawn error, a worker panic,
-/// or the error of `Next::Fatal`, returned after the workers finish their queues.
+/// or the error of `source`, returned after the workers finish their queues.
 pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
-    source: impl FnMut() -> Next<E>,
+    source: impl FnMut() -> Result<Next, E>,
     cancel: Option<&AtomicBool>,
     shutdown: &ShutdownConfig,
     parallel: Option<&ParallelConfig>,

@@ -1,9 +1,11 @@
 //! Link layer tests: where each capture type places the IP packet.
 
-mod file;
+mod capture;
 mod payload;
+mod pcap;
+mod pcapng;
 
-use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, TcpEndpoints, parse_packet};
+use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, Next, TcpEndpoints, parse_packet};
 use crate::lib::shared::shutdown::CAPTURE_POLL_INTERVAL;
 use pcap_file::DataLink;
 use pnet::datalink::{DataLinkReceiver, NetworkInterface};
@@ -117,12 +119,13 @@ fn test_live_capture_waits_while_the_interface_is_down() {
     let mut capture = capture(vec![down(), down(), Ok(packet.clone())], true);
     for _ in 0..2 {
         let start = Instant::now();
-        assert!(matches!(capture.next_frame(), Ok(None)));
+        assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
         assert!(start.elapsed() >= CAPTURE_POLL_INTERVAL, "no pause before the next read");
     }
     match capture.next_frame() {
-        Ok(Some(frame)) => assert_eq!(*frame.data, *packet),
-        other => panic!("no frame once it is up: {other:?}"),
+        Ok(Next::Packet(frame)) => assert_eq!(*frame.data, *packet),
+        Ok(_) => panic!("no frame once it is up"),
+        Err(e) => panic!("no frame once it is up: {e}"),
     }
 }
 

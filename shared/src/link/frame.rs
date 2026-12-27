@@ -1,5 +1,6 @@
 //! A captured frame.
 
+use super::capture::invalid;
 use super::link_type::LinkType;
 use std::io;
 use std::time::{Duration, SystemTime};
@@ -29,9 +30,9 @@ impl Frame {
     ///
     /// If the system cannot represent that time.
     pub fn captured(link: LinkType, time: Duration, data: &[u8]) -> io::Result<Self> {
-        let received = SystemTime::UNIX_EPOCH.checked_add(time).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "packet time out of range")
-        })?;
+        let received = SystemTime::UNIX_EPOCH
+            .checked_add(time)
+            .ok_or_else(|| invalid("packet time out of range"))?;
         Ok(Self { link, received, data: data.into() })
     }
 }

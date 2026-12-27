@@ -27,5 +27,5 @@
 mod capture;
 mod config;
 
-pub use capture::{CAPTURE_POLL_INTERVAL, Next, run_capture};
+pub use capture::{CAPTURE_POLL_INTERVAL, run_capture};
 pub use config::ShutdownConfig;

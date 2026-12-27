@@ -30,6 +30,7 @@ use huginn_net_tcp::output::SynTCPOutput;
 #[cfg(feature = "tcp-uptime")]
 use huginn_net_tcp::output::UptimeOutput;
 use huginn_net_tls::output::TlsClientOutput;
+use std::io;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -44,8 +45,8 @@ pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
-use huginn_net_tcp::shared::link::{CaptureFile, LiveCapture, is_tcp};
-use huginn_net_tcp::shared::shutdown::{Next, run_capture};
+use huginn_net_tcp::shared::link::{Capture, is_tcp};
+use huginn_net_tcp::shared::shutdown::run_capture;
 use huginn_net_tcp::{FilterConfig, InvalidConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
 
@@ -318,18 +319,16 @@ impl<'a> HuginnNet<'a> {
         }
     }
 
-    fn process_with<F>(
+    fn process_with(
         &mut self,
-        packet_fn: F,
+        mut capture: Capture,
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetError>
-    where
-        F: FnMut() -> Next<HuginnNetError>,
-    {
+    ) -> io::Result<()> {
         self.clear_flows();
         let drain_delay = self.shutdown_config.drain_delay;
-        run_capture(packet_fn, cancel_signal.as_deref(), drain_delay, |packet| {
+        let source = || capture.next_frame();
+        run_capture(source, cancel_signal.as_deref(), drain_delay, |packet| {
             if !is_tcp(&packet.data, packet.link) {
                 self.counters.ignored();
                 return true;
@@ -391,21 +390,12 @@ impl<'a> HuginnNet<'a> {
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError> {
-        let mut capture = LiveCapture::open(interface_name)
+        let capture = Capture::interface(interface_name)
             .map_err(|e| HuginnNetError::MissConfiguration(e.to_string()))?;
         debug!("Using network interface: {interface_name}");
 
-        self.process_with(
-            move || match capture.next_frame() {
-                Ok(Some(frame)) => Next::Packet(frame),
-                Ok(None) => Next::Idle,
-                Err(e) => Next::Fatal(HuginnNetError::MissConfiguration(format!(
-                    "Error receiving packet: {e}"
-                ))),
-            },
-            sender,
-            cancel_signal,
-        )
+        self.process_with(capture, sender, cancel_signal)
+            .map_err(|e| HuginnNetError::MissConfiguration(format!("Error receiving packet: {e}")))
     }
 
     /// Analyzes packets from a pcap or pcapng file.
@@ -425,19 +415,12 @@ impl<'a> HuginnNet<'a> {
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError> {
-        let mut capture = CaptureFile::open(pcap_path).map_err(|e| {
+        let capture = Capture::file(pcap_path).map_err(|e| {
             HuginnNetError::MissConfiguration(format!("Failed to open capture file: {e}"))
         })?;
 
-        self.process_with(
-            move || match capture.next_frame() {
-                Ok(Some(packet)) => Next::Packet(packet),
-                Ok(None) => Next::End,
-                Err(e) => Next::Fatal(HuginnNetError::Parse(format!("Error reading packet: {e}"))),
-            },
-            sender,
-            cancel_signal,
-        )
+        self.process_with(capture, sender, cancel_signal)
+            .map_err(|e| HuginnNetError::Parse(format!("Error reading packet: {e}")))
     }
 
     /// Analyzes one packet. Empty for unreadable or non-TCP packets; a protocol that fails leaves

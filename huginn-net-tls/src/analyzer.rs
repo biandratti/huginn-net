@@ -2,9 +2,9 @@ use crate::error::HuginnNetTlsError;
 use crate::filter::FilterConfig;
 use crate::output::TlsClientOutput;
 use crate::process::TlsPacketProcessor;
-use crate::shared::link::{CaptureFile, LiveCapture};
+use crate::shared::link::Capture;
 use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
-use crate::shared::shutdown::{Next, ShutdownConfig};
+use crate::shared::shutdown::ShutdownConfig;
 use crate::shared::stats::{Counters, StatsHandle};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -147,16 +147,13 @@ impl HuginnNetTls {
         StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Runs one analysis over `packet_fn`, sequential or with a fresh worker pool.
-    fn process_with<F>(
+    /// Runs one analysis over `capture`, sequential or with a fresh worker pool.
+    fn process_with(
         &mut self,
-        packet_fn: F,
+        mut capture: Capture,
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetTlsError>
-    where
-        F: FnMut() -> Next<HuginnNetTlsError>,
-    {
+    ) -> Result<(), HuginnNetTlsError> {
         let processor = || {
             TlsPacketProcessor::new(
                 self.max_connections.get(),
@@ -165,7 +162,11 @@ impl HuginnNetTls {
             )
         };
         pool::run(
-            packet_fn,
+            || {
+                capture
+                    .next_frame()
+                    .map_err(|e| HuginnNetTlsError::Parse(format!("Error reading packet: {e}")))
+            },
             cancel_signal.as_deref(),
             &self.shutdown_config,
             self.parallel.as_ref(),
@@ -188,21 +189,11 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let mut capture = LiveCapture::open(interface_name)
+        let capture = Capture::interface(interface_name)
             .map_err(|e| HuginnNetTlsError::Parse(e.to_string()))?;
         debug!("Using network interface: {interface_name}");
 
-        self.process_with(
-            move || match capture.next_frame() {
-                Ok(Some(frame)) => Next::Packet(frame),
-                Ok(None) => Next::Idle,
-                Err(e) => {
-                    Next::Fatal(HuginnNetTlsError::Parse(format!("Error receiving packet: {e}")))
-                }
-            },
-            sender,
-            cancel_signal,
-        )
+        self.process_with(capture, sender, cancel_signal)
     }
 
     /// Analyzes TLS packets from a pcap or pcapng file.
@@ -218,19 +209,9 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let mut capture = CaptureFile::open(pcap_path)
+        let capture = Capture::file(pcap_path)
             .map_err(|e| HuginnNetTlsError::Parse(format!("Failed to open capture file: {e}")))?;
 
-        self.process_with(
-            move || match capture.next_frame() {
-                Ok(Some(packet)) => Next::Packet(packet),
-                Ok(None) => Next::End,
-                Err(e) => {
-                    Next::Fatal(HuginnNetTlsError::Parse(format!("Error reading packet: {e}")))
-                }
-            },
-            sender,
-            cancel_signal,
-        )
+        self.process_with(capture, sender, cancel_signal)
     }
 }

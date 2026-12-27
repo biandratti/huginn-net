@@ -3,9 +3,8 @@
 //! A test packet is `[route, code]`: the worker index, or [`IGNORED`], and what processing
 //! produces.
 
-use crate::lib::shared::link::{Frame, LinkType};
+use crate::lib::shared::link::{Capture, Frame, LinkType, Next};
 use crate::lib::shared::pool::{Outcome, Processor};
-use crate::lib::shared::shutdown::Next;
 use std::io;
 use std::sync::mpsc;
 use std::thread;
@@ -100,9 +99,9 @@ pub(crate) fn packet(route: u8, code: u8) -> Frame {
 }
 
 /// A source that returns `packets`, then end of input.
-pub(crate) fn source(packets: Vec<Frame>) -> impl FnMut() -> Next<io::Error> {
+pub(crate) fn source(packets: Vec<Frame>) -> impl FnMut() -> io::Result<Next> {
     let mut packets = packets.into_iter();
-    move || packets.next().map_or(Next::End, Next::Packet)
+    move || Ok(packets.next().map_or(Next::End, Next::Packet))
 }
 
 /// Waits until `done` holds; panics after five seconds.
@@ -111,5 +110,27 @@ pub(crate) fn wait_until(mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(start.elapsed() < Duration::from_secs(5), "condition not reached in time");
         thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The frames of a capture file with `bytes`.
+pub(crate) fn read(bytes: &[u8]) -> (Vec<Frame>, Option<io::Error>) {
+    read_opened(Capture::read(io::Cursor::new(bytes.to_vec())))
+}
+
+/// The frames of an open file, up to its end or its first error.
+pub(crate) fn read_opened(opened: io::Result<Capture>) -> (Vec<Frame>, Option<io::Error>) {
+    let mut frames = Vec::new();
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(e) => return (frames, Some(e)),
+    };
+    loop {
+        match file.next_frame() {
+            Ok(Next::Packet(frame)) => frames.push(frame),
+            Ok(Next::Idle) => panic!("a file waits for nothing"),
+            Ok(Next::End) => return (frames, None),
+            Err(e) => return (frames, Some(e)),
+        }
     }
 }

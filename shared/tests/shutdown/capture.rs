@@ -1,7 +1,7 @@
 //! `run_capture` tests.
 
-use crate::lib::shared::link::{Frame, LinkType};
-use crate::lib::shared::shutdown::{Next, run_capture};
+use crate::lib::shared::link::{Frame, LinkType, Next};
+use crate::lib::shared::shutdown::run_capture;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -16,7 +16,7 @@ fn test_run_capture_stops_at_end_of_input() {
     let mut packets = vec![frame(1), frame(2), frame(3)].into_iter();
     let mut seen = Vec::new();
     let read = run_capture::<String>(
-        || packets.next().map_or(Next::End, Next::Packet),
+        || Ok(packets.next().map_or(Next::End, Next::Packet)),
         None,
         Duration::ZERO,
         |packet| {
@@ -33,7 +33,7 @@ fn test_run_capture_continues_after_idle() {
     let mut steps = vec![Next::Packet(frame(1)), Next::Idle, Next::Packet(frame(2))].into_iter();
     let mut seen = 0usize;
     let read = run_capture::<String>(
-        || steps.next().unwrap_or(Next::End),
+        || Ok(steps.next().unwrap_or(Next::End)),
         None,
         Duration::ZERO,
         |_| {
@@ -49,7 +49,7 @@ fn test_run_capture_continues_after_idle() {
 fn test_run_capture_stops_when_handler_refuses() {
     let mut handled = 0usize;
     let read = run_capture::<String>(
-        || Next::Packet(frame(0)),
+        || Ok(Next::Packet(frame(0))),
         None,
         Duration::ZERO,
         |_| {
@@ -75,7 +75,7 @@ fn test_run_capture_sees_cancel_without_traffic() {
     let read = run_capture::<String>(
         || {
             thread::sleep(Duration::from_millis(1));
-            Next::Idle
+            Ok(Next::Idle)
         },
         Some(&cancel),
         Duration::ZERO,
@@ -96,7 +96,7 @@ fn test_run_capture_keeps_capturing_for_drain_delay() {
     let read = run_capture::<String>(
         || {
             thread::sleep(Duration::from_millis(5));
-            Next::Packet(frame(0))
+            Ok(Next::Packet(frame(0)))
         },
         Some(&cancel),
         drain_delay,
@@ -117,7 +117,7 @@ fn test_run_capture_without_drain_delay_stops_at_once() {
     let cancel = AtomicBool::new(true);
     let mut handled = 0usize;
     let read = run_capture::<String>(
-        || Next::Packet(frame(0)),
+        || Ok(Next::Packet(frame(0))),
         Some(&cancel),
         Duration::ZERO,
         |_| {
@@ -132,14 +132,14 @@ fn test_run_capture_without_drain_delay_stops_at_once() {
 #[test]
 fn test_run_capture_stops_on_fatal_read_error() {
     let mut steps = vec![
-        Next::Packet(frame(1)),
-        Next::Fatal("truncated".to_string()),
-        Next::Packet(frame(2)),
+        Ok(Next::Packet(frame(1))),
+        Err("truncated".to_string()),
+        Ok(Next::Packet(frame(2))),
     ]
     .into_iter();
     let mut seen = Vec::new();
     let read = run_capture(
-        || steps.next().unwrap_or(Next::End),
+        || steps.next().unwrap_or(Ok(Next::End)),
         None,
         Duration::ZERO,
         |packet| {

@@ -1,5 +1,6 @@
 //! Live capture from a network interface.
 
+use super::capture::{Next, invalid};
 use super::frame::Frame;
 use super::link_type::LinkType;
 use crate::shared::shutdown::CAPTURE_POLL_INTERVAL;
@@ -116,26 +117,26 @@ impl LiveCapture {
         }
     }
 
-    /// The next frame. `None` if none arrived within [`CAPTURE_POLL_INTERVAL`].
+    /// The next frame, or [`Next::Idle`] after [`CAPTURE_POLL_INTERVAL`] without any.
     ///
     /// While the interface is down there are no frames; the capture goes on when it is up again.
     ///
     /// # Errors
     ///
     /// If the interface no longer exists. The capture cannot go on.
-    pub fn next_frame(&mut self) -> io::Result<Option<Frame>> {
+    pub fn next_frame(&mut self) -> io::Result<Next> {
         match self.receiver.next() {
             Ok(packet) => {
-                let frame = packet.get(self.layout.padding..).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidData, "frame without its padding")
-                })?;
+                let frame = packet
+                    .get(self.layout.padding..)
+                    .ok_or_else(|| invalid("frame without its padding"))?;
                 let frame = Frame::new(self.layout.link, frame.to_vec());
                 self.resumed();
-                Ok(Some(frame))
+                Ok(Next::Packet(frame))
             }
             Err(e) if e.kind() == io::ErrorKind::TimedOut => {
                 self.resumed();
-                Ok(None)
+                Ok(Next::Idle)
             }
             Err(e) if (self.exists)() => {
                 if !self.interrupted {
@@ -144,7 +145,7 @@ impl LiveCapture {
                 }
                 // The read fails at once for as long as the interface is down.
                 thread::sleep(CAPTURE_POLL_INTERVAL);
-                Ok(None)
+                Ok(Next::Idle)
             }
             Err(e) => Err(io::Error::new(e.kind(), format!("the interface is gone: {e}"))),
         }
