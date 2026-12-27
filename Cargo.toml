@@ -33,6 +33,7 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"
 httparse = "1.10.1"
+huginn-net = { path = "huginn-net", version = "2.2.2" }
 huginn-net-db = { path = "huginn-net-db", version = "2.2.2" }
 huginn-net-examples-support = { path = "examples/support" }
 huginn-net-http = { path = "huginn-net-http", version = "2.2.2" }

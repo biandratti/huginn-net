@@ -48,6 +48,8 @@ doc = false
 bench = false
 
 [dependencies]
+huginn-net = { workspace = true, features = ["full"] }
+huginn-net-db = { workspace = true, features = ["full"] }
 huginn-net-http = { workspace = true, features = ["full"] }
 huginn-net-tcp = { workspace = true, features = ["full"] }
 huginn-net-tls = { workspace = true, features = ["full"] }

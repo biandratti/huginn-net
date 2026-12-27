@@ -83,23 +83,36 @@ fn test_ja4_original_order() {
     assert!(!ja4_sorted.raw.value().contains("0010")); // ALPN
 }
 
+/// Adds GREASE (RFC 8701) to each list, as browsers do.
+fn add_grease(sig: &mut Signature) {
+    sig.cipher_suites.insert(0, 0x0a0a);
+    sig.extensions.insert(0, 0x1a1a);
+    sig.extensions.push(0xfafa);
+    sig.signature_algorithms.insert(0, 0x2a2a);
+}
+
 #[test]
-fn test_grease_filtering() {
+fn test_grease_does_not_change_the_ja4() {
     let mut sig = create_test_signature();
-    // Add GREASE values
-    sig.cipher_suites.push(0x0a0a);
-    sig.extensions.push(0x1a1a);
-    sig.signature_algorithms.push(0x2a2a);
+    let (ja4, original) = (sig.generate_ja4(), sig.generate_ja4_original());
+    add_grease(&mut sig);
 
+    assert_eq!(sig.generate_ja4().full.value(), ja4.full.value());
+    assert_eq!(sig.generate_ja4().raw.value(), ja4.raw.value());
+    assert_eq!(sig.generate_ja4_original().full.value(), original.full.value());
+    assert_eq!(sig.generate_ja4_original().raw.value(), original.raw.value());
+}
+
+/// Browsers change the order of the extensions in each connection.
+#[test]
+fn test_order_does_not_change_the_ja4() {
+    let mut sig = create_test_signature();
     let ja4 = sig.generate_ja4();
+    sig.cipher_suites.reverse();
+    sig.extensions.reverse();
 
-    // GREASE values should be filtered out
-    assert!(!ja4.ja4_b.contains("0a0a"));
-    assert!(!ja4.ja4_c.contains("1a1a"));
-    assert!(!ja4.ja4_c.contains("2a2a"));
-
-    // FoxIO rust/ja4: GREASE in signature_algorithms must not appear in raw JA4_c
-    assert!(!ja4.raw.value().contains("2a2a"));
+    assert_eq!(sig.generate_ja4().full.value(), ja4.full.value());
+    assert_eq!(sig.generate_ja4().raw.value(), ja4.raw.value());
 }
 
 /// Every rule and example of "ALPN Extension Value" in the JA4 specification.
@@ -487,11 +500,23 @@ fn test_ja4_s1_still_drops_grease() {
     let mut sig = create_test_signature();
     let baseline = sig.generate_ja4_stable_v1();
 
-    sig.extensions.push(0x0a0a);
+    add_grease(&mut sig);
     let with_grease = sig.generate_ja4_stable_v1();
 
     assert_eq!(with_grease.full.value(), baseline.full.value());
     assert_eq!(with_grease.raw.value(), baseline.raw.value());
+}
+
+#[cfg(feature = "stable-v1")]
+#[test]
+fn test_order_does_not_change_the_ja4_s1() {
+    let mut sig = create_test_signature();
+    let baseline = sig.generate_ja4_stable_v1();
+    sig.cipher_suites.reverse();
+    sig.extensions.reverse();
+
+    assert_eq!(sig.generate_ja4_stable_v1().full.value(), baseline.full.value());
+    assert_eq!(sig.generate_ja4_stable_v1().raw.value(), baseline.raw.value());
 }
 
 #[cfg(feature = "stable-v1")]
