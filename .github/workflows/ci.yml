@@ -254,6 +254,22 @@ jobs:
       - name: Check benchmarks
         run: cargo check --benches -p huginn-net --features full
 
+  nix:
+    name: Nix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Nix
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build CLIs
+        run: nix build
+      - name: The CLI reads TCP, HTTP and TLS
+        run: |
+          ./result/bin/cli pcap -f pcap/two-interfaces.pcapng > cli.txt
+          for protocol in TCP HTTP TLS; do grep "^$protocol " cli.txt; done
+
   package:
     name: Package ${{ matrix.crate }}
     runs-on: ubuntu-latest
