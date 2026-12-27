@@ -12,12 +12,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 target="$1"
 seconds="${2:-60}"
+seeds=("fuzz/seeds/$target")
 if [[ "$target" == capture ]]; then
-    seeds=pcap
-else
-    seeds="fuzz/seeds/$target"
+    seeds+=(pcap)
 fi
 
 mkdir -p "fuzz/corpus/$target"
-cargo +nightly fuzz run "$target" "fuzz/corpus/$target" "$seeds" -- \
+cargo +nightly fuzz run "$target" "fuzz/corpus/$target" "${seeds[@]}" -- \
     -max_total_time="$seconds" -max_len=16384

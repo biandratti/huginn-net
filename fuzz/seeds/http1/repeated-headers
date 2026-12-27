@@ -1,0 +1,8 @@
+GET / HTTP/1.1
+Host: a.b
+host: c.d
+Cookie: a=1; b; =; c="2"
+Cookie: a=3
+Accept-Language: en;q=0.1,es;q=9,*;q=x
+Accept-Language: de
+

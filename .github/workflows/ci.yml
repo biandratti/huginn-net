@@ -78,8 +78,7 @@ jobs:
         run: |
           cargo clippy --workspace --all-features --all-targets -- -D warnings
       - name: Check default features
-        # The fuzz targets turn every feature on.
-        run: cargo check --workspace --exclude fuzz
+        run: cargo check
 
   docs:
     name: Check documentation
@@ -134,9 +133,9 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Check lint
-        run: cargo clippy --workspace --exclude fuzz --all-features --all-targets -- -D warnings
+        run: cargo clippy --all-features --all-targets -- -D warnings
       - name: Test workspace
-        run: cargo test --workspace --exclude fuzz --all-features
+        run: cargo test --workspace --all-features
       - name: Build CLI
         run: cargo build --example cli -p huginn-net --features full
       - name: Live capture on loopback
@@ -183,7 +182,7 @@ jobs:
           toolchain: stable
           components: clippy
       - name: Check lint
-        run: cargo clippy --workspace --exclude fuzz --all-features --all-targets -- -D warnings
+        run: cargo clippy --all-features --all-targets -- -D warnings
       # pnet links to Packet.lib. The driver itself cannot be installed unattended, so its DLL is
       # loaded only when capturing. LNK4199: a binary does not use that DLL.
       - name: Install Npcap SDK
@@ -197,7 +196,7 @@ jobs:
           echo "RUSTDOCFLAGS=$flags" >> "$GITHUB_ENV"
       # The skipped test lists the interfaces, which needs the driver.
       - name: Test workspace
-        run: cargo test --workspace --exclude fuzz --all-features -- --skip test_live_capture_of_an_unknown_interface
+        run: cargo test --workspace --all-features -- --skip test_live_capture_of_an_unknown_interface
 
   test-huginn-net-db-features:
     name: Test huginn-net-db individual features

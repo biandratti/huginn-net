@@ -8,6 +8,15 @@ members = [
     "huginn-net-tcp",
     "huginn-net-tls",
 ]
+# `fuzz` only with `--workspace`: it turns every feature on.
+default-members = [
+    "examples/support",
+    "huginn-net",
+    "huginn-net-db",
+    "huginn-net-http",
+    "huginn-net-tcp",
+    "huginn-net-tls",
+]
 resolver = "3"
 
 [workspace.package]
