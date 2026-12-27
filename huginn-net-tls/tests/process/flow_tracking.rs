@@ -155,6 +155,7 @@ fn sni(output: Option<TlsClientOutput>) -> String {
         .unwrap_or_else(|| panic!("ClientHello not read"))
         .sig
         .sni
+        .unwrap_or_else(|content| panic!("unreadable SNI: {content:?}"))
         .unwrap_or_else(|| panic!("no SNI"))
 }
 

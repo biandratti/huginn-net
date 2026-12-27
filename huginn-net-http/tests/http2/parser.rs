@@ -654,20 +654,25 @@ fn test_continuation_frames() {
     }
 }
 
+/// Each parameter has 6 bytes (RFC 9113, 6.5.1). A broken one is not the same as one that was not sent.
 #[test]
 fn test_settings_frame_with_invalid_payload() {
-    let parser = Http2Parser::new();
-
-    // Create SETTINGS frame with invalid payload (not multiple of 6 bytes)
-    let invalid_settings = create_http2_frame(0x04, 0, &[0x00, 0x01, 0x00, 0x00, 0x10]); // 5 bytes instead of 6
-    let headers_frame = create_http2_frame(0x01, 1, &[0x00]);
-
-    let data = create_http2_request_with_preface(&[invalid_settings, headers_frame]);
-    let result = parser.parse_request(&data);
-
-    // Should handle malformed SETTINGS gracefully
-    match result {
-        Ok(_) | Err(_) => {} // Both outcomes acceptable
+    let table_size = [0, 1, 0, 0, 0x10, 0];
+    let with_rest = [&table_size[..], &[0, 4, 0]].concat();
+    for (payload, expected) in [
+        (&[][..], Ok(None)),
+        (&table_size, Ok(Some(4096))),
+        (&table_size[..5], Err(table_size[..5].to_vec())),
+        (&with_rest, Err(with_rest.clone())),
+    ] {
+        let mut request = request_with_fields(&[]);
+        let settings = create_http2_frame(0x04, 0, payload);
+        request.splice(HTTP2_CONNECTION_PREFACE.len()..HTTP2_CONNECTION_PREFACE.len(), settings);
+        let request = Http2Parser::new()
+            .parse_request(&request)
+            .unwrap_or_else(|e| panic!("{payload:?}: {e:?}"))
+            .unwrap_or_else(|| panic!("no request with {payload:?}"));
+        assert_eq!(request.settings.map(|s| s.header_table_size), expected, "{payload:?}");
     }
 }
 

@@ -38,7 +38,10 @@ fn serialize_tls_client<S: serde::Serializer>(
 ) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeMap;
     let mut map = s.serialize_map(None)?;
-    map.serialize_entry("sni", &val.sni)?;
+    match &val.sni {
+        Ok(sni) => map.serialize_entry("sni", sni)?,
+        Err(content) => map.serialize_entry("sni_unreadable", content)?,
+    }
     map.serialize_entry("version", &val.version.to_string())?;
     map.serialize_entry("alpn", &val.alpn)?;
     map.serialize_entry("ja4", val.ja4.full.value())?;
@@ -67,7 +70,11 @@ impl fmt::Display for TlsClientOutput {
             self.source.port,
             self.destination.ip,
             self.destination.port,
-            self.sig.sni.as_deref().unwrap_or("none"),
+            match &self.sig.sni {
+                Ok(Some(name)) => name,
+                Ok(None) => "none",
+                Err(_) => "unreadable",
+            },
             self.sig.version,
             self.sig.ja4.full.value(),
             self.sig.ja4.raw.value(),

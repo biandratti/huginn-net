@@ -372,7 +372,8 @@ fn process_tcp_packet(
         huginn_net_tcp::packet_parser::IpPacket::Ipv6(ipv6) => {
             process_ipv6_packet(&ipv6, packet.received, connection_tracker, matcher).ok()
         }
-        huginn_net_tcp::packet_parser::IpPacket::None => None,
+        huginn_net_tcp::packet_parser::IpPacket::CutOff
+        | huginn_net_tcp::packet_parser::IpPacket::None => None,
     }
 }
 

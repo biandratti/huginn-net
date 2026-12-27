@@ -358,7 +358,8 @@ fn process_http_packet(
         huginn_net_http::packet_parser::IpPacket::Ipv6(ipv6) => {
             process_ipv6_packet(&ipv6, http_flows, http_processors, matcher, None).ok()
         }
-        huginn_net_http::packet_parser::IpPacket::None => None,
+        huginn_net_http::packet_parser::IpPacket::CutOff
+        | huginn_net_http::packet_parser::IpPacket::None => None,
     }
 }
 

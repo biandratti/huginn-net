@@ -10,7 +10,7 @@ use crate::matcher_api::HttpMatcher;
 use crate::output::HttpAnalysisResult;
 use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
-use crate::shared::link::{Frame, is_tcp};
+use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
 
 /// Processes HTTP packets: raw filter, parsing, flow reassembly and matching.
@@ -69,6 +69,9 @@ impl Processor for HttpPacketProcessor {
             .as_deref()
             .map(|s| s as &dyn ObservedOsSource);
         let result = match parse_packet(&packet.data, packet.link) {
+            IpPacket::CutOff => {
+                return Err(HuginnNetHttpError::Parse("IP header cut off".to_string()));
+            }
             // Not TCP: not an error.
             packet if !packet.is_tcp() => return Ok(Outcome::Nothing),
             IpPacket::Ipv4(ipv4) => {
@@ -108,7 +111,7 @@ impl Processor for HttpPacketProcessor {
     }
 
     fn accepts(packet: &Frame) -> bool {
-        is_tcp(&packet.data, packet.link)
+        may_be_tcp(&packet.data, packet.link)
     }
 
     fn route(packet: &Frame) -> Option<usize> {

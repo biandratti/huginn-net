@@ -26,8 +26,9 @@ pub struct Signature {
     /// Signature algorithms (used in JA4_c)
     pub signature_algorithms: Vec<u16>,
     /// Server Name Indication. A name that is not UTF-8 has its other bytes escaped, as `\xff`.
-    /// `None` if there is no name that can be read: JA4_a only looks at whether the extension is there
-    pub sni: Option<String>,
+    /// `Err` has the content of its extension if it cannot be read: JA4_a only looks at whether the
+    /// extension is there
+    pub sni: Result<Option<String>, Vec<u8>>,
     /// First value of Application-Layer Protocol Negotiation, as sent (used in JA4_a)
     pub alpn: Option<Vec<u8>>,
 }

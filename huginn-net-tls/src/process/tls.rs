@@ -225,7 +225,7 @@ pub fn extract_tls_signature_from_client_hello(
     client_hello: &TlsClientHelloContents<'_>,
 ) -> Result<Signature, HuginnNetTlsError> {
     let mut extensions = Vec::new();
-    let mut sni = None;
+    let mut sni = Ok(None);
     let mut alpn = None;
     let mut signature_algorithms = Vec::new();
     let mut elliptic_curves = Ok(Vec::new());
@@ -252,7 +252,12 @@ pub fn extract_tls_signature_from_client_hello(
         }
         extensions.push(kind);
         match kind_id {
-            TlsExtensionType::ServerName => sni = host_name(content).map(readable),
+            TlsExtensionType::ServerName => {
+                sni = match host_name(content) {
+                    Ok((_, name)) => Ok(name.map(readable)),
+                    Err(_) => Err(content.to_vec()),
+                };
+            }
             TlsExtensionType::ApplicationLayerProtocolNegotiation => {
                 let (_, names) =
                     length_value(be_u16, all_consuming(many0(length_data(be_u8))))(content)
@@ -308,18 +313,18 @@ fn point_formats(content: &[u8]) -> nom::IResult<&[u8], &[u8]> {
     length_data(be_u8)(content)
 }
 
-/// The host name of a `server_name` extension, if there is one that can be read. It can have names of
-/// other types, in the same format (RFC 6066, 3).
-fn host_name(content: &[u8]) -> Option<&[u8]> {
-    let names: nom::IResult<&[u8], &[u8]> = length_data(be_u16)(content);
-    let (_, mut names) = names.ok()?;
-    loop {
-        let (next, (kind, name)) = parse_tls_extension_sni_hostname(names).ok()?;
+/// The host name of a `server_name` extension. `None` if it only has names of other types, in the
+/// same format (RFC 6066, 3).
+fn host_name(content: &[u8]) -> nom::IResult<&[u8], Option<&[u8]>> {
+    let (rest, mut names) = length_data(be_u16)(content)?;
+    while !names.is_empty() {
+        let (next, (kind, name)) = parse_tls_extension_sni_hostname(names)?;
         if kind == SNIType::HostName {
-            return Some(name);
+            return Ok((rest, Some(name)));
         }
         names = next;
     }
+    Ok((rest, None))
 }
 
 /// `bytes` as text. If it is not UTF-8, what is not printable ASCII is escaped, as `\xff`.

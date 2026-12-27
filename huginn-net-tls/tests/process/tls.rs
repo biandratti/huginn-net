@@ -123,7 +123,7 @@ fn test_parse_client_hello_success() {
     let sig =
         result.unwrap_or_else(|e| panic!("Expected Ok(sig) for valid ClientHello, got: {e:?}"));
     assert_eq!(sig.cipher_suites, cipher_suites);
-    assert!(sig.sni.is_none());
+    assert!(sig.sni == Ok(None));
     assert!(sig.alpn.is_none());
     assert!(sig.extensions.is_empty());
     let ja4 = sig.generate_ja4();
@@ -193,7 +193,7 @@ fn test_elliptic_curve_point_formats_parsing() {
         elliptic_curves: Ok(vec![0x001d]),
         elliptic_curve_point_formats: Ok(vec![0x00]), // uncompressed point format
         signature_algorithms: vec![0x0403],
-        sni: None,
+        sni: Ok(None),
         alpn: None,
     };
 
@@ -218,7 +218,7 @@ fn test_signature_parsing_functional_approach() {
         elliptic_curves: Ok(vec![0x001d, 0x0017]),
         elliptic_curve_point_formats: Ok(vec![0x00]),
         signature_algorithms: vec![0x0403, 0x0804],
-        sni: Some("example.com".to_string()),
+        sni: Ok(Some("example.com".to_string())),
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -229,7 +229,7 @@ fn test_signature_parsing_functional_approach() {
     assert_eq!(sig.elliptic_curves, Ok(vec![0x001d, 0x0017]));
     assert_eq!(sig.elliptic_curve_point_formats, Ok(vec![0x00]));
     assert_eq!(sig.signature_algorithms.len(), 2);
-    assert!(sig.sni.is_some());
+    assert!(matches!(sig.sni, Ok(Some(_))));
     assert!(sig.alpn.is_some());
 
     // Verify JA4 generation works with the functional structure
@@ -278,7 +278,7 @@ fn test_extract_signature_with_mock_client_hello() {
     assert!(!signature.cipher_suites.contains(&0x0a0a)); // GREASE filtered
     assert!(signature.extensions.is_empty()); // No extensions
     assert!(signature.signature_algorithms.is_empty()); // No signature algorithms
-    assert!(signature.sni.is_none()); // No SNI
+    assert!(signature.sni == Ok(None)); // No SNI
     assert!(signature.alpn.is_none()); // No ALPN
 
     // Should be able to generate JA4 fingerprint
@@ -333,7 +333,7 @@ fn test_signature_struct_completeness() {
         elliptic_curves: Ok(vec![0x001d, 0x0017]),
         elliptic_curve_point_formats: Ok(vec![0x00]), // uncompressed
         signature_algorithms: vec![0x0403, 0x0804],
-        sni: Some("example.com".to_string()),
+        sni: Ok(Some("example.com".to_string())),
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -344,7 +344,7 @@ fn test_signature_struct_completeness() {
     assert_eq!(signature.elliptic_curves, Ok(vec![0x001d, 0x0017]));
     assert_eq!(signature.elliptic_curve_point_formats, Ok(vec![0x00]));
     assert_eq!(signature.signature_algorithms, vec![0x0403, 0x0804]);
-    assert_eq!(signature.sni, Some("example.com".to_string()));
+    assert_eq!(signature.sni, Ok(Some("example.com".to_string())));
     assert_eq!(signature.alpn, Some(b"h2".to_vec()));
 
     // Verify JA4 generation works with complete signature

@@ -88,7 +88,9 @@ pub struct Http2Request {
     pub referer: Option<String>,
     pub stream_id: u32,
     pub frame_sequence: Vec<Http2FrameType>,
-    pub settings: Http2Settings,
+    /// The parameters of its SETTINGS frames. `Err` has the payload of the first one that is not a
+    /// whole number of parameters.
+    pub settings: Result<Http2Settings, Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
@@ -343,12 +345,13 @@ impl Http2Parser {
         Ok(headers)
     }
 
-    fn extract_settings(frames: &[Http2Frame]) -> Http2Settings {
+    fn extract_settings(frames: &[Http2Frame]) -> Result<Http2Settings, Vec<u8>> {
         let mut settings = Http2Settings::default();
 
         for frame in frames {
             if frame.frame_type == Http2FrameType::Settings {
-                for (id, value) in settings_pairs(&frame.payload) {
+                let pairs = settings_pairs(&frame.payload).ok_or_else(|| frame.payload.clone())?;
+                for (id, value) in pairs {
                     match id {
                         1 => settings.header_table_size = Some(value),
                         2 => settings.enable_push = Some(value != 0),
@@ -362,7 +365,7 @@ impl Http2Parser {
             }
         }
 
-        settings
+        Ok(settings)
     }
 }
 

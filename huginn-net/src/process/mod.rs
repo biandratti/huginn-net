@@ -150,6 +150,10 @@ impl ObservablePackage {
                 received,
                 config,
             ),
+            IpPacket::CutOff => Err((
+                Stage::Packet,
+                HuginnNetError::UnexpectedPackage("IP header cut off".to_string()),
+            )),
             IpPacket::None => Err((
                 Stage::NotTcp,
                 HuginnNetError::UnexpectedPackage("No valid IP packet found".to_string()),

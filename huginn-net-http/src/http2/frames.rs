@@ -195,10 +195,14 @@ pub(crate) fn first_request_end(frames: &[Http2Frame]) -> Option<usize> {
 }
 
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).
-pub(crate) fn settings_pairs(payload: &[u8]) -> impl Iterator<Item = (u16, u32)> + '_ {
-    payload.chunks_exact(6).filter_map(|pair| {
-        let id = u16::from_be_bytes(pair.get(..2)?.try_into().ok()?);
-        let value = u32::from_be_bytes(pair.get(2..)?.try_into().ok()?);
-        Some((id, value))
+/// `None` if `payload` is not a whole number of them.
+pub(crate) fn settings_pairs(payload: &[u8]) -> Option<impl Iterator<Item = (u16, u32)> + '_> {
+    let pairs = payload.chunks_exact(6);
+    pairs.remainder().is_empty().then(|| {
+        pairs.filter_map(|pair| {
+            let id = u16::from_be_bytes(pair.get(..2)?.try_into().ok()?);
+            let value = u32::from_be_bytes(pair.get(2..)?.try_into().ok()?);
+            Some((id, value))
+        })
     })
 }

@@ -180,10 +180,11 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
     // IPv4 protocol byte (Ethernet 14 + offset 9) set to UDP.
     let mut udp = first.clone();
     udp[23] = 17;
-    // TCP header cut short.
-    let mut broken = first;
-    broken.truncate(14 + 20 + 8);
-    packets = vec![(timestamp, udp), (timestamp, broken)];
+    // TCP and IP headers cut short.
+    let (mut cut_tcp, mut cut_ip) = (first.clone(), first);
+    cut_tcp.truncate(14 + 20 + 8);
+    cut_ip.truncate(14 + 19);
+    packets = vec![(timestamp, udp), (timestamp, cut_tcp), (timestamp, cut_ip)];
     let path = write_pcap("stages", &packets);
 
     let mut analyzer = analyzer(AnalysisConfig::default());
@@ -193,9 +194,9 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
 
     assert!(results.is_empty());
     for block in stats.protocols() {
-        assert_eq!((block.packets, block.ignored), (2, 1), "{}", block.protocol);
-        assert_eq!(block.processed, 1, "{}", block.protocol);
-        assert_eq!(block.errors, 1, "{}", block.protocol);
+        assert_eq!((block.packets, block.ignored), (3, 1), "{}", block.protocol);
+        assert_eq!(block.processed, 2, "{}", block.protocol);
+        assert_eq!(block.errors, 2, "{}", block.protocol);
     }
 }
 

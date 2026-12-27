@@ -186,7 +186,7 @@ fn test_broken_supported_groups_are_not_hidden() {
         assert_eq!(signature.elliptic_curves, Err(content.to_vec()));
         assert_eq!(signature.elliptic_curve_point_formats, Ok(vec![]), "not sent");
         assert_eq!(signature.extensions, [0, 10, 13, 16, 43]);
-        assert_eq!(signature.sni.as_deref(), Some("example.com"));
+        assert_eq!(signature.sni, Ok(Some("example.com".to_string())));
     }
 }
 
@@ -390,13 +390,13 @@ fn test_names_that_are_not_utf8_are_reported() {
     let output = feed(&mut TlsFlows::new(10), &record)
         .unwrap_or_else(|e| panic!("not read: {e}"))
         .unwrap_or_else(|| panic!("no ClientHello"));
-    assert_eq!(output.sig.sni.as_deref(), Some("ex\\xffmple"));
+    assert_eq!(output.sig.sni, Ok(Some("ex\\xffmple".to_string())));
     assert_eq!(output.sig.alpn.as_deref(), Some("h\\xab"));
     assert_eq!(output.sig.ja4.full.value(), "t13d03056b_5559582ccdc4_beb9f91c6f80");
 
     let empty = client_hello(&[extension(0, &[]), signature_algorithms()]);
     let signature = parse_tls_client_hello(&empty).unwrap_or_else(|e| panic!("not read: {e}"));
-    assert_eq!(signature.sni, None);
+    assert_eq!(signature.sni, Err(Vec::new()));
     assert!(signature.generate_ja4().ja4_a.starts_with("t12d"));
 }
 
@@ -504,22 +504,23 @@ fn test_order_and_number_of_extensions() {
     assert_eq!(ja4(&client_hello(&extensions)), "t13d0399h2_5559582ccdc4_46aef60aef64");
 }
 
-/// The other names do not have the host (RFC 6066, 3). The JA4 only says that there is a
-/// `server_name`.
+/// The other names do not have the host (RFC 6066, 3), and a list that is cut off is reported as
+/// sent. The JA4 only says that there is a `server_name`.
 #[test]
 fn test_sni_is_the_name_of_the_host() {
     let name = |kind: u8, name: &[u8]| [&[kind][..], &vec16(name)].concat();
     let (host, other) = (name(0, b"example.com"), name(7, b"other"));
+    let cut = [&other[..], &host[..5]].concat();
     for (names, expected) in [
-        ([&other[..], &host].concat(), Some("example.com")),
-        ([&host[..], &other].concat(), Some("example.com")),
-        (other.clone(), None),
-        ([&other[..], &host[..5]].concat(), None),
+        ([&other[..], &host].concat(), Ok(Some("example.com".to_string()))),
+        ([&host[..], &other].concat(), Ok(Some("example.com".to_string()))),
+        (other.clone(), Ok(None)),
+        (cut.clone(), Err(vec16(&cut))),
     ] {
         let [_, extensions @ ..] = usual_extensions();
         let record = client_hello(&[&[extension(0, &vec16(&names))][..], &extensions[..]].concat());
         let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
-        assert_eq!(signature.sni.as_deref(), expected, "{names:?}");
+        assert_eq!(signature.sni, expected, "{names:?}");
         assert_eq!(ja4(&record), USUAL_JA4);
     }
 }
@@ -700,5 +701,22 @@ fn test_point_formats() {
         let record = with_extension(extension(11, content));
         let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
         assert_eq!(signature.elliptic_curve_point_formats, expected);
+    }
+}
+
+/// A name that cannot be read is not shown as one that was not sent.
+#[test]
+fn test_unreadable_sni_is_shown() {
+    let record = client_hello(&[extension(0, &[0, 9, 0]), signature_algorithms()]);
+    let output = feed(&mut TlsFlows::new(10), &record)
+        .unwrap_or_else(|e| panic!("not read: {e}"))
+        .unwrap_or_else(|| panic!("no ClientHello"));
+    assert_eq!(output.sig.sni, Err(vec![0, 9, 0]));
+    assert!(output.to_string().contains("SNI:     unreadable\n"), "{output}");
+    #[cfg(feature = "json")]
+    {
+        let json = serde_json::to_value(&output).unwrap_or_else(|e| panic!("no JSON: {e}"));
+        assert_eq!(json["sig"]["sni"], serde_json::Value::Null);
+        assert_eq!(json["sig"]["sni_unreadable"], serde_json::json!([0, 9, 0]));
     }
 }

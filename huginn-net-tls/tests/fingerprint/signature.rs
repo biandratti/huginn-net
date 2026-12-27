@@ -14,7 +14,7 @@ fn create_test_signature() -> Signature {
         elliptic_curves: Ok(vec![0x001d, 0x0017, 0x0018, 0x0019]),
         elliptic_curve_point_formats: Ok(vec![0x00]),
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
-        sni: Some("example.com".to_string()),
+        sni: Ok(Some("example.com".to_string())),
         alpn: Some(b"h2".to_vec()),
     }
 }
@@ -157,7 +157,7 @@ fn test_sni_indicator() {
     assert!(sig.generate_ja4().ja4_a.contains('d'));
 
     // Hostname parse failure must not flip SNI: FoxIO keys on extension 0x0000
-    sig.sni = None;
+    sig.sni = Ok(None);
     assert!(sig.generate_ja4().ja4_a.contains('d'));
 
     sig.extensions.retain(|&ext| ext != 0x0000);
@@ -239,7 +239,7 @@ fn test_empty_ciphers_and_extensions_hash_to_zeros() {
         elliptic_curves: Ok(vec![]),
         elliptic_curve_point_formats: Ok(vec![]),
         signature_algorithms: vec![],
-        sni: None,
+        sni: Ok(None),
         alpn: None,
     };
 
@@ -256,7 +256,7 @@ fn test_ja4_c_keeps_underscore_when_extensions_empty() {
         elliptic_curves: Ok(vec![]),
         elliptic_curve_point_formats: Ok(vec![]),
         signature_algorithms: vec![0x0403],
-        sni: None,
+        sni: Ok(None),
         alpn: None,
     };
 
@@ -342,7 +342,7 @@ fn test_known_ja4_comparison() {
         elliptic_curves: Ok(vec![0x001d, 0x0017, 0x0018, 0x0019]),
         elliptic_curve_point_formats: Ok(vec![0x00]),
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
-        sni: Some("example.com".to_string()),
+        sni: Ok(Some("example.com".to_string())),
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -372,7 +372,7 @@ fn test_captured_traffic_ja4() {
         elliptic_curves: Ok(vec![0x001d, 0x0017, 0x0018, 0x0019]),
         elliptic_curve_point_formats: Ok(vec![0x00]),
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
-        sni: Some("example.com".to_string()),
+        sni: Ok(Some("example.com".to_string())),
         alpn: Some(b"h2".to_vec()),
     };
 

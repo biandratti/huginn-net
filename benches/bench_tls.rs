@@ -351,7 +351,8 @@ fn tcp_offset(packet: &Frame) -> Option<usize> {
                 (ipv4.packet().as_ptr(), usize::from(ipv4.get_header_length()).checked_mul(4)?)
             }
             huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => (ipv6.packet().as_ptr(), 40),
-            huginn_net_tls::packet_parser::IpPacket::None => return None,
+            huginn_net_tls::packet_parser::IpPacket::CutOff
+            | huginn_net_tls::packet_parser::IpPacket::None => return None,
         };
     (ip as usize)
         .checked_sub(packet.data.as_ptr() as usize)?
@@ -430,7 +431,8 @@ fn process_tls_packet(
         huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => {
             process_ipv6_packet(&ipv6, tcp_flows, &[]).ok().flatten()
         }
-        huginn_net_tls::packet_parser::IpPacket::None => None,
+        huginn_net_tls::packet_parser::IpPacket::CutOff
+        | huginn_net_tls::packet_parser::IpPacket::None => None,
     }
 }
 

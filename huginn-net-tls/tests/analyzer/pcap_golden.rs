@@ -135,7 +135,11 @@ fn assert_connection_matches_snapshot(
         "Connection {connection_index}: TLS version mismatch"
     );
 
-    assert_eq!(actual.sig.sni, expected.tls.sni, "Connection {connection_index}: SNI mismatch");
+    assert_eq!(
+        actual.sig.sni.as_ref(),
+        Ok(&expected.tls.sni),
+        "Connection {connection_index}: SNI mismatch"
+    );
 
     assert_eq!(
         actual.sig.alpn, expected.tls.alpn,
@@ -352,11 +356,11 @@ fn test_pcap_group_yields_single_ja4_s1() {
     let (results, _) = analyze_pcap_file(&snapshot.pcap_path);
     assert!(results.len() > 1, "need several hellos to group");
 
-    let mut groups: BTreeMap<(String, String, String), Vec<&TlsClientOutput>> = BTreeMap::new();
+    let mut groups: BTreeMap<_, Vec<&TlsClientOutput>> = BTreeMap::new();
     for out in &results {
         let key = (
             out.source.ip.to_string(),
-            out.sig.sni.clone().unwrap_or_default(),
+            out.sig.sni.clone(),
             out.sig.alpn.clone().unwrap_or_default(),
         );
         groups.entry(key).or_default().push(out);

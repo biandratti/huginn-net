@@ -163,11 +163,10 @@ fn main() {
 
 fn print_tls(output: &TlsClientOutput) {
     let from = support::endpoint(&output.source.ip, output.source.port);
-    let to = output
-        .sig
-        .sni
-        .clone()
-        .unwrap_or_else(|| support::endpoint(&output.destination.ip, output.destination.port));
+    let to = match &output.sig.sni {
+        Ok(Some(name)) => name.clone(),
+        Ok(None) | Err(_) => support::endpoint(&output.destination.ip, output.destination.port),
+    };
     support::Event::new(support::Kind::Tls)
         .flow(&from, &to)
         .signature(output.sig.ja4.full.value())

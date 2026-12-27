@@ -36,6 +36,20 @@ impl<'a> IpPayload<'a> {
         self.protocol == IpNextHeaderProtocols::Tcp
     }
 
+    /// Whether it ends in an IPv6 extension header that is cut off: its protocol is unknown.
+    #[inline]
+    pub(super) fn is_cut_off(&self) -> bool {
+        !self.is_later_fragment
+            && matches!(
+                self.protocol,
+                IpNextHeaderProtocols::Hopopt
+                    | IpNextHeaderProtocols::Ipv6Route
+                    | IpNextHeaderProtocols::Ipv6Opts
+                    | IpNextHeaderProtocols::Ah
+                    | IpNextHeaderProtocols::Ipv6Frag
+            )
+    }
+
     /// The TCP packet. `None` if it is not TCP, or its header is cut off or has a wrong length.
     #[inline]
     pub fn tcp(&self) -> Option<TcpPacket<'a>> {

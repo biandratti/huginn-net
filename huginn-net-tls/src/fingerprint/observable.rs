@@ -6,8 +6,9 @@ use super::version::TlsVersion;
 pub struct ObservableTlsClient {
     /// TLS version from ClientHello
     pub version: TlsVersion,
-    /// Server Name Indication (SNI) if present
-    pub sni: Option<String>,
+    /// Server Name Indication (SNI) if present. `Err` has the content of its extension if it cannot be
+    /// read
+    pub sni: Result<Option<String>, Vec<u8>>,
     /// Application-Layer Protocol Negotiation (ALPN) if present
     pub alpn: Option<String>,
     /// Cipher suites from ClientHello

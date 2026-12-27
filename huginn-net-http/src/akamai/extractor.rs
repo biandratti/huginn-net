@@ -114,11 +114,8 @@ fn extract_settings_parameters(
 /// `None` when the payload is not a whole number of 6-byte parameters.
 #[doc(hidden)]
 pub fn parse_settings_payload(payload: &[u8]) -> Option<Vec<SettingParameter>> {
-    if payload.len() % 6 != 0 {
-        return None;
-    }
     Some(
-        settings_pairs(payload)
+        settings_pairs(payload)?
             .map(|(id, value)| SettingParameter { id: SettingId::from(id), value })
             .collect(),
     )

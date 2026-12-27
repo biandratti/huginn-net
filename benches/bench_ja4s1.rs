@@ -50,7 +50,7 @@ fn process_tls_packet(
         packet_parser::IpPacket::Ipv6(ipv6) => {
             process_ipv6_packet(&ipv6, tcp_flows, &[]).ok().flatten()
         }
-        packet_parser::IpPacket::None => None,
+        packet_parser::IpPacket::CutOff | packet_parser::IpPacket::None => None,
     }
 }
 

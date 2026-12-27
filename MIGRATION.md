@@ -159,6 +159,9 @@ Only if you call these directly:
 | `process_http_ipv4`, `process_http_ipv6` returning `Ok` without results when the TCP header is cut off | they return `Err` |
 | `huginn_net_tcp::tcp::WindowSize::Mss(u8)`, `Mtu(u8)` | `Mss(u16)`, `Mtu(u16)` |
 | `elliptic_curves: Vec<u16>` in `ObservableTlsClient` and `Signature`, `elliptic_curve_point_formats: Vec<u8>` in `Signature` | `Result<Vec<_>, Vec<u8>>`: `Err` has the content of an extension that cannot be read |
+| `sni: Option<String>` in `ObservableTlsClient` and `Signature` | `Result<Option<String>, Vec<u8>>`: `Err` has the content of an extension that cannot be read. In the JSON output it is `sni_unreadable`, instead of `sni` |
+| `Http2Request::settings: Http2Settings` | `Result<Http2Settings, Vec<u8>>`: `Err` has the payload of a SETTINGS frame that cannot be read |
+| `packet_parser::IpPacket::None` for an IP packet whose header is cut off | `IpPacket::CutOff` |
 | `Http1Request::content_length`, `Http1Response::content_length`: `Option<usize>` | `Option<String>`, as sent |
 | `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning a signature when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read, or one of those extensions is repeated | they return `Err`: the JA4 would be wrong |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |

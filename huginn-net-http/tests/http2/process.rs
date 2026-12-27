@@ -20,7 +20,7 @@ fn test_http2_request_conversion() {
         referer: None,
         stream_id: 1,
         frame_sequence: vec![],
-        settings: http2_parser::Http2Settings::default(),
+        settings: Ok(http2_parser::Http2Settings::default()),
     };
 
     let observable = convert_http2_request_to_observable(req);
@@ -259,14 +259,14 @@ fn test_conversion_functions_with_complex_data() {
             http2_parser::Http2FrameType::Headers,
             http2_parser::Http2FrameType::Data,
         ],
-        settings: http2_parser::Http2Settings {
+        settings: Ok(http2_parser::Http2Settings {
             header_table_size: Some(4096),
             enable_push: Some(false),
             max_concurrent_streams: Some(100),
             initial_window_size: Some(65535),
             max_frame_size: Some(16384),
             max_header_list_size: Some(8192),
-        },
+        }),
     };
 
     let observable = convert_http2_request_to_observable(req);
@@ -374,7 +374,7 @@ fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> Strin
         referer: None,
         stream_id: 1,
         frame_sequence: vec![],
-        settings: http2_parser::Http2Settings::default(),
+        settings: Ok(http2_parser::Http2Settings::default()),
     })
     .matching
     .to_string()
