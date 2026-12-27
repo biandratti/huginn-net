@@ -59,7 +59,10 @@ impl Capture {
         // A pcapng file starts with the type of this block, the same in both byte orders.
         let pcapng = SECTION_HEADER_BLOCK.to_be_bytes();
         let mut start = [0; 4];
-        file.read_exact(&mut start)?;
+        file.read_exact(&mut start).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => invalid("too short for a pcap or pcapng file"),
+            _ => e,
+        })?;
         let file: FileReader = Box::new(Cursor::new(start).chain(file));
         if start == pcapng {
             PcapNgCapture::new(file).map(Self::PcapNg)

@@ -96,7 +96,7 @@ Before opening a PR, ensure all of the following pass locally:
 cargo fmt --all
 
 # Run the full test suite
-cargo test --all
+cargo test --all-features
 
 # Fuzz one parser for a minute: capture, http1, http2, tcp or tls (needs nightly and cargo-fuzz)
 ./scripts/fuzz.sh tls
@@ -105,7 +105,7 @@ cargo test --all
 cargo clippy --workspace --all-features --all-targets -- -D warnings
 
 # Default features. `--all-features` hides a dependency that only an optional feature uses.
-cargo check --workspace
+cargo check
 
 # Feature combinations: builds and clippy for each crate (run when touching cfg/features)
 ./scripts/feature-matrix.sh

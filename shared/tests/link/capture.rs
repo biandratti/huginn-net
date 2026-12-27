@@ -62,6 +62,14 @@ fn test_other_files_are_an_error() {
     assert!(Capture::file("no-such-file").is_err());
 }
 
+#[test]
+fn test_a_file_shorter_than_its_type_says_so() {
+    for bytes in [&[][..], &[0x0A, 0x0D]] {
+        let error = read(bytes).1.map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("too short for a pcap or pcapng file"));
+    }
+}
+
 /// Gives one byte in each read, as a pipe can do.
 struct OneByte(io::Cursor<Vec<u8>>);
 
