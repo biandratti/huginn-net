@@ -1,0 +1,47 @@
+{
+  "pcap_file": "mysql-tls.pcap",
+  "pcap_path": "../pcap/mysql-tls.pcap",
+  "expected_connections": 1,
+  "connections": [
+    {
+      "source": {
+        "ip": "10.10.10.10",
+        "port": 41324
+      },
+      "destination": {
+        "ip": "10.10.10.11",
+        "port": 3306
+      },
+      "tls": {
+        "version": "V1_1",
+        "sni": null,
+        "alpn": null,
+        "cipher_suites_count": 22,
+        "extensions_count": 2,
+        "has_signature_algorithms": false,
+        "has_elliptic_curves": true,
+        "ja4": {
+          "full": "t11i220200_fd01a07dbaa1_33a13ba74d1c",
+          "ja4_a": "t11i220200",
+          "ja4_b": "0004,0005,000a,002f,0035,00ff,c002,c003,c004,c005,c007,c008,c009,c00a,c00c,c00d,c00e,c00f,c011,c012,c013,c014",
+          "ja4_c": "000a,000b",
+          "raw": "t11i220200_0004,0005,000a,002f,0035,00ff,c002,c003,c004,c005,c007,c008,c009,c00a,c00c,c00d,c00e,c00f,c011,c012,c013,c014_000a,000b"
+        },
+        "ja4_original": {
+          "full": "t11i220200_b2cbef263118_33a13ba74d1c",
+          "ja4_a": "t11i220200",
+          "ja4_b": "c00a,c014,0035,c005,c00f,c009,c013,002f,c004,c00e,c008,c012,000a,c003,c00d,c007,c011,0005,c002,c00c,0004,00ff",
+          "ja4_c": "000a,000b",
+          "raw": "t11i220200_c00a,c014,0035,c005,c00f,c009,c013,002f,c004,c00e,c008,c012,000a,c003,c00d,c007,c011,0005,c002,c00c,0004,00ff_000a,000b"
+        },
+        "ja4_stable_v1": {
+          "full": "t11i220200_fd01a07dbaa1_33a13ba74d1c",
+          "ja4_a": "t11i220200",
+          "ja4_b": "0004,0005,000a,002f,0035,00ff,c002,c003,c004,c005,c007,c008,c009,c00a,c00c,c00d,c00e,c00f,c011,c012,c013,c014",
+          "ja4_c": "000a,000b",
+          "raw": "t11i220200_0004,0005,000a,002f,0035,00ff,c002,c003,c004,c005,c007,c008,c009,c00a,c00c,c00d,c00e,c00f,c011,c012,c013,c014_000a,000b"
+        }
+      }
+    }
+  ]
+}

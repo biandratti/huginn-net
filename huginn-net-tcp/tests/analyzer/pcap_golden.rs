@@ -87,6 +87,19 @@ fn assert_connection_matches_snapshot(
     connection_index: usize,
 ) {
     #[cfg(feature = "syn")]
+    assert_eq!(
+        actual.syn.is_some(),
+        expected.tcp_analysis.syn.is_some(),
+        "Connection {connection_index}: SYN presence mismatch"
+    );
+    #[cfg(feature = "syn-ack")]
+    assert_eq!(
+        actual.syn_ack.is_some(),
+        expected.tcp_analysis.syn_ack.is_some(),
+        "Connection {connection_index}: SYN-ACK presence mismatch"
+    );
+
+    #[cfg(feature = "syn")]
     if let (Some(actual_syn), Some(expected_syn)) = (&actual.syn, &expected.tcp_analysis.syn) {
         assert_eq!(
             actual_syn.source.ip.to_string(),
@@ -194,9 +207,10 @@ fn test_pcap_with_snapshot(pcap_file: &str) {
 fn test_golden_tcp_snapshots() {
     let golden_test_cases = [
         "macos_tcp_flags.pcap",
-        // Add more PCAP files here as golden tests:
-        // "linux_syn.pcap",
-        // "windows_tcp.pcap",
+        "twovlan.pcap",   // Two VLAN tags
+        "mysql-tls.pcap", // One VLAN tag
+        "tls13.pcap",     // IPv6
+        "v6-http.pcap",   // IPv6 between other traffic
     ];
 
     for pcap_file in golden_test_cases {

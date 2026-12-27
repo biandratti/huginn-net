@@ -59,3 +59,14 @@ fn test_unsupported_link_type_is_an_error() {
         Ok(results) => panic!("analyzed: {results:?}"),
     }
 }
+
+/// The later fragments. The first ones have the TCP header.
+#[test]
+fn test_ip_fragments_are_counted_as_errors() {
+    let mut analyzer = HuginnNetHttp::new(100).unwrap_or_else(|e| panic!("{e}"));
+    let (sender, _receiver) = mpsc::channel();
+    analyzer
+        .analyze_pcap("../pcap/socks5-http-302-frag.pcap", sender, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(analyzer.stats().snapshot().errors, 58);
+}

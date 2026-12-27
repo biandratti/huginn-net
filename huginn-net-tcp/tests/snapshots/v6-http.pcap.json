@@ -1,0 +1,51 @@
+{
+  "pcap_file": "v6-http.pcap",
+  "pcap_path": "../pcap/v6-http.pcap",
+  "expected_connections": 2,
+  "connections": [
+    {
+      "source": {
+        "ip": "2001:6f8:102d:0:2d0:9ff:fee3:e8de",
+        "port": 59201
+      },
+      "destination": {
+        "ip": "2001:6f8:900:7c0::2",
+        "port": 80
+      },
+      "tcp_analysis": {
+        "syn": {
+          "raw_signature": "6:64+0:0:1440:mss*4,5:mss,sok,ts,nop,ws::0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "2001:6f8:900:7c0::2",
+        "port": 80
+      },
+      "destination": {
+        "ip": "2001:6f8:102d:0:2d0:9ff:fee3:e8de",
+        "port": 59201
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": {
+          "raw_signature": "6:64+0:0:1432:65535,0:mss,sok,eol+1:flow:0"
+        },
+        "client_mtu": null,
+        "server_mtu": {
+          "raw_mtu": 1492
+        },
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}

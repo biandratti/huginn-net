@@ -1,0 +1,51 @@
+{
+  "pcap_file": "tls13.pcap",
+  "pcap_path": "../pcap/tls13.pcap",
+  "expected_connections": 2,
+  "connections": [
+    {
+      "source": {
+        "ip": "2001:16d8:ffce:10:aca8:353c:291d:a9b3",
+        "port": 62510
+      },
+      "destination": {
+        "ip": "2400:cb00:2048:1::6813:c266",
+        "port": 443
+      },
+      "tcp_analysis": {
+        "syn": {
+          "raw_signature": "6:64+0:0:1440:8192,8:mss,nop,ws,nop,nop,sok::0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "2400:cb00:2048:1::6813:c266",
+        "port": 443
+      },
+      "destination": {
+        "ip": "2001:16d8:ffce:10:aca8:353c:291d:a9b3",
+        "port": 62510
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": {
+          "raw_signature": "6:58+6:0:1220:mss*20,10:mss,nop,nop,sok,nop,ws:flow:0"
+        },
+        "client_mtu": null,
+        "server_mtu": {
+          "raw_mtu": 1280
+        },
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}

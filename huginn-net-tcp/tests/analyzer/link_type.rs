@@ -66,3 +66,14 @@ fn test_unsupported_link_type_is_an_error() {
         Ok(results) => panic!("analyzed: {results:?}"),
     }
 }
+
+/// 58 later fragments and 4 first ones: TCP needs the whole packet.
+#[test]
+fn test_ip_fragments_are_counted_as_errors() {
+    let mut analyzer = HuginnNetTcp::new(100).unwrap_or_else(|e| panic!("{e}"));
+    let (sender, _receiver) = mpsc::channel();
+    analyzer
+        .analyze_pcap("../pcap/socks5-http-302-frag.pcap", sender, None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(analyzer.stats().snapshot().errors, 62);
+}

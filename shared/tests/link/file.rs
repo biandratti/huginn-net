@@ -159,3 +159,18 @@ fn test_time_of_a_pcap() {
     let time = SystemTime::UNIX_EPOCH.checked_add(Duration::from_micros(3_000_005));
     assert_eq!(frames.first().map(|frame| frame.received), time);
 }
+
+/// Written by Wireshark (`mergecap`) from an Ethernet and a loopback capture.
+#[test]
+fn test_wireshark_pcapng_with_two_interfaces() {
+    let read = |name: &str| {
+        let bytes = std::fs::read(format!("../pcap/{name}")).unwrap_or_else(|e| panic!("{e}"));
+        let (frames, error) = read(name, &bytes);
+        assert!(error.is_none(), "{name}: {error:?}");
+        frames
+    };
+    let mut expected = [read("twovlan.pcap"), read("tls-alpn-h2.pcap")].concat();
+    expected.sort_by_key(|frame| frame.received);
+    assert_eq!(expected.len(), 15);
+    assert_eq!(read("two-interfaces.pcapng"), expected);
+}
