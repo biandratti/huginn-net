@@ -2,8 +2,7 @@
 
 use super::link_type::LinkType;
 use super::packet::{IpPacket, parse_packet};
-use pnet::packet::Packet;
-use pnet::packet::ip::IpNextHeaderProtocols;
+use super::payload::IpPayload;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 
@@ -45,22 +44,13 @@ impl TcpPeers {
     #[inline]
     pub(crate) fn of(frame: &[u8], link: LinkType) -> Option<Self> {
         let packet = parse_packet(frame, link);
-        if !carries_tcp(&packet) {
-            return None;
-        }
-        let (src_ip, dst_ip, tcp) = match &packet {
-            IpPacket::Ipv4(ip) => (
-                ip.get_source().into(),
-                ip.get_destination().into(),
-                TcpPacket::new(ip.payload()),
-            ),
-            IpPacket::Ipv6(ip) => (
-                ip.get_source().into(),
-                ip.get_destination().into(),
-                TcpPacket::new(ip.payload()),
-            ),
+        let payload = packet.payload().filter(IpPayload::is_tcp)?;
+        let (src_ip, dst_ip) = match &packet {
+            IpPacket::Ipv4(ip) => (ip.get_source().into(), ip.get_destination().into()),
+            IpPacket::Ipv6(ip) => (ip.get_source().into(), ip.get_destination().into()),
             IpPacket::None => return None,
         };
+        let tcp = TcpPacket::new(payload.data);
         Some(Self {
             src: (src_ip, tcp.as_ref().map(TcpPacket::get_source)),
             dst: (dst_ip, tcp.as_ref().map(TcpPacket::get_destination)),
@@ -71,15 +61,5 @@ impl TcpPeers {
 /// Whether `frame` is TCP over IPv4 or IPv6, even if its TCP header is cut off.
 #[inline]
 pub fn is_tcp(frame: &[u8], link: LinkType) -> bool {
-    carries_tcp(&parse_packet(frame, link))
-}
-
-#[inline]
-fn carries_tcp(packet: &IpPacket<'_>) -> bool {
-    let protocol = match packet {
-        IpPacket::Ipv4(ip) => ip.get_next_level_protocol(),
-        IpPacket::Ipv6(ip) => ip.get_next_header(),
-        IpPacket::None => return false,
-    };
-    protocol == IpNextHeaderProtocols::Tcp
+    parse_packet(frame, link).is_tcp()
 }

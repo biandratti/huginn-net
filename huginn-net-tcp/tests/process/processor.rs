@@ -181,7 +181,8 @@ fn ipv6_syn(next_header: u8, extension: &[u8]) -> Frame {
     packet[7] = 64; // hop limit
     packet.extend_from_slice(extension);
     packet.extend_from_slice(&tcp);
-    packet[5] = packet.len().saturating_sub(40) as u8; // payload length
+    let length = u16::try_from(packet.len().saturating_sub(40)).unwrap_or_else(|e| panic!("{e}"));
+    packet[4..6].copy_from_slice(&length.to_be_bytes());
     Frame::new(LinkType::RawIp, packet)
 }
 
@@ -200,17 +201,41 @@ fn test_ipv6_syn_has_no_ip_options() {
     assert_eq!(syn.sig.matching.mss, Some(1440));
 }
 
-/// Only TCP right after the IPv6 header is read: that is why `olen` is always 0.
+/// `olen` is the length of the IPv6 extension headers, as p0f defines it.
 #[test]
-fn test_ipv6_syn_behind_an_extension_header_is_ignored() {
-    // Fragment header, next header TCP.
+fn test_ipv6_syn_behind_an_extension_header() {
+    // Fragment header of a packet that is whole, next header TCP.
     let packet = ipv6_syn(44, &[6, 0, 0, 0, 0, 0, 0, 1]);
-    // Not accepted: the analyzer counts it as ignored.
-    assert!(!TcpPacketProcessor::accepts(&packet));
-    assert_eq!(TcpPacketProcessor::route(&packet), None);
+    assert!(TcpPacketProcessor::accepts(&packet));
+    assert_eq!(TcpPacketProcessor::route(&packet), TcpPacketProcessor::route(&ipv6_syn(6, &[])));
 
     let mut processor = TcpPacketProcessor::new(100, None, None);
-    assert!(matches!(processor.process(&packet), Ok(Outcome::Nothing)));
+    let syn = match processor.process(&packet) {
+        Ok(Outcome::Result(result)) => result.syn,
+        _ => None,
+    }
+    .unwrap_or_else(|| panic!("no SYN fingerprint"));
+    assert_eq!(syn.sig.matching.olen, 8);
+    assert_eq!(syn.sig.matching.mss, Some(1440));
+}
+
+/// As in IPv4: a fragment is an error. So are extension headers that `olen` cannot count.
+#[test]
+fn test_ipv6_syn_that_cannot_be_read_is_an_error() {
+    let mut options = [0u8; 256];
+    options[..2].copy_from_slice(&[6, 31]);
+    for packet in [
+        ipv6_syn(44, &[6, 0, 0, 1, 0, 0, 0, 1]),
+        ipv6_syn(44, &[6, 0, 0, 8, 0, 0, 0, 1]),
+        ipv6_syn(60, &options),
+    ] {
+        assert!(TcpPacketProcessor::accepts(&packet));
+        assert!(
+            TcpPacketProcessor::new(100, None, None)
+                .process(&packet)
+                .is_err()
+        );
+    }
 }
 
 /// An IPv4 SYN with a window of 5472, which is 4 * (1380 - 12).

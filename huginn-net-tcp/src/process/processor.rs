@@ -11,7 +11,6 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, is_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use pnet::packet::ip::IpNextHeaderProtocols;
 
 /// Filters, parses, tracks and matches TCP packets.
 ///
@@ -62,14 +61,7 @@ impl Processor for TcpPacketProcessor {
         let matcher = self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
         let result = match parse_packet(&packet.data, packet.link) {
             // Not TCP: nothing to report, not an error.
-            IpPacket::Ipv4(ipv4)
-                if ipv4.get_next_level_protocol() != IpNextHeaderProtocols::Tcp =>
-            {
-                return Ok(Outcome::Nothing);
-            }
-            IpPacket::Ipv6(ipv6) if ipv6.get_next_header() != IpNextHeaderProtocols::Tcp => {
-                return Ok(Outcome::Nothing);
-            }
+            packet if !packet.is_tcp() => return Ok(Outcome::Nothing),
             IpPacket::Ipv4(ipv4) => {
                 process_ipv4_packet(&ipv4, packet.received, &mut self.tracker, matcher)?
             }

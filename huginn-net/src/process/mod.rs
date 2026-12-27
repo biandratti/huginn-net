@@ -1,6 +1,6 @@
 use crate::AnalysisConfig;
 use crate::error::HuginnNetError;
-use crate::parser::packet::{IpPacket, LinkType, parse_packet};
+use crate::parser::packet::{IpPacket, IpPayload, LinkType, parse_packet};
 use huginn_net_http::error::HuginnNetHttpError;
 use huginn_net_http::http_process::{HttpFlows, HttpProcessors, ObservableHttpPackage};
 #[cfg(feature = "http-p0f-request")]
@@ -18,7 +18,6 @@ use huginn_net_tcp::observable::ObservableUptime;
 use huginn_net_tcp::tcp_process::ObservableTCPPackage;
 use huginn_net_tls::error::HuginnNetTlsError;
 use huginn_net_tls::{ObservableTlsClient, ObservableTlsPackage, TlsFlows};
-use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::{Packet, ipv4::Ipv4Packet, ipv6::Ipv6Packet, tcp::TcpPacket};
 use std::net::IpAddr;
 use std::time::SystemTime;
@@ -158,10 +157,7 @@ impl ObservablePackage {
 }
 
 trait IpPacketProcessor: Packet {
-    fn is_tcp(&self) -> bool;
-    /// Whether it is an IP fragment after the first, which has no TCP header.
-    fn is_later_fragment(&self) -> bool;
-    fn get_protocol_error(&self) -> String;
+    fn ip_payload(&self) -> IpPayload<'_>;
     fn get_addresses(&self) -> (IpAddr, IpAddr);
     fn process_http_with_data(
         data: &[u8],
@@ -180,19 +176,8 @@ trait IpPacketProcessor: Packet {
 }
 
 impl IpPacketProcessor for Ipv4Packet<'_> {
-    fn is_tcp(&self) -> bool {
-        self.get_next_level_protocol() == IpNextHeaderProtocols::Tcp
-    }
-
-    fn is_later_fragment(&self) -> bool {
-        self.get_fragment_offset() > 0
-    }
-
-    fn get_protocol_error(&self) -> String {
-        format!(
-            "unsupported IPv4 packet with non-TCP payload: {}",
-            self.get_next_level_protocol()
-        )
+    fn ip_payload(&self) -> IpPayload<'_> {
+        self.into()
     }
 
     fn get_addresses(&self) -> (IpAddr, IpAddr) {
@@ -281,17 +266,8 @@ impl IpPacketProcessor for Ipv4Packet<'_> {
 }
 
 impl IpPacketProcessor for Ipv6Packet<'_> {
-    fn is_tcp(&self) -> bool {
-        self.get_next_header() == IpNextHeaderProtocols::Tcp
-    }
-
-    /// Never: in IPv6 the next header of a fragment is the fragment header, not TCP.
-    fn is_later_fragment(&self) -> bool {
-        false
-    }
-
-    fn get_protocol_error(&self) -> String {
-        format!("IPv6 packet with non-TCP payload: {}", self.get_next_header())
+    fn ip_payload(&self) -> IpPayload<'_> {
+        self.into()
     }
 
     fn get_addresses(&self) -> (IpAddr, IpAddr) {
@@ -392,13 +368,17 @@ fn process_ip<P: IpPacketProcessor>(
     received: SystemTime,
     config: &AnalysisConfig,
 ) -> Result<ObservablePackage, StageError> {
-    if !packet.is_tcp() {
+    let payload = packet.ip_payload();
+    if !payload.is_tcp() {
         return Err((
             Stage::NotTcp,
-            HuginnNetError::UnsupportedProtocol(packet.get_protocol_error()),
+            HuginnNetError::UnsupportedProtocol(format!(
+                "IP packet with non-TCP payload: {}",
+                payload.protocol
+            )),
         ));
     }
-    if packet.is_later_fragment() {
+    if payload.is_later_fragment {
         return Err((
             Stage::Packet,
             HuginnNetError::UnexpectedPackage("IP fragment without a TCP header".to_string()),
@@ -406,7 +386,7 @@ fn process_ip<P: IpPacketProcessor>(
     }
 
     let (source_ip, destination_ip) = packet.get_addresses();
-    let tcp_ports = TcpPacket::new(packet.payload()).ok_or_else(|| {
+    let tcp_ports = TcpPacket::new(payload.data).ok_or_else(|| {
         (
             Stage::Packet,
             HuginnNetError::UnexpectedPackage("Invalid TCP packet".to_string()),

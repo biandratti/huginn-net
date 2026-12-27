@@ -1,5 +1,8 @@
 //! Link layer tests: where each capture type places the IP packet.
 
+mod file;
+mod payload;
+
 use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, TcpEndpoints, parse_packet};
 use crate::lib::shared::shutdown::CAPTURE_POLL_INTERVAL;
 use pcap_file::DataLink;
@@ -240,5 +243,26 @@ fn test_tcp_endpoints_of_malformed_headers_do_not_panic() {
         for len in 0..=packet.len() {
             let _ = TcpEndpoints::of(&packet[..len], LinkType::RawIp);
         }
+    }
+}
+
+/// The EtherType of the IP packet is after the last tag.
+#[test]
+fn test_ip_packet_after_vlan_tags() {
+    let ip = ipv4([10, 0, 0, 1]);
+    for link in WITH_ETHERTYPE {
+        for (ethertype, tags) in [
+            ([0x81, 0x00], &[0, 5, 0x08, 0x00][..]),
+            ([0x88, 0xA8], &[0, 5, 0x81, 0x00, 0, 7, 0x08, 0x00]),
+            ([0x91, 0x00], &[0, 5, 0x81, 0x00, 0, 7, 0x08, 0x00]),
+        ] {
+            let frame = [&header(link, ethertype), tags, &ip].concat();
+            assert_eq!(link.ip_packet(&frame), Some(ip.as_slice()), "{link:?} {tags:?}");
+            for len in 0..frame.len().saturating_sub(ip.len()) {
+                assert_eq!(link.ip_packet(&frame[..len]), None, "{link:?} cut at {len}");
+            }
+        }
+        let arp = [&header(link, [0x81, 0x00]), [0, 5, 0x08, 0x06].as_slice(), &ip].concat();
+        assert_eq!(link.ip_packet(&arp), None, "{link:?} ARP");
     }
 }

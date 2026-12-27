@@ -14,6 +14,7 @@ use crate::error::HuginnNetTlsError;
 use crate::fingerprint::ObservableTlsClient;
 use crate::fingerprint::Signature;
 use crate::output::{IpPort, TlsClientOutput};
+use crate::parser::packet::IpPayload;
 use pnet::packet::Packet;
 use pnet::packet::tcp::{TcpFlags, TcpPacket};
 use std::net::IpAddr;
@@ -34,15 +35,16 @@ pub fn process_ipv4_packet(
     flows: &mut TlsFlows,
     s1_excluded_extensions: &[u16],
 ) -> Result<Option<TlsClientOutput>, HuginnNetTlsError> {
-    if ipv4.get_next_level_protocol() != pnet::packet::ip::IpNextHeaderProtocols::Tcp {
+    let payload = IpPayload::from(ipv4);
+    if !payload.is_tcp() {
         return Err(HuginnNetTlsError::UnsupportedProtocol("IPv4".to_string()));
     }
     // Only the first fragment has the TCP header.
-    if ipv4.get_fragment_offset() > 0 {
+    if payload.is_later_fragment {
         return Err(HuginnNetTlsError::Parse("IPv4 fragment without a TCP header".to_string()));
     }
 
-    let tcp = TcpPacket::new(ipv4.payload())
+    let tcp = TcpPacket::new(payload.data)
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
 
     process_tcp_packet(
@@ -60,11 +62,15 @@ pub fn process_ipv6_packet(
     flows: &mut TlsFlows,
     s1_excluded_extensions: &[u16],
 ) -> Result<Option<TlsClientOutput>, HuginnNetTlsError> {
-    if ipv6.get_next_header() != pnet::packet::ip::IpNextHeaderProtocols::Tcp {
+    let payload = IpPayload::from(ipv6);
+    if !payload.is_tcp() {
         return Err(HuginnNetTlsError::UnsupportedProtocol("IPv6".to_string()));
     }
+    if payload.is_later_fragment {
+        return Err(HuginnNetTlsError::Parse("IPv6 fragment without a TCP header".to_string()));
+    }
 
-    let tcp = TcpPacket::new(ipv6.payload())
+    let tcp = TcpPacket::new(payload.data)
         .ok_or_else(|| HuginnNetTlsError::Parse("Invalid TCP packet".to_string()))?;
 
     process_tcp_packet(

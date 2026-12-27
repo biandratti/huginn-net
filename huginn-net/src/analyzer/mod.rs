@@ -30,8 +30,6 @@ use huginn_net_tcp::output::SynTCPOutput;
 #[cfg(feature = "tcp-uptime")]
 use huginn_net_tcp::output::UptimeOutput;
 use huginn_net_tls::output::TlsClientOutput;
-use pcap_file::pcap::PcapReader;
-use std::fs::File;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -46,7 +44,7 @@ pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
-use huginn_net_tcp::shared::link::{Frame, LinkType, LiveCapture, is_tcp};
+use huginn_net_tcp::shared::link::{CaptureFile, LiveCapture, is_tcp};
 use huginn_net_tcp::shared::shutdown::{Next, run_capture};
 use huginn_net_tcp::{FilterConfig, InvalidConfig, ShutdownConfig};
 pub use huginn_net_tls::ObservableTlsClient;
@@ -410,44 +408,32 @@ impl<'a> HuginnNet<'a> {
         )
     }
 
-    /// Analyzes packets from a PCAP file.
+    /// Analyzes packets from a pcap or pcapng file.
     ///
     /// # Parameters
-    /// - `pcap_path`: The path to the PCAP file to analyze.
+    /// - `pcap_path`: The path to the file to analyze.
     /// - `sender`: A `Sender` to send `FingerprintResult` objects back to the caller.
     /// - `cancel_signal`: Optional `Arc<AtomicBool>` to signal graceful shutdown.
     ///
     /// # Errors
-    /// - If the PCAP file cannot be opened, its link type is not supported (see [`LinkType`]), or a
-    ///   packet cannot be read (for example a truncated file). Packets read before the error are
-    ///   still processed.
+    /// - If the file cannot be opened, its link type is not supported (see
+    ///   [`LinkType`](crate::LinkType)), or a packet cannot be read (for example a truncated file).
+    ///   Packets read before the error are still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError> {
-        let file = File::open(pcap_path).map_err(|e| {
-            HuginnNetError::MissConfiguration(format!("Failed to open PCAP file: {e}"))
+        let mut capture = CaptureFile::open(pcap_path).map_err(|e| {
+            HuginnNetError::MissConfiguration(format!("Failed to open capture file: {e}"))
         })?;
-        let mut pcap_reader = PcapReader::new(file).map_err(|e| {
-            HuginnNetError::MissConfiguration(format!("Failed to create PCAP reader: {e}"))
-        })?;
-        let link = LinkType::from_pcap(pcap_reader.header().datalink)
-            .map_err(|e| HuginnNetError::MissConfiguration(e.to_string()))?;
 
         self.process_with(
-            move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => match Frame::from_pcap(link, &packet) {
-                    Ok(frame) => Next::Packet(frame),
-                    Err(e) => Next::Fatal(HuginnNetError::Parse(format!(
-                        "Error reading PCAP packet: {e}"
-                    ))),
-                },
-                Some(Err(e)) => {
-                    Next::Fatal(HuginnNetError::Parse(format!("Error reading PCAP packet: {e}")))
-                }
-                None => Next::End,
+            move || match capture.next_frame() {
+                Ok(Some(packet)) => Next::Packet(packet),
+                Ok(None) => Next::End,
+                Err(e) => Next::Fatal(HuginnNetError::Parse(format!("Error reading packet: {e}"))),
             },
             sender,
             cancel_signal,

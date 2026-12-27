@@ -23,9 +23,9 @@ use crate::output::UptimeOutput;
 use crate::output::{IpPort, TcpAnalysisResult};
 #[cfg(feature = "mtu")]
 use crate::output::{MTUOutput, MTUQualityMatched, MatchRank};
+use crate::parser::packet::IpPayload;
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
-use pnet::packet::Packet;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
@@ -78,7 +78,7 @@ fn create_observable_package_ipv4(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = TcpPacket::new(ipv4.payload())
+    let tcp = TcpPacket::new(IpPayload::from(ipv4).data)
         .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V4(ipv4.get_source()), port: tcp.get_source() };
@@ -111,7 +111,7 @@ fn create_observable_package_ipv6(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = TcpPacket::new(ipv6.payload())
+    let tcp = TcpPacket::new(IpPayload::from(ipv6).data)
         .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V6(ipv6.get_source()), port: tcp.get_source() };

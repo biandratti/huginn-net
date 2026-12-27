@@ -1,6 +1,7 @@
 //! The IP packet of a frame.
 
 use super::link_type::LinkType;
+use super::payload::IpPayload;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 
@@ -13,6 +14,24 @@ pub enum IpPacket<'a> {
     Ipv6(Ipv6Packet<'a>),
     /// Not IP, or its header is cut off.
     None,
+}
+
+impl IpPacket<'_> {
+    /// What it carries. `None` if it is not IP.
+    #[inline]
+    pub fn payload(&self) -> Option<IpPayload<'_>> {
+        match self {
+            Self::Ipv4(packet) => Some(packet.into()),
+            Self::Ipv6(packet) => Some(packet.into()),
+            Self::None => None,
+        }
+    }
+
+    /// Whether it carries TCP, even if the TCP header is cut off.
+    #[inline]
+    pub fn is_tcp(&self) -> bool {
+        self.payload().is_some_and(|payload| payload.is_tcp())
+    }
 }
 
 /// Reads the IP packet of `frame`, from a capture of type `link`.

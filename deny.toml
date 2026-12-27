@@ -14,6 +14,8 @@ allow = [
     "Unicode-3.0",
 ]
 confidence-threshold = 1.0
+# Only in the fuzz targets, which are not published.
+exceptions = [{ allow = ["NCSA"], crate = "libfuzzer-sys" }]
 
 [bans]
 multiple-versions = "allow"

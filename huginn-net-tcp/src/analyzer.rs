@@ -3,12 +3,10 @@ use crate::filter::FilterConfig;
 use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::process::TcpPacketProcessor;
-use crate::shared::link::{Frame, LinkType, LiveCapture};
+use crate::shared::link::{CaptureFile, LiveCapture};
 use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
 use crate::shared::shutdown::{Next, ShutdownConfig};
 use crate::shared::stats::{Counters, StatsHandle};
-use pcap_file::pcap::PcapReader;
-use std::fs::File;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -207,38 +205,29 @@ impl HuginnNetTcp {
         )
     }
 
-    /// Analyzes TCP packets from a PCAP file.
+    /// Analyzes TCP packets from a pcap or pcapng file.
     ///
     /// # Errors
     ///
-    /// If the file cannot be opened, its link type is not supported (see [`LinkType`]), a packet
-    /// cannot be read (for example a truncated file), or a worker panicked in parallel mode.
-    /// Packets read before the error are still processed.
+    /// If the file cannot be opened, its link type is not supported (see
+    /// [`LinkType`](crate::LinkType)), a packet cannot be read (for example a truncated file), or a
+    /// worker panicked in parallel mode. Packets read before the error are still processed.
     pub fn analyze_pcap(
         &mut self,
         pcap_path: &str,
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let file = File::open(pcap_path)
-            .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to open PCAP file: {e}")))?;
-        let mut pcap_reader = PcapReader::new(file)
-            .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to create PCAP reader: {e}")))?;
-        let link = LinkType::from_pcap(pcap_reader.header().datalink)
-            .map_err(|e| HuginnNetTcpError::Parse(e.to_string()))?;
+        let mut capture = CaptureFile::open(pcap_path)
+            .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to open capture file: {e}")))?;
 
         self.process_with(
-            move || match pcap_reader.next_packet() {
-                Some(Ok(packet)) => match Frame::from_pcap(link, &packet) {
-                    Ok(frame) => Next::Packet(frame),
-                    Err(e) => Next::Fatal(HuginnNetTcpError::Parse(format!(
-                        "Error reading PCAP packet: {e}"
-                    ))),
-                },
-                Some(Err(e)) => {
-                    Next::Fatal(HuginnNetTcpError::Parse(format!("Error reading PCAP packet: {e}")))
+            move || match capture.next_frame() {
+                Ok(Some(packet)) => Next::Packet(packet),
+                Ok(None) => Next::End,
+                Err(e) => {
+                    Next::Fatal(HuginnNetTcpError::Parse(format!("Error reading packet: {e}")))
                 }
-                None => Next::End,
             },
             sender,
             cancel_signal,

@@ -105,6 +105,9 @@ cargo fmt --all
 # Run the full test suite
 cargo test --all
 
+# Fuzz one parser for a minute: capture, http1, http2 or tls (needs nightly and cargo-fuzz)
+./scripts/fuzz.sh tls
+
 # Lint - same command as CI; the lint levels live in [workspace.lints] in Cargo.toml
 cargo clippy --workspace --all-features --all-targets -- -D warnings
 

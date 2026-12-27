@@ -129,7 +129,7 @@ Only if you call these directly:
 | `packet_hash::hash_source_ip(packet)` (TCP), `packet_hash::hash_flow(packet, workers)` (HTTP, TLS) | `packet_hash::hash_connection(packet, link) -> Option<usize>`: a hash, take it modulo the workers |
 | `HuginnNet::analyze_tcp(packet)`, `ObservablePackage::extract(packet, ..)` | `CapturedPacket { data: packet, link, received }` instead of the bytes: `link` as in the next row, `received` is the `SystemTime` when it was captured |
 | `parse_packet(packet)`, `raw_filter::apply(packet, &filter)` | one more argument after the packet, the `LinkType` of its capture: `LinkType::Ethernet`, `RawIp`, `Null`, `LinuxSll` or `LinuxSll2`. `LinkType::from_pcap(datalink)`, with the `datalink` of the `pcap-file` header, gives it |
-| `IpOptions::calculate_ipv6_length(packet)` | removed: it was always 0 for the packets that are read |
+| `IpOptions::calculate_ipv6_length(packet)` | removed: use `IpPayload::from(packet).extensions` |
 | `mtu::extract_from_ipv4(tcp, header_len, mss)`, `mtu::extract_from_ipv6(tcp, header_len, mss)` | `mtu::mtu_from_mss(IpVersion::V4, mss)`, `mtu::mtu_from_mss(IpVersion::V6, mss)`; check yourself that the packet is a SYN or SYN+ACK |
 | `tcp_process::is_packet_from_client(flags, src_port, dst_port)` | removed: the ports do not tell the client. In a handshake use `tcp_process::from_client(flags)` |
 | `huginn_net_tcp`: `process_ipv4_packet`, `process_ipv6_packet`, `tcp_process::process_tcp_ipv4`, `process_tcp_ipv6`; `huginn_net`: `process::process_ipv4`, `process_ipv6` | one more argument after the packet, the `SystemTime` when it was captured |

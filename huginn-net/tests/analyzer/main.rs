@@ -7,6 +7,8 @@
     feature = "http-p0f-response"
 ))]
 
+#[path = "../../../shared/tests/captures.rs"]
+mod captures;
 mod link_type;
 mod observed_os;
 mod pcap_golden;

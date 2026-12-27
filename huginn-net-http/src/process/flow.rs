@@ -3,11 +3,12 @@ use crate::error::HuginnNetHttpError;
 use crate::http::observable::ObservableHttpRequest;
 #[cfg(feature = "p0f-response")]
 use crate::http::observable::ObservableHttpResponse;
+use crate::parser::packet::IpPayload;
 use crate::shared::connections::Connections;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::shared::reassembly::{Head, StreamHead};
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use pnet::packet::Packet;
-use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
@@ -318,14 +319,15 @@ pub fn process_http_ipv4(
     http_flows: &mut HttpFlows,
     processors: &HttpProcessors,
 ) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
-    if packet.get_next_level_protocol() != IpNextHeaderProtocols::Tcp {
+    let payload = IpPayload::from(packet);
+    if !payload.is_tcp() {
         return Err(HuginnNetHttpError::UnsupportedProtocol("IPv4".to_string()));
     }
     // Only the first fragment has the TCP header.
-    if packet.get_fragment_offset() > 0 {
+    if payload.is_later_fragment {
         return Err(HuginnNetHttpError::Parse("IPv4 fragment without a TCP header".to_string()));
     }
-    if let Some(tcp) = TcpPacket::new(packet.payload()) {
+    if let Some(tcp) = TcpPacket::new(payload.data) {
         process_tcp_packet(
             http_flows,
             tcp,
@@ -344,10 +346,14 @@ pub fn process_http_ipv6(
     http_flows: &mut HttpFlows,
     processors: &HttpProcessors,
 ) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
-    if packet.get_next_header() != IpNextHeaderProtocols::Tcp {
+    let payload = IpPayload::from(packet);
+    if !payload.is_tcp() {
         return Err(HuginnNetHttpError::UnsupportedProtocol("IPv6".to_string()));
     }
-    if let Some(tcp) = TcpPacket::new(packet.payload()) {
+    if payload.is_later_fragment {
+        return Err(HuginnNetHttpError::Parse("IPv6 fragment without a TCP header".to_string()));
+    }
+    if let Some(tcp) = TcpPacket::new(payload.data) {
         process_tcp_packet(
             http_flows,
             tcp,

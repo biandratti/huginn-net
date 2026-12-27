@@ -1,0 +1,7 @@
+HTTP/1.0 200 OK
+Server: BaseHTTP/0.6 Python/3.12.3
+Date: Sun, 23 Aug 2026 10:17:54 GMT
+Content-Type: text/plain
+Content-Length: 3
+
+ok

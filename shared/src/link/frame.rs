@@ -1,9 +1,8 @@
 //! A captured frame.
 
 use super::link_type::LinkType;
-use pcap_file::pcap::PcapPacket;
 use std::io;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// A captured frame and the link type of its capture.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,17 +23,15 @@ impl Frame {
         Self { link, received: SystemTime::now(), data: data.into_boxed_slice() }
     }
 
-    /// A frame of a capture file of type `link`, with the time the file has for it.
+    /// A frame of a capture file of type `link`, captured at `time` since 1970.
     ///
     /// # Errors
     ///
     /// If the system cannot represent that time.
-    pub fn from_pcap(link: LinkType, packet: &PcapPacket<'_>) -> io::Result<Self> {
-        let received = SystemTime::UNIX_EPOCH
-            .checked_add(packet.timestamp())
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "packet time out of range")
-            })?;
-        Ok(Self { link, received, data: packet.data().to_vec().into_boxed_slice() })
+    pub fn captured(link: LinkType, time: Duration, data: &[u8]) -> io::Result<Self> {
+        let received = SystemTime::UNIX_EPOCH.checked_add(time).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "packet time out of range")
+        })?;
+        Ok(Self { link, received, data: data.into() })
     }
 }

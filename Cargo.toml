@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "examples/support",
+    "fuzz",
     "huginn-net",
     "huginn-net-db",
     "huginn-net-http",
@@ -28,6 +29,7 @@ huginn-net-examples-support = { path = "examples/support" }
 huginn-net-http = { path = "huginn-net-http", version = "2.2.2" }
 huginn-net-tcp = { path = "huginn-net-tcp", version = "2.2.2" }
 huginn-net-tls = { path = "huginn-net-tls", version = "2.2.2" }
+libfuzzer-sys = "0.4.13"
 loona-hpack = "0.4.3"
 
 nom = "8.0.0"
