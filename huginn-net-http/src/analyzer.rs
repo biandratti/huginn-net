@@ -29,7 +29,7 @@ use tracing::debug;
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let (tx, rx) = mpsc::channel();
-///     HuginnNetHttp::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     HuginnNetHttp::new(1000)?.analyze_file("capture.pcap", tx, None)?;
 ///     for result in rx {
 ///         if let Some(req) = result.http_request { println!("{req}"); }
 ///     }
@@ -49,7 +49,7 @@ use tracing::debug;
 /// let (tx, rx) = mpsc::channel();
 /// HuginnNetHttp::new(1000)?
 ///     .with_matcher(matcher)
-///     .analyze_pcap("capture.pcap", tx, None)?;
+///     .analyze_file("capture.pcap", tx, None)?;
 /// ```
 ///
 /// **Parallel, with statistics:**
@@ -62,7 +62,7 @@ use tracing::debug;
 /// let mut analyzer = HuginnNetHttp::new(1000)?.with_parallel(ParallelConfig::new(2)?);
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
-/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
+/// analyzer.analyze_file("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
 /// # Ok(())
 /// # }
@@ -203,13 +203,13 @@ impl HuginnNetHttp {
     /// If the file cannot be opened, its link type is not supported (see
     /// [`LinkType`](crate::LinkType)), a packet cannot be read (for example a truncated file), or a
     /// worker panicked in parallel mode. Packets read before the error are still processed.
-    pub fn analyze_pcap(
+    pub fn analyze_file(
         &mut self,
-        pcap_path: &str,
+        path: &str,
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
-        let capture = Capture::file(pcap_path)
+        let capture = Capture::file(path)
             .map_err(|e| HuginnNetHttpError::Parse(format!("Failed to open capture file: {e}")))?;
 
         self.process_with(capture, sender, cancel_signal)

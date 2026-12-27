@@ -103,7 +103,7 @@ impl Default for AnalysisConfig {
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let db = Database::load_default()?;
 ///     let (tx, rx) = mpsc::channel();
-///     HuginnNet::new(Some(&db), 1000, None)?.analyze_pcap("capture.pcap", tx, None)?;
+///     HuginnNet::new(Some(&db), 1000, None)?.analyze_file("capture.pcap", tx, None)?;
 ///     for result in rx {
 ///         if let Some(syn) = result.tcp_syn { println!("{syn}"); }
 ///         if let Some(req) = result.http_request { println!("{req}"); }
@@ -125,7 +125,7 @@ impl Default for AnalysisConfig {
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
 ///     let (tx, rx) = mpsc::channel();
-///     HuginnNet::new(None, 1000, Some(config))?.analyze_pcap("capture.pcap", tx, None)?;
+///     HuginnNet::new(None, 1000, Some(config))?.analyze_file("capture.pcap", tx, None)?;
 ///     Ok(())
 /// }
 /// # #[cfg(not(feature = "db"))]
@@ -144,7 +144,7 @@ impl Default for AnalysisConfig {
 ///     let mut analyzer = HuginnNet::new(None, 1000, Some(config))?;
 ///     let stats = analyzer.stats(); // readable from any thread
 ///     let (tx, rx) = mpsc::channel();
-///     analyzer.analyze_pcap("capture.pcap", tx, None)?;
+///     analyzer.analyze_file("capture.pcap", tx, None)?;
 ///     println!("{}", stats.snapshot()); // one line per protocol
 ///     Ok(())
 /// }
@@ -401,7 +401,7 @@ impl<'a> HuginnNet<'a> {
     /// Analyzes packets from a pcap or pcapng file.
     ///
     /// # Parameters
-    /// - `pcap_path`: The path to the file to analyze.
+    /// - `path`: The path to the file to analyze.
     /// - `sender`: A `Sender` to send `FingerprintResult` objects back to the caller.
     /// - `cancel_signal`: Optional `Arc<AtomicBool>` to signal graceful shutdown.
     ///
@@ -409,13 +409,13 @@ impl<'a> HuginnNet<'a> {
     /// - If the file cannot be opened, its link type is not supported (see
     ///   [`LinkType`](crate::LinkType)), or a packet cannot be read (for example a truncated file).
     ///   Packets read before the error are still processed.
-    pub fn analyze_pcap(
+    pub fn analyze_file(
         &mut self,
-        pcap_path: &str,
+        path: &str,
         sender: Sender<FingerprintResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetError> {
-        let capture = Capture::file(pcap_path).map_err(|e| {
+        let capture = Capture::file(path).map_err(|e| {
             HuginnNetError::MissConfiguration(format!("Failed to open capture file: {e}"))
         })?;
 

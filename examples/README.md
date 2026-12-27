@@ -35,8 +35,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log
 # Live capture
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log live -i <INTERFACE>                       
 
-# PCAP analysis
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log pcap -f <TCP_TRAFFIC>.pcap
+# pcap or pcapng file
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log file -f <CAPTURE_FILE>
 
 # Filtering examples
 # Filter by port, in both directions (e.g., HTTPS on port 443)
@@ -48,8 +48,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log
 # Filter by both port and IP (both conditions must match)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 443 -I 192.168.1.100 live -i <INTERFACE>
 
-# Filter PCAP file by port
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 80 pcap -f traffic.pcap
+# Filter a file by port
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 80 file -f traffic.pcap
 ```
 
 #### TLS-Only Analysis
@@ -70,8 +70,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-cap
 # Example for high load scenarios (more workers, larger queues)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 8 -q 10000
 
-# PCAP file analysis
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log pcap -f <PCAP_FILE>
+# pcap or pcapng file
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log file -f <CAPTURE_FILE>
 
 # Filtering examples
 # Filter by port, in both directions (HTTPS only)
@@ -83,8 +83,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-cap
 # Filter by both port and IP (both conditions must match)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log -p 443 -I 192.168.1.100 live parallel -i <INTERFACE> -w 4
 
-# PCAP with filtering
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log -p 443 pcap -f <PCAP_FILE>
+# File with filtering
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log -p 443 file -f <CAPTURE_FILE>
 ```
 
 #### TCP-Only Analysis
@@ -102,8 +102,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-cap
 # Example for high load scenarios (more workers, larger queues)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 8 -q 10000
 
-# PCAP file analysis
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log pcap -f <PCAP_FILE>
+# pcap or pcapng file
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log file -f <CAPTURE_FILE>
 
 # Filtering examples
 # Filter by port, in both directions (e.g., SSH on port 22)
@@ -115,8 +115,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-cap
 # Filter by both port and IP (both conditions must match)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log -p 443 -I 192.168.1.100 live parallel -i <INTERFACE> -w 4
 
-# PCAP with filtering
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log -p 22 pcap -f <PCAP_FILE>
+# File with filtering
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log -p 22 file -f <CAPTURE_FILE>
 ```
 
 #### HTTP-Only Analysis
@@ -137,8 +137,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 # Example for 10 Gbps traffic (2 workers recommended)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 2
 
-# PCAP file analysis
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log pcap -f <PCAP_FILE>
+# pcap or pcapng file
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log file -f <CAPTURE_FILE>
 
 # Filtering examples
 # Filter by port, in both directions (HTTP on port 80)
@@ -150,8 +150,8 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 # Filter by both port and IP (both conditions must match)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 -I 192.168.1.100 live parallel -i <INTERFACE> -w 2
 
-# PCAP with filtering
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 pcap -f <PCAP_FILE>
+# File with filtering
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 file -f <CAPTURE_FILE>
 ```
 
 #### Stopping

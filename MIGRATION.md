@@ -21,6 +21,16 @@ Same in `HuginnNetHttp` and `HuginnNetTls`: `InvalidConfig` if `max_connections`
 
 `HuginnNet::new` also refuses an `AnalysisConfig` with every protocol off.
 
+### Capture files
+
+```rust
+// before
+analyzer.analyze_pcap(path, sender, None)?;
+
+// after: pcap and pcapng
+analyzer.analyze_file(path, sender, None)?;
+```
+
 ### Filters
 
 `PortFilter::any_port()` and its field `match_any` are now `both_directions`.
@@ -38,7 +48,7 @@ analyzer.analyze_pcap(path, sender, None)?;
 
 // after
 let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(ParallelConfig::new(4)?);
-analyzer.analyze_pcap(path, sender, None)?;
+analyzer.analyze_file(path, sender, None)?;
 ```
 
 - `ParallelConfig::new(workers)` and `.with_queue_size(n)` (default 1000) return
@@ -56,7 +66,7 @@ let stats: Option<PoolStats> = analyzer.stats();
 
 // after: both modes; take the handle before the run, read it from any thread
 let stats = analyzer.stats();
-analyzer.analyze_pcap(path, sender, None)?;
+analyzer.analyze_file(path, sender, None)?;
 let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.pool
 ```
 

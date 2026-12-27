@@ -124,8 +124,8 @@ fn main() {
             }
             analyzer
         }
-        Commands::Pcap { .. } => {
-            info!("Using sequential mode for PCAP analysis");
+        Commands::File { .. } => {
+            info!("Using sequential mode for capture files");
             let mut analyzer = analyzer;
             if let Some(ref filter_cfg) = filter_config {
                 analyzer = analyzer.with_filter(filter_cfg.clone());
@@ -181,9 +181,9 @@ fn main() {
                     info!("Starting live capture on interface: {interface}");
                     analyzer.analyze_network(interface, sender, Some(thread_cancel_signal))
                 }
-                Commands::Pcap { file } => {
-                    info!("Analyzing PCAP file: {file}");
-                    analyzer.analyze_pcap(file, sender, Some(thread_cancel_signal))
+                Commands::File { file } => {
+                    info!("Analyzing capture file: {file}");
+                    analyzer.analyze_file(file, sender, Some(thread_cancel_signal))
                 }
             }
         };

@@ -76,7 +76,7 @@ fn analyze_pcap_file(pcap_path: &str) -> Result<Vec<TcpAnalysisResult>, HuginnNe
     let mut analyzer = HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, receiver) = mpsc::channel::<TcpAnalysisResult>();
 
-    analyzer.analyze_pcap(pcap_path, sender, None)?;
+    analyzer.analyze_file(pcap_path, sender, None)?;
 
     Ok(receiver.into_iter().collect())
 }

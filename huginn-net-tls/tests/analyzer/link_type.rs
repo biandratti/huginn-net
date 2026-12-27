@@ -13,7 +13,7 @@ fn analyze(path: &str, filter: FilterConfig) -> Result<Vec<String>, String> {
     HuginnNetTls::new(100)
         .map_err(|e| e.to_string())?
         .with_filter(filter)
-        .analyze_pcap(path, sender, None)
+        .analyze_file(path, sender, None)
         .map_err(|e| e.to_string())?;
     Ok(receiver.try_iter().map(|r| r.to_string()).collect())
 }
@@ -60,7 +60,7 @@ fn test_ip_fragments_are_counted_as_errors() {
     let mut analyzer = HuginnNetTls::new(100).unwrap_or_else(|e| panic!("{e}"));
     let (sender, _receiver) = mpsc::channel();
     analyzer
-        .analyze_pcap("../pcap/socks5-http-302-frag.pcap", sender, None)
+        .analyze_file("../pcap/socks5-http-302-frag.pcap", sender, None)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(analyzer.stats().snapshot().errors, 58);
 }

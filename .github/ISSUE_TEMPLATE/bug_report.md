@@ -13,7 +13,7 @@ labels: bug
 A clear description of what went wrong (wrong OS/browser label, parse failure, match tier, etc.).
 
 **To reproduce**
-What you ran and on what input (example CLI, `analyze_pcap`, a few lines of code). Attach or name the pcap if you have one.
+What you ran and on what input (example CLI, `analyze_file`, a few lines of code). Attach or name the pcap if you have one.
 
 ```rust
 // minimal example, if useful

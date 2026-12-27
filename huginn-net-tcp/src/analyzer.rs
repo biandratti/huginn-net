@@ -32,7 +32,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let (tx, rx) = mpsc::channel();
-///     HuginnNetTcp::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     HuginnNetTcp::new(1000)?.analyze_file("capture.pcap", tx, None)?;
 ///     for result in rx {
 ///         if let Some(syn) = result.syn { println!("{syn}"); }
 ///     }
@@ -52,7 +52,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// let (tx, rx) = mpsc::channel();
 /// HuginnNetTcp::new(1000)?
 ///     .with_matcher(matcher)
-///     .analyze_pcap("capture.pcap", tx, None)?;
+///     .analyze_file("capture.pcap", tx, None)?;
 /// ```
 ///
 /// **Parallel, with statistics:**
@@ -65,7 +65,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(ParallelConfig::new(4)?);
 /// let stats = analyzer.stats(); // readable from any thread
 /// let (tx, rx) = mpsc::channel();
-/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
+/// analyzer.analyze_file("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
 /// # Ok(())
 /// # }
@@ -203,13 +203,13 @@ impl HuginnNetTcp {
     /// If the file cannot be opened, its link type is not supported (see
     /// [`LinkType`](crate::LinkType)), a packet cannot be read (for example a truncated file), or a
     /// worker panicked in parallel mode. Packets read before the error are still processed.
-    pub fn analyze_pcap(
+    pub fn analyze_file(
         &mut self,
-        pcap_path: &str,
+        path: &str,
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let capture = Capture::file(pcap_path)
+        let capture = Capture::file(path)
             .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to open capture file: {e}")))?;
 
         self.process_with(capture, sender, cancel_signal)

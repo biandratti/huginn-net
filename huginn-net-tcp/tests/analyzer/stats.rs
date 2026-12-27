@@ -25,7 +25,7 @@ fn pcap_len() -> u64 {
 fn run(analyzer: &mut HuginnNetTcp) -> Vec<TcpAnalysisResult> {
     let (sender, receiver) = mpsc::channel();
     analyzer
-        .analyze_pcap(PCAP, sender, None)
+        .analyze_file(PCAP, sender, None)
         .unwrap_or_else(|e| panic!("analysis failed: {e}"));
     receiver.try_iter().collect()
 }

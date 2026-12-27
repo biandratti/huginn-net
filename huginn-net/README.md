@@ -175,8 +175,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Analysis error: {e}");
         }
 
-        // Or PCAP analysis:
-        // if let Err(e) = analyzer.analyze_pcap("traffic.pcap", sender, None) {
+        // Or a pcap or pcapng file:
+        // if let Err(e) = analyzer.analyze_file("traffic.pcap", sender, None) {
         //     eprintln!("Analysis error: {e}");
         // }
     });
@@ -239,7 +239,7 @@ For complete working examples with signal handling, error management, and CLI op
 
 ### Capture formats
 
-`analyze_pcap` reads pcap and pcapng files, the format of Wireshark. The file says what comes before each IP packet: Ethernet, with or without VLAN tags, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_pcap` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
+`analyze_file` reads pcap and pcapng files, the format of Wireshark. The file says what comes before each IP packet: Ethernet, with or without VLAN tags, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_file` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
 
 ### Filtering
 
@@ -256,7 +256,7 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
-// ... analyze_network / analyze_pcap runs ...
+// ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
 // tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
 // http: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 results[request=1 response=1]
@@ -341,7 +341,7 @@ For production deployments or high-throughput scenarios, use the protocol-specif
 | **[huginn-net-tls](../huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
 
 **Performance Notes:**
-> **When to use `huginn-net`:** Quick prototyping, general analysis, PCAP file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode.
+> **When to use `huginn-net`:** Quick prototyping, general analysis, capture file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode.
 
 ## Documentation
 

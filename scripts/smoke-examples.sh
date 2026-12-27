@@ -73,7 +73,7 @@ smoke_pcap() {
     set +e
     cargo run -q -p "$package" --example "$example" --features "$features" -- \
         -l "$log" \
-        pcap -f "$pcap" \
+        file -f "$pcap" \
         >"$out" 2>"$err"
     local rc=$?
     set -e

@@ -73,7 +73,7 @@ fn analyze_pcap_file(pcap_path: &str) -> (Vec<TlsClientOutput>, u64) {
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
 
     let pcap_file = pcap_path.to_string();
-    let handle = thread::spawn(move || analyzer.analyze_pcap(&pcap_file, sender, None));
+    let handle = thread::spawn(move || analyzer.analyze_file(&pcap_file, sender, None));
 
     let mut results = Vec::new();
     for tls_output in receiver {
@@ -385,7 +385,7 @@ fn analyze_pcap_with(pcap_path: &str, analyzer: HuginnNetTls) -> Vec<TlsClientOu
     let mut analyzer = analyzer;
     let (sender, receiver) = mpsc::channel::<TlsClientOutput>();
     let pcap_file = pcap_path.to_string();
-    let handle = thread::spawn(move || analyzer.analyze_pcap(&pcap_file, sender, None));
+    let handle = thread::spawn(move || analyzer.analyze_file(&pcap_file, sender, None));
     let mut results = Vec::new();
     for tls_output in receiver {
         results.push(tls_output);

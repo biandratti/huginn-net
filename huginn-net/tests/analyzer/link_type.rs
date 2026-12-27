@@ -14,7 +14,7 @@ fn analyze(path: &str, filter: FilterConfig) -> Result<Vec<String>, String> {
     HuginnNet::new(None, 100, Some(config))
         .map_err(|e| e.to_string())?
         .with_filter(filter)
-        .analyze_pcap(path, sender, None)
+        .analyze_file(path, sender, None)
         .map_err(|e| e.to_string())?;
     Ok(receiver
         .try_iter()

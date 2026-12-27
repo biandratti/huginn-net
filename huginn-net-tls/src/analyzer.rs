@@ -22,7 +22,7 @@ use tracing::debug;
 ///
 /// # Examples
 ///
-/// **Sequential: JA4 fingerprints from a PCAP file:**
+/// **Sequential: JA4 fingerprints from a capture file:**
 ///
 /// ```no_run
 /// use huginn_net_tls::HuginnNetTls;
@@ -30,7 +30,7 @@ use tracing::debug;
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///     let (tx, rx) = mpsc::channel();
-///     HuginnNetTls::new(1000)?.analyze_pcap("capture.pcap", tx, None)?;
+///     HuginnNetTls::new(1000)?.analyze_file("capture.pcap", tx, None)?;
 ///     for output in rx {
 ///         println!("{output}");
 ///     }
@@ -70,7 +70,7 @@ use tracing::debug;
 /// let mut analyzer = HuginnNetTls::new(1000)?.with_parallel(ParallelConfig::new(4)?);
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
-/// analyzer.analyze_pcap("capture.pcap", tx, None)?;
+/// analyzer.analyze_file("capture.pcap", tx, None)?;
 /// println!("{}", stats.snapshot());
 /// # Ok(())
 /// # }
@@ -203,13 +203,13 @@ impl HuginnNetTls {
     /// If the file cannot be opened, its link type is not supported (see
     /// [`LinkType`](crate::LinkType)), a packet cannot be read (for example a truncated file), or a
     /// worker panicked in parallel mode. Packets read before the error are still processed.
-    pub fn analyze_pcap(
+    pub fn analyze_file(
         &mut self,
-        pcap_path: &str,
+        path: &str,
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let capture = Capture::file(pcap_path)
+        let capture = Capture::file(path)
             .map_err(|e| HuginnNetTlsError::Parse(format!("Failed to open capture file: {e}")))?;
 
         self.process_with(capture, sender, cancel_signal)

@@ -61,7 +61,7 @@ fn analyze_pcap_file(pcap_path: &str) -> Vec<HttpAnalysisResult> {
 
     let (sender, receiver) = channel();
 
-    if let Err(e) = analyzer.analyze_pcap(pcap_path, sender, None) {
+    if let Err(e) = analyzer.analyze_file(pcap_path, sender, None) {
         panic!("PCAP analysis failed: {e}");
     }
 
