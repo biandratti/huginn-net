@@ -18,11 +18,11 @@ pub struct Signature {
     pub cipher_suites: Vec<u16>,
     /// Extensions, without GREASE, also the ones whose content is broken (used in JA4_c)
     pub extensions: Vec<u16>,
-    /// Elliptic curves (parsed for completeness, not used in JA4). Empty if their extension is broken
-    pub elliptic_curves: Vec<u16>,
-    /// Elliptic curve point formats (parsed for completeness, not used in JA4). Empty if their
-    /// extension is broken
-    pub elliptic_curve_point_formats: Vec<u8>,
+    /// Elliptic curves (not used in JA4), empty if not sent. `Err` has the content of their extension if
+    /// it cannot be read
+    pub elliptic_curves: Result<Vec<u16>, Vec<u8>>,
+    /// Elliptic curve point formats (not used in JA4), as [`Self::elliptic_curves`]
+    pub elliptic_curve_point_formats: Result<Vec<u8>, Vec<u8>>,
     /// Signature algorithms (used in JA4_c)
     pub signature_algorithms: Vec<u16>,
     /// Server Name Indication. A name that is not UTF-8 has its other bytes escaped, as `\xff`.

@@ -190,15 +190,15 @@ fn test_elliptic_curve_point_formats_parsing() {
         version: TlsVersion::V1_2,
         cipher_suites: vec![0x1301],
         extensions: vec![0x000b], // ec_point_formats extension
-        elliptic_curves: vec![0x001d],
-        elliptic_curve_point_formats: vec![0x00], // uncompressed point format
+        elliptic_curves: Ok(vec![0x001d]),
+        elliptic_curve_point_formats: Ok(vec![0x00]), // uncompressed point format
         signature_algorithms: vec![0x0403],
         sni: None,
         alpn: None,
     };
 
     // Verify the field is accessible and has the expected type
-    assert_eq!(sig.elliptic_curve_point_formats, vec![0x00]);
+    assert_eq!(sig.elliptic_curve_point_formats, Ok(vec![0x00]));
 
     // Verify that JA4 generation still works with this field present
     let ja4 = sig.generate_ja4();
@@ -215,8 +215,8 @@ fn test_signature_parsing_functional_approach() {
         version: TlsVersion::V1_3,
         cipher_suites: vec![0x1301, 0x1302],
         extensions: vec![0x0000, 0x0010, 0x000d],
-        elliptic_curves: vec![0x001d, 0x0017],
-        elliptic_curve_point_formats: vec![0x00],
+        elliptic_curves: Ok(vec![0x001d, 0x0017]),
+        elliptic_curve_point_formats: Ok(vec![0x00]),
         signature_algorithms: vec![0x0403, 0x0804],
         sni: Some("example.com".to_string()),
         alpn: Some(b"h2".to_vec()),
@@ -226,8 +226,8 @@ fn test_signature_parsing_functional_approach() {
     assert_eq!(sig.version, TlsVersion::V1_3);
     assert_eq!(sig.cipher_suites.len(), 2);
     assert_eq!(sig.extensions.len(), 3);
-    assert_eq!(sig.elliptic_curves.len(), 2);
-    assert_eq!(sig.elliptic_curve_point_formats, vec![0x00]);
+    assert_eq!(sig.elliptic_curves, Ok(vec![0x001d, 0x0017]));
+    assert_eq!(sig.elliptic_curve_point_formats, Ok(vec![0x00]));
     assert_eq!(sig.signature_algorithms.len(), 2);
     assert!(sig.sni.is_some());
     assert!(sig.alpn.is_some());
@@ -330,8 +330,8 @@ fn test_signature_struct_completeness() {
         version: TlsVersion::V1_2,
         cipher_suites: vec![0x1301, 0x1302],
         extensions: vec![0x0000, 0x0010, 0x000d],
-        elliptic_curves: vec![0x001d, 0x0017],
-        elliptic_curve_point_formats: vec![0x00], // uncompressed
+        elliptic_curves: Ok(vec![0x001d, 0x0017]),
+        elliptic_curve_point_formats: Ok(vec![0x00]), // uncompressed
         signature_algorithms: vec![0x0403, 0x0804],
         sni: Some("example.com".to_string()),
         alpn: Some(b"h2".to_vec()),
@@ -341,8 +341,8 @@ fn test_signature_struct_completeness() {
     assert_eq!(signature.version, TlsVersion::V1_2);
     assert_eq!(signature.cipher_suites, vec![0x1301, 0x1302]);
     assert_eq!(signature.extensions, vec![0x0000, 0x0010, 0x000d]);
-    assert_eq!(signature.elliptic_curves, vec![0x001d, 0x0017]);
-    assert_eq!(signature.elliptic_curve_point_formats, vec![0x00]);
+    assert_eq!(signature.elliptic_curves, Ok(vec![0x001d, 0x0017]));
+    assert_eq!(signature.elliptic_curve_point_formats, Ok(vec![0x00]));
     assert_eq!(signature.signature_algorithms, vec![0x0403, 0x0804]);
     assert_eq!(signature.sni, Some("example.com".to_string()));
     assert_eq!(signature.alpn, Some(b"h2".to_vec()));

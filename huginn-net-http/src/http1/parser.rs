@@ -1,6 +1,7 @@
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, header_value, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, header_value, is_interim,
+    parse_cookie_values,
 };
 
 /// Options of the HTTP/1 parser.
@@ -29,7 +30,8 @@ pub struct Http1Request {
     pub malformed_lines: Vec<MalformedHeaderLine>,
     pub cookies: Vec<HttpCookie>,
     pub referer: Option<String>,
-    pub content_length: Option<usize>,
+    /// `Content-Length` as sent, also if it is not a number.
+    pub content_length: Option<String>,
     pub transfer_encoding: Option<String>,
     pub connection: Option<String>,
     pub host: Option<String>,
@@ -45,7 +47,8 @@ pub struct Http1Response {
     pub reason_phrase: String,
     pub headers: Vec<HttpHeader>,
     pub malformed_lines: Vec<MalformedHeaderLine>,
-    pub content_length: Option<usize>,
+    /// `Content-Length` as sent, also if it is not a number.
+    pub content_length: Option<String>,
     pub transfer_encoding: Option<String>,
     pub server: Option<String>,
     pub content_type: Option<String>,
@@ -145,7 +148,7 @@ impl Http1Parser {
             method: method.to_string(),
             uri: uri.to_string(),
             version: version(minor, request_line)?,
-            content_length: header_value(&headers, "content-length").and_then(|v| v.parse().ok()),
+            content_length: header_value(&headers, "content-length"),
             transfer_encoding: header_value(&headers, "transfer-encoding"),
             connection: header_value(&headers, "connection"),
             host: header_value(&headers, "host"),
@@ -159,35 +162,51 @@ impl Http1Parser {
         }))
     }
 
+    /// The final response at the start of `data`, after the interim ones (1xx, but not 101). `None` if
+    /// its head has not ended.
     pub fn parse_response(&self, data: &[u8]) -> Result<Option<Http1Response>, Http1ParseError> {
-        let mut slots = header_slots(data);
-        let mut response = httparse::Response::new(&mut slots);
-        let head_len = match self.wire.parse_response(&mut response, data) {
-            Ok(httparse::Status::Complete(len)) => len,
-            Ok(httparse::Status::Partial) => return Ok(None),
-            Err(error) => return Err(wire_error(error, data, false)),
-        };
+        let mut data = data;
+        loop {
+            let mut slots = header_slots(data);
+            let mut response = httparse::Response::new(&mut slots);
+            let head_len = match self.wire.parse_response(&mut response, data) {
+                Ok(httparse::Status::Complete(len)) => len,
+                Ok(httparse::Status::Partial) => return Ok(None),
+                Err(error) => return Err(wire_error(error, data, false)),
+            };
+            let (head, next) = data.split_at(head_len);
+            if !response.code.is_some_and(is_interim) {
+                return self.response(head, &response).map(Some);
+            }
+            data = next;
+        }
+    }
+
+    fn response(
+        &self,
+        head: &[u8],
+        response: &httparse::Response<'_, '_>,
+    ) -> Result<Http1Response, Http1ParseError> {
         let (Some(minor), Some(status_code)) = (response.version, response.code) else {
             return Err(Http1ParseError::IncompleteData);
         };
         // No reason phrase on the wire is an empty one.
         let reason_phrase = response.reason.unwrap_or_default().to_string();
 
-        let (status_line, headers, malformed_lines) =
-            self.read_head(&data[..head_len], response.headers)?;
+        let (status_line, headers, malformed_lines) = self.read_head(head, response.headers)?;
 
-        Ok(Some(Http1Response {
+        Ok(Http1Response {
             version: version(minor, status_line)?,
             status_code,
             reason_phrase,
-            content_length: header_value(&headers, "content-length").and_then(|v| v.parse().ok()),
+            content_length: header_value(&headers, "content-length"),
             transfer_encoding: header_value(&headers, "transfer-encoding"),
             server: header_value(&headers, "server"),
             content_type: header_value(&headers, "content-type"),
             raw_status_line: status_line.to_string(),
             headers,
             malformed_lines,
-        }))
+        })
     }
 
     /// Reads the first line and the header lines of a complete head, next to what httparse

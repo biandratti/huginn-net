@@ -166,6 +166,17 @@ fn test_fingerprint_is_the_same_for_every_split_of_the_bytes() {
     assert_eq!(feed(&mut extractor, &bytes).as_deref(), Some(CONNECTION_START_FINGERPRINT));
 }
 
+/// The preface is only at the start (RFC 9113, 3.4). A second one is a broken frame.
+#[test]
+fn test_second_preface_is_never_skipped() {
+    let data = [HTTP2_CONNECTION_PREFACE, &connection_start()].concat();
+    for at in 0..data.len() {
+        let (first, second) = data.split_at(at);
+        let mut extractor = Http2FingerprintExtractor::new();
+        assert_eq!(feed(&mut extractor, &[first, second]), None, "split at {at}");
+    }
+}
+
 #[test]
 fn test_priority_frames_before_the_request_are_kept_across_reads() {
     let mut extractor = Http2FingerprintExtractor::new();

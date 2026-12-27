@@ -228,8 +228,8 @@ pub fn extract_tls_signature_from_client_hello(
     let mut sni = None;
     let mut alpn = None;
     let mut signature_algorithms = Vec::new();
-    let mut elliptic_curves = Vec::new();
-    let mut elliptic_curve_point_formats = Vec::new();
+    let mut elliptic_curves = Ok(Vec::new());
+    let mut elliptic_curve_point_formats = Ok(Vec::new());
     let mut supported_versions = None;
 
     let mut remaining = client_hello.ext.unwrap_or_default();
@@ -271,14 +271,16 @@ pub fn extract_tls_signature_from_client_hello(
                     Some(versions.into_iter().map(TlsVersionId).collect::<Vec<_>>());
             }
             TlsExtensionType::SupportedGroups => {
-                if let Ok((_, groups)) = length_value(be_u16, u16_list)(content) {
-                    elliptic_curves = without_grease(groups);
-                }
+                elliptic_curves = match length_value(be_u16, u16_list)(content) {
+                    Ok((_, groups)) => Ok(without_grease(groups)),
+                    Err(_) => Err(content.to_vec()),
+                };
             }
             TlsExtensionType::EcPointFormats => {
-                if let Ok((_, formats)) = point_formats(content) {
-                    elliptic_curve_point_formats = formats.to_vec();
-                }
+                elliptic_curve_point_formats = match point_formats(content) {
+                    Ok((_, formats)) => Ok(formats.to_vec()),
+                    Err(_) => Err(content.to_vec()),
+                };
             }
             _ => {}
         }

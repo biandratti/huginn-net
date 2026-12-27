@@ -162,7 +162,11 @@ fn assert_connection_matches_snapshot(
 
     // Elliptic curves presence
     assert_eq!(
-        !actual.sig.elliptic_curves.is_empty(),
+        actual
+            .sig
+            .elliptic_curves
+            .as_ref()
+            .is_ok_and(|curves| !curves.is_empty()),
         expected.tls.has_elliptic_curves,
         "Connection {connection_index}: Elliptic curves presence mismatch"
     );

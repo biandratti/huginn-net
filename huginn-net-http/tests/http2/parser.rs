@@ -1036,3 +1036,112 @@ fn test_header_list_limit_is_configurable_and_exact() {
         other => panic!("expected HeaderListTooLarge(12222), got {other:?}"),
     }
 }
+
+/// HPACK literals: indexed ones enter the table that every stream shares (RFC 7541, 6.2).
+fn literals(first_byte: u8, fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut block = Vec::new();
+    for (name, value) in fields {
+        block.extend([first_byte, name.len() as u8]);
+        block.extend(name.bytes());
+        block.push(value.len() as u8);
+        block.extend(value.bytes());
+    }
+    block
+}
+
+const NOT_INDEXED: u8 = 0;
+const INDEXED: u8 = 0x40;
+/// The last literal that entered the table.
+const LAST_INDEXED: u8 = 0x80 | 62;
+
+fn headers(stream_id: u32, block: &[u8]) -> Vec<u8> {
+    frame_with_flags(0x01, FLAG_END_HEADERS, stream_id, block)
+}
+
+/// Stream, status and headers of the response at the start of `frames`.
+fn response_of(frames: &[Vec<u8>]) -> Option<(u32, u16, Vec<String>)> {
+    let response = Http2Parser::new()
+        .parse_response(&frames.concat())
+        .unwrap_or_else(|e| panic!("not read: {e}"))?;
+    let headers = response
+        .headers
+        .iter()
+        .map(|h| format!("{}={}", h.name, h.value.as_deref().unwrap_or("-")));
+    Some((response.stream_id, response.status, headers.collect()))
+}
+
+#[test]
+fn test_trailers_are_not_headers_of_the_response() {
+    let response = headers(1, &literals(NOT_INDEXED, &[(":status", "200"), ("server", "nginx")]));
+    let expected = Some((1, 200, vec!["server=nginx".to_string()]));
+    assert_eq!(response_of(std::slice::from_ref(&response)), expected);
+
+    let trailers = headers(1, &literals(NOT_INDEXED, &[("grpc-status", "0")]));
+    let broken = headers(1, &[0xff]);
+    let open = frame_with_flags(0x01, 0, 1, &[]);
+    for next in [trailers, broken, open] {
+        assert_eq!(response_of(&[response.clone(), next]), expected);
+    }
+}
+
+#[test]
+fn test_trailers_are_not_headers_of_the_request() {
+    let trailers = headers(1, &literals(NOT_INDEXED, &[("x-checksum", "1")]));
+    let data = [request_with_fields(&[("accept", "*/*")]), trailers].concat();
+    let request = Http2Parser::new().parse_request(&data);
+    let Ok(Some(request)) = request else {
+        panic!("not read: {request:?}");
+    };
+    let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["accept"]);
+}
+
+/// RFC 9113, 8.1: any number of interim responses come before the final one.
+#[test]
+fn test_interim_responses_are_skipped() {
+    let interim =
+        |status| headers(1, &literals(NOT_INDEXED, &[(":status", status), ("link", "a")]));
+    let last = headers(1, &literals(NOT_INDEXED, &[(":status", "200"), ("server", "nginx")]));
+    assert_eq!(response_of(&[interim("103")]), None);
+    assert_eq!(
+        response_of(&[interim("100"), interim("103"), last]),
+        Some((1, 200, vec!["server=nginx".to_string()]))
+    );
+}
+
+/// The header blocks before the final response, of any stream, change the HPACK table it uses
+/// (RFC 9113, 4.3).
+#[test]
+fn test_header_blocks_are_decoded_in_the_order_they_were_sent() {
+    let last = headers(1, &[0x88, LAST_INDEXED]); // `:status: 200` and `server: nginx`
+    let expected = Some((1, 200, vec!["server=nginx".to_string()]));
+    let interim = [
+        literals(NOT_INDEXED, &[(":status", "103")]),
+        literals(INDEXED, &[("server", "nginx")]),
+    ];
+    assert_eq!(response_of(&[headers(1, &interim.concat()), last.clone()]), expected);
+
+    // PUSH_PROMISE: padding length, promised stream, header block and padding (RFC 9113, 6.6).
+    let block = literals(INDEXED, &[("server", "nginx")]);
+    let promise = [&[2, 0, 0, 0, 2][..], &block, &[0, 0]].concat();
+    let promise = frame_with_flags(0x05, FLAG_END_HEADERS | FLAG_PADDED, 1, &promise);
+    assert_eq!(response_of(&[promise, last]), expected);
+}
+
+/// No other frame comes inside a header block (RFC 9113, 4.3).
+#[test]
+fn test_frame_inside_a_header_block_is_an_error() {
+    let (first, rest) = (&[0x88][..], &[0x0f, 39, 1, b'a'][..]);
+    let start = frame_with_flags(0x01, 0, 1, first);
+    let end = frame_with_flags(0x09, FLAG_END_HEADERS, 1, rest);
+    assert!(response_of(&[start.clone(), end.clone()]).is_some());
+    for other in [
+        create_http2_frame(0x06, 0, &[0; 8]),
+        frame_with_flags(0x09, FLAG_END_HEADERS, 3, rest),
+        headers(1, first),
+    ] {
+        let data = [start.clone(), other, end.clone()].concat();
+        let response = Http2Parser::new().parse_response(&data);
+        assert!(response.is_err(), "{response:?}");
+    }
+}

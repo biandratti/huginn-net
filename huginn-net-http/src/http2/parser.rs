@@ -3,7 +3,7 @@ use super::frames::{
 };
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, header_value, parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
 use loona_hpack::Decoder;
 
@@ -17,14 +17,35 @@ pub struct Http2Settings {
     pub max_header_list_size: Option<u32>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct Http2Stream {
-    pub headers: Vec<HttpHeader>,
-    pub method: Option<String>,
-    pub path: Option<String>,
-    pub authority: Option<String>,
-    pub scheme: Option<String>,
-    pub status: Option<u16>,
+/// The headers of a request or response.
+#[derive(Debug, Default)]
+struct Http2Message {
+    stream_id: u32,
+    headers: Vec<HttpHeader>,
+    method: Option<String>,
+    path: Option<String>,
+    authority: Option<String>,
+    scheme: Option<String>,
+    status: Option<u16>,
+}
+
+impl Http2Message {
+    fn new(stream_id: u32, fields: Vec<HttpHeader>) -> Self {
+        let mut message = Self { stream_id, ..Self::default() };
+        for field in fields {
+            // A pseudo-header without a value was sent empty.
+            let text = || field.value.clone().unwrap_or_default();
+            match field.name.as_str() {
+                ":method" => message.method = Some(text()),
+                ":path" => message.path = Some(text()),
+                ":authority" => message.authority = Some(text()),
+                ":scheme" => message.scheme = Some(text()),
+                ":status" => message.status = text().parse().ok(),
+                _ => message.headers.push(field),
+            }
+        }
+        message
+    }
 }
 
 /// Limits of the HTTP/2 parser.
@@ -140,27 +161,26 @@ impl Http2Parser {
             return Err(Http2ParseError::InvalidPreface);
         }
         let (frames, _) = self.parse_frames(data);
-        let Some(stream_id) = Self::find_primary_stream(&frames) else {
-            return Ok(None);
-        };
-        let Some(stream) = self.build_stream(stream_id, &frames)? else {
+        let Some(message) = self.first_message(&frames)? else {
             return Ok(None);
         };
 
-        let method = stream
+        let method = message
             .method
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
-        let path = stream.path.ok_or(Http2ParseError::MissingRequiredHeaders)?;
+        let path = message
+            .path
+            .ok_or(Http2ParseError::MissingRequiredHeaders)?;
 
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
         let cookies = parse_cookie_values(
-            stream
+            message
                 .headers
                 .iter()
                 .filter(|h| is(h, "cookie"))
                 .filter_map(|h| h.value.as_deref()),
         );
-        let referer = stream
+        let referer = message
             .headers
             .iter()
             .rev()
@@ -170,39 +190,37 @@ impl Http2Parser {
         Ok(Some(Http2Request {
             method,
             path,
-            authority: stream.authority,
-            scheme: stream.scheme,
+            authority: message.authority,
+            scheme: message.scheme,
             version: http::Version::V20,
-            headers: stream.headers,
+            headers: message.headers,
             cookies,
             referer,
-            stream_id,
+            stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
             settings: Self::extract_settings(&frames),
         }))
     }
 
-    /// Parse HTTP/2 response from binary data
+    /// The final response at the start of `data`, after the interim ones (1xx). `None` if its header
+    /// block has not ended.
     pub fn parse_response(&self, data: &[u8]) -> Result<Option<Http2Response>, Http2ParseError> {
         let (frames, _) = self.parse_frames(data);
-        let Some(stream_id) = Self::find_primary_stream(&frames) else {
-            return Ok(None);
-        };
-        let Some(stream) = self.build_stream(stream_id, &frames)? else {
+        let Some(message) = self.first_message(&frames)? else {
             return Ok(None);
         };
 
-        let status = stream
+        let status = message
             .status
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
 
         Ok(Some(Http2Response {
             status,
             version: http::Version::V20,
-            server: header_value(&stream.headers, "server"),
-            content_type: header_value(&stream.headers, "content-type"),
-            headers: stream.headers,
-            stream_id,
+            server: header_value(&message.headers, "server"),
+            content_type: header_value(&message.headers, "content-type"),
+            headers: message.headers,
+            stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
         }))
     }
@@ -225,19 +243,24 @@ impl Http2Parser {
     /// assert_eq!(consumed, 24 + 9); // the trailing byte is the start of the next frame
     /// ```
     pub fn parse_frames(&self, data: &[u8]) -> (Vec<Http2Frame>, usize) {
-        let preface_len = if data.starts_with(HTTP2_CONNECTION_PREFACE) {
-            HTTP2_CONNECTION_PREFACE.len()
-        } else {
-            0
-        };
+        match data.strip_prefix(HTTP2_CONNECTION_PREFACE) {
+            Some(rest) => {
+                let (frames, consumed) = self.parse_frames_only(rest);
+                (frames, consumed.saturating_add(HTTP2_CONNECTION_PREFACE.len()))
+            }
+            None => self.parse_frames_only(data),
+        }
+    }
+
+    /// As [`Self::parse_frames`], for `data` that is not the start of the connection: it has no preface.
+    pub(crate) fn parse_frames_only(&self, data: &[u8]) -> (Vec<Http2Frame>, usize) {
         let mut frames = Vec::new();
-        let mut remaining = data.get(preface_len..).unwrap_or_default();
+        let mut remaining = data;
         while let Ok((rest, frame)) = self.parse_single_frame(remaining) {
             frames.push(frame);
             remaining = rest;
         }
-        let consumed = data.len().saturating_sub(remaining.len());
-        (frames, consumed)
+        (frames, data.len().saturating_sub(remaining.len()))
     }
 
     fn parse_single_frame<'b>(
@@ -267,71 +290,44 @@ impl Http2Parser {
         Ok((rest, frame))
     }
 
-    fn find_primary_stream(frames: &[Http2Frame]) -> Option<u32> {
-        frames
-            .iter()
-            .find(|f| f.stream_id > 0 && f.frame_type == Http2FrameType::Headers)
-            .map(|f| f.stream_id)
-    }
-
-    /// `None` while the last header block of the stream is still waiting for END_HEADERS.
-    fn build_stream(
+    /// The first message, on any stream, that is not an interim response. What comes after it, such as
+    /// its trailers, is not read. `None` if its header block has not ended.
+    fn first_message(
         &self,
-        stream_id: u32,
         frames: &[Http2Frame],
-    ) -> Result<Option<Http2Stream>, Http2ParseError> {
-        let mut headers = Vec::new();
-        let mut method = None;
-        let mut path = None;
-        let mut authority = None;
-        let mut scheme = None;
-        let mut status = None;
-
-        let Some(blocks) =
-            header_blocks(frames, stream_id).map_err(|_| Http2ParseError::HpackDecodingFailed)?
-        else {
-            return Ok(None);
-        };
+    ) -> Result<Option<Http2Message>, Http2ParseError> {
         let mut decoder = Decoder::new();
-        // What is left of max_header_list_size, across the blocks of the message.
-        let mut budget = self.config.max_header_list_size;
-        for block in &blocks {
-            for header in self.decode_block(&mut decoder, block, &mut budget)? {
-                match header.name.as_str() {
-                    ":method" => method = Some(header.value.clone().unwrap_or_default()),
-                    ":path" => path = Some(header.value.clone().unwrap_or_default()),
-                    ":authority" => authority = Some(header.value.clone().unwrap_or_default()),
-                    ":scheme" => scheme = Some(header.value.clone().unwrap_or_default()),
-                    ":status" => status = header.value.as_ref().and_then(|v| v.parse().ok()),
-                    _ => headers.push(header),
-                }
+        for block in header_blocks(frames) {
+            let block = block.map_err(|_| Http2ParseError::HpackDecodingFailed)?;
+            // Also the ones that are skipped: they change the table of the next ones.
+            let fields = self.decode_block(&mut decoder, &block.fragment)?;
+            if block.is_promise {
+                continue;
+            }
+            let message = Http2Message::new(block.stream_id, fields);
+            if !message.status.is_some_and(is_interim) {
+                return Ok(Some(message));
             }
         }
-
-        Ok(Some(Http2Stream { headers, method, path, authority, scheme, status }))
+        Ok(None)
     }
 
-    /// Decodes one header block. `budget` is what is left of `max_header_list_size`: once a
-    /// header does not fit, nothing more is kept and the block is `HeaderListTooLarge`.
+    /// Decodes one header block, up to `max_header_list_size`.
     fn decode_block(
         &self,
         decoder: &mut Decoder<'_>,
         block: &[u8],
-        budget: &mut usize,
     ) -> Result<Vec<HttpHeader>, Http2ParseError> {
         let mut headers = Vec::new();
-        let mut too_large = false;
+        let mut left = Some(self.config.max_header_list_size);
         decoder
             .decode_with_cb(block, |name, value| {
-                if too_large {
+                let size = name.len().saturating_add(value.len()).saturating_add(32);
+                // Once a header does not fit, nothing more is kept.
+                left = left.and_then(|left| left.checked_sub(size));
+                if left.is_none() {
                     return;
                 }
-                let size = name.len().saturating_add(value.len()).saturating_add(32);
-                let Some(left) = budget.checked_sub(size) else {
-                    too_large = true;
-                    return;
-                };
-                *budget = left;
                 headers.push(HttpHeader {
                     name: String::from_utf8_lossy(&name).into_owned(),
                     value: (!value.is_empty())
@@ -341,7 +337,7 @@ impl Http2Parser {
                 });
             })
             .map_err(|_| Http2ParseError::HpackDecodingFailed)?;
-        if too_large {
+        if left.is_none() {
             return Err(Http2ParseError::HeaderListTooLarge(self.config.max_header_list_size));
         }
         Ok(headers)

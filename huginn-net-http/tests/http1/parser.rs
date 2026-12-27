@@ -534,18 +534,18 @@ fn test_content_length_parsing() {
     // Valid content length
     let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 42\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert_eq!(result.content_length, Some(42));
+    assert_eq!(result.content_length.as_deref(), Some("42"));
 
-    // Invalid content length (non-numeric)
+    // Not a number: as sent
     let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nContent-Length: abc\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert_eq!(result.content_length, None);
+    assert_eq!(result.content_length.as_deref(), Some("abc"));
 
-    // Multiple content length headers (should use first valid one)
+    // Multiple content length headers (the first one)
     let data =
         b"GET / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 42\r\nContent-Length: 24\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert_eq!(result.content_length, Some(42));
+    assert_eq!(result.content_length.as_deref(), Some("42"));
 }
 
 #[test]
@@ -650,7 +650,7 @@ fn test_binary_body_does_not_fail_the_head() {
 
     let result = unwrap_parser_result(parser.parse_request(&data));
     assert_eq!(result.method, "POST");
-    assert_eq!(result.content_length, Some(4));
+    assert_eq!(result.content_length.as_deref(), Some("4"));
 }
 
 #[test]
@@ -663,7 +663,7 @@ fn test_mixed_line_endings_split_per_line() {
     assert_eq!(result.reason_phrase, "OK");
     assert_eq!(result.server.as_deref(), Some("nginx"));
     assert_eq!(result.content_type.as_deref(), Some("text/html"));
-    assert_eq!(result.content_length, Some(12));
+    assert_eq!(result.content_length.as_deref(), Some("12"));
     assert_eq!(result.headers.len(), 3);
 }
 

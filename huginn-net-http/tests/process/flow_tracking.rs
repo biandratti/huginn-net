@@ -359,11 +359,11 @@ fn test_new_syn_on_the_same_ports_starts_the_flow_over() {
             .http_request
             .is_some()
     );
-    // Port reuse.
-    flows.handshake();
+    // Port reuse: another initial sequence number.
+    flows.feed(Dir::ToServer, 9000, TcpFlags::SYN, &[]);
     assert!(
         flows
-            .feed(Dir::ToServer, 1001, PSH_ACK, REQUEST)
+            .feed(Dir::ToServer, 9001, PSH_ACK, REQUEST)
             .http_request
             .is_some()
     );
@@ -567,4 +567,82 @@ fn test_connections_one_after_another_are_not_counted() {
         from_ports(&mut flows, port, &reset);
     }
     assert_eq!(flows.connections.take_evicted(), 0);
+}
+
+const INTERIM: &[u8] = b"HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n";
+
+/// The server's results when it sends `data` in segments of `size` bytes.
+fn responses(data: &[u8], size: usize) -> Vec<(Option<u16>, String)> {
+    let mut flows = Flows::new();
+    flows.handshake();
+    flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    let mut seq = 5001u32;
+    let mut read = Vec::new();
+    for segment in data.chunks(size) {
+        let package = flows.feed(Dir::ToClient, seq, PSH_ACK, segment);
+        read.extend(
+            package
+                .http_response
+                .map(|response| (response.status_code, response.matching.to_string())),
+        );
+        seq = seq.wrapping_add(u32::try_from(segment.len()).unwrap_or_else(|e| panic!("{e}")));
+    }
+    read
+}
+
+/// RFC 9110, 15.2: a 1xx response is interim, and there can be several.
+#[test]
+fn test_interim_responses_are_skipped() {
+    let expected = responses(RESPONSE, usize::MAX);
+    assert_eq!(expected[0].0, Some(200));
+    let data = [b"HTTP/1.1 100 Continue\r\n\r\n", INTERIM, INTERIM, RESPONSE].concat();
+    for size in 1..=data.len() {
+        assert_eq!(responses(&data, size), expected, "segments of {size} bytes");
+    }
+    assert_eq!(responses(INTERIM, usize::MAX), []);
+}
+
+/// After it the connection is no longer HTTP/1: no other response comes.
+#[test]
+fn test_switching_protocols_is_the_response() {
+    let data =
+        b"HTTP/1.1 101 Switching Protocols\r\nServer: nginx\r\nUpgrade: websocket\r\n\r\n\x81";
+    let read = responses(data, usize::MAX);
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].0, Some(101));
+}
+
+/// SETTINGS and a response whose header block goes on in a CONTINUATION frame.
+#[test]
+fn test_http2_response_in_any_segments() {
+    let data = [
+        &[0, 0, 0, 4, 0, 0, 0, 0, 0][..],
+        // HEADERS with `:status: 200`, and `server: nginx` in the CONTINUATION.
+        &[0, 0, 1, 1, 0, 0, 0, 0, 1, 0x88],
+        &[0, 0, 8, 9, 4, 0, 0, 0, 1, 0x0f, 39, 5],
+        b"nginx",
+    ]
+    .concat();
+    let expected = responses(&data, usize::MAX);
+    assert_eq!(expected.len(), 1);
+    assert_eq!(expected[0].0, Some(200));
+    assert!(expected[0].1.ends_with(":nginx"), "{}", expected[0].1);
+    for size in 1..data.len() {
+        assert_eq!(responses(&data, size), expected, "segments of {size} bytes");
+    }
+}
+
+/// RFC 9293, 3.10.7.4: a SYN inside a connection does not start another.
+#[test]
+fn test_late_copy_of_the_syn_is_ignored() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let request = flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    assert!(request.http_request.is_some());
+
+    flows.feed(Dir::ToServer, 1000, TcpFlags::SYN, &[]);
+    let copy = flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    assert!(copy.http_request.is_none());
+    let response = flows.feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE);
+    assert!(response.http_response.is_some());
 }

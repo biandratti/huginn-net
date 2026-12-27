@@ -46,6 +46,12 @@ pub struct HttpCookie {
     pub position: usize,
 }
 
+/// Whether another response follows this one (RFC 9110, 15.2). After a 101 the connection is no longer
+/// HTTP/1, and HTTP/2 does not have it (RFC 9113, 8.6).
+pub(crate) const fn is_interim(status: u16) -> bool {
+    matches!(status, 100 | 102..=199)
+}
+
 /// Value of the first header with this name, compared without case.
 pub(crate) fn header_value(headers: &[HttpHeader], name: &str) -> Option<String> {
     headers

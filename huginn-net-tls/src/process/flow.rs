@@ -36,6 +36,8 @@ pub struct TlsFlows {
 
 /// Client side of a connection with data.
 struct Client {
+    /// Sequence number of its SYN: the one before its first byte.
+    syn_sequence: u32,
     /// The ClientHello being read. Done once it is read.
     hello: StreamHead,
     /// Sequence number of the packet that completed the last ClientHello.
@@ -43,8 +45,8 @@ struct Client {
 }
 
 impl Client {
-    const fn new(hello: StreamHead) -> Self {
-        Self { hello, read_at: None }
+    const fn new(syn_sequence: u32) -> Self {
+        Self { syn_sequence, hello: StreamHead::from_syn(syn_sequence), read_at: None }
     }
 
     /// Adds data. Returns each ClientHello once, or why it cannot be read.
@@ -99,8 +101,16 @@ impl TlsFlows {
         self.opened.count().saturating_add(self.reading.count())
     }
 
-    /// Starts a connection, over again if the ports are reused, on the client's SYN.
+    /// Starts a connection, over again if the ports are reused, on the client's SYN. A copy of its SYN
+    /// does not (RFC 9293, 3.10.7.4).
     pub(super) fn open(&mut self, key: FlowKey, syn_sequence: u32) {
+        if self
+            .reading
+            .get_mut(&key)
+            .is_some_and(|client| client.syn_sequence == syn_sequence)
+        {
+            return;
+        }
         self.reading.remove(&key);
         // Not a loss: a ClientHello is read without its SYN too.
         let _ = self.opened.insert(key, syn_sequence);
@@ -123,11 +133,12 @@ impl TlsFlows {
             }
             return signature;
         }
-        let mut client = match self.opened.remove(&key) {
-            Some(syn_sequence) => Client::new(StreamHead::from_syn(syn_sequence)),
-            None if starts_client_hello(payload) => Client::new(StreamHead::new()),
+        let syn_sequence = match self.opened.remove(&key) {
+            Some(syn_sequence) => syn_sequence,
+            None if starts_client_hello(payload) => sequence.wrapping_sub(1),
             None => return None,
         };
+        let mut client = Client::new(syn_sequence);
         let signature = client.feed(sequence, payload);
         // Given up at once if it is not TLS: never takes a place in `reading`.
         if !client.is_given_up() {

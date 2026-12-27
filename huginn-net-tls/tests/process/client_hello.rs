@@ -170,9 +170,9 @@ fn test_extension_with_broken_content_does_not_hide_the_others() {
     }
 }
 
-/// Without its list of groups, `supported_groups` is still one of the extensions.
+/// They keep their place in the JA4, and their content as sent.
 #[test]
-fn test_broken_supported_groups_keep_their_place() {
+fn test_broken_supported_groups_are_not_hidden() {
     for content in [&[][..], &[0, 3, 0, 29, 0], &[0, 9, 0, 29]] {
         let record = client_hello(&[
             server_name(b"example.com"),
@@ -183,7 +183,8 @@ fn test_broken_supported_groups_keep_their_place() {
         ]);
         assert_eq!(ja4(&record), "t13d0305h2_5559582ccdc4_beb9f91c6f80", "{content:?}");
         let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
-        assert!(signature.elliptic_curves.is_empty());
+        assert_eq!(signature.elliptic_curves, Err(content.to_vec()));
+        assert_eq!(signature.elliptic_curve_point_formats, Ok(vec![]), "not sent");
         assert_eq!(signature.extensions, [0, 10, 13, 16, 43]);
         assert_eq!(signature.sni.as_deref(), Some("example.com"));
     }
@@ -688,5 +689,16 @@ impl Flow {
             .unwrap_or_else(|e| panic!("not read: {e}"))
             .unwrap_or_else(|| panic!("no ClientHello"));
         output.sig.ja4.full.value().to_string()
+    }
+}
+
+#[test]
+fn test_point_formats() {
+    for (content, expected) in
+        [(&[1, 0][..], Ok(vec![0])), (&[], Err(vec![])), (&[2, 0], Err(vec![2, 0]))]
+    {
+        let record = with_extension(extension(11, content));
+        let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
+        assert_eq!(signature.elliptic_curve_point_formats, expected);
     }
 }

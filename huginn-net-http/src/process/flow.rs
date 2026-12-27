@@ -202,6 +202,9 @@ struct TcpFlow {
     /// The side that sent the SYN.
     #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
     opener: Endpoint,
+    /// Sequence number of that SYN.
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    syn_sequence: u32,
     #[cfg(feature = "p0f-request")]
     client: StreamHead,
     #[cfg(feature = "p0f-response")]
@@ -277,8 +280,14 @@ impl HttpFlows {
 /// A connection is in one of the two caches.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 impl HttpFlows {
-    /// Starts a connection, over again if the ports are reused.
+    /// Starts a connection, over again if the ports are reused. A copy of its SYN does not (RFC 9293,
+    /// 3.10.7.4).
     fn open(&mut self, key: ConnectionKey, flow: TcpFlow) {
+        if self.get_mut(&key).is_some_and(|open| {
+            open.opener == flow.opener && open.syn_sequence == flow.syn_sequence
+        }) {
+            return;
+        }
         self.reading.remove(&key);
         let evicted = self.waiting.insert(key, flow);
         self.count_evicted(evicted);
@@ -406,6 +415,7 @@ fn process_tcp_packet(
     if syn && flags & TcpFlags::ACK == 0 {
         let flow = TcpFlow {
             opener: source,
+            syn_sequence: tcp.get_sequence(),
             #[cfg(feature = "p0f-request")]
             client: StreamHead::from_syn(tcp.get_sequence()),
             #[cfg(feature = "p0f-response")]

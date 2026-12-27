@@ -197,26 +197,16 @@ pub fn parse_priority_payload(stream_id: u32, payload: &[u8]) -> Option<Http2Pri
 fn extract_pseudo_header_order(
     frames: &[Http2Frame],
 ) -> Result<Vec<PseudoHeader>, HuginnNetHttpError> {
-    // Find first HEADERS frame on a request stream (stream_id > 0)
-    let headers_frame = frames
-        .iter()
-        .find(|f| f.frame_type == Http2FrameType::Headers && f.stream_id > 0);
-
-    let Some(frame) = headers_frame else {
-        return Err(HuginnNetHttpError::NoRequestHeaders);
-    };
-
-    // The first block of that stream: HEADERS plus any CONTINUATION (RFC 9113 section 4.3).
-    let blocks = header_blocks(frames, frame.stream_id)
-        .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?
-        .ok_or(HuginnNetHttpError::NoRequestHeaders)?;
-    let block = blocks.first().ok_or(HuginnNetHttpError::NoRequestHeaders)?;
+    let block = header_blocks(frames)
+        .find(|block| !block.as_ref().is_ok_and(|block| block.is_promise))
+        .ok_or(HuginnNetHttpError::NoRequestHeaders)?
+        .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?;
 
     // Only the name counts for the order: the value is not read.
     let mut order = Vec::new();
     let mut invalid_name = false;
     Decoder::new()
-        .decode_with_cb(block, |name, _value| {
+        .decode_with_cb(&block.fragment, |name, _value| {
             if name.starts_with(b":") {
                 match std::str::from_utf8(&name) {
                     Ok(name) => order.push(PseudoHeader::from(name)),

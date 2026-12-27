@@ -91,62 +91,89 @@ pub(crate) mod flag {
     /// SETTINGS: acknowledges the peer's settings and carries no parameters.
     #[cfg(feature = "akamai")]
     pub(crate) const ACK: u8 = 0x01;
-    /// HEADERS, CONTINUATION: last fragment of the header block.
+    /// HEADERS, PUSH_PROMISE, CONTINUATION: last fragment of the header block.
     pub(crate) const END_HEADERS: u8 = 0x04;
-    /// HEADERS: the payload starts with a pad length and ends with that much padding.
+    /// HEADERS, PUSH_PROMISE: the payload starts with a pad length and ends with that much padding.
     pub(crate) const PADDED: u8 = 0x08;
     /// HEADERS: 5 bytes of priority fields come before the header block.
     pub(crate) const PRIORITY: u8 = 0x20;
 }
 
-/// Header block fragment of a HEADERS payload, without padding and priority fields
-/// (RFC 9113 section 6.2).
-pub(crate) fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
-    let mut fragment = payload;
-    if flags & flag::PADDED != 0 {
-        let Some((&pad_len, rest)) = fragment.split_first() else {
-            return Err("PADDED flag set but payload is empty".into());
-        };
-        let pad = usize::from(pad_len);
-        let end = rest.len().checked_sub(pad).ok_or_else(|| {
-            format!("pad length {pad} exceeds remaining payload of {} bytes", rest.len())
-        })?;
-        fragment = &rest[..end];
+/// `payload` without its padding (RFC 9113, 6.2 and 6.6).
+fn without_padding(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
+    if flags & flag::PADDED == 0 {
+        return Ok(payload);
     }
-    if flags & flag::PRIORITY != 0 {
-        fragment = fragment.get(5..).ok_or_else(|| {
-            format!("PRIORITY flag set but only {} bytes remain (need 5)", fragment.len())
-        })?;
-    }
-    Ok(fragment)
+    let Some((&pad_len, rest)) = payload.split_first() else {
+        return Err("PADDED flag set but payload is empty".into());
+    };
+    let pad = usize::from(pad_len);
+    let end = rest.len().checked_sub(pad).ok_or_else(|| {
+        format!("pad length {pad} exceeds remaining payload of {} bytes", rest.len())
+    })?;
+    Ok(&rest[..end])
 }
 
-/// Header blocks of a stream, in arrival order: each HEADERS fragment joined with the
-/// CONTINUATION fragments that follow it up to END_HEADERS (RFC 9113 section 4.3).
-///
-/// `None` while the last block is still waiting for END_HEADERS: an open block can end on a
-/// header boundary and decode as a shorter header list.
+/// Header block fragment of a HEADERS payload, without padding and priority fields
+/// (RFC 9113 section 6.2).
+fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
+    let fragment = without_padding(flags, payload)?;
+    if flags & flag::PRIORITY == 0 {
+        return Ok(fragment);
+    }
+    fragment.get(5..).ok_or_else(|| {
+        format!("PRIORITY flag set but only {} bytes remain (need 5)", fragment.len())
+    })
+}
+
+/// Header block fragment of a PUSH_PROMISE payload, after the promised stream (RFC 9113, 6.6).
+fn promise_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
+    without_padding(flags, payload)?
+        .get(4..)
+        .ok_or_else(|| "PUSH_PROMISE without a promised stream".into())
+}
+
+/// A header block: the fragment of a HEADERS or PUSH_PROMISE frame joined with those of the
+/// CONTINUATION frames after it (RFC 9113, 4.3).
+pub(crate) struct HeaderBlock {
+    pub(crate) stream_id: u32,
+    /// In a PUSH_PROMISE: a request that the server makes up, not a message of its sender.
+    pub(crate) is_promise: bool,
+    pub(crate) fragment: Vec<u8>,
+}
+
+/// The header blocks of every stream in the order they were sent, which is the one HPACK needs. Ends
+/// at a block that waits for END_HEADERS: it could decode as a shorter header list.
 pub(crate) fn header_blocks(
     frames: &[Http2Frame],
-    stream_id: u32,
-) -> Result<Option<Vec<Vec<u8>>>, String> {
-    let mut blocks: Vec<Vec<u8>> = Vec::new();
-    let mut open = false;
-    for frame in frames.iter().filter(|f| f.stream_id == stream_id) {
-        match frame.frame_type {
-            Http2FrameType::Headers => {
-                blocks.push(headers_fragment(frame.flags, &frame.payload)?.to_vec());
+) -> impl Iterator<Item = Result<HeaderBlock, String>> + '_ {
+    let mut frames = frames.iter();
+    std::iter::from_fn(move || {
+        let start = frames.find(|f| {
+            f.stream_id > 0
+                && matches!(f.frame_type, Http2FrameType::Headers | Http2FrameType::PushPromise)
+        })?;
+        let is_promise = start.frame_type == Http2FrameType::PushPromise;
+        let fragment = if is_promise {
+            promise_fragment(start.flags, &start.payload)
+        } else {
+            headers_fragment(start.flags, &start.payload)
+        };
+        let mut fragment = match fragment {
+            Ok(fragment) => fragment.to_vec(),
+            Err(error) => return Some(Err(error)),
+        };
+        let mut last = start;
+        while last.flags & flag::END_HEADERS == 0 {
+            last = frames.next()?;
+            if last.frame_type != Http2FrameType::Continuation || last.stream_id != start.stream_id
+            {
+                return Some(Err(format!("{:?} frame inside a header block", last.frame_type)));
             }
-            Http2FrameType::Continuation if open => {
-                if let Some(block) = blocks.last_mut() {
-                    block.extend_from_slice(&frame.payload);
-                }
-            }
-            _ => continue,
+            fragment.extend_from_slice(&last.payload);
         }
-        open = frame.flags & flag::END_HEADERS == 0;
-    }
-    Ok((!open).then_some(blocks))
+        Some(Ok(HeaderBlock { stream_id: start.stream_id, is_promise, fragment }))
+    })
 }
 
 /// Number of frames up to the end of the first request header block: the first HEADERS frame of

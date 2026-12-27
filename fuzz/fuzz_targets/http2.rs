@@ -7,8 +7,7 @@ mod http;
 use http::check_http;
 use huginn_net_http::akamai_extractor::extract_akamai_fingerprint;
 use huginn_net_http::{
-    HTTP2_CONNECTION_PREFACE, Http2FingerprintExtractor, Http2Frame, Http2FrameType, Http2Parser,
-    Http2Processor,
+    Http2FingerprintExtractor, Http2Frame, Http2FrameType, Http2Parser, Http2Processor,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -61,18 +60,6 @@ fuzz_target!(|data: &[u8]| {
     let akamai = fingerprint(&frames);
     assert_eq!(received(data, data.len().max(1)), akamai);
     assert_eq!(fingerprint(&with_continuations(&frames)), akamai);
-    // Known error: a second preface is skipped if it arrives in another read.
-    let preface = HTTP2_CONNECTION_PREFACE;
-    let prefaces = data
-        .windows(preface.len())
-        .filter(|bytes| bytes == &preface);
-    if prefaces.count() <= usize::from(data.starts_with(preface)) {
-        assert_eq!(received(data, 7), akamai);
-    }
-
-    // Known error: a second header block, such as trailers, counts if it is in the same segment.
-    let is_headers = |frame: &&Http2Frame| frame.frame_type == Http2FrameType::Headers;
-    if frames.iter().filter(is_headers).count() <= 1 {
-        check_http(data);
-    }
+    assert_eq!(received(data, 7), akamai);
+    check_http(data);
 });

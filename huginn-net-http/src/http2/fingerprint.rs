@@ -28,6 +28,8 @@ use crate::error::HuginnNetHttpError;
 /// ```
 pub struct Http2FingerprintExtractor {
     parser: Http2Parser,
+    /// The start of the connection is still to be read. Only there can the preface be.
+    at_start: bool,
     /// Bytes received and not yet parsed: the start of a frame, or of the preface.
     pending: Vec<u8>,
     /// Bytes the extractor reads while it waits for the first request.
@@ -71,6 +73,7 @@ impl Http2FingerprintExtractor {
     pub fn with_max_captured_bytes(max_captured_bytes: usize) -> Self {
         Self {
             parser: Http2Parser::new(),
+            at_start: true,
             pending: Vec::new(),
             max_captured_bytes,
             received: 0,
@@ -136,13 +139,16 @@ impl Http2FingerprintExtractor {
         self.received = self.received.saturating_add(data.len());
         self.pending.extend_from_slice(data);
 
-        // `parse_frames` skips a whole preface; a partial one has to wait for its end.
-        let preface = HTTP2_CONNECTION_PREFACE;
-        let at_start = self.received == self.pending.len();
-        let partial_preface =
-            at_start && self.pending.len() < preface.len() && preface.starts_with(&self.pending);
-        if !partial_preface {
-            let (frames, consumed) = self.parser.parse_frames(&self.pending);
+        // A preface that is cut off has to wait for its end.
+        let is_cut_off = self.pending.len() < HTTP2_CONNECTION_PREFACE.len()
+            && HTTP2_CONNECTION_PREFACE.starts_with(&self.pending);
+        if !(self.at_start && is_cut_off) {
+            let (frames, consumed) = if self.at_start {
+                self.parser.parse_frames(&self.pending)
+            } else {
+                self.parser.parse_frames_only(&self.pending)
+            };
+            self.at_start = false;
             self.frames.extend(frames);
             self.pending.drain(..consumed);
         }
