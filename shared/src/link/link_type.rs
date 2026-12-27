@@ -37,7 +37,7 @@ impl LinkType {
     /// # Errors
     ///
     /// If frames of that type cannot be read.
-    pub fn from_pcap(datalink: DataLink) -> Result<Self, UnsupportedLinkType> {
+    pub fn from_datalink(datalink: DataLink) -> Result<Self, UnsupportedLinkType> {
         match datalink {
             DataLink::ETHERNET => Ok(Self::Ethernet),
             DataLink::RAW | DataLink::IPV4 | DataLink::IPV6 => Ok(Self::RawIp),
@@ -45,7 +45,7 @@ impl LinkType {
             DataLink::LINUX_SLL => Ok(Self::LinuxSll),
             DataLink::LINUX_SLL2 => Ok(Self::LinuxSll2),
             other => Err(UnsupportedLinkType(format!(
-                "unsupported pcap link type {} ({other:?})",
+                "unsupported link type {} ({other:?})",
                 u32::from(other)
             ))),
         }

@@ -70,7 +70,7 @@ fn test_each_pcapng_interface_has_its_link_type_and_clock() {
 #[test]
 fn test_what_cannot_be_read_in_a_pcapng_is_an_error() {
     let first = packet(ENHANCED_PACKET_BLOCK, 0, 5, [1; 4]);
-    let unsupported = "unsupported pcap link type 127 (IEEE802_11_RADIOTAP)";
+    let unsupported = "unsupported link type 127 (IEEE802_11_RADIOTAP)";
     for (name, last, message) in [
         (
             "simple",

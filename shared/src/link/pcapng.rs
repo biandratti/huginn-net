@@ -42,7 +42,7 @@ impl PcapNgCapture {
                 .ok()
                 .and_then(|interface| state.interfaces().get(interface))
                 .ok_or_else(|| invalid("a packet of an unknown interface"))?;
-            let link = LinkType::from_pcap(interface.linktype).map_err(invalid)?;
+            let link = LinkType::from_datalink(interface.linktype).map_err(invalid)?;
             return Frame::captured(link, time, data).map(Next::Packet);
         }
         Ok(Next::End)

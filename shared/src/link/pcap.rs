@@ -21,7 +21,7 @@ impl PcapCapture {
     /// If it is not a pcap, or its link type is not supported.
     pub fn new(file: FileReader) -> io::Result<Self> {
         let reader = PcapReader::new(file).map_err(invalid)?;
-        let link = LinkType::from_pcap(reader.header().datalink).map_err(invalid)?;
+        let link = LinkType::from_datalink(reader.header().datalink).map_err(invalid)?;
         Ok(Self { link, reader })
     }
 

@@ -49,7 +49,7 @@ fn test_ipv6_extension_headers_are_read() {
 fn test_unsupported_link_type_is_an_error() {
     let capture = with_header(SOURCE_PCAP, DataLink::IEEE802_11_RADIOTAP, &[]);
     match analyze(capture.path(), FilterConfig::new()) {
-        Err(e) => assert!(e.contains("unsupported pcap link type 127"), "{e}"),
+        Err(e) => assert!(e.contains("unsupported link type 127"), "{e}"),
         Ok(results) => panic!("analyzed: {results:?}"),
     }
 }

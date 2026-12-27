@@ -46,7 +46,7 @@ fn header(link: LinkType, ethertype: [u8; 2]) -> Vec<u8> {
 const WITH_ETHERTYPE: [LinkType; 3] = [LinkType::Ethernet, LinkType::LinuxSll, LinkType::LinuxSll2];
 
 #[test]
-fn test_link_types_of_a_pcap() {
+fn test_link_types_of_a_capture_file() {
     let known = [
         (0, LinkType::Null),
         (108, LinkType::Null),
@@ -58,15 +58,15 @@ fn test_link_types_of_a_pcap() {
         (276, LinkType::LinuxSll2),
     ];
     for (number, link) in known {
-        assert_eq!(LinkType::from_pcap(DataLink::from(number)), Ok(link), "{number}");
+        assert_eq!(LinkType::from_datalink(DataLink::from(number)), Ok(link), "{number}");
     }
 }
 
 /// 802.11 with radiotap: an error, not a capture without results.
 #[test]
 fn test_unsupported_link_type_is_an_error() {
-    match LinkType::from_pcap(DataLink::from(127)) {
-        Err(e) => assert_eq!(e.to_string(), "unsupported pcap link type 127 (IEEE802_11_RADIOTAP)"),
+    match LinkType::from_datalink(DataLink::from(127)) {
+        Err(e) => assert_eq!(e.to_string(), "unsupported link type 127 (IEEE802_11_RADIOTAP)"),
         Ok(link) => panic!("read as {link:?}"),
     }
 }
