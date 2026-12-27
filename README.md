@@ -52,7 +52,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 
 ## 🚀 Quick Start
 
-> **Note:** Live packet capture requires `libpcap` (usually pre-installed on Linux/macOS).
+> **Note:** Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.
 
 ### Choose Your Approach
 
@@ -78,9 +78,11 @@ For detailed usage examples, installation guides, and complete code samples:
 **📖 [Complete Usage Guide - huginn-net module](huginn-net/README.md)**
 
 **📚 [Examples & Tutorials](examples/README.md)** - Working examples with:
-- **Live network capture** - Real-time analysis
-- **pcap and pcapng analysis** - Offline traffic analysis  
-- **Protocol-specific examples** - TCP, HTTP, TLS focused analysis
+- **Three sources**, analyzed in the same way:
+  - **Live**: a network interface, through [`pnet`](https://crates.io/crates/pnet)
+  - **pcap** files, through [`pcap-file`](https://crates.io/crates/pcap-file)
+  - **pcapng** files, the format of Wireshark, also through `pcap-file`
+- **One example per protocol**: TCP, HTTP and TLS, and one with all of them
 
 ## Performance
 
@@ -90,16 +92,19 @@ Unlike p0f and similar tools, single-threaded, monolithic binaries; huginn-net i
 
 See [benches/README.md](benches/README.md) for detailed throughput numbers, 10 Gbps capacity planning, and methodology.
 
-### Validated Device Categories
-- **Desktop Operating Systems** - Windows (XP/7/8/10), Linux distributions, macOS  
-- **Mobile Devices** - Android devices, iPhone/iPad  
-- **Gaming Consoles** - Nintendo 3DS, Nintendo Wii  
-- **Web Browsers** - Chrome, Firefox, Safari, Edge, Opera  
-- **Web Servers** - Apache, nginx, IIS, lighttpd  
-- **Network Tools** - wget, curl, various crawlers and bots  
-- **Legacy Systems** - Older Windows versions, Unix variants  
+## What It Recognizes
 
-*Based on signatures available in the p0f database. See [huginn-net-db/config/p0f.fp](huginn-net-db/config/p0f.fp) for complete signature list.*
+Names come from the p0f database, [`p0f.fp`](huginn-net-db/config/p0f.fp). You can add your own signatures.
+
+| From | Names |
+|---|---|
+| TCP | Windows (XP to 10), Linux, Android, macOS, iOS, FreeBSD, OpenBSD, Solaris, NMap scans |
+| MTU | Ethernet, DSL, tunnels and VPNs, loopback |
+| HTTP request | Firefox, Chrome, Safari, Opera, Internet Explorer, curl, wget, web crawlers |
+| HTTP response | Apache, nginx, IIS, lighttpd |
+
+The HTTP signatures are for plain HTTP/1 and mostly old versions. For current browsers use JA4 or Akamai:
+they give a fingerprint to compare, not a name.
 
 ## Advanced Features
 
@@ -139,7 +144,7 @@ Routes incoming connections to backend services while passively extracting TLS (
 We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) for detailed information on how to get started.
 
 ## Next Milestones
--  **JA4 over QUIC and DTLS** - ClientHello on UDP (`q` prefix) and DTLS. TCP (`t`) is what ships today.
+-  **UDP support** - Only TCP is read today. First use: JA4 over QUIC (HTTP/3) and DTLS.
 -  **Database quality** - Keep improving `p0f.fp`: coverage, signature quality, and community contributions.
 -  **SSH / DNS / DHCP** - Planned as a separate crate, not part of this TCP/HTTP/TLS library. Same idea (passive fingerprints), different protocols.
 

@@ -128,9 +128,11 @@ not change the key. See
 ### Examples & Tutorials
 
 **[Complete Usage Guide](../examples/README.md)** - Detailed examples with:
-- **Live network capture** - Real-time analysis
-- **pcap and pcapng analysis** - Offline traffic analysis  
-- **Protocol-specific examples** - TCP, HTTP, TLS focused analysis
+- **Three sources**, analyzed in the same way:
+  - **Live**: a network interface, through [`pnet`](https://crates.io/crates/pnet)
+  - **pcap** files, through [`pcap-file`](https://crates.io/crates/pcap-file)
+  - **pcapng** files, the format of Wireshark, also through `pcap-file`
+- **One example per protocol**: TCP, HTTP and TLS, and one with all of them
 
 ### Basic Usage, with database (TCP + HTTP + TLS)
 

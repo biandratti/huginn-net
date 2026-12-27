@@ -66,19 +66,12 @@ Edit the files in `shared/` only. `cargo package` stores the linked files in eac
    nix fmt              # format Nix files with nixfmt
    ```
 
-3. **Install required system dependency** for live capture (skip this step inside `nix develop`, which provides `libpcap` and `pkg-config`):
-
-   ```bash
-   # Debian/Ubuntu
-   sudo apt-get install libpcap-dev
-   # macOS
-   brew install libpcap
-   ```
+3. **On Windows only**, install [Npcap and its SDK](https://npcap.com/#download), and add the `Lib/x64` folder of the SDK to the `LIB` environment variable. Linux and macOS need nothing else.
 
 4. **Verify everything builds and tests pass:**
    ```bash
-   cargo build --all
-   cargo test --all
+   cargo build --all-features
+   cargo test --all-features
    ```
 
 ---

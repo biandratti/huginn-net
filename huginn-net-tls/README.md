@@ -47,7 +47,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 
 ## Quick Start
 
-> **Note:** Live packet capture requires `libpcap` (usually pre-installed on Linux/macOS).
+> **Note:** Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.
 
 ### Installation
 
