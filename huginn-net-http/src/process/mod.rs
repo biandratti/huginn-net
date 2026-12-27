@@ -26,7 +26,6 @@ use crate::output::{MatchQuality, OsKind};
 use crate::parser::packet::IpPayload;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
-use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -63,7 +62,8 @@ fn create_observable_package_ipv4(
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
 ) -> Result<ObservablePackage, HuginnNetHttpError> {
-    let tcp = TcpPacket::new(IpPayload::from(ipv4).data)
+    let tcp = IpPayload::from(ipv4)
+        .tcp()
         .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V4(ipv4.get_source()), port: tcp.get_source() };
@@ -98,7 +98,8 @@ fn create_observable_package_ipv6(
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
 ) -> Result<ObservablePackage, HuginnNetHttpError> {
-    let tcp = TcpPacket::new(IpPayload::from(ipv6).data)
+    let tcp = IpPayload::from(ipv6)
+        .tcp()
         .ok_or_else(|| HuginnNetHttpError::Parse("Invalid TCP packet".to_string()))?;
 
     let source = IpPort { ip: IpAddr::V6(ipv6.get_source()), port: tcp.get_source() };

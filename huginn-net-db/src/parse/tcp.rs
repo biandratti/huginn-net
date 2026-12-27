@@ -31,7 +31,8 @@ pub(super) fn parse_mtu(value: &str) -> Result<u16, DatabaseError> {
 /// The value of a `sig` in `[tcp:request]` or `[tcp:response]`.
 ///
 /// # Errors
-/// If it cannot be read, or if p0f does not accept it either (`tcp_register_sig`).
+/// If it cannot be read, or if p0f does not accept it either (`tcp_register_sig`), for example a
+/// window of more than 1000 times the MSS.
 pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseError> {
     let sig: TcpSignature = value.parse()?;
     let valid_ttl = match sig.ittl {
@@ -42,7 +43,7 @@ pub(super) fn parse_database_sig(value: &str) -> Result<TcpSignature, DatabaseEr
     };
     let valid_window = match sig.wsize {
         WindowSize::Mod(divisor) => divisor > 1,
-        WindowSize::Mss(times) | WindowSize::Mtu(times) => times > 0,
+        WindowSize::Mss(times) | WindowSize::Mtu(times) => (1..=1000).contains(&times),
         WindowSize::Value(_) | WindowSize::Any => true,
     };
     let eol = sig
@@ -134,8 +135,8 @@ fn parse_ttl(input: &str) -> IResult<&str, Ttl> {
 fn parse_window_size(input: &str) -> IResult<&str, WindowSize> {
     alt((
         map(tag("*"), |_| WindowSize::Any),
-        map_res(preceded(tag("mss*"), digit1), |s: &str| s.parse::<u8>().map(WindowSize::Mss)),
-        map_res(preceded(tag("mtu*"), digit1), |s: &str| s.parse::<u8>().map(WindowSize::Mtu)),
+        map_res(preceded(tag("mss*"), digit1), |s: &str| s.parse::<u16>().map(WindowSize::Mss)),
+        map_res(preceded(tag("mtu*"), digit1), |s: &str| s.parse::<u16>().map(WindowSize::Mtu)),
         map_res(preceded(tag("%"), digit1), |s: &str| s.parse::<u16>().map(WindowSize::Mod)),
         map_res(digit1, |s: &str| s.parse::<u16>().map(WindowSize::Value)),
     ))

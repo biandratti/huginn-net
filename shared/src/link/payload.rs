@@ -4,6 +4,10 @@ use pnet::packet::Packet;
 use pnet::packet::ip::{IpNextHeaderProtocol, IpNextHeaderProtocols};
 use pnet::packet::ipv4::{Ipv4Flags, Ipv4Packet};
 use pnet::packet::ipv6::{ExtensionPacket, FragmentPacket, Ipv6Packet};
+use pnet::packet::tcp::TcpPacket;
+
+/// "The minimum value for a correct header is 5", in 32-bit words (RFC 791, 3.1).
+const IPV4_MIN_WORDS: u8 = 5;
 
 /// What an IP packet carries, after its options or extension headers.
 ///
@@ -13,7 +17,7 @@ use pnet::packet::ipv6::{ExtensionPacket, FragmentPacket, Ipv6Packet};
 pub struct IpPayload<'a> {
     /// Its protocol. The one of an extension header if that one is cut off.
     pub protocol: IpNextHeaderProtocol,
-    /// Its bytes, as far as they were captured.
+    /// Its bytes, as far as they were captured. Empty if the length of the IPv4 header is wrong.
     pub data: &'a [u8],
     /// Its size in the packet, captured or not.
     pub length: usize,
@@ -25,11 +29,22 @@ pub struct IpPayload<'a> {
     pub is_later_fragment: bool,
 }
 
-impl IpPayload<'_> {
+impl<'a> IpPayload<'a> {
     /// Whether it is TCP.
     #[inline]
     pub fn is_tcp(&self) -> bool {
         self.protocol == IpNextHeaderProtocols::Tcp
+    }
+
+    /// The TCP packet. `None` if its header, with the options, is cut off or has a wrong length.
+    #[inline]
+    pub fn tcp(&self) -> Option<TcpPacket<'a>> {
+        let tcp = TcpPacket::new(self.data)?;
+        // Counted in 32-bit words (RFC 9293, 3.1).
+        let header = usize::from(tcp.get_data_offset()).checked_mul(4)?;
+        (TcpPacket::minimum_packet_size()..=self.data.len())
+            .contains(&header)
+            .then_some(tcp)
     }
 }
 
@@ -39,6 +54,8 @@ impl<'a> From<&'a Ipv4Packet<'_>> for IpPayload<'a> {
         let header =
             Ipv4Packet::minimum_packet_size().saturating_add(packet.get_options_raw().len());
         let (data, length) = match packet.get_total_length() {
+            // Where the data starts is unknown.
+            _ if packet.get_header_length() < IPV4_MIN_WORDS => (&[][..], 0),
             0 => to_the_end(packet.packet(), header),
             total => (packet.payload(), usize::from(total).saturating_sub(header)),
         };

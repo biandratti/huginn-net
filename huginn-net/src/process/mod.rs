@@ -20,7 +20,7 @@ use huginn_net_tcp::observable::ObservableUptime;
 use huginn_net_tcp::tcp_process::{ObservableTCPPackage, process_tcp_ipv4, process_tcp_ipv6};
 use huginn_net_tls::error::HuginnNetTlsError;
 use huginn_net_tls::{ObservableTlsClient, TlsClientOutput, TlsFlows};
-use pnet::packet::{ipv4::Ipv4Packet, ipv6::Ipv6Packet, tcp::TcpPacket};
+use pnet::packet::{ipv4::Ipv4Packet, ipv6::Ipv6Packet};
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -312,7 +312,7 @@ fn process_ip<P: IpPacketProcessor>(
     }
 
     let (source_ip, destination_ip) = packet.get_addresses();
-    let tcp_ports = TcpPacket::new(payload.data).ok_or_else(|| {
+    let tcp_ports = payload.tcp().ok_or_else(|| {
         (
             Stage::Packet,
             HuginnNetError::UnexpectedPackage("Invalid TCP packet".to_string()),

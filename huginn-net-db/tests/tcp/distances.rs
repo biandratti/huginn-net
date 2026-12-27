@@ -85,6 +85,9 @@ fn test_window_size_matching_cases() {
     assert!(window_size_matches(8192, &WindowSize::Mod(4096), None));
     assert!(window_size_matches(5840, &WindowSize::Mss(4), of_mss(4)));
     assert!(window_size_matches(3000, &WindowSize::Mtu(2), of_mtu(2)));
+    assert!(window_size_matches(65535, &WindowSize::Mss(257), of_mss(257)));
+    // 257 is 1 in 8 bits.
+    assert!(!window_size_matches(65535, &WindowSize::Mss(1), of_mss(257)));
 
     // A window that is a multiple of something is still the literal value it is.
     assert!(window_size_matches(5840, &WindowSize::Value(5840), of_mss(4)));

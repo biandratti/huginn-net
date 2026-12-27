@@ -8,9 +8,12 @@ use huginn_net_tcp::output::MatchRank;
 use huginn_net_tcp::shared::link::Frame;
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::tcp::Ttl;
-use huginn_net_tcp::{LinkType, TcpPacketProcessor};
+use huginn_net_tcp::{LinkType, TcpAnalysisResult, TcpPacketProcessor};
 use libfuzzer_sys::fuzz_target;
 use std::time::SystemTime;
+
+/// The longest IPv4 and TCP headers have 60 bytes each. In IPv6 they can be longer.
+const MAX_HEADERS: usize = 120;
 
 /// Checks that the printed signature, copied to a database, matches the packet it comes from.
 fn check_signature(
@@ -22,9 +25,9 @@ fn check_signature(
     if !matches!(observed.ittl, Ttl::Distance(1.., _)) {
         return;
     }
-    // Known error: the database reads multiples of the window only up to 255.
+    // p0f does not accept larger multiples of the window.
     let multiplier = observed.window_multiplier();
-    if multiplier.is_some_and(|window| window.multiple > u16::from(u8::MAX)) {
+    if multiplier.is_some_and(|window| window.multiple > 1000) {
         return;
     }
     let text = format!("classes = unix\n[{section}]\nlabel = s:unix:Fuzz:\nsig = {observed}\n");
@@ -36,13 +39,39 @@ fn check_signature(
     assert!(matches!(rank, Some(MatchRank::Specific)), "{rank:?}: {text}");
 }
 
-fuzz_target!(|data: &[u8]| {
+fn read(packet: &[u8]) -> Option<TcpAnalysisResult> {
     let frame =
-        Frame { link: LinkType::RawIp, received: SystemTime::UNIX_EPOCH, data: data.into() };
-    let mut processor = TcpPacketProcessor::new(10, None, None);
-    let Ok(Outcome::Result(result)) = processor.process(&frame) else {
+        Frame { link: LinkType::RawIp, received: SystemTime::UNIX_EPOCH, data: packet.into() };
+    match TcpPacketProcessor::new(1, None, None).process(&frame) {
+        Ok(Outcome::Result(result)) => Some(result),
+        _ => None,
+    }
+}
+
+/// Checks that `packet` cut by the capture gives the same as whole, or nothing.
+fn check_cut(packet: &[u8], whole: &TcpAnalysisResult) {
+    // Without a length it goes up to the end.
+    let has_length = match *packet {
+        [first, _, a, b, ..] if first >> 4 == 4 => [a, b] != [0, 0],
+        [_, _, _, _, a, b, ..] => [a, b] != [0, 0],
+        _ => false,
+    };
+    if !has_length {
+        return;
+    }
+    let whole = format!("{whole:?}");
+    for len in 0..packet.len().min(MAX_HEADERS) {
+        if let Some(cut) = read(&packet[..len]) {
+            assert_eq!(format!("{cut:?}"), whole, "{len} bytes");
+        }
+    }
+}
+
+fuzz_target!(|data: &[u8]| {
+    let Some(result) = read(data) else {
         return;
     };
+    check_cut(data, &result);
     if let Some(syn) = result.syn {
         let _ = syn.to_string();
         let observed = &syn.sig.matching;
