@@ -125,7 +125,7 @@ fn akamai_golden_snapshots_of_real_clients() {
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert_eq!(actual.fingerprint, expected.signature, "{name}: signature");
+        assert_eq!(actual.to_string(), expected.signature, "{name}: signature");
         assert_eq!(settings, expected.settings, "{name}: settings");
         assert_eq!(actual.window_update, expected.window_update, "{name}: window update");
         assert_eq!(
@@ -154,7 +154,7 @@ fn akamai_fingerprint_is_the_same_when_headers_continue() {
         assert!(!splits.is_empty(), "{pcap}");
         for split in splits {
             match extract_akamai_fingerprint_from_bytes(&split) {
-                Ok(fp) => assert_eq!(fp.fingerprint, *expected, "{pcap}"),
+                Ok(fp) => assert_eq!(fp.to_string(), *expected, "{pcap}"),
                 Err(e) => panic!("{pcap}: {e}"),
             }
         }
@@ -190,7 +190,7 @@ fn incremental(bytes: &[u8], cuts: &[usize]) -> Option<String> {
         }
         start = end;
     }
-    extractor.get_fingerprint().map(|fp| fp.fingerprint.clone())
+    extractor.get_fingerprint().map(ToString::to_string)
 }
 
 #[cfg(feature = "akamai")]

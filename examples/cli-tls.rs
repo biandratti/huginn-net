@@ -135,7 +135,7 @@ fn main() {
         return;
     }
 
-    thread::spawn(move || {
+    let analysis = thread::spawn(move || {
         let result = match &args.command {
             Commands::Live { mode: LiveMode::Single { interface } }
             | Commands::Live { mode: LiveMode::Parallel { interface, .. } } => {
@@ -155,6 +155,9 @@ fn main() {
     // Ends when the analyzer stops, after draining.
     for output in receiver {
         print_tls(&output);
+    }
+    if analysis.join().is_err() {
+        error!("TLS analysis panicked");
     }
 
     stats_monitor.finish();

@@ -70,7 +70,7 @@ fn feed(extractor: &mut Http2FingerprintExtractor, pieces: &[&[u8]]) -> Option<S
         match extractor.add_bytes(piece) {
             Ok(Some(fingerprint)) => {
                 assert!(found.is_none(), "the fingerprint is returned once");
-                found = Some(fingerprint.fingerprint);
+                found = Some(fingerprint.to_string());
             }
             Ok(None) => {}
             Err(e) => panic!("add_bytes failed: {e}"),
@@ -131,7 +131,7 @@ fn test_fingerprint_in_one_read() {
     let Some(fingerprint) = extractor.get_fingerprint() else {
         panic!("fingerprint must be kept");
     };
-    assert_eq!(fingerprint.fingerprint, CONNECTION_START_FINGERPRINT);
+    assert_eq!(fingerprint.to_string(), CONNECTION_START_FINGERPRINT);
     assert_eq!(fingerprint.settings.len(), 3);
     assert_eq!(fingerprint.window_update, Some(15_663_105));
 }
@@ -237,7 +237,10 @@ fn test_bytes_after_the_fingerprint_are_ignored() {
     let more = [settings_frame(&[(3, 100)]), frame(HEADERS, END_HEADERS, 3, REQUEST_BLOCK)];
     assert_eq!(feed(&mut extractor, &[&more[0], &more[1]]), None);
     assert_eq!(
-        extractor.get_fingerprint().map(|f| f.fingerprint.as_str()),
+        extractor
+            .get_fingerprint()
+            .map(ToString::to_string)
+            .as_deref(),
         Some(CONNECTION_START_FINGERPRINT)
     );
 }

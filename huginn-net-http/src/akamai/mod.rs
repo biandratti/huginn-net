@@ -165,63 +165,9 @@ pub struct AkamaiFingerprint {
     pub priority_frames: Vec<Http2Priority>,
     /// Pseudo-header order from HEADERS frame
     pub pseudo_header_order: Vec<PseudoHeader>,
-    /// Fingerprint string representation
-    pub fingerprint: String,
 }
 
 impl AkamaiFingerprint {
-    /// Generate the Akamai fingerprint string
-    ///
-    /// Format: `settings|window_update|priorities|pseudo_headers`
-    #[must_use]
-    pub fn generate_fingerprint_string(
-        settings: &[SettingParameter],
-        window_update: Option<u32>,
-        priority_frames: &[Http2Priority],
-        pseudo_header_order: &[PseudoHeader],
-    ) -> String {
-        // Settings: id:value;id:value;...
-        let settings_str = settings
-            .iter()
-            .map(|s| format!("{}:{}", s.id.as_u16(), s.value))
-            .collect::<Vec<_>>()
-            .join(";");
-
-        // Window Update: value or "00" if not present
-        let window_str = match window_update {
-            Some(increment) => increment.to_string(),
-            None => "00".to_string(),
-        };
-
-        // Priority: stream:exclusive:depends_on:weight,...
-        let priority_str = if priority_frames.is_empty() {
-            "0".to_string()
-        } else {
-            priority_frames
-                .iter()
-                .map(|p| {
-                    format!(
-                        "{}:{}:{}:{}",
-                        p.stream_id,
-                        u8::from(p.exclusive),
-                        p.depends_on,
-                        u16::from(p.weight).saturating_add(1) // Weight is the byte + 1 (1-256), RFC 9113 section 6.3
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-
-        // Pseudo-headers: m,p,a,s
-        let pseudo_str = pseudo_header_order
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-
-        format!("{settings_str}|{window_str}|{priority_str}|{pseudo_str}")
-    }
-
     /// Create a new Akamai fingerprint directly from its components.
     ///
     /// For production use, prefer
@@ -241,49 +187,32 @@ impl AkamaiFingerprint {
         priority_frames: Vec<Http2Priority>,
         pseudo_header_order: Vec<PseudoHeader>,
     ) -> Self {
-        let fingerprint = Self::generate_fingerprint_string(
-            &settings,
-            window_update,
-            &priority_frames,
-            &pseudo_header_order,
-        );
-
-        Self { settings, window_update, priority_frames, pseudo_header_order, fingerprint }
+        Self { settings, window_update, priority_frames, pseudo_header_order }
     }
 }
 
+/// The fingerprint, in the format of [`AkamaiFingerprint`].
 impl fmt::Display for AkamaiFingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "Akamai HTTP/2 Fingerprint:")?;
-        writeln!(f, "  Fingerprint: {}", self.fingerprint)?;
-        writeln!(f)?;
-        writeln!(f, "  SETTINGS:")?;
-        for setting in &self.settings {
-            writeln!(f, "    {setting}")?;
-        }
-        writeln!(f)?;
-        match self.window_update {
-            Some(increment) => writeln!(f, "  WINDOW_UPDATE: {increment}")?,
-            None => writeln!(f, "  WINDOW_UPDATE: none")?,
-        }
-        writeln!(f)?;
-        if self.priority_frames.is_empty() {
-            writeln!(f, "  PRIORITY: none")?;
+        let settings = join(&self.settings, ";", |s| format!("{}:{}", s.id.as_u16(), s.value));
+        let window_update = match self.window_update {
+            Some(increment) => increment.to_string(),
+            None => "00".to_string(),
+        };
+        let priorities = if self.priority_frames.is_empty() {
+            "0".to_string()
         } else {
-            writeln!(f, "  PRIORITY:")?;
-            for priority in &self.priority_frames {
-                writeln!(f, "    {priority}")?;
-            }
-        }
-        writeln!(f)?;
-        writeln!(
-            f,
-            "  Pseudo-headers: {}",
-            self.pseudo_header_order
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
+            join(&self.priority_frames, ",", |p| {
+                // The weight is the byte + 1 (1-256), RFC 9113 section 6.3.
+                let weight = u16::from(p.weight).saturating_add(1);
+                format!("{}:{}:{}:{weight}", p.stream_id, u8::from(p.exclusive), p.depends_on)
+            })
+        };
+        let pseudo_headers = join(&self.pseudo_header_order, ",", ToString::to_string);
+        write!(f, "{settings}|{window_update}|{priorities}|{pseudo_headers}")
     }
+}
+
+fn join<T>(items: &[T], separator: &str, text: impl Fn(&T) -> String) -> String {
+    items.iter().map(text).collect::<Vec<_>>().join(separator)
 }

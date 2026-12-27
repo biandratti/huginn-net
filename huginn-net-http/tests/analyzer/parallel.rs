@@ -171,9 +171,9 @@ fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
 }
 
-/// Unprocessed packets are reported as discarded; result counters match what was sent.
+/// The results counted are the ones sent, also when the shutdown deadline discards packets.
 #[test]
-fn test_parallel_zero_shutdown_timeout_reports_discarded() {
+fn test_parallel_zero_shutdown_timeout_counts_the_results_sent() {
     let path = synthetic_pcap("timeout");
     let shutdown = ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() };
     let (results, stats) = analyze_parallel(&path, 1, shutdown);

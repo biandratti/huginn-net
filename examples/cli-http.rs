@@ -147,7 +147,7 @@ fn main() {
         support::Snapshot { text: snapshot.to_string(), samples }
     });
 
-    thread::spawn(move || {
+    let analysis = thread::spawn(move || {
         let result = match &args.command {
             Commands::Live { mode: LiveMode::Single { interface } }
             | Commands::Live { mode: LiveMode::Parallel { interface, .. } } => {
@@ -167,6 +167,9 @@ fn main() {
     // Ends when the analyzer stops, after draining.
     for output in receiver {
         print_http(&output);
+    }
+    if analysis.join().is_err() {
+        error!("HTTP analysis panicked");
     }
 
     stats_monitor.finish();

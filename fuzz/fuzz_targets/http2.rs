@@ -24,12 +24,12 @@ fn received(data: &[u8], size: usize) -> Option<String> {
     data.chunks(size)
         .find_map(|piece| extractor.add_bytes(piece).transpose())?
         .ok()
-        .map(|akamai| akamai.fingerprint)
+        .map(|akamai| akamai.to_string())
 }
 
 fn fingerprint(frames: &[Http2Frame]) -> Option<String> {
     let akamai = extract_akamai_fingerprint(frames).ok()?;
-    Some(akamai.fingerprint)
+    Some(akamai.to_string())
 }
 
 /// The same frames, with half of each HEADERS in a CONTINUATION.

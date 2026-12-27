@@ -97,7 +97,7 @@ fn test_synthetic_snapshots() {
         match (&fingerprint, &test_case.expected_fingerprint) {
             (Ok(actual_fp), Some(expected)) => {
                 let actual = ActualFingerprint {
-                    signature: &actual_fp.fingerprint,
+                    signature: &actual_fp.to_string(),
                     settings_count: actual_fp.settings.len(),
                     window_update: actual_fp.window_update,
                     priority_count: actual_fp.priority_frames.len(),
@@ -107,10 +107,7 @@ fn test_synthetic_snapshots() {
             }
             (Err(_), None) => { /* expected: no fingerprint */ }
             (Ok(actual), None) => {
-                panic!(
-                    "[{}] Expected no fingerprint, but got: {}",
-                    test_case.name, actual.fingerprint
-                );
+                panic!("[{}] Expected no fingerprint, but got: {}", test_case.name, actual);
             }
             (Err(e), Some(_)) => {
                 panic!("[{}] Expected fingerprint, but got error: {e}", test_case.name);
@@ -158,7 +155,7 @@ fn test_fingerprint_with_a_priority_frame() {
     assert_eq!(fingerprint.priority_frames.len(), 1);
 
     // Verify signature format
-    assert!(fingerprint.fingerprint.contains('|'));
+    assert!(fingerprint.to_string().contains('|'));
 }
 
 #[test]
@@ -192,7 +189,7 @@ fn test_fingerprint_without_priority_frames() {
     assert_eq!(fingerprint.priority_frames.len(), 0);
 
     // Verify signature format
-    assert!(fingerprint.fingerprint.contains('|'));
+    assert!(fingerprint.to_string().contains('|'));
 }
 
 #[test]
@@ -209,7 +206,7 @@ fn test_fingerprint_deterministic() {
     let fp2 = extract_akamai_fingerprint(&frames)
         .unwrap_or_else(|e| panic!("Second fingerprint extraction failed: {e}"));
 
-    assert_eq!(fp1.fingerprint, fp2.fingerprint, "Signatures must be deterministic");
+    assert_eq!(fp1.to_string(), fp2.to_string(), "Signatures must be deterministic");
 }
 
 #[test]
@@ -234,7 +231,8 @@ fn test_different_settings_give_different_fingerprints() {
         .unwrap_or_else(|e| panic!("Second fingerprint failed: {e}"));
 
     assert_ne!(
-        first.fingerprint, second.fingerprint,
+        first.to_string(),
+        second.to_string(),
         "Different settings must produce different signatures"
     );
 }
@@ -253,7 +251,7 @@ fn test_minimal_frames() {
     assert_eq!(fingerprint.settings.len(), 1);
     assert_eq!(fingerprint.window_update, None);
     assert_eq!(fingerprint.priority_frames.len(), 0);
-    assert_eq!(fingerprint.fingerprint, "3:100|00|0|m,s,p");
+    assert_eq!(fingerprint.to_string(), "3:100|00|0|m,s,p");
 }
 
 #[test]
