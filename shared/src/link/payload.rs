@@ -36,15 +36,17 @@ impl<'a> IpPayload<'a> {
         self.protocol == IpNextHeaderProtocols::Tcp
     }
 
-    /// The TCP packet. `None` if its header, with the options, is cut off or has a wrong length.
+    /// The TCP packet. `None` if it is not TCP, or its header is cut off or has a wrong length.
     #[inline]
     pub fn tcp(&self) -> Option<TcpPacket<'a>> {
+        if !self.is_tcp() {
+            return None;
+        }
         let tcp = TcpPacket::new(self.data)?;
         // Counted in 32-bit words (RFC 9293, 3.1).
         let header = usize::from(tcp.get_data_offset()).checked_mul(4)?;
-        (TcpPacket::minimum_packet_size()..=self.data.len())
-            .contains(&header)
-            .then_some(tcp)
+        let is_whole = header >= TcpPacket::minimum_packet_size() && header <= self.data.len();
+        is_whole.then_some(tcp)
     }
 }
 

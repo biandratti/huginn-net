@@ -181,6 +181,7 @@ fn test_tcp_header_that_cannot_be_read() {
     }
     let whole = ipv6(TCP, &segment(6, 24));
     assert!(!is_read(&whole[..whole.len() - 1]), "cut by the capture");
+    assert!(!is_read(&ipv6(UDP, &segment(6, 24))), "not TCP");
 }
 
 /// 4 words are less than the IPv4 header has.
