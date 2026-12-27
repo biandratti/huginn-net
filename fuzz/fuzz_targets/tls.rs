@@ -14,10 +14,17 @@ fn ja4(data: &[u8], size: usize) -> Option<String> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let Ok(signature) = parse_tls_client_hello(data) else {
+    let Ok(mut signature) = parse_tls_client_hello(data) else {
         return;
     };
     let _ = signature.generate_ja4_original();
-    let _ = signature.generate_ja4_stable_v1();
-    assert_eq!(ja4(data, 7), Some(signature.generate_ja4().full.to_string()));
+    let whole = signature.generate_ja4().full.to_string();
+    let stable = signature.generate_ja4_stable_v1().full.to_string();
+    assert_eq!(ja4(data, 7).as_ref(), Some(&whole));
+
+    // Browsers change the order of the extensions in each connection.
+    signature.cipher_suites.reverse();
+    signature.extensions.reverse();
+    assert_eq!(signature.generate_ja4().full.to_string(), whole);
+    assert_eq!(signature.generate_ja4_stable_v1().full.to_string(), stable);
 });
