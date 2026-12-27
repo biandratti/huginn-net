@@ -1,16 +1,13 @@
 //! Reading capture files.
 
 use crate::lib::shared::link::{CaptureFile, Frame, LinkType};
+use pcap_file::pcapng::blocks::{
+    ENHANCED_PACKET_BLOCK, INTERFACE_DESCRIPTION_BLOCK, NAME_RESOLUTION_BLOCK, PACKET_BLOCK,
+    SECTION_HEADER_BLOCK, SIMPLE_PACKET_BLOCK,
+};
 use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
-
-const SECTION: u32 = 0x0A0D_0D0A;
-const INTERFACE: u32 = 1;
-const OBSOLETE_PACKET: u32 = 2;
-const SIMPLE_PACKET: u32 = 3;
-const NAMES: u32 = 4;
-const PACKET: u32 = 6;
 
 const ETHERNET: u8 = 1;
 const RAW: u8 = 101;
@@ -24,11 +21,11 @@ fn block(kind: u32, body: &[u8]) -> Vec<u8> {
 
 fn section() -> Vec<u8> {
     let magic = 0x1A2B_3C4Du32.to_le_bytes();
-    block(SECTION, &[magic.as_slice(), &[1, 0, 0, 0], &[0xFF; 8]].concat())
+    block(SECTION_HEADER_BLOCK, &[magic.as_slice(), &[1, 0, 0, 0], &[0xFF; 8]].concat())
 }
 
 fn interface(link: u8, options: &[u8]) -> Vec<u8> {
-    block(INTERFACE, &[&[link, 0, 0, 0, 0, 0, 0, 0], options].concat())
+    block(INTERFACE_DESCRIPTION_BLOCK, &[&[link, 0, 0, 0, 0, 0, 0, 0], options].concat())
 }
 
 /// A packet of 4 bytes, captured `time` ticks after 1970.
@@ -69,15 +66,15 @@ fn test_each_pcapng_interface_has_its_link_type_and_clock() {
     let file = [
         section(),
         interface(ETHERNET, &[]),
-        packet(PACKET, 0, 5, [1; 4]),
+        packet(ENHANCED_PACKET_BLOCK, 0, 5, [1; 4]),
         interface(RAW, &milliseconds),
-        block(NAMES, &[0; 4]),
-        packet(PACKET, 1, 7, [2; 4]),
-        packet(OBSOLETE_PACKET, 0, 9, [3; 4]),
+        block(NAME_RESOLUTION_BLOCK, &[0; 4]),
+        packet(ENHANCED_PACKET_BLOCK, 1, 7, [2; 4]),
+        packet(PACKET_BLOCK, 0, 9, [3; 4]),
         // The interfaces of a section are only its own.
         section(),
         interface(RAW, &[]),
-        packet(PACKET, 0, 11, [4; 4]),
+        packet(ENHANCED_PACKET_BLOCK, 0, 11, [4; 4]),
     ]
     .concat();
     let (frames, error) = read("interfaces", &file);
@@ -94,16 +91,16 @@ fn test_each_pcapng_interface_has_its_link_type_and_clock() {
 /// The frames before the error are read.
 #[test]
 fn test_what_cannot_be_read_in_a_pcapng_is_an_error() {
-    let first = packet(PACKET, 0, 5, [1; 4]);
+    let first = packet(ENHANCED_PACKET_BLOCK, 0, 5, [1; 4]);
     let unsupported = "unsupported pcap link type 127 (IEEE802_11_RADIOTAP)";
     for (name, last, message) in [
         (
             "simple",
-            block(SIMPLE_PACKET, &[4, 0, 0, 0, 1, 2, 3, 4]),
+            block(SIMPLE_PACKET_BLOCK, &[4, 0, 0, 0, 1, 2, 3, 4]),
             "a packet without capture time",
         ),
-        ("unsupported", packet(PACKET, 1, 5, [1; 4]), unsupported),
-        ("no-interface", packet(PACKET, 2, 5, [1; 4]), ""),
+        ("unsupported", packet(ENHANCED_PACKET_BLOCK, 1, 5, [1; 4]), unsupported),
+        ("no-interface", packet(ENHANCED_PACKET_BLOCK, 2, 5, [1; 4]), ""),
         ("truncated", first[..20].to_vec(), ""),
     ] {
         let start = [section(), interface(ETHERNET, &[]), interface(RADIOTAP, &[]), first.clone()];
@@ -121,7 +118,7 @@ fn test_unsupported_interface_without_packets_is_ignored() {
         section(),
         interface(RADIOTAP, &[]),
         interface(ETHERNET, &[]),
-        packet(PACKET, 1, 5, [1; 4]),
+        packet(ENHANCED_PACKET_BLOCK, 1, 5, [1; 4]),
     ];
     let (frames, error) = read("unused", &file.concat());
     assert!(error.is_none(), "{error:?}");

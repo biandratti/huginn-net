@@ -3,12 +3,10 @@
 use super::frame::Frame;
 use super::link_type::LinkType;
 use pcap_file::pcap::PcapReader;
+use pcap_file::pcapng::blocks::SECTION_HEADER_BLOCK;
 use pcap_file::pcapng::{Block, PcapNgReader};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
-
-/// The first bytes of a pcapng file.
-const PCAPNG_MAGIC: [u8; 4] = [0x0A, 0x0D, 0x0D, 0x0A];
 
 type Source = BufReader<Box<dyn Read + Send>>;
 
@@ -40,7 +38,9 @@ impl CaptureFile {
     pub fn new(file: impl Read + Send + 'static) -> io::Result<Self> {
         let file: Box<dyn Read + Send> = Box::new(file);
         let mut file = BufReader::new(file);
-        if file.fill_buf()?.starts_with(&PCAPNG_MAGIC) {
+        // A pcapng file starts with this block. Its type is the same in both byte orders.
+        let pcapng = SECTION_HEADER_BLOCK.to_be_bytes();
+        if file.fill_buf()?.starts_with(&pcapng) {
             return Ok(Self(Format::PcapNg(PcapNgReader::new(file).map_err(invalid)?)));
         }
         let reader = PcapReader::new(file).map_err(invalid)?;

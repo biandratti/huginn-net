@@ -79,7 +79,7 @@ For detailed usage examples, installation guides, and complete code samples:
 
 **📚 [Examples & Tutorials](examples/README.md)** - Working examples with:
 - **Live network capture** - Real-time analysis
-- **PCAP file analysis** - Offline traffic analysis  
+- **pcap and pcapng analysis** - Offline traffic analysis  
 - **Protocol-specific examples** - TCP, HTTP, TLS focused analysis
 
 ## Performance

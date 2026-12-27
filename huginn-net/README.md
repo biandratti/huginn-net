@@ -129,7 +129,7 @@ not change the key. See
 
 **[Complete Usage Guide](../examples/README.md)** - Detailed examples with:
 - **Live network capture** - Real-time analysis
-- **PCAP file analysis** - Offline traffic analysis  
+- **pcap and pcapng analysis** - Offline traffic analysis  
 - **Protocol-specific examples** - TCP, HTTP, TLS focused analysis
 
 ### Basic Usage, with database (TCP + HTTP + TLS)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Fuzz one parser, starting from the captures of the repository.
+# Fuzz one parser, starting from fuzz/seeds. `capture` also starts from pcap.
 #
 # Usage: scripts/fuzz.sh <capture|http1|http2|tcp|tls> [seconds, 60 by default]
 #
