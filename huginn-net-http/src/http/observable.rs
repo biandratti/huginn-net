@@ -56,10 +56,16 @@ pub struct ObservableHttpRequest {
     ///
     /// - HTTP/1: the lines that are not headers (RFC 9112, 5), such as `Host : a`, without their line
     ///   ending. The position is the one of the header that follows in `headers`.
-    /// - HTTP/2: the payloads of the SETTINGS frames before the request, and after the previous one,
-    ///   that are not a whole number of parameters. The position is the number of the frame in the
-    ///   connection, from 0.
+    /// - HTTP/2: the payloads of the SETTINGS, WINDOW_UPDATE and PRIORITY frames before the request,
+    ///   and after the previous one, of a size that their type does not allow. The position is the
+    ///   number of the frame in the connection, from 0.
     pub malformed: Vec<Malformed>,
+    /// The Akamai fingerprint of the client: it is of the connection, and is in its first HTTP/2
+    /// request. `None` in HTTP/1, if the client sent no SETTINGS before the request, or if a frame that
+    /// the fingerprint needs is broken: `malformed` has it.
+    #[cfg(feature = "akamai")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "akamai")))]
+    pub akamai: Option<crate::akamai::Akamai>,
     /// The cookies of every `Cookie` header, parsed. The headers themselves are in `headers`.
     pub cookies: Vec<HttpCookie>,
     /// Value of the `Referer` header, which is also in `headers`.

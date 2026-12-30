@@ -91,6 +91,8 @@ fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> Obser
         user_agent: req.user_agent,
         headers: req.headers,
         malformed: req.malformed,
+        #[cfg(feature = "akamai")]
+        akamai: None,
         cookies: req.cookies,
         referer: req.referer,
         method: Some(req.method),

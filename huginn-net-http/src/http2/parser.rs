@@ -1,6 +1,9 @@
 use super::frames::{
-    HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, settings_pairs,
+    HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, is_valid_size,
+    settings_pairs,
 };
+#[cfg(feature = "akamai")]
+use crate::akamai::{Akamai, extractor::extract_akamai_fingerprint};
 use crate::http;
 use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
@@ -54,6 +57,12 @@ impl Http2FrameHeader {
     /// Size of the frame, header included.
     pub(super) fn total_size(&self) -> usize {
         Self::SIZE.saturating_add(self.length as usize)
+    }
+
+    /// Whether its type allows its size.
+    #[cfg(feature = "p0f-request")]
+    pub(super) fn has_valid_size(&self) -> bool {
+        is_valid_size(&self.frame_type, self.length as usize)
     }
 
     /// The frame, which starts `data`, and what follows it. `None` if its payload has not arrived.
@@ -149,9 +158,14 @@ pub struct Http2Request {
     pub frame_sequence: Vec<Http2FrameType>,
     /// The parameters of its SETTINGS frames.
     pub settings: Http2Settings,
-    /// The payloads of the SETTINGS frames that are not a whole number of parameters, with their
-    /// position in `frame_sequence`.
+    /// The payloads of the SETTINGS, WINDOW_UPDATE and PRIORITY frames of a size that their type does
+    /// not allow, with their position in `frame_sequence`.
     pub malformed: Vec<Malformed>,
+    /// The Akamai fingerprint of the client, in the first request of a connection. `None` if the
+    /// client sent no SETTINGS before it, or if a frame that the fingerprint needs is broken.
+    #[cfg(feature = "akamai")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "akamai")))]
+    pub akamai: Option<Akamai>,
 }
 
 /// A response.
@@ -271,7 +285,6 @@ impl Http2Parser {
             .find(|h| is(h, "referer"))
             .and_then(|h| h.value.clone());
 
-        let (settings, malformed) = Self::extract_settings(frames);
         Ok(Http2Request {
             method,
             path,
@@ -283,8 +296,10 @@ impl Http2Parser {
             referer,
             stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
-            settings,
-            malformed,
+            settings: Self::extract_settings(frames),
+            malformed: Self::malformed_frames(frames),
+            #[cfg(feature = "akamai")]
+            akamai: Self::akamai(frames),
         })
     }
 
@@ -434,17 +449,31 @@ impl Http2Parser {
         Ok(headers)
     }
 
-    fn extract_settings(frames: &[Http2Frame]) -> (Http2Settings, Vec<Malformed>) {
-        let mut settings = Http2Settings::default();
-        let mut malformed = Vec::new();
+    /// The Akamai fingerprint of the connection that starts with `frames`.
+    #[cfg(feature = "akamai")]
+    fn akamai(frames: &[Http2Frame]) -> Option<Akamai> {
+        match extract_akamai_fingerprint(frames) {
+            Ok(Parsed::Complete(akamai)) => Some(akamai),
+            // What is broken is in `malformed`: the request is still valid.
+            Ok(Parsed::Incomplete) | Err(_) => None,
+        }
+    }
 
-        for (position, frame) in frames.iter().enumerate() {
+    fn malformed_frames(frames: &[Http2Frame]) -> Vec<Malformed> {
+        frames
+            .iter()
+            .enumerate()
+            .filter(|(_, frame)| !is_valid_size(&frame.frame_type, frame.payload.len()))
+            .map(|(position, frame)| Malformed { position, content: frame.payload.clone() })
+            .collect()
+    }
+
+    fn extract_settings(frames: &[Http2Frame]) -> Http2Settings {
+        let mut settings = Http2Settings::default();
+
+        for frame in frames {
             if frame.frame_type == Http2FrameType::Settings {
-                let Some(pairs) = settings_pairs(&frame.payload) else {
-                    malformed.push(Malformed { position, content: frame.payload.clone() });
-                    continue;
-                };
-                for (id, value) in pairs {
+                for (id, value) in settings_pairs(&frame.payload).into_iter().flatten() {
                     match id {
                         1 => settings.header_table_size = Some(value),
                         2 => settings.enable_push = Some(value != 0),
@@ -458,7 +487,7 @@ impl Http2Parser {
             }
         }
 
-        (settings, malformed)
+        settings
     }
 }
 

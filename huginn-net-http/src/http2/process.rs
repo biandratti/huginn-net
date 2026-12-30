@@ -104,6 +104,8 @@ pub fn convert_http2_request_to_observable(
         user_agent,
         headers: req.headers,
         malformed: req.malformed,
+        #[cfg(feature = "akamai")]
+        akamai: req.akamai,
         cookies: req.cookies,
         referer: req.referer,
         method: Some(req.method),

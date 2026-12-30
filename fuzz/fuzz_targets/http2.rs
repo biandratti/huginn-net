@@ -58,12 +58,15 @@ fn with_continuations(frames: &[Http2Frame]) -> Vec<Http2Frame> {
 fuzz_target!(|data: &[u8]| {
     // Also what an analyzer does not send to this parser.
     let http2 = Http2Processor::new();
-    let _ = http2.process_request(data);
+    let request = http2.process_request(data);
     let _ = http2.process_response(data);
 
     let (frames, _) = Http2Parser::new().parse_frames(data);
     let akamai = fingerprint(&frames);
     assert_eq!(received(data, data.len().max(1)), akamai);
+    if let Ok(Parsed::Complete(request)) = request {
+        assert_eq!(request.akamai.map(|akamai| akamai.to_string()), akamai);
+    }
     assert_eq!(fingerprint(&with_continuations(&frames)), akamai);
     assert_eq!(received(data, 7), akamai);
     check_http(data);

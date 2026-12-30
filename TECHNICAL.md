@@ -31,14 +31,14 @@ A TCP header arrives whole, in one packet, so `Parsed` is not used there.
 |---|---|---|---|---|---|
 | **TCP** | SYN, SYN+ACK | `ObservableTcp` | `P0fTcp` | `p0f` | p0f v3 |
 | **HTTP** request | HTTP/1 and HTTP/2 | `ObservableHttpRequest` | `P0fHttpRequest` | `p0f` | p0f v3 |
+| **HTTP** request | HTTP/2, the first of a connection | `ObservableHttpRequest` | `Akamai` | `akamai` | Akamai, Black Hat EU 2017 |
 | **HTTP** response | HTTP/1 and HTTP/2 | `ObservableHttpResponse` | `P0fHttpResponse` | `p0f` | p0f v3 |
 | **TLS** | ClientHello | `ObservableTlsClient` | `Ja4` | `ja4`, `ja4_original`, `ja4_stable_v1` | FoxIO JA4 |
-| **Akamai** | HTTP/2 frames of the client | the fingerprint | `Akamai` | | Akamai, Black Hat EU 2017 |
 
 - `Observable...` is what an analyzer gives: the fingerprint, and what was read with it, such as the headers or the SNI.
 - The fingerprint has the name of its method, and so does its field. `to_string()` gives its text.
 - Only p0f has a database, so only `p0f` is compared with one.
-- Akamai is not part of the analyzers: you give it the bytes, for example in a proxy that terminates TLS.
+- An analyzer only reads HTTP/2 without TLS. For the Akamai fingerprint of HTTPS, give the decrypted bytes to `extract_akamai_fingerprint_from_bytes` or `Http2FingerprintExtractor`, for example in a proxy.
 
 ## TCP
 
@@ -84,11 +84,11 @@ A TCP header arrives whole, in one packet, so `Parsed` is not used there.
 
 | What is wrong | Result |
 |---|---|
-| The size of a client's SETTINGS frame is not a multiple of 6 | `malformed`. Position: the number of the frame, from 0 |
+| A SETTINGS, WINDOW_UPDATE or PRIORITY frame of the client has a size that its type does not allow | `malformed`. Position: the number of the frame, from 0 |
 | The headers cannot be decoded (HPACK) | `Err(Parse)` |
 | No `:method` or `:path` in a request, or no `:status` in a response | `Err(Parse)` |
 | A frame is larger than 16 KB, or the decoded headers than 64 KB | `Err(Parse)` |
-| The headers are larger than 32 KB as sent (analyzer) | `Err(Parse)` |
+| The headers, with the frames kept for them, are larger than 32 KB as sent (analyzer) | `Err(Parse)` |
 
 The SETTINGS of the server are not read, so `malformed` of an HTTP/2 response is always empty.
 
@@ -98,15 +98,19 @@ The SETTINGS of the server are not read, so `malformed` of an HTTP/2 response is
 - **Based on:** the Akamai paper of Black Hat EU 2017
 - **RFCs:** 9113 (HTTP/2), 7541 (HPACK), 9218 (priorities)
 
-Every part is in the fingerprint, so there is no `malformed`: what is broken is an error.
+Every part is in the fingerprint, so what is broken is an error of the extractor. In `ObservableHttpRequest` the
+request is still valid: `akamai` is `None`, and a broken frame is in `malformed`.
 
-| What is wrong | Result |
+| What is wrong | Result of the extractor |
 |---|---|
 | No SETTINGS before the first request | `Err(NoSettingsFrame)` |
 | A SETTINGS, WINDOW_UPDATE or PRIORITY frame of a wrong size, or any frame larger than 16 KB | `Err(MalformedFrame)` |
 | The headers cannot be decoded, or have no pseudo-header | `Err(MalformedPseudoHeaders)` |
 | The first request does not end in 64 KB (`Http2FingerprintExtractor`) | `Err(NoRequestHeaders)` |
 | No WINDOW_UPDATE, or no PRIORITY | valid: `00` and `0` |
+
+If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), only the frames are read, not the header
+`HTTP2-Settings`.
 
 ## TLS (JA4)
 

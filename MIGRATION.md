@@ -230,6 +230,7 @@ Only if you call these directly:
 | `Http1ParseError::InvalidMethod` | removed: any RFC 9110 token is a method; an invalid one is `InvalidRequestLine` |
 | `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |
 | struct literals of `ObservableTcp`, `Http1Request`, `Http1Response`, `Http2Request`, `ObservableHttpRequest`, `ObservableHttpResponse` and `Signature` (TLS) | add the `malformed` field: `Vec::new()` when all is valid |
+| struct literals of `ObservableHttpRequest` and `Http2Request`, with the feature `akamai` | add the `akamai` field: `None` if there is no fingerprint |
 | struct literals of `ObservableHttpRequest` | add the `authority` field too: the value of `:authority` in HTTP/2, `None` in HTTP/1 |
 | `http::request_optional_headers()` and the other five header-list functions | constants: `http::REQUEST_OPTIONAL_HEADERS`, `RESPONSE_OPTIONAL_HEADERS`, `REQUEST_SKIP_VALUE_HEADERS`, `RESPONSE_SKIP_VALUE_HEADERS`, `REQUEST_COMMON_HEADERS`, `RESPONSE_COMMON_HEADERS` (also in `huginn_net_db::http`) |
 | `http::Version::parse(s)`, `s.parse::<Version>()`, `version.as_str()` | removed, nothing used them; match on the `Version` variants (`Display` still prints p0f's `0`/`1`/`2`/`3`/`*`) |

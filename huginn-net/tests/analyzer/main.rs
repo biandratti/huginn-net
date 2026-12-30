@@ -9,6 +9,8 @@
 
 #[path = "../../../shared/tests/captures.rs"]
 mod captures;
+#[cfg(feature = "http-akamai")]
+mod http_akamai;
 mod link_type;
 mod observed_os;
 mod pcap_golden;

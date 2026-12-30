@@ -25,11 +25,13 @@ full = [
     "tcp-syn-ack",
     "tcp-mtu",
     "tcp-uptime",
+    "http-akamai",
     "http-p0f-request",
     "http-p0f-response",
     "tls-stable-v1",
 ]
 db = ["dep:huginn-net-db", "huginn-net-db/tcp", "huginn-net-db/http"]
+http-akamai = ["huginn-net-http/akamai"]
 http-p0f-request = ["huginn-net-http/p0f-request"]
 http-p0f-response = ["huginn-net-http/p0f-response"]
 json = [

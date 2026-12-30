@@ -269,6 +269,10 @@ fn print_human(output: &FingerprintResult) {
     }
     #[cfg(feature = "http-p0f-request")]
     for request in &output.http_requests {
+        #[cfg(feature = "http-akamai")]
+        let akamai = request.sig.akamai.as_ref().map(ToString::to_string);
+        #[cfg(not(feature = "http-akamai"))]
+        let akamai: Option<String> = None;
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
@@ -293,6 +297,7 @@ fn print_human(output: &FingerprintResult) {
                 &request.params,
             )
             .note_opt(request.lang.as_deref())
+            .note_opt(akamai.as_deref())
             .emit();
     }
     #[cfg(feature = "http-p0f-response")]

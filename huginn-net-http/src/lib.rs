@@ -26,16 +26,13 @@
 //! | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades.                |
 //! | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates [`HttpRequestOutput`]. |
 //! | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates [`HttpResponseOutput`].                           |
-//! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. Standalone API surface ([`Http2FingerprintExtractor`], [`Akamai`], `extract_akamai_fingerprint*`); not invoked by the p0f path. |
+//! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. With `p0f-request` it is in [`ObservableHttpRequest::akamai`]. Also on its own, from the bytes of the client: [`Http2FingerprintExtractor`] and `extract_akamai_fingerprint*`. |
 //! | `json`         | No      | Enables [`serde::Serialize`] on [`HttpAnalysisResult`] and HTTP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
 //! When a build disables every feature that would consume a packet's side
 //! (request or response), `process_tcp_packet` short-circuits at the top:
 //! no flow-cache lookup, no SYN insertion, no payload reassembly. The
-//! `akamai` feature is orthogonal to that pipeline: it only exposes the
-//! standalone [`Http2FingerprintExtractor`] / `extract_akamai_fingerprint*`
-//! API for callers that parse HTTP/2 frames themselves, and is never
-//! invoked from `process_tcp_packet` regardless of the other features.
+//! `akamai` feature alone does not turn it on: it needs `p0f-request`.
 //!
 //! The always-on raw parsers (`parse_http1_request`, `parse_http2_request`,
 //! `Http1Processor`, `Http2Processor`) and the `HttpMatcher` trait surface

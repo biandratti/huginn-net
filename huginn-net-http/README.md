@@ -42,7 +42,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **Quality Scoring** - Confidence metrics for all matches
 - **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
 - **Sequential Mode** - Single-threaded processing (for capture files and low-resource environments)
-- **Akamai HTTP/2 Fingerprinting** - Extract Akamai fingerprints from HTTP/2 ClientHello frames (see [Akamai Fingerprinting](#akamai-http2-fingerprinting) section)
+- **Akamai HTTP/2 Fingerprinting** - Extract Akamai fingerprints from the HTTP/2 frames of a client (see [Akamai Fingerprinting](#akamai-http2-fingerprinting) section)
 
 ### What is read of each connection
 
@@ -84,7 +84,7 @@ match HttpProcessors::new().parse_request(&data) {
 
 | Traffic | TCP (p0f) | HTTP (p0f) | Akamai HTTP/2 | TLS (JA4) |
 |---------|-----------|------------|---------------|-----------|
-| Plain HTTP | yes | yes | standalone extractor, on the client bytes | - |
+| Plain HTTP | yes | yes | yes, with HTTP/2 | - |
 | HTTPS | yes | no | standalone extractor, inside a proxy that terminates TLS | yes |
 
 p0f HTTP signatures are for plain HTTP/1: p0f is older than HTTP/2 and never read encrypted
@@ -96,21 +96,19 @@ available. TCP signatures work either way, they only look at the SYN.
 
 ### Akamai HTTP/2 Fingerprinting
 
-This crate includes an **Akamai HTTP/2 fingerprint parser** that extracts fingerprints from HTTP/2 connection frames (SETTINGS, WINDOW_UPDATE, PRIORITY, HEADERS) following the [Blackhat EU 2017 specification](https://www.blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf).
+The [Akamai fingerprint](https://www.blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf) (Black Hat EU 2017) is of an HTTP/2 client: its SETTINGS, WINDOW_UPDATE and PRIORITY frames, and the order of the pseudo-headers of its first request. It needs the feature `akamai`.
 
-**Important Design Consideration:**
+**In a request.** The first HTTP/2 request of a connection has it, next to the p0f fingerprint. In the results of the analyzer it is in `sig`; `HttpProcessors::parse_request` returns that same type:
 
-Unlike p0f HTTP fingerprinting (which normalizes header order), **Akamai fingerprinting requires preserving the original header order** from the HTTP/2 frames. This is because:
+```rust
+if let Some(akamai) = &request.sig.akamai {
+    println!("Akamai fingerprint: {akamai}");
+}
+```
 
-1. The pseudo-header order (`:method`, `:path`, `:authority`, `:scheme`) is a critical component of the Akamai fingerprint
-2. The order of SETTINGS parameters matters for fingerprint accuracy
-3. This original ordering is essential when using Akamai fingerprints in **TLS termination scenarios** where headers must be reconstructed exactly as they appeared in the original connection
+The analyzer only reads HTTP/2 without TLS. For HTTPS, use the bytes that a proxy has already decrypted.
 
-**Why it's not integrated into the main processing pipeline:**
-
-Due to this requirement for preserving original header order, the Akamai fingerprint extractor is provided as a **standalone utility** (`Http2FingerprintExtractor`) rather than being integrated into the main HTTP processing pipeline. The main pipeline normalizes and processes headers for p0f-style fingerprinting, which would corrupt the original ordering needed for Akamai fingerprints.
-
-**Usage:**
+**On its own**, from the bytes of the client as they arrive:
 
 ```rust
 use huginn_net_http::Parsed;
@@ -128,7 +126,7 @@ if let Parsed::Complete(akamai_http) = extractor.add_bytes(&http2_data)? {
 
 The answers are the ones of [the parsers](#only-the-parser): `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `Http2FingerprintExtractor::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB); then it is `Err(NoRequestHeaders)`.
 
-This design allows you to extract Akamai fingerprints **before TLS termination** or in scenarios where you need to preserve the exact original frame structure, while still using the main pipeline for standard HTTP/1.x and HTTP/2 analysis with p0f-style fingerprinting.
+Both give the same fingerprint. If a frame that it needs is broken, the extractor returns an error; a request has no `akamai`, and the frame is in `malformed`.
 
 ## Quick Start
 
@@ -161,7 +159,7 @@ consume, or use `full` to opt into everything this version offers:
 | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades. |
 | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `HttpRequestOutput`. |
 | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates `HttpResponseOutput`. |
-| `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. Standalone API surface (`Http2FingerprintExtractor`, `Akamai`, `extract_akamai_fingerprint*`); not invoked by the p0f path. |
+| `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. With `p0f-request` it is in `ObservableHttpRequest::akamai`. Also on its own, from the bytes of the client: `Http2FingerprintExtractor` and `extract_akamai_fingerprint*`. |
 | `json`          | No      | Derives `serde::Serialize` on all output types (`HttpAnalysisResult`, `HttpRequestOutput`, `HttpResponseOutput`). Opt in explicitly: `features = ["full", "json"]`. |
 
 Common opt-in patterns:
@@ -182,11 +180,8 @@ huginn-net-http = { version = "2.2.2", features = ["p0f-request", "p0f-response"
 
 When neither p0f side is enabled, `process_tcp_packet` short-circuits
 before touching the flow cache or reassembling payloads, so the per-packet
-pipeline cost drops to zero. The `akamai` feature is orthogonal to that
-pipeline: it only exposes the standalone `Http2FingerprintExtractor` /
-`extract_akamai_fingerprint*` API for callers that parse HTTP/2 frames
-themselves, and is never invoked from `process_tcp_packet` regardless of
-the other features. The always-on raw parsers (`parse_http1_request`,
+pipeline cost drops to zero. The `akamai` feature alone does not turn it
+on: it needs `p0f-request`. The always-on raw parsers (`parse_http1_request`,
 `parse_http2_request`, `Http1Processor`, `Http2Processor`) and the
 `HttpMatcher` trait surface stay compiled in every feature combination
 so external consumers can keep using them.

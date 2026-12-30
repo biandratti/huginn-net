@@ -218,6 +218,17 @@ pub(crate) fn first_request_end(frames: &[Http2Frame]) -> Option<usize> {
     last.0.checked_add(1)
 }
 
+/// Whether the type of a frame allows a payload of `size` bytes. Only SETTINGS, WINDOW_UPDATE and
+/// PRIORITY are checked (RFC 9113, 6.5, 6.9 and 6.3).
+pub(crate) fn is_valid_size(frame_type: &Http2FrameType, size: usize) -> bool {
+    match frame_type {
+        Http2FrameType::Settings => size % 6 == 0,
+        Http2FrameType::WindowUpdate => size == 4,
+        Http2FrameType::Priority => size == 5,
+        _ => true,
+    }
+}
+
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).
 /// `None` if `payload` is not a whole number of them.
 pub(crate) fn settings_pairs(payload: &[u8]) -> Option<impl Iterator<Item = (u16, u32)> + '_> {

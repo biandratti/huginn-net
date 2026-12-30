@@ -1,5 +1,7 @@
 #![cfg(all(feature = "p0f-request", feature = "p0f-response"))]
 
+#[cfg(feature = "akamai")]
+mod akamai;
 #[path = "../shared/cases/captures.rs"]
 mod captures;
 mod link_type;

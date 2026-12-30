@@ -190,6 +190,10 @@ fn print_http(output: &HttpAnalysisResult) {
     let _ = output;
     #[cfg(feature = "p0f-request")]
     for request in &output.http_requests {
+        #[cfg(feature = "akamai")]
+        let akamai = request.sig.akamai.as_ref().map(ToString::to_string);
+        #[cfg(not(feature = "akamai"))]
+        let akamai: Option<String> = None;
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
@@ -216,6 +220,7 @@ fn print_http(output: &HttpAnalysisResult) {
                 &request.params,
             )
             .note_opt(request.lang.as_deref())
+            .note_opt(akamai.as_deref())
             .emit();
     }
     #[cfg(feature = "p0f-response")]

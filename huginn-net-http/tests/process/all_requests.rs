@@ -281,6 +281,8 @@ fn frame(kind: u8, flags: u8, stream: u8, payload: &[u8]) -> Vec<u8> {
 const DATA: u8 = 0;
 const HEADERS: u8 = 1;
 const SETTINGS: u8 = 4;
+const PRIORITY: u8 = 2;
+const WINDOW_UPDATE: u8 = 8;
 const CONTINUATION: u8 = 9;
 const END_HEADERS: u8 = 4;
 
@@ -356,6 +358,39 @@ fn test_http2_malformed_settings_are_kept() {
     }
 }
 
+/// WINDOW_UPDATE and PRIORITY too, on any stream. The valid ones are not there.
+#[test]
+fn test_http2_malformed_window_updates_and_priorities_are_kept() {
+    let data = http2(&[
+        frame(WINDOW_UPDATE, 0, 0, b"\x00\x00\x00\x01"),
+        frame(WINDOW_UPDATE, 0, 1, b"123"),
+        frame(PRIORITY, 0, 3, b"\x00\x00\x00\x00\x0f"),
+        frame(PRIORITY, 0, 3, b"123456"),
+        frame(HEADERS, END_HEADERS, 1, FIRST),
+        frame(WINDOW_UPDATE, 0, 0, b""),
+        frame(HEADERS, END_HEADERS, 3, REPEATED),
+    ]);
+    let malformed = |position, content: &[u8]| Malformed { position, content: content.to_vec() };
+    let first = vec![malformed(2, b"123"), malformed(4, b"123456")];
+    for size in [1, 7, 20, data.len()] {
+        let mut flows = open();
+        let read: Vec<_> = segments(&data, size)
+            .into_iter()
+            .flat_map(|(sequence, data)| {
+                flows
+                    .feed(Dir::ToServer, sequence, PSH_ACK, data)
+                    .http_requests
+            })
+            .map(|request| request.malformed)
+            .collect();
+        assert_eq!(read, [first.clone(), vec![malformed(6, b"")]], "segments of {size} bytes");
+    }
+    match Http2Processor::new().process_request(&data) {
+        Ok(Parsed::Complete(request)) => assert_eq!(request.malformed, first),
+        other => panic!("not read: {other:?}"),
+    }
+}
+
 /// They are not kept without a limit when no request follows.
 #[test]
 fn test_http2_malformed_settings_are_bounded() {
@@ -408,4 +443,130 @@ fn test_upgrade_to_http2() {
     let upgrade = b"GET /0 HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: h2c\r\n\r\n".to_vec();
     let data = [upgrade, http2(&[frame(HEADERS, END_HEADERS, 3, FIRST)])].concat();
     check(&data, &["/0", "/1"], None);
+}
+
+/// The Akamai fingerprint in the requests.
+#[cfg(feature = "akamai")]
+mod akamai {
+    use super::*;
+    use huginn_net_http::extract_akamai_fingerprint_from_bytes;
+
+    /// The URI and the fingerprint of each request.
+    fn read(mut flows: Flows, segments: &[(u32, &[u8])]) -> Vec<(String, Option<String>)> {
+        flows.handshake();
+        let read = segments.iter().flat_map(|(sequence, data)| {
+            flows
+                .feed(Dir::ToServer, *sequence, PSH_ACK, data)
+                .http_requests
+        });
+        read.map(|request| {
+            let akamai = request.akamai.map(|akamai| akamai.to_string());
+            (request.uri.unwrap_or_default(), akamai)
+        })
+        .collect()
+    }
+
+    fn requests(akamai: &[Option<&str>]) -> Vec<(String, Option<String>)> {
+        akamai
+            .iter()
+            .map(|akamai| ("/1".to_string(), akamai.map(str::to_string)))
+            .collect()
+    }
+
+    /// `data` has two requests, the first one with `akamai`, whatever the segments, their order and the
+    /// way to read.
+    fn check(data: &[u8], akamai: Option<&str>) {
+        for size in (1..60).chain([1460, 60_000]) {
+            let mut segments = segments(data, size);
+            for _ in ["in order", "each two swapped"] {
+                assert_eq!(read(Flows::new(), &segments), requests(&[akamai]), "{size} bytes");
+                assert_eq!(read(all_requests(), &segments), requests(&[akamai, None]), "{size}");
+                segments
+                    .chunks_exact_mut(2)
+                    .for_each(|pair| pair.swap(0, 1));
+            }
+        }
+        match Http2Processor::new().process_request(data) {
+            Ok(Parsed::Complete(request)) => {
+                assert_eq!(request.akamai.map(|akamai| akamai.to_string()).as_deref(), akamai);
+            }
+            other => panic!("not read: {other:?}"),
+        }
+        let alone = match extract_akamai_fingerprint_from_bytes(data) {
+            Ok(Parsed::Complete(alone)) => Some(alone.to_string()),
+            Ok(Parsed::Incomplete) => panic!("incomplete"),
+            Err(_) => None,
+        };
+        assert_eq!(alone.as_deref(), akamai, "the same as on its own");
+    }
+
+    fn connection(frames: &[Vec<u8>]) -> Vec<u8> {
+        [HTTP2_CONNECTION_PREFACE, &frames.concat()].concat()
+    }
+
+    fn settings() -> Vec<u8> {
+        frame(SETTINGS, 0, 0, b"\x00\x03\x00\x00\x00\x64\x00\x02\x00\x00\x00\x00")
+    }
+
+    fn window_update() -> Vec<u8> {
+        frame(WINDOW_UPDATE, 0, 0, b"\x00\x00\x00\x09")
+    }
+
+    fn priority() -> Vec<u8> {
+        frame(PRIORITY, 0, 3, b"\x00\x00\x00\x00\xc8")
+    }
+
+    #[test]
+    fn test_only_the_first_request_has_it() {
+        let data = connection(&[
+            settings(),
+            window_update(),
+            priority(),
+            frame(HEADERS, 0, 1, b"\x82"),
+            frame(CONTINUATION, END_HEADERS, 1, &FIRST[1..]),
+            // Not in the fingerprint: it is after the first request.
+            settings(),
+            priority(),
+            frame(HEADERS, END_HEADERS, 3, REPEATED),
+        ]);
+        check(&data, Some("3:100;2:0|9|3:0:0:201|m,p"));
+    }
+
+    /// The request is read too, without a fingerprint that would be wrong.
+    #[test]
+    fn test_no_fingerprint_if_a_frame_is_missing_or_broken() {
+        let requests =
+            [frame(HEADERS, END_HEADERS, 1, FIRST), frame(HEADERS, END_HEADERS, 3, REPEATED)]
+                .concat();
+        let with = |frames: &[Vec<u8>]| [connection(frames), requests.clone()].concat();
+        check(&with(&[settings()]), Some("3:100;2:0|00|0|m,p"));
+        check(&with(&[]), None);
+        check(&with(&[window_update()]), None);
+        check(&with(&[frame(SETTINGS, 0, 0, b"1"), window_update()]), None);
+        check(&with(&[settings(), frame(WINDOW_UPDATE, 0, 0, b"1")]), None);
+        check(&with(&[settings(), frame(PRIORITY, 0, 3, b"1")]), None);
+    }
+
+    #[test]
+    fn test_http1_has_none() {
+        assert_eq!(read(all_requests(), &segments(&get("/1"), 1460)), requests(&[None]));
+    }
+
+    /// The frames before a request that never comes are not kept without a limit.
+    #[test]
+    fn test_the_frames_kept_are_bounded() {
+        let few = vec![priority(); 100].concat();
+        let data = |priorities: &[u8]| {
+            [
+                &connection(&[settings()])[..],
+                priorities,
+                &frame(HEADERS, END_HEADERS, 1, FIRST),
+            ]
+            .concat()
+        };
+        let read = |data: &[u8]| super::read(&mut open(), &segments(data, 1460));
+        assert_eq!(read(&data(&few)), (vec!["/1".to_string()], vec![]));
+        let (requests, errors) = read(&data(&few.repeat(50)));
+        assert_eq!((requests.len(), errors.len()), (0, 1), "{errors:?}");
+    }
 }

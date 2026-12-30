@@ -34,8 +34,22 @@ pub struct HttpRequestOutput {
     /// User-Agent OS vs the OS observed on the network (p0f `NAT_APP_UA`).
     pub ua_os: UaOsAgreement,
     /// The raw signature representing the HTTP headers and their order.
-    #[cfg_attr(feature = "json", serde(serialize_with = "super::serialize_display"))]
+    #[cfg_attr(feature = "json", serde(flatten, serialize_with = "serialize_sig"))]
     pub sig: ObservableHttpRequest,
+}
+
+/// `sig` as text, and `akamai` next to it.
+#[cfg(feature = "json")]
+fn serialize_sig<S: serde::Serializer>(
+    sig: &ObservableHttpRequest,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut map = s.serialize_map(None)?;
+    map.serialize_entry("sig", &sig.to_string())?;
+    #[cfg(feature = "akamai")]
+    map.serialize_entry("akamai", &sig.akamai.as_ref().map(ToString::to_string))?;
+    map.end()
 }
 
 impl fmt::Display for HttpRequestOutput {
@@ -70,6 +84,11 @@ impl fmt::Display for HttpRequestOutput {
             self.params,
             self.ua_os,
             self.sig,
-        )
+        )?;
+        #[cfg(feature = "akamai")]
+        if let Some(akamai) = &self.sig.akamai {
+            writeln!(f, "Akamai:  {akamai}")?;
+        }
+        Ok(())
     }
 }

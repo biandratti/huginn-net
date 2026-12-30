@@ -1,6 +1,6 @@
 //! Every request of a connection.
 
-use super::frames::{Http2Frame, Http2FrameType, header_blocks, settings_pairs};
+use super::frames::{Http2Frame, Http2FrameType, header_blocks};
 use super::parser::{Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, Http2Request};
 use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
@@ -21,15 +21,26 @@ pub(crate) struct Http2Requests {
     last_stream: u32,
     /// Frames read.
     frames: usize,
-    /// The broken SETTINGS since the last request.
+    /// The broken frames since the last request.
     malformed: Vec<Malformed>,
+    /// The frames before the first request that are in the Akamai fingerprint.
+    #[cfg(feature = "akamai")]
+    opening: Vec<Http2Frame>,
 }
 
 impl Http2Requests {
     pub(crate) fn new() -> Self {
         let mut decoder = Decoder::new();
         decoder.set_max_allowed_table_size(MAX_HPACK_TABLE_BYTES);
-        Self { decoder, open: Vec::new(), last_stream: 0, frames: 0, malformed: Vec::new() }
+        Self {
+            decoder,
+            open: Vec::new(),
+            last_stream: 0,
+            frames: 0,
+            malformed: Vec::new(),
+            #[cfg(feature = "akamai")]
+            opening: Vec::new(),
+        }
     }
 
     /// Bytes held for the next request.
@@ -41,11 +52,27 @@ impl Http2Requests {
                 .saturating_add(size_of::<Malformed>())
         };
         let open = self.open.iter().map(Http2Frame::total_size);
-        open.chain(self.malformed.iter().map(malformed)).sum()
+        let held = open.chain(self.malformed.iter().map(malformed));
+        #[cfg(feature = "akamai")]
+        let held = held.chain(self.opening.iter().map(|frame| {
+            // They are small and can be many.
+            frame.payload.len().saturating_add(size_of::<Http2Frame>())
+        }));
+        held.sum()
+    }
+
+    /// Whether a frame outside a header block is in the Akamai fingerprint.
+    #[cfg(feature = "akamai")]
+    fn is_opening(&self, frame_type: &Http2FrameType) -> bool {
+        self.last_stream == 0
+            && matches!(
+                frame_type,
+                Http2FrameType::Settings | Http2FrameType::WindowUpdate | Http2FrameType::Priority
+            )
     }
 
     /// Reads the frame at the start of `data`. Returns its size, and the request if it ends one. Only
-    /// SETTINGS and the frames with headers are needed whole.
+    /// the frames with headers, the broken ones and those of the Akamai fingerprint are needed whole.
     pub(crate) fn read(
         &mut self,
         parser: &Http2Parser,
@@ -60,8 +87,13 @@ impl Http2Requests {
         }
         let starts_block = header.stream_id > 0
             && matches!(header.frame_type, Http2FrameType::Headers | Http2FrameType::PushPromise);
-        let is_settings = header.frame_type == Http2FrameType::Settings;
-        if self.open.is_empty() && !starts_block && !is_settings {
+        let is_header = starts_block || !self.open.is_empty();
+        let is_broken = !header.has_valid_size();
+        #[cfg(feature = "akamai")]
+        let is_opening = self.is_opening(&header.frame_type);
+        #[cfg(not(feature = "akamai"))]
+        let is_opening = false;
+        if !is_header && !is_broken && !is_opening {
             self.frames = self.frames.saturating_add(1);
             return Ok(Parsed::Complete((header.total_size(), None)));
         }
@@ -71,8 +103,12 @@ impl Http2Requests {
         let size = frame.total_size();
         let position = self.frames;
         self.frames = self.frames.saturating_add(1);
-        if self.open.is_empty() && is_settings {
-            if settings_pairs(&frame.payload).is_none() {
+        if !is_header {
+            #[cfg(feature = "akamai")]
+            if is_opening {
+                self.opening.push(frame.clone());
+            }
+            if is_broken {
                 self.malformed
                     .push(Malformed { position, content: frame.payload });
             }
@@ -91,6 +127,8 @@ impl Http2Requests {
             return Ok(Parsed::Complete((size, None)));
         }
         self.last_stream = block.stream_id;
+        #[cfg(feature = "akamai")]
+        let frames = [std::mem::take(&mut self.opening), frames].concat();
         let message = Http2Message::new(block.stream_id, fields);
         let request = Http2Parser::request(message, &frames)?;
         let malformed = std::mem::take(&mut self.malformed);
