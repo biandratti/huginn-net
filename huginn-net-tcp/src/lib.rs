@@ -6,7 +6,7 @@
 //! This crate is intentionally **independent of any signature database**.
 //! It exposes:
 //! - [`tcp`] pure data types describing a TCP fingerprint.
-//! - [`TcpObservation`] what was observed on the wire.
+//! - [`P0fTcp`] what was observed on the wire.
 //! - [`matcher_api::TcpMatcher`] the trait any database/matcher implements
 //!   to provide OS/MTU matches.
 //! - [`HuginnNetTcp`] the high-level capture/processing entry point that
@@ -88,7 +88,7 @@ pub use shared::malformed::Malformed;
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
-pub use tcp::observable::{ObservableTcp, TcpObservation};
+pub use tcp::observable::{ObservableTcp, P0fTcp};
 #[cfg(feature = "uptime")]
 pub use uptime::{ObservableUptime, TcpTimestamp};
 
@@ -108,7 +108,7 @@ pub mod ip_options {
 pub mod observable {
     #[cfg(feature = "mtu")]
     pub use crate::mtu::ObservableMtu;
-    pub use crate::tcp::observable::{ObservableTcp, TcpObservation};
+    pub use crate::tcp::observable::{ObservableTcp, P0fTcp};
     #[cfg(feature = "uptime")]
     pub use crate::uptime::ObservableUptime;
 }

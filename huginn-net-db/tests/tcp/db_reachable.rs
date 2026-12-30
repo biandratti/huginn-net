@@ -3,7 +3,7 @@ use huginn_net_db::tcp::{IpVersion, PayloadSize, Quirk, Signature, TcpOption, Tt
 use huginn_net_db::{TcpDatabase, TcpSignatureMatcher};
 use huginn_net_tcp::ObservableTcp;
 use huginn_net_tcp::matcher_api::TcpMatcher;
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 
 /// What a packet would carry when its MSS is not what the signature pins down.
 const TYPICAL_MSS: u16 = 1460;
@@ -24,7 +24,7 @@ fn replay(sig: &Signature) -> ObservableTcp {
     };
 
     ObservableTcp {
-        matching: TcpObservation {
+        p0f: P0fTcp {
             version: if sig.version == IpVersion::Any {
                 IpVersion::V4
             } else {
@@ -90,7 +90,7 @@ fn every_request_signature_is_reachable() {
     let matcher = TcpSignatureMatcher::new(&db);
 
     let unreachable = unreachable_signatures(db.tcp_request.entries(), |obs| {
-        matcher.match_tcp_request(&obs.matching).is_some()
+        matcher.match_tcp_request(&obs.p0f).is_some()
     });
 
     assert!(
@@ -110,7 +110,7 @@ fn every_response_signature_is_reachable() {
     let matcher = TcpSignatureMatcher::new(&db);
 
     let unreachable = unreachable_signatures(db.tcp_response.entries(), |obs| {
-        matcher.match_tcp_response(&obs.matching).is_some()
+        matcher.match_tcp_response(&obs.p0f).is_some()
     });
 
     assert!(

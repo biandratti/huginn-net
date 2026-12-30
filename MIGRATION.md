@@ -173,9 +173,12 @@ Only if you call these directly:
 | `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f |
 | `ParsedTcpOptions::malformed: bool` | `Vec<Malformed>`, the options that are not valid: use `!malformed.is_empty()`. An option that declares a wrong length is there too |
 | `Ttl::Value(ttl)` and `Ttl::Bad(0)` in `ittl` of an observed packet | match `Ttl::Guess(ttl)` when there is no distance (`65+?`), and `Ttl::Distance(ttl, hops)` up to 35 hops, not 30. `ttl::observed_ttl(&ittl)` gives the TTL of any of them |
-| a TCP signature as text with `*` when the packet has no MSS or window scale option, such as `mss*44,*` | `0`, as in p0f: `mss*44,0`. `mss` and `wscale` of `TcpObservation` are still `None` |
+| a TCP signature as text with `*` when the packet has no MSS or window scale option, such as `mss*44,*` | `0`, as in p0f: `mss*44,0`. `mss` and `wscale` of `P0fTcp` are still `None` |
 | `ParsedTcpOptions` | `TcpOptions` |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
+| `huginn_net_tcp::observable::TcpObservation` | `P0fTcp` |
+| `huginn_net_http::observable::HttpRequestObservation`, `HttpResponseObservation` | `P0fHttpRequest`, `P0fHttpResponse` |
+| the field `matching` of `ObservableTcp`, `ObservableHttpRequest` and `ObservableHttpResponse` | `p0f`: `result.sig.matching` is `result.sig.p0f` |
 | struct literals of `TcpObservation` | add `timestamp`, the sender's timestamp of the packet |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
@@ -222,7 +225,7 @@ Only if you call these directly:
 | struct literals of `AkamaiFingerprint` | remove the `hash` and `fingerprint` fields, or build it with `Akamai::new(..)` |
 | `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok(fingerprint)`, with an empty pseudo-header order when the first request had not arrived | `Ok(Parsed::Complete(fingerprint))`, `Ok(Parsed::Incomplete)` |
 | `Http2FingerprintExtractor::add_bytes` returning the fingerprint on the call that brings SETTINGS | on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame`, and `NoRequestHeaders` if there is no request within its limit of bytes, are errors |
-| `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
+| `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `p0f` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |
 | `Http1ParseError::InvalidMethod` | removed: any RFC 9110 token is a method; an invalid one is `InvalidRequestLine` |
 | `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |

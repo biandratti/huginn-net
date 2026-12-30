@@ -105,7 +105,7 @@ impl<'a> HuginnNet<'a> {
 
     #[cfg(all(feature = "tcp-syn", feature = "db"))]
     pub(super) fn match_tcp_request(&self, observable_tcp: &ObservableTcp) -> OSQualityMatched {
-        let obs = &observable_tcp.matching;
+        let obs = &observable_tcp.p0f;
         simple_quality_match!(
             enabled: self.config.matcher_enabled,
             matcher: self.tcp_matcher,
@@ -125,12 +125,12 @@ impl<'a> HuginnNet<'a> {
 
     #[cfg(all(feature = "tcp-syn", not(feature = "db")))]
     pub(super) fn match_tcp_request(observable_tcp: &ObservableTcp) -> OSQualityMatched {
-        OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.matching)
+        OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.p0f)
     }
 
     #[cfg(all(feature = "tcp-syn-ack", feature = "db"))]
     pub(super) fn match_tcp_response(&self, observable_tcp: &ObservableTcp) -> OSQualityMatched {
-        let obs = &observable_tcp.matching;
+        let obs = &observable_tcp.p0f;
         simple_quality_match!(
             enabled: self.config.matcher_enabled,
             matcher: self.tcp_matcher,
@@ -150,7 +150,7 @@ impl<'a> HuginnNet<'a> {
 
     #[cfg(all(feature = "tcp-syn-ack", not(feature = "db")))]
     pub(super) fn match_tcp_response(observable_tcp: &ObservableTcp) -> OSQualityMatched {
-        OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.matching)
+        OSQualityMatched::without_match(TcpMatchQuality::Disabled, &observable_tcp.p0f)
     }
 
     #[cfg(all(feature = "http-p0f-request", feature = "db"))]
@@ -159,7 +159,7 @@ impl<'a> HuginnNet<'a> {
         observable_http_request: &ObservableHttpRequest,
         os_observed: ObservedOsInput<'_>,
     ) -> HttpRequestMatchResult {
-        let observed = &observable_http_request.matching;
+        let observed = &observable_http_request.p0f;
         let (browser_quality, notes, req_match) = simple_quality_match!(
             enabled: self.config.matcher_enabled,
             matcher: self.http_matcher,
@@ -216,7 +216,7 @@ impl<'a> HuginnNet<'a> {
         os_observed: ObservedOsInput<'_>,
     ) -> HttpRequestMatchResult {
         HttpRequestMatchResult {
-            params: build_params(&observable_http_request.matching.expsw, None),
+            params: build_params(&observable_http_request.p0f.expsw, None),
             browser_quality: BrowserQualityMatched {
                 browser: None,
                 quality: HttpMatchQuality::Disabled,
@@ -235,7 +235,7 @@ impl<'a> HuginnNet<'a> {
         &self,
         observable_http_response: &ObservableHttpResponse,
     ) -> HttpResponseMatchResult {
-        let observed = &observable_http_response.matching;
+        let observed = &observable_http_response.p0f;
         let (web_server_quality, notes) = simple_quality_match!(
             enabled: self.config.matcher_enabled,
             matcher: self.http_matcher,
@@ -277,7 +277,7 @@ impl<'a> HuginnNet<'a> {
         observable_http_response: &ObservableHttpResponse,
     ) -> HttpResponseMatchResult {
         HttpResponseMatchResult {
-            params: build_params(&observable_http_response.matching.expsw, None),
+            params: build_params(&observable_http_response.p0f.expsw, None),
             web_server_quality: WebServerQualityMatched {
                 web_server: None,
                 quality: HttpMatchQuality::Disabled,

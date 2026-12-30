@@ -27,7 +27,7 @@ fn test_http2_request_conversion() {
 
     let observable = convert_http2_request_to_observable(req);
 
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.p0f.version, http::Version::V20);
     assert_eq!(observable.method, Some("GET".to_string()));
     assert_eq!(observable.uri, Some("/test".to_string()));
     assert_eq!(observable.authority.as_deref(), Some("example.com"));
@@ -47,9 +47,9 @@ fn test_http2_response_conversion() {
 
     let observable = convert_http2_response_to_observable(res);
 
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.p0f.version, http::Version::V20);
     assert_eq!(observable.status_code, Some(200));
-    assert_eq!(observable.matching.expsw, "nginx/1.20");
+    assert_eq!(observable.p0f.expsw, "nginx/1.20");
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn test_conversion_functions_with_complex_data() {
 
     assert_eq!(observable.method, Some("POST".to_string()));
     assert_eq!(observable.uri, Some("/api/test".to_string()));
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.p0f.version, http::Version::V20);
     assert!(!observable.headers.is_empty());
 
     // Test response conversion with all fields
@@ -309,7 +309,7 @@ fn test_conversion_functions_with_complex_data() {
     let observable = convert_http2_response_to_observable(res);
 
     assert_eq!(observable.status_code, Some(201));
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.p0f.version, http::Version::V20);
     assert!(!observable.headers.is_empty());
 }
 
@@ -322,7 +322,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     // user-agent is in the signature without its value.
     let curl = match parse_http2_request(&client_stream("http2-curl-8.5.pcap"), &Http2Parser::new())
     {
-        Ok(Parsed::Complete(req)) => req.matching,
+        Ok(Parsed::Complete(req)) => req.p0f,
         other => panic!("{other:?}"),
     };
     let Some(ua) = curl.horder.iter().find(|h| h.name == "user-agent") else {
@@ -338,7 +338,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     block.extend_from_slice(b"test");
     let observation =
         match parse_http2_request(&connection_with_headers(&block), &Http2Parser::new()) {
-            Ok(Parsed::Complete(req)) => req.matching,
+            Ok(Parsed::Complete(req)) => req.p0f,
             other => panic!("{other:?}"),
         };
     let Some(cache_control) = observation
@@ -380,7 +380,7 @@ fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> Strin
         settings: http2_parser::Http2Settings::default(),
         malformed: Vec::new(),
     })
-    .matching
+    .p0f
     .to_string()
 }
 

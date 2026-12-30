@@ -2,7 +2,7 @@ use crate::database::{Label, TcpDatabase, Type};
 use crate::db_matching_trait::{DatabaseMatch, FingerprintDb, MatchRank};
 use crate::tcp::{MAX_TTL_DISTANCE, Ttl, report_hop_distance};
 use huginn_net_tcp::matcher_api::{MtuMatch, TcpMatch, TcpMatcher};
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::{FuzzyReason, MatchRank as TcpMatchRank, OperativeSystem, OsKind};
 use std::sync::Arc;
 
@@ -50,7 +50,7 @@ impl From<MatchRank<FuzzyReason>> for TcpMatchRank {
 
 fn tcp_match_from_db(
     found: DatabaseMatch<'_, crate::tcp::Signature, FuzzyReason>,
-    obs: &TcpObservation,
+    obs: &P0fTcp,
 ) -> TcpMatch {
     let dist = report_hop_distance(&obs.ittl, &found.signature.ittl);
     TcpMatch {
@@ -62,12 +62,12 @@ fn tcp_match_from_db(
     }
 }
 
-fn match_tcp_request_impl(db: &TcpDatabase, obs: &TcpObservation) -> Option<TcpMatch> {
+fn match_tcp_request_impl(db: &TcpDatabase, obs: &P0fTcp) -> Option<TcpMatch> {
     let found = db.tcp_request.find_best_match(obs)?;
     Some(tcp_match_from_db(found, obs))
 }
 
-fn match_tcp_response_impl(db: &TcpDatabase, obs: &TcpObservation) -> Option<TcpMatch> {
+fn match_tcp_response_impl(db: &TcpDatabase, obs: &P0fTcp) -> Option<TcpMatch> {
     let found = db.tcp_response.find_best_match(obs)?;
     Some(tcp_match_from_db(found, obs))
 }
@@ -88,11 +88,11 @@ fn match_mtu_impl(db: &TcpDatabase, mtu: u16) -> Option<MtuMatch> {
 // ---------------------------------------------------------------------------
 
 impl<'a> TcpMatcher for TcpSignatureMatcher<'a> {
-    fn match_tcp_request(&self, obs: &TcpObservation) -> Option<TcpMatch> {
+    fn match_tcp_request(&self, obs: &P0fTcp) -> Option<TcpMatch> {
         match_tcp_request_impl(self.database, obs)
     }
 
-    fn match_tcp_response(&self, obs: &TcpObservation) -> Option<TcpMatch> {
+    fn match_tcp_response(&self, obs: &P0fTcp) -> Option<TcpMatch> {
         match_tcp_response_impl(self.database, obs)
     }
 
@@ -127,11 +127,11 @@ impl SharedTcpSignatureMatcher {
 }
 
 impl TcpMatcher for SharedTcpSignatureMatcher {
-    fn match_tcp_request(&self, obs: &TcpObservation) -> Option<TcpMatch> {
+    fn match_tcp_request(&self, obs: &P0fTcp) -> Option<TcpMatch> {
         match_tcp_request_impl(&self.database, obs)
     }
 
-    fn match_tcp_response(&self, obs: &TcpObservation) -> Option<TcpMatch> {
+    fn match_tcp_response(&self, obs: &P0fTcp) -> Option<TcpMatch> {
         match_tcp_response_impl(&self.database, obs)
     }
 

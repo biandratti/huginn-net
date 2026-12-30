@@ -9,7 +9,7 @@
 //! `TcpSignatureMatcher`, which loads p0f-style signatures and implements this
 //! trait.
 
-use crate::observable::TcpObservation;
+use crate::observable::P0fTcp;
 use crate::output::{MatchRank, OperativeSystem};
 
 /// A matched OS for a single observed TCP fingerprint.
@@ -43,10 +43,10 @@ pub struct MtuMatch {
 /// `huginn_net_db::TcpSignatureMatcher`.
 pub trait TcpMatcher: Send + Sync {
     /// Match an observed client (SYN) fingerprint.
-    fn match_tcp_request(&self, obs: &TcpObservation) -> Option<TcpMatch>;
+    fn match_tcp_request(&self, obs: &P0fTcp) -> Option<TcpMatch>;
 
     /// Match an observed server (SYN+ACK) fingerprint.
-    fn match_tcp_response(&self, obs: &TcpObservation) -> Option<TcpMatch>;
+    fn match_tcp_response(&self, obs: &P0fTcp) -> Option<TcpMatch>;
 
     /// Match an observed MTU value to a known link type.
     fn match_mtu(&self, mtu: u16) -> Option<MtuMatch>;

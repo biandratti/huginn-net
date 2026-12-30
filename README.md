@@ -41,6 +41,8 @@ Passive fingerprinting infers information about remote hosts without sending any
 
 Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored`.
 
+What each fingerprint is based on, its RFCs, and what happens with data that is not valid: [TECHNICAL.md](TECHNICAL.md).
+
 
 ## Crates
 

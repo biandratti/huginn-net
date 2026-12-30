@@ -1,7 +1,7 @@
 use huginn_net_db::db_matching_trait::{FingerprintDb, MatchRank};
 use huginn_net_db::{HttpDatabase, Type, http};
 use huginn_net_http::matcher_api::HttpMatcher;
-use huginn_net_http::observable::{HttpRequestObservation, HttpResponseObservation};
+use huginn_net_http::observable::{P0fHttpRequest, P0fHttpResponse};
 
 #[test]
 fn matching_firefox2_by_http_request() {
@@ -10,7 +10,7 @@ fn matching_firefox2_by_http_request() {
         Err(e) => panic!("Failed to create default database: {e}"),
     };
 
-    let firefox_signature = HttpRequestObservation {
+    let firefox_signature = P0fHttpRequest {
         version: http::Version::V10,
         horder: vec![
             http::Header::new("Host"),
@@ -44,7 +44,7 @@ fn matching_apache_by_http_response() {
         Err(e) => panic!("Failed to create default database: {e}"),
     };
 
-    let apache_signature = HttpResponseObservation {
+    let apache_signature = P0fHttpResponse {
         version: http::Version::V11,
         horder: vec![
             http::Header::new("Date"),
@@ -85,7 +85,7 @@ fn matching_chrome11_by_http_request() {
     };
 
     // Layout from p0f.fp `Chrome:11 or newer` (2012): sdch + Accept-Charset.
-    let chrome_signature = HttpRequestObservation {
+    let chrome_signature = P0fHttpRequest {
         version: http::Version::V11,
         horder: vec![
             http::Header::new("Host"),
@@ -120,7 +120,7 @@ fn matching_modern_curl_by_http_request() {
         Err(e) => panic!("Failed to create default database: {e}"),
     };
 
-    let curl = HttpRequestObservation {
+    let curl = P0fHttpRequest {
         version: http::Version::V11,
         horder: vec![
             http::Header::new("Host"),
@@ -160,7 +160,7 @@ fn modern_chrome_request_is_not_covered_by_bundled_signatures() {
         Err(e) => panic!("Failed to create default database: {e}"),
     };
 
-    let android_chrome_signature = HttpRequestObservation {
+    let android_chrome_signature = P0fHttpRequest {
         version: http::Version::V11,
         horder: vec![
             http::Header::new("Host"),
@@ -192,7 +192,7 @@ fn unknown_request_signature_does_not_match() {
         Err(e) => panic!("Failed to load default database: {e}"),
     };
 
-    let unknown = HttpRequestObservation {
+    let unknown = P0fHttpRequest {
         version: http::Version::V30,
         horder: vec![http::Header::new("Totally-Made-Up-Header")],
         habsent: vec![],

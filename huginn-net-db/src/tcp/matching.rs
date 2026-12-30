@@ -1,4 +1,4 @@
-//! Glue between [`huginn_net_tcp::observable::TcpObservation`] and the
+//! Glue between [`huginn_net_tcp::observable::P0fTcp`] and the
 //! database matcher infrastructure.
 
 use crate::database::TcpIndexKey;
@@ -7,12 +7,12 @@ use crate::tcp::{
     self, IpVersion, PayloadSize, QuirkSet, ip_version_matches, payload_size_matches, ttl_fit,
     window_size_matches,
 };
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::FuzzyReason;
 use huginn_net_tcp::tcp::hash_olayout;
 
 /// `olen` is never wildcarded in p0f's format: a mismatch is a hard reject.
-pub(crate) fn olen_matches(observed: &TcpObservation, signature: &tcp::Signature) -> bool {
+pub(crate) fn olen_matches(observed: &P0fTcp, signature: &tcp::Signature) -> bool {
     observed.olen == signature.olen
 }
 
@@ -21,7 +21,7 @@ pub(crate) fn olen_matches(observed: &TcpObservation, signature: &tcp::Signature
 ///
 /// Without the option the value is 0, as in p0f (`pk.mss = 0` in `process.c`), and the signatures
 /// are written that way.
-pub(crate) fn mss_matches(observed: &TcpObservation, signature: &tcp::Signature) -> bool {
+pub(crate) fn mss_matches(observed: &P0fTcp, signature: &tcp::Signature) -> bool {
     signature
         .mss
         .is_none_or(|mss| observed.mss.unwrap_or(0) == mss)
@@ -31,13 +31,13 @@ pub(crate) fn mss_matches(observed: &TcpObservation, signature: &tcp::Signature)
 /// (wildcard, `None` here) tolerates any observed value.
 ///
 /// Without the option the value is 0, as for the MSS.
-pub(crate) fn wscale_matches(observed: &TcpObservation, signature: &tcp::Signature) -> bool {
+pub(crate) fn wscale_matches(observed: &P0fTcp, signature: &tcp::Signature) -> bool {
     signature
         .wscale
         .is_none_or(|wscale| observed.wscale.unwrap_or(0) == wscale)
 }
 
-pub(crate) fn olayout_matches(observed: &TcpObservation, signature: &tcp::Signature) -> bool {
+pub(crate) fn olayout_matches(observed: &P0fTcp, signature: &tcp::Signature) -> bool {
     observed.olayout == signature.olayout
 }
 
@@ -79,10 +79,7 @@ fn mask_signature_quirks(
 /// `id-`/`ecn` may appear in it. Any other difference rejects the signature.
 ///
 /// Returns which quirks the tolerance had to cover; `None` rejects.
-pub(crate) fn quirks_fit(
-    observed: &TcpObservation,
-    signature: &tcp::Signature,
-) -> Option<QuirksFit> {
+pub(crate) fn quirks_fit(observed: &P0fTcp, signature: &tcp::Signature) -> Option<QuirksFit> {
     let sig = mask_signature_quirks(signature.quirks, signature.version, observed.version);
     let obs = observed.quirks;
 
@@ -99,7 +96,7 @@ pub(crate) fn quirks_fit(
     Some(QuirksFit { added, missing })
 }
 
-impl ObservedFingerprint for TcpObservation {
+impl ObservedFingerprint for P0fTcp {
     type Key = TcpIndexKey;
 
     fn generate_index_key(&self) -> Self::Key {
@@ -111,12 +108,12 @@ impl ObservedFingerprint for TcpObservation {
     }
 }
 
-impl DatabaseSignature<TcpObservation> for tcp::Signature {
+impl DatabaseSignature<P0fTcp> for tcp::Signature {
     type Fuzziness = FuzzyReason;
 
     /// Seven of the nine fields are gates. `ttl` and `quirks` may be
     /// tolerated; either one (or both) makes the match fuzzy.
-    fn fit(&self, observed: &TcpObservation) -> Option<SignatureFit<FuzzyReason>> {
+    fn fit(&self, observed: &P0fTcp) -> Option<SignatureFit<FuzzyReason>> {
         let gates = ip_version_matches(&observed.version, &self.version)
             && olen_matches(observed, self)
             && mss_matches(observed, self)

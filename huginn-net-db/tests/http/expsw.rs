@@ -6,7 +6,7 @@
 use huginn_net_db::db_matching_trait::{DatabaseSignature, FingerprintDb};
 use huginn_net_db::{HttpDatabase, SharedHttpSignatureMatcher, http};
 use huginn_net_http::matcher_api::HttpMatcher;
-use huginn_net_http::observable::HttpRequestObservation;
+use huginn_net_http::observable::P0fHttpRequest;
 use std::sync::Arc;
 
 /// A full `User-Agent` as seen on the wire.
@@ -62,7 +62,7 @@ fn software_string_does_not_change_the_fit() {
     let db = HttpDatabase::load_default()
         .unwrap_or_else(|e| panic!("failed to create default database: {e}"));
 
-    let observation = |expsw: &str| HttpRequestObservation {
+    let observation = |expsw: &str| P0fHttpRequest {
         version: http::Version::V10,
         horder: vec![
             http::Header::new("Host"),
@@ -104,7 +104,7 @@ fn the_match_reports_whether_the_host_is_dishonest() {
         .unwrap_or_else(|e| panic!("failed to create default database: {e}"));
     let matcher = SharedHttpSignatureMatcher::new(Arc::new(db));
 
-    let observation = |expsw: &str| HttpRequestObservation {
+    let observation = |expsw: &str| P0fHttpRequest {
         version: http::Version::V10,
         horder: vec![
             http::Header::new("Host"),

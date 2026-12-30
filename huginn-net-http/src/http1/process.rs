@@ -81,7 +81,7 @@ fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> Obser
         .and_then(http_languages::get_highest_quality_language);
 
     ObservableHttpRequest {
-        matching: crate::observable::HttpRequestObservation {
+        p0f: crate::observable::P0fHttpRequest {
             version: req.version,
             horder: http_common::signature_headers(&req.headers, true, |a, b| a == b),
             habsent: http_common::absent_headers(&req.headers, true),
@@ -103,7 +103,7 @@ fn convert_http1_response_to_observable(
     res: http1_parser::Http1Response,
 ) -> ObservableHttpResponse {
     ObservableHttpResponse {
-        matching: crate::observable::HttpResponseObservation {
+        p0f: crate::observable::P0fHttpResponse {
             version: res.version,
             horder: http_common::signature_headers(&res.headers, false, |a, b| a == b),
             habsent: http_common::absent_headers(&res.headers, false),

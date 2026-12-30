@@ -38,9 +38,7 @@ impl Body {
                 .map(str::trim)
         };
         if let Some(last) = values("transfer-encoding").next_back() {
-            return if last.eq_ignore_ascii_case("chunked")
-                && request.matching.version == Version::V11
-            {
+            return if last.eq_ignore_ascii_case("chunked") && request.p0f.version == Version::V11 {
                 Ok(Self::ChunkSize)
             } else {
                 Err(format!("Transfer-Encoding without a known end: {last}"))

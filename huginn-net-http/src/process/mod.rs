@@ -114,7 +114,7 @@ fn request_output(
     os_source: Option<&dyn ObservedOsSource>,
 ) -> HttpRequestOutput {
     let (browser_quality, notes, req_match) = match matcher {
-        Some(m) => match m.match_http_request(&http_request.matching) {
+        Some(m) => match m.match_http_request(&http_request.p0f) {
             Some(req_match) => {
                 let notes = MatchedSignatureNotes {
                     dishonest: req_match.dishonest,
@@ -153,7 +153,7 @@ fn request_output(
         source,
         destination,
         lang: http_request.lang.clone(),
-        params: build_params(&http_request.matching.expsw, notes),
+        params: build_params(&http_request.p0f.expsw, notes),
         browser_matched: browser_quality,
         ua_os: check_ua_os_agreement(
             http_request.user_agent.as_deref(),
@@ -173,7 +173,7 @@ fn response_output(
     matcher: Option<&dyn HttpMatcher>,
 ) -> HttpResponseOutput {
     let (web_server_quality, notes) = match matcher {
-        Some(m) => match m.match_http_response(&http_response.matching) {
+        Some(m) => match m.match_http_response(&http_response.p0f) {
             Some(resp_match) => {
                 let notes = MatchedSignatureNotes {
                     dishonest: resp_match.dishonest,
@@ -201,7 +201,7 @@ fn response_output(
     HttpResponseOutput {
         source,
         destination,
-        params: build_params(&http_response.matching.expsw, notes),
+        params: build_params(&http_response.p0f.expsw, notes),
         web_server_matched: web_server_quality,
         sig: http_response,
     }

@@ -1,4 +1,4 @@
-use crate::observable::TcpObservation;
+use crate::observable::P0fTcp;
 use crate::tcp::QuirkSet;
 use crate::tcp::ttl::{MAX_DIST, guess_distance, observed_ttl};
 use std::fmt;
@@ -245,7 +245,7 @@ pub struct OSQualityMatched {
 
 impl OSQualityMatched {
     /// No OS match (or matching disabled): `Dist:` uses `guess_dist`, ToS from the observation.
-    pub fn without_match(quality: MatchQuality, obs: &TcpObservation) -> Self {
+    pub fn without_match(quality: MatchQuality, obs: &P0fTcp) -> Self {
         let dist = guess_distance(observed_ttl(&obs.ittl));
         Self {
             os: None,

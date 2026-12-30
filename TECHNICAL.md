@@ -1,0 +1,149 @@
+# Technical reference
+
+For each fingerprint: what it is based on, what is read, and what happens when the data is not valid.
+
+- [The rule for data that is not valid](#the-rule-for-data-that-is-not-valid)
+- [Summary](#summary)
+- [TCP](#tcp), [MTU and uptime](#mtu-and-uptime)
+- [HTTP/1](#http1), [HTTP/2](#http2), [Akamai HTTP/2](#akamai-http2)
+- [TLS (JA4)](#tls-ja4)
+- [Where the errors are seen](#where-the-errors-are-seen)
+- [Specifications](#specifications)
+
+## The rule for data that is not valid
+
+It is the same in every protocol:
+
+| The data | Result |
+|---|---|
+| has not fully arrived | `Ok(Parsed::Incomplete)`: read more and call again |
+| is of another protocol | `Err(NotHttp)`, `Err(NotClientHello)` |
+| is broken, and the fingerprint **needs** it | `Err`: a wrong fingerprint is worse than none |
+| is broken, and the fingerprint **does not need** it | `Ok`, with the broken part in `malformed` |
+
+`malformed` is a list of `Malformed { position, content }`: where it was, and its bytes as sent.
+
+A TCP header arrives whole, in one packet, so `Parsed` is not used there.
+
+## Summary
+
+| | Read from | What you get | The fingerprint | Field | Based on |
+|---|---|---|---|---|---|
+| **TCP** | SYN, SYN+ACK | `ObservableTcp` | `P0fTcp` | `p0f` | p0f v3 |
+| **HTTP** request | HTTP/1 and HTTP/2 | `ObservableHttpRequest` | `P0fHttpRequest` | `p0f` | p0f v3 |
+| **HTTP** response | HTTP/1 and HTTP/2 | `ObservableHttpResponse` | `P0fHttpResponse` | `p0f` | p0f v3 |
+| **TLS** | ClientHello | `ObservableTlsClient` | `Ja4` | `ja4`, `ja4_original`, `ja4_stable_v1` | FoxIO JA4 |
+| **Akamai** | HTTP/2 frames of the client | the fingerprint | `Akamai` | | Akamai, Black Hat EU 2017 |
+
+- `Observable...` is what an analyzer gives: the fingerprint, and what was read with it, such as the headers or the SNI.
+- The fingerprint has the name of its method, and so does its field. `to_string()` gives its text.
+- Only p0f has a database, so only `p0f` is compared with one.
+- Akamai is not part of the analyzers: you give it the bytes, for example in a proxy that terminates TLS.
+
+## TCP
+
+- **Fingerprint:** `version:ittl:olen:mss:wsize,scale:olayout:quirks:pclass`, as p0f
+- **Based on:** p0f v3. The [differences](huginn-net-tcp/README.md#differences-from-p0f) are on purpose
+- **RFCs:** 9293 (TCP), 791 (IPv4), 8200 (IPv6), 3168 (ECN), 7323 (timestamps)
+
+| What is wrong | Result |
+|---|---|
+| An option is cut off, or declares a wrong length | `malformed`, and the quirk `bad`. Position: its place in `olayout` |
+| Odd but valid, such as a sequence number of 0 | a p0f quirk, such as `seq-`. Not in `malformed` |
+| Flags that cannot be together: SYN+FIN, SYN+RST, FIN+RST; or none of SYN, ACK, FIN, RST | `Err(InvalidTcpFlags)` |
+| The TCP header is cut off, or a length is wrong | `Err(Parse)` |
+| An IP fragment | `Err(Parse)` |
+
+`bad` is in both places because it is part of the p0f signature: `malformed` says which option it was.
+
+### MTU and uptime
+
+- **MTU:** the MSS plus the IP and TCP headers without options (RFC 9293, 3.7.1). No result if there is no MSS, or it is 0.
+- **Uptime:** from two timestamps of the same connection (RFC 7323), with the limits of p0f. It is only real if the system starts its timestamps at 0: current ones start at a random number.
+- Neither gives errors of its own: if it cannot be calculated, there is no result.
+
+## HTTP/1
+
+- **Fingerprint:** `version:horder:habsent:expsw`, as p0f
+- **Based on:** p0f v3
+- **RFCs:** 9110 (HTTP), 9112 (HTTP/1.1), 6265 (cookies)
+
+| What is wrong | Result |
+|---|---|
+| A line is not a header: `Host : a`, or no colon | `malformed`, and not in the signature. Position: the one of the header that follows |
+| A control character in a value | the same |
+| A NUL, or a CR without its LF, in a header line | `Err(Parse)`: it is not safe to say where the line ends |
+| A value is not UTF-8 | valid (RFC 9110). Those bytes are replaced in the text |
+| The first line is broken | `Err(Parse)`, or `Err(NotHttp)` if it does not look like HTTP |
+| The headers are larger than 32 KB (analyzer) | `Err(Parse)` |
+
+## HTTP/2
+
+- **Fingerprint:** the one of HTTP/1, with version `2`. The p0f database has no signatures for it
+- **RFCs:** 9113 (HTTP/2), 7541 (HPACK), 9110 (HTTP)
+
+| What is wrong | Result |
+|---|---|
+| The size of a client's SETTINGS frame is not a multiple of 6 | `malformed`. Position: the number of the frame, from 0 |
+| The headers cannot be decoded (HPACK) | `Err(Parse)` |
+| No `:method` or `:path` in a request, or no `:status` in a response | `Err(Parse)` |
+| A frame is larger than 16 KB, or the decoded headers than 64 KB | `Err(Parse)` |
+| The headers are larger than 32 KB as sent (analyzer) | `Err(Parse)` |
+
+The SETTINGS of the server are not read, so `malformed` of an HTTP/2 response is always empty.
+
+## Akamai HTTP/2
+
+- **Fingerprint:** `SETTINGS|WINDOW_UPDATE|PRIORITY|pseudo-header order`, such as `1:65536;2:0|15663105|0|m,a,s,p`
+- **Based on:** the Akamai paper of Black Hat EU 2017
+- **RFCs:** 9113 (HTTP/2), 7541 (HPACK), 9218 (priorities)
+
+Every part is in the fingerprint, so there is no `malformed`: what is broken is an error.
+
+| What is wrong | Result |
+|---|---|
+| No SETTINGS before the first request | `Err(NoSettingsFrame)` |
+| A SETTINGS, WINDOW_UPDATE or PRIORITY frame of a wrong size, or any frame larger than 16 KB | `Err(MalformedFrame)` |
+| The headers cannot be decoded, or have no pseudo-header | `Err(MalformedPseudoHeaders)` |
+| The first request does not end in 64 KB (`Http2FingerprintExtractor`) | `Err(NoRequestHeaders)` |
+| No WINDOW_UPDATE, or no PRIORITY | valid: `00` and `0` |
+
+## TLS (JA4)
+
+- **Fingerprint:** JA4, in four forms: `ja4`, `ja4_r`, `ja4_o`, `ja4_ro`. With the feature `stable-v1`, also `ja4_s1` and `ja4_rs1`
+- **Based on:** FoxIO JA4. `ja4_s1` is our own: see [JA4S1.md](huginn-net-tls/JA4S1.md)
+- **RFCs:** 9846 (TLS 1.3), 5246 (TLS 1.2), 8701 (GREASE), 6066 (SNI), 7301 (ALPN), 8422 (point formats)
+
+| What is wrong | Result |
+|---|---|
+| The content of `server_name`, `supported_groups` or `ec_point_formats` | `malformed`. Position: its place in `extensions`. JA4 only uses their type |
+| The content of ALPN, `signature_algorithms` or `supported_versions` | `Err(Parse)`: JA4 uses it |
+| One of those three is repeated | `Err(Parse)`: it would give two different JA4 |
+| The list of extensions, or another part of the ClientHello | `Err(Parse)` |
+| A TLS record that is empty or too large, or another one in the middle | `Err(Parse)` |
+| The ClientHello is larger than 16 KB | `Err(Parse)` |
+| A name is not UTF-8 | valid. `sni` has those bytes escaped, as `\xff`; `alpn` has the bytes as sent |
+
+## Where the errors are seen
+
+| You use | An error is | `malformed` is |
+|---|---|---|
+| **A parser**, such as `parse_tls_client_hello` | the `Err` that it returns | in what it returns |
+| **An analyzer** (`HuginnNetTcp`, `HuginnNetHttp`, `HuginnNetTls`, `HuginnNet`) | counted in `stats()`, and logged with `debug` | in the result |
+
+- An error never stops an analyzer: it goes on with the next packet.
+- In `HuginnNet`, a protocol that fails does not stop the others.
+- For an analyzer, a connection of another protocol is not an error: it gives no result.
+
+## Specifications
+
+| | |
+|---|---|
+| p0f v3 | <https://lcamtuf.coredump.cx/p0f3/README> |
+| JA4 | <https://github.com/FoxIO-LLC/ja4> |
+| Akamai HTTP/2 | [Black Hat EU 2017](https://www.blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf) |
+| IP | [RFC 791](https://www.rfc-editor.org/rfc/rfc791), [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200) |
+| TCP | [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293), [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168), [RFC 7323](https://www.rfc-editor.org/rfc/rfc7323) |
+| HTTP | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112), [RFC 6265](https://www.rfc-editor.org/rfc/rfc6265) |
+| HTTP/2 | [RFC 9113](https://www.rfc-editor.org/rfc/rfc9113), [RFC 7541](https://www.rfc-editor.org/rfc/rfc7541), [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218) |
+| TLS | [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846), [RFC 5246](https://www.rfc-editor.org/rfc/rfc5246), [RFC 8701](https://www.rfc-editor.org/rfc/rfc8701), [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066), [RFC 7301](https://www.rfc-editor.org/rfc/rfc7301), [RFC 8422](https://www.rfc-editor.org/rfc/rfc8422) |

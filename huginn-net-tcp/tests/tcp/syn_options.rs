@@ -1,5 +1,5 @@
 use huginn_net_tcp::Malformed;
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::syn_options::parse_options_raw;
 use huginn_net_tcp::tcp::{IpVersion, PayloadSize, Quirk, QuirkSet, TcpOption};
 
@@ -27,14 +27,14 @@ struct ObsInput<'a> {
     pclass: PayloadSize,
 }
 
-fn build_obs(input: ObsInput<'_>) -> TcpObservation {
+fn build_obs(input: ObsInput<'_>) -> P0fTcp {
     let parsed = parse_options_raw(input.options);
     let ittl = huginn_net_tcp::ttl::calculate_ttl(input.raw_ttl);
     let tot_hdr = input
         .ip_hdr_len
         .saturating_add(20)
         .saturating_add(u16::try_from(input.options.len()).unwrap_or(0));
-    TcpObservation {
+    P0fTcp {
         version: input.version,
         ittl,
         olen: input.olen,
@@ -51,7 +51,7 @@ fn build_obs(input: ObsInput<'_>) -> TcpObservation {
     }
 }
 
-fn ipv4_obs(raw_ttl: u8, window: u16, options: &[u8]) -> TcpObservation {
+fn ipv4_obs(raw_ttl: u8, window: u16, options: &[u8]) -> P0fTcp {
     build_obs(ObsInput {
         version: IpVersion::V4,
         ip_hdr_len: 20,

@@ -2,7 +2,7 @@ use huginn_net_http::http::{
     NotCheckedReason, ObservedOs, ObservedOsInput, UNKNOWN_SOFTWARE, check_ua_os_agreement,
 };
 use huginn_net_http::matcher_api::{HttpMatcher, HttpRequestMatch, HttpResponseMatch, UaOsMatch};
-use huginn_net_http::observable::{HttpRequestObservation, HttpResponseObservation};
+use huginn_net_http::observable::{P0fHttpRequest, P0fHttpResponse};
 use huginn_net_http::output::{Browser, MatchRank, OsKind};
 
 struct StubMatcher {
@@ -11,11 +11,11 @@ struct StubMatcher {
 }
 
 impl HttpMatcher for StubMatcher {
-    fn match_http_request(&self, _: &HttpRequestObservation) -> Option<HttpRequestMatch> {
+    fn match_http_request(&self, _: &P0fHttpRequest) -> Option<HttpRequestMatch> {
         self.request.clone()
     }
 
-    fn match_http_response(&self, _: &HttpResponseObservation) -> Option<HttpResponseMatch> {
+    fn match_http_response(&self, _: &P0fHttpResponse) -> Option<HttpResponseMatch> {
         None
     }
 

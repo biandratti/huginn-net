@@ -10,7 +10,7 @@ use crate::process::ConnectionTracker;
 use crate::process::flow_state::{Event, Segment};
 use crate::tcp;
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
-use crate::tcp::observable::{ObservableTcp, TcpObservation};
+use crate::tcp::observable::{ObservableTcp, P0fTcp};
 use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl, parse_options_raw};
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
 use crate::tcp::{PayloadSize, TcpOptions};
@@ -234,7 +234,7 @@ fn tcp_observation(
         .header_bytes
         .saturating_add(u16::from(tcp.get_data_offset()).saturating_mul(4));
 
-    let matching = TcpObservation {
+    let p0f = P0fTcp {
         version: ip.version,
         ittl: ip.ittl,
         olen: ip.olen,
@@ -253,7 +253,7 @@ fn tcp_observation(
         peer_mss,
         tos: ip.tos,
     };
-    ObservableTcp { matching, malformed: options.malformed }
+    ObservableTcp { p0f, malformed: options.malformed }
 }
 
 /// The quirks of the TCP header and its options, in a SYN or SYN+ACK.

@@ -476,7 +476,7 @@ fn responses(data: &[u8], size: usize) -> Vec<(Option<u16>, String)> {
         read.extend(
             package
                 .http_response
-                .map(|response| (response.status_code, response.matching.to_string())),
+                .map(|response| (response.status_code, response.p0f.to_string())),
         );
         seq = seq.wrapping_add(u32::try_from(segment.len()).unwrap_or_else(|e| panic!("{e}")));
     }

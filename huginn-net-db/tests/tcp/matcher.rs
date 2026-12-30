@@ -3,7 +3,7 @@ use huginn_net_db::tcp::{
     IpVersion, PayloadSize, Quirk, QuirkSet, Signature, TcpOption, Ttl, WindowSize,
 };
 use huginn_net_db::{TcpDatabase, Type};
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::FuzzyReason;
 
 /// Resolves the window a signature declares into a concrete value a packet
@@ -19,8 +19,8 @@ fn raw_window(sig: &Signature) -> u16 {
     }
 }
 
-fn observation_from_signature(sig: &Signature) -> TcpObservation {
-    TcpObservation {
+fn observation_from_signature(sig: &Signature) -> P0fTcp {
+    P0fTcp {
         version: sig.version,
         ittl: sig.ittl.clone(),
         olen: sig.olen,
@@ -69,7 +69,7 @@ fn matching_linux_by_tcp_request() {
     };
 
     //sig: 4:58+6:0:1452:mss*44,7:mss,sok,ts,nop,ws:df,id+:0
-    let linux_signature = TcpObservation {
+    let linux_signature = P0fTcp {
         version: IpVersion::V4,
         ittl: Ttl::Distance(58, 6),
         olen: 0,
@@ -106,7 +106,7 @@ fn matching_android_by_tcp_request() {
     };
 
     //sig: "4:64+0:0:1460:65535,8:mss,sok,ts,nop,ws:df,id+:0"
-    let android_signature = TcpObservation {
+    let android_signature = P0fTcp {
         version: IpVersion::V4,
         ittl: Ttl::Value(64),
         olen: 0,
@@ -123,7 +123,7 @@ fn matching_android_by_tcp_request() {
     };
 
     //sig: "4:57+7:0:1460:65535,8:mss,sok,ts,nop,ws:df,id+:0"
-    let android_signature_with_distance = TcpObservation {
+    let android_signature_with_distance = P0fTcp {
         version: IpVersion::V4,
         ittl: Ttl::Distance(57, 7),
         olen: 0,
@@ -186,7 +186,7 @@ fn packet_without_window_scale_matches_its_own_signature() {
         Ok(db) => db,
         Err(e) => panic!("Failed to load default database: {e}"),
     };
-    let flavor = |raw: &str, change: fn(&mut TcpObservation)| {
+    let flavor = |raw: &str, change: fn(&mut P0fTcp)| {
         let sig: Signature = match raw.parse() {
             Ok(sig) => sig,
             Err(e) => panic!("Failed to parse signature {raw}: {e}"),

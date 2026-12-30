@@ -15,7 +15,7 @@ fn matched_label(request: &str) -> Option<(String, Option<String>)> {
         other => panic!("request must parse, got {other:?}"),
     };
     db.http_request
-        .find_best_match(&observed.matching)
+        .find_best_match(&observed.p0f)
         .map(|found| (found.label.name.clone(), found.label.flavor.clone()))
 }
 

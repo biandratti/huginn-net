@@ -1,13 +1,13 @@
 use huginn_net_db::database::{FingerprintCollection, Label, TcpIndexKey, Type};
 use huginn_net_db::db_matching_trait::{FingerprintDb, MatchRank};
 use huginn_net_db::tcp::{IpVersion, PayloadSize, Quirk, QuirkSet, Signature, Ttl, WindowSize};
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::FuzzyReason;
 
-type TcpCollection = FingerprintCollection<TcpObservation, Signature, TcpIndexKey>;
+type TcpCollection = FingerprintCollection<P0fTcp, Signature, TcpIndexKey>;
 
-fn observation() -> TcpObservation {
-    TcpObservation {
+fn observation() -> P0fTcp {
+    P0fTcp {
         version: IpVersion::V4,
         ittl: Ttl::Value(64),
         olen: 0,

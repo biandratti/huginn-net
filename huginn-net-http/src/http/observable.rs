@@ -11,12 +11,12 @@ use std::fmt::Formatter;
 /// must treat this value as "nothing to compare", not as a literal claim.
 pub const UNKNOWN_SOFTWARE: &str = "???";
 
-/// Observed HTTP request characteristics extracted from network traffic.
+/// The p0f fingerprint of a request. `to_string()` gives its text.
 ///
 /// `huginn-net-http` defines this type so the crate stays independent of any
 /// signature database. `huginn-net-db` re-exports it from here for matching.
 #[derive(Clone, Debug, PartialEq)]
-pub struct HttpRequestObservation {
+pub struct P0fHttpRequest {
     /// HTTP version
     pub version: Version,
     /// ordered list of headers that should appear in matching traffic (p0f style).
@@ -27,9 +27,9 @@ pub struct HttpRequestObservation {
     pub expsw: String,
 }
 
-/// Observed HTTP response characteristics extracted from network traffic.
+/// The p0f fingerprint of a response. `to_string()` gives its text.
 #[derive(Clone, Debug, PartialEq)]
-pub struct HttpResponseObservation {
+pub struct P0fHttpResponse {
     /// HTTP version
     pub version: Version,
     /// ordered list of headers that should appear in matching traffic (p0f style).
@@ -40,12 +40,12 @@ pub struct HttpResponseObservation {
     pub expsw: String,
 }
 
-/// Public-facing HTTP request observation: includes the matching payload plus
-/// raw signal fields useful to consumers (lang, UA, headers, cookies, …).
+/// A request, the same for HTTP/1 and HTTP/2: what [`Http1Request`](crate::http1_parser::Http1Request)
+/// or [`Http2Request`](crate::http2_parser::Http2Request) read, with its p0f fingerprint.
 #[derive(Debug, Clone)]
 pub struct ObservableHttpRequest {
-    /// The part that is matched with the signatures.
-    pub matching: HttpRequestObservation,
+    /// The p0f fingerprint, which is compared with the signatures.
+    pub p0f: P0fHttpRequest,
     /// The preferred language of `Accept-Language`.
     pub lang: Option<String>,
     /// Value of the `User-Agent` header.
@@ -73,11 +73,13 @@ pub struct ObservableHttpRequest {
     pub authority: Option<String>,
 }
 
-/// What is observed of a response.
+/// A response, the same for HTTP/1 and HTTP/2: what
+/// [`Http1Response`](crate::http1_parser::Http1Response) or
+/// [`Http2Response`](crate::http2_parser::Http2Response) read, with its p0f fingerprint.
 #[derive(Debug, Clone)]
 pub struct ObservableHttpResponse {
-    /// The part that is matched with the signatures.
-    pub matching: HttpResponseObservation,
+    /// The p0f fingerprint, which is compared with the signatures.
+    pub p0f: P0fHttpResponse,
     /// Every header of the response in wire order.
     pub headers: Vec<HttpHeader>,
     /// The lines of HTTP/1 that are not valid headers (RFC 9112, 5), such as `Host : a`, without
@@ -126,7 +128,7 @@ pub trait HttpDisplayFormat {
     }
 }
 
-impl HttpDisplayFormat for HttpRequestObservation {
+impl HttpDisplayFormat for P0fHttpRequest {
     fn get_version(&self) -> Version {
         self.version
     }
@@ -141,7 +143,7 @@ impl HttpDisplayFormat for HttpRequestObservation {
     }
 }
 
-impl HttpDisplayFormat for HttpResponseObservation {
+impl HttpDisplayFormat for P0fHttpResponse {
     fn get_version(&self) -> Version {
         self.version
     }
@@ -156,13 +158,13 @@ impl HttpDisplayFormat for HttpResponseObservation {
     }
 }
 
-impl fmt::Display for HttpRequestObservation {
+impl fmt::Display for P0fHttpRequest {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.format_http_display(f)
     }
 }
 
-impl fmt::Display for HttpResponseObservation {
+impl fmt::Display for P0fHttpResponse {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.format_http_display(f)
     }
@@ -170,31 +172,31 @@ impl fmt::Display for HttpResponseObservation {
 
 impl HttpDisplayFormat for ObservableHttpRequest {
     fn get_version(&self) -> Version {
-        self.matching.version
+        self.p0f.version
     }
     fn get_horder(&self) -> &[Header] {
-        &self.matching.horder
+        &self.p0f.horder
     }
     fn get_habsent(&self) -> &[Header] {
-        &self.matching.habsent
+        &self.p0f.habsent
     }
     fn get_expsw(&self) -> &str {
-        &self.matching.expsw
+        &self.p0f.expsw
     }
 }
 
 impl HttpDisplayFormat for ObservableHttpResponse {
     fn get_version(&self) -> Version {
-        self.matching.version
+        self.p0f.version
     }
     fn get_horder(&self) -> &[Header] {
-        &self.matching.horder
+        &self.p0f.horder
     }
     fn get_habsent(&self) -> &[Header] {
-        &self.matching.habsent
+        &self.p0f.habsent
     }
     fn get_expsw(&self) -> &str {
-        &self.matching.expsw
+        &self.p0f.expsw
     }
 }
 

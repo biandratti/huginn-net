@@ -94,7 +94,7 @@ pub fn convert_http2_request_to_observable(
     }
 
     ObservableHttpRequest {
-        matching: crate::observable::HttpRequestObservation {
+        p0f: crate::observable::P0fHttpRequest {
             version: req.version,
             horder: http_common::signature_headers(&req.headers, true, str::eq_ignore_ascii_case),
             habsent,
@@ -117,7 +117,7 @@ pub fn convert_http2_response_to_observable(
     res: http2_parser::Http2Response,
 ) -> ObservableHttpResponse {
     ObservableHttpResponse {
-        matching: crate::observable::HttpResponseObservation {
+        p0f: crate::observable::P0fHttpResponse {
             version: res.version,
             horder: http_common::signature_headers(&res.headers, false, str::eq_ignore_ascii_case),
             habsent: http_common::absent_headers(&res.headers, false),

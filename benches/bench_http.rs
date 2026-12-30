@@ -410,7 +410,7 @@ fn bench_http_browser_detection(c: &mut Criterion) {
                 if request.browser_matched.browser.is_some() {
                     browser_detections = browser_detections.saturating_add(1);
                 }
-                match request.sig.matching.version {
+                match request.sig.p0f.version {
                     huginn_net_http::http::Version::V10 | huginn_net_http::http::Version::V11 => {
                         http1_requests = http1_requests.saturating_add(1);
                     }
@@ -694,7 +694,7 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
     for packet in &packets {
         if let Some(result) = process_http_packet(packet, &mut http_flows, &http_processors, None) {
             for request in result.http_requests {
-                match request.sig.matching.version {
+                match request.sig.p0f.version {
                     huginn_net_http::http::Version::V10 | huginn_net_http::http::Version::V11 => {
                         http1_requests = http1_requests.saturating_add(1);
                     }
@@ -722,10 +722,10 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     // Access protocol version information
                     for request in &result.http_requests {
-                        let _ = request.sig.matching.version;
+                        let _ = request.sig.p0f.version;
                     }
                     if let Some(response) = &result.http_response {
-                        let _ = response.sig.matching.version;
+                        let _ = response.sig.p0f.version;
                     }
                 }
             }
@@ -783,10 +783,10 @@ fn bench_http_protocol_analysis(c: &mut Criterion) {
             for packet in packets.iter() {
                 if let Some(result) = process_http_packet(packet, &mut flows, &processors, None) {
                     for request in &result.http_requests {
-                        let _ = request.sig.matching.version;
+                        let _ = request.sig.p0f.version;
                     }
                     if let Some(response) = &result.http_response {
-                        let _ = response.sig.matching.version;
+                        let _ = response.sig.p0f.version;
                     }
                 }
             }

@@ -203,8 +203,8 @@ fn test_ipv6_syn_has_no_ip_options() {
         _ => None,
     }
     .unwrap_or_else(|| panic!("no SYN fingerprint"));
-    assert_eq!(syn.sig.matching.olen, 0);
-    assert_eq!(syn.sig.matching.mss, Some(1440));
+    assert_eq!(syn.sig.p0f.olen, 0);
+    assert_eq!(syn.sig.p0f.mss, Some(1440));
 }
 
 /// `olen` is the length of the IPv6 extension headers, as p0f defines it.
@@ -221,8 +221,8 @@ fn test_ipv6_syn_behind_an_extension_header() {
         _ => None,
     }
     .unwrap_or_else(|| panic!("no SYN fingerprint"));
-    assert_eq!(syn.sig.matching.olen, 8);
-    assert_eq!(syn.sig.matching.mss, Some(1440));
+    assert_eq!(syn.sig.p0f.olen, 8);
+    assert_eq!(syn.sig.p0f.mss, Some(1440));
 }
 
 /// As in IPv4: a fragment is an error. So are extension headers that `olen` cannot count.
@@ -294,7 +294,7 @@ fn syn_quirks(ip: &[u8]) -> QuirkSet {
     let tcp = [0, 80, 0, 80, 0, 0, 0, 1, 0, 0, 0, 0, 0x50, 2, 1, 0, 0, 0, 0, 0];
     let frame = Frame::new(LinkType::RawIp, [ip, &tcp].concat());
     match TcpPacketProcessor::new(1, None, None).process(&frame) {
-        Ok(Outcome::Result(TcpAnalysisResult { syn: Some(syn), .. })) => syn.sig.matching.quirks,
+        Ok(Outcome::Result(TcpAnalysisResult { syn: Some(syn), .. })) => syn.sig.p0f.quirks,
         _ => panic!("no SYN"),
     }
 }
