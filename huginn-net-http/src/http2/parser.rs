@@ -5,6 +5,7 @@ use crate::http;
 use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
+use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 use loona_hpack::Decoder;
 
@@ -146,9 +147,11 @@ pub struct Http2Request {
     pub stream_id: u32,
     /// Types of the frames it was read from.
     pub frame_sequence: Vec<Http2FrameType>,
-    /// The parameters of its SETTINGS frames. `Err` has the payload of the first one that is not a
-    /// whole number of parameters.
-    pub settings: Result<Http2Settings, Vec<u8>>,
+    /// The parameters of its SETTINGS frames.
+    pub settings: Http2Settings,
+    /// The payloads of the SETTINGS frames that are not a whole number of parameters, with their
+    /// position in `frame_sequence`.
+    pub malformed: Vec<Malformed>,
 }
 
 /// A response.
@@ -235,10 +238,10 @@ impl Http2Parser {
             return Err(Http2ParseError::InvalidPreface);
         }
         let (frames, consumed) = self.parse_frames(data);
-        let Some(message) = self.first_message(&frames)? else {
+        let Some((message, frames)) = self.first_message(&frames)? else {
             return self.incomplete(data, consumed);
         };
-        Self::request(message, &frames).map(Parsed::Complete)
+        Self::request(message, frames).map(Parsed::Complete)
     }
 
     /// The request of a message that came in `frames`.
@@ -268,6 +271,7 @@ impl Http2Parser {
             .find(|h| is(h, "referer"))
             .and_then(|h| h.value.clone());
 
+        let (settings, malformed) = Self::extract_settings(frames);
         Ok(Http2Request {
             method,
             path,
@@ -279,14 +283,15 @@ impl Http2Parser {
             referer,
             stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
-            settings: Self::extract_settings(frames),
+            settings,
+            malformed,
         })
     }
 
     /// The final response at the start of `data`, after the interim ones (1xx).
     pub fn parse_response(&self, data: &[u8]) -> Result<Parsed<Http2Response>, Http2ParseError> {
         let (frames, consumed) = self.parse_frames(data);
-        let Some(message) = self.first_message(&frames)? else {
+        let Some((message, frames)) = self.first_message(&frames)? else {
             return self.incomplete(data, consumed);
         };
 
@@ -375,12 +380,12 @@ impl Http2Parser {
         Ok(())
     }
 
-    /// The first message, on any stream, that is not an interim response. What comes after it, such as
-    /// its trailers, is not read. `None` if its header block has not ended.
-    fn first_message(
+    /// The first message, on any stream, that is not an interim response, and the frames up to its end.
+    /// What comes after it, such as its trailers, is not read. `None` if its header block has not ended.
+    fn first_message<'f>(
         &self,
-        frames: &[Http2Frame],
-    ) -> Result<Option<Http2Message>, Http2ParseError> {
+        frames: &'f [Http2Frame],
+    ) -> Result<Option<(Http2Message, &'f [Http2Frame])>, Http2ParseError> {
         let mut decoder = Decoder::new();
         for block in header_blocks(frames) {
             let block = block.map_err(|_| Http2ParseError::HpackDecodingFailed)?;
@@ -391,7 +396,8 @@ impl Http2Parser {
             }
             let message = Http2Message::new(block.stream_id, fields);
             if !message.status.is_some_and(is_interim) {
-                return Ok(Some(message));
+                let end = frames.len().saturating_sub(block.frames_left);
+                return Ok(Some((message, frames.split_at(end).0)));
             }
         }
         Ok(None)
@@ -428,12 +434,16 @@ impl Http2Parser {
         Ok(headers)
     }
 
-    fn extract_settings(frames: &[Http2Frame]) -> Result<Http2Settings, Vec<u8>> {
+    fn extract_settings(frames: &[Http2Frame]) -> (Http2Settings, Vec<Malformed>) {
         let mut settings = Http2Settings::default();
+        let mut malformed = Vec::new();
 
-        for frame in frames {
+        for (position, frame) in frames.iter().enumerate() {
             if frame.frame_type == Http2FrameType::Settings {
-                let pairs = settings_pairs(&frame.payload).ok_or_else(|| frame.payload.clone())?;
+                let Some(pairs) = settings_pairs(&frame.payload) else {
+                    malformed.push(Malformed { position, content: frame.payload.clone() });
+                    continue;
+                };
                 for (id, value) in pairs {
                     match id {
                         1 => settings.header_table_size = Some(value),
@@ -448,7 +458,7 @@ impl Http2Parser {
             }
         }
 
-        Ok(settings)
+        (settings, malformed)
     }
 }
 

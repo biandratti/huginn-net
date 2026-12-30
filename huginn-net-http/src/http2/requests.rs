@@ -1,7 +1,8 @@
 //! Every request of a connection.
 
-use super::frames::{Http2Frame, Http2FrameType, header_blocks};
+use super::frames::{Http2Frame, Http2FrameType, header_blocks, settings_pairs};
 use super::parser::{Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, Http2Request};
+use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 use loona_hpack::Decoder;
 
@@ -18,22 +19,33 @@ pub(crate) struct Http2Requests {
     open: Vec<Http2Frame>,
     /// Stream of the last request. A new one has a higher number (RFC 9113, 5.1.1).
     last_stream: u32,
+    /// Frames read.
+    frames: usize,
+    /// The broken SETTINGS since the last request.
+    malformed: Vec<Malformed>,
 }
 
 impl Http2Requests {
     pub(crate) fn new() -> Self {
         let mut decoder = Decoder::new();
         decoder.set_max_allowed_table_size(MAX_HPACK_TABLE_BYTES);
-        Self { decoder, open: Vec::new(), last_stream: 0 }
+        Self { decoder, open: Vec::new(), last_stream: 0, frames: 0, malformed: Vec::new() }
     }
 
-    /// Bytes held of a header block that has not ended.
+    /// Bytes held for the next request.
     pub(crate) fn held(&self) -> usize {
-        self.open.iter().map(Http2Frame::total_size).sum()
+        let malformed = |malformed: &Malformed| {
+            malformed
+                .content
+                .len()
+                .saturating_add(size_of::<Malformed>())
+        };
+        let open = self.open.iter().map(Http2Frame::total_size);
+        open.chain(self.malformed.iter().map(malformed)).sum()
     }
 
     /// Reads the frame at the start of `data`. Returns its size, and the request if it ends one. Only
-    /// the header of a frame without headers is needed.
+    /// SETTINGS and the frames with headers are needed whole.
     pub(crate) fn read(
         &mut self,
         parser: &Http2Parser,
@@ -48,13 +60,24 @@ impl Http2Requests {
         }
         let starts_block = header.stream_id > 0
             && matches!(header.frame_type, Http2FrameType::Headers | Http2FrameType::PushPromise);
-        if self.open.is_empty() && !starts_block {
+        let is_settings = header.frame_type == Http2FrameType::Settings;
+        if self.open.is_empty() && !starts_block && !is_settings {
+            self.frames = self.frames.saturating_add(1);
             return Ok(Parsed::Complete((header.total_size(), None)));
         }
         let Some((frame, _)) = header.with_payload(data) else {
             return Ok(Parsed::Incomplete);
         };
         let size = frame.total_size();
+        let position = self.frames;
+        self.frames = self.frames.saturating_add(1);
+        if self.open.is_empty() && is_settings {
+            if settings_pairs(&frame.payload).is_none() {
+                self.malformed
+                    .push(Malformed { position, content: frame.payload });
+            }
+            return Ok(Parsed::Complete((size, None)));
+        }
         self.open.push(frame);
         // `None` while the block waits for END_HEADERS.
         let Some(block) = header_blocks(&self.open).next() else {
@@ -69,7 +92,8 @@ impl Http2Requests {
         }
         self.last_stream = block.stream_id;
         let message = Http2Message::new(block.stream_id, fields);
-        Http2Parser::request(message, &frames)
-            .map(|request| Parsed::Complete((size, Some(request))))
+        let request = Http2Parser::request(message, &frames)?;
+        let malformed = std::mem::take(&mut self.malformed);
+        Ok(Parsed::Complete((size, Some(Http2Request { malformed, ..request }))))
     }
 }

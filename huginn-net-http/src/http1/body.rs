@@ -23,9 +23,10 @@ impl Body {
     /// # Errors
     /// If its size is unknown. A server must answer 400 too.
     pub(crate) fn of(request: &ObservableHttpRequest) -> Result<Self, String> {
-        if let Some(malformed) = request.malformed_lines.first() {
+        if let Some(malformed) = request.malformed.first() {
             // It may be the header with the size.
-            return Err(format!("malformed header before a body: {}", malformed.line));
+            let line = String::from_utf8_lossy(&malformed.content);
+            return Err(format!("malformed header before a body: {line}"));
         }
         let values = |name: &'static str| {
             request

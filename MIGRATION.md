@@ -170,26 +170,28 @@ Only if you call these directly:
 | `huginn_net_tcp`: `process_ipv4_packet`, `process_ipv6_packet`, `tcp_process::process_tcp_ipv4`, `process_tcp_ipv6`; `huginn_net`: `process::process_ipv4`, `process_ipv6` | one more argument after the packet, the `SystemTime` when it was captured |
 | `TcpTimestamp::now(ts_val)`, `TcpTimestamp::new(ts_val, recv_time_ms)` | `TcpTimestamp { ts_val, received }`, with the `SystemTime` when the packet was captured |
 | `UptimeTracker`, `Connection`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved`; `process::flow_state` | removed: `process_ipv4_packet` and `process_ipv6_packet` give the uptime, and `ConnectionTracker` keeps what it needs |
-| `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f; `malformed` is still `true`. Also `true` if an option declares a wrong length |
+| `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f |
+| `ParsedTcpOptions::malformed: bool` | `Vec<Malformed>`, the options that are not valid: use `!malformed.is_empty()`. An option that declares a wrong length is there too |
 | `Ttl::Value(ttl)` and `Ttl::Bad(0)` in `ittl` of an observed packet | match `Ttl::Guess(ttl)` when there is no distance (`65+?`), and `Ttl::Distance(ttl, hops)` up to 35 hops, not 30. `ttl::observed_ttl(&ittl)` gives the TTL of any of them |
 | a TCP signature as text with `*` when the packet has no MSS or window scale option, such as `mss*44,*` | `0`, as in p0f: `mss*44,0`. `mss` and `wscale` of `TcpObservation` are still `None` |
+| `ParsedTcpOptions` | `TcpOptions` |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
 | struct literals of `TcpObservation` | add `timestamp`, the sender's timestamp of the packet |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |
+| `huginn_net_tls::Signature` | `ClientHello`, with the same JA4 methods |
+| `TlsClientHelloReader::get_signature()`, `signature_parsed()` | `client_hello()`, `is_complete()` |
+| `extract_tls_signature_from_client_hello(contents)` | `parse_tls_client_hello_contents(contents)` |
 | `huginn_net_tls::Signature.alpn: Option<String>` | `Option<Vec<u8>>`, the bytes as sent. `ObservableTlsClient.alpn` is still a `String` |
 | `huginn_net_tls::first_last_alpn(alpn)` | removed: they are the last two characters of `signature.generate_ja4().ja4_a` |
 | `process_tls_ipv4`, `process_tls_ipv6`, `process_tls_tcp` returning `Ok` without a `tls_client` when the ClientHello or the TCP header is broken, or the ClientHello does not end in the packet | they return `Err`. `Ok` without a `tls_client` only if the packet has no ClientHello |
 | `process_http_ipv4`, `process_http_ipv6` returning `Ok` without results when the TCP header is cut off | they return `Err` |
 | `huginn_net_tcp::tcp::WindowSize::Mss(u8)`, `Mtu(u8)` | `Mss(u16)`, `Mtu(u16)` |
-| `elliptic_curves: Vec<u16>` in `ObservableTlsClient` and `Signature`, `elliptic_curve_point_formats: Vec<u8>` in `Signature` | `Result<Vec<_>, Vec<u8>>`: `Err` has the content of an extension that cannot be read |
-| `sni: Option<String>` in `ObservableTlsClient` and `Signature` | `Result<Option<String>, Vec<u8>>`: `Err` has the content of an extension that cannot be read. In the JSON output it is `sni_unreadable`, instead of `sni` |
 | `http_request: Option<_>` in `HttpAnalysisResult`, `FingerprintResult` and `ObservableHttpPackage` (also in JSON) | `http_requests: Vec<_>`: `for request in result.http_requests`. At most one, unless you turn on `with_all_requests()` |
-| `Http2Request::settings: Http2Settings` | `Result<Http2Settings, Vec<u8>>`: `Err` has the payload of a SETTINGS frame that cannot be read |
 | `packet_parser::IpPacket::None` for an IP packet whose header is cut off | `IpPacket::CutOff` |
 | `Http1Request::content_length`, `Http1Response::content_length`: `Option<usize>` | `Option<String>`, as sent |
-| `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning a signature when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read, or one of those extensions is repeated | they return `Err`: the JA4 would be wrong |
+| `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning `Ok` when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read, or one of those extensions is repeated | they return `Err`: the JA4 would be wrong |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |
 | `huginn_net_http`: `process_ipv4_packet`, `process_ipv6_packet`, `process_http_ipv4`, `process_http_ipv6` with `TtlCache<FlowKey, TcpFlow>`; types `FlowKey`, `TcpFlow` | `HttpFlows::new(max_connections)`; the types are removed |
 | `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | `&mut huginn_net_http::HttpFlows` instead of `TtlCache<FlowKey, TcpFlow>`, and one more argument after the HTTP processors: `&mut huginn_net_tls::TlsFlows` |
@@ -220,8 +222,8 @@ Only if you call these directly:
 | `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |
 | `Http1ParseError::InvalidMethod` | removed: any RFC 9110 token is a method; an invalid one is `InvalidRequestLine` |
-| `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed_lines.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |
-| struct literals of `Http1Request`, `Http1Response`, `ObservableHttpRequest`, `ObservableHttpResponse` | add the `malformed_lines` field (`Vec::new()` when there are none) |
+| `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |
+| struct literals of `ObservableTcp`, `Http1Request`, `Http1Response`, `Http2Request`, `ObservableHttpRequest`, `ObservableHttpResponse`, `ObservableTlsClient` and `Signature` (TLS) | add the `malformed` field: `Vec::new()` when all is valid |
 | struct literals of `ObservableHttpRequest` | add the `authority` field too: the value of `:authority` in HTTP/2, `None` in HTTP/1 |
 | `http::request_optional_headers()` and the other five header-list functions | constants: `http::REQUEST_OPTIONAL_HEADERS`, `RESPONSE_OPTIONAL_HEADERS`, `REQUEST_SKIP_VALUE_HEADERS`, `RESPONSE_SKIP_VALUE_HEADERS`, `REQUEST_COMMON_HEADERS`, `RESPONSE_COMMON_HEADERS` (also in `huginn_net_db::http`) |
 | `http::Version::parse(s)`, `s.parse::<Version>()`, `version.as_str()` | removed, nothing used them; match on the `Version` variants (`Display` still prints p0f's `0`/`1`/`2`/`3`/`*`) |

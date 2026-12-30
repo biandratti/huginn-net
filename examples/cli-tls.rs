@@ -167,8 +167,8 @@ fn main() {
 fn print_tls(output: &TlsClientOutput) {
     let from = support::endpoint(&output.source.ip, output.source.port);
     let to = match &output.sig.sni {
-        Ok(Some(name)) => name.clone(),
-        Ok(None) | Err(_) => support::endpoint(&output.destination.ip, output.destination.port),
+        Some(name) => name.clone(),
+        None => support::endpoint(&output.destination.ip, output.destination.port),
     };
     support::Event::new(support::Kind::Tls)
         .flow(&from, &to)

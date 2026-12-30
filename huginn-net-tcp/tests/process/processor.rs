@@ -3,7 +3,7 @@ use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::tcp::{Quirk, QuirkSet};
 use huginn_net_tcp::{
-    FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
+    FilterConfig, HuginnNetTcp, Malformed, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
 };
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
@@ -142,7 +142,7 @@ fn test_sequential_analyzer_sends_no_empty_results() {
     assert!(results.iter().all(has_fingerprint), "empty result sent");
 }
 
-/// A malformed option gives the quirk `bad`, as in p0f.
+/// A malformed option gives the quirk `bad`, as in p0f, and is kept as sent.
 #[test]
 fn test_malformed_tcp_option_is_a_quirk() {
     // IPv4 and TCP headers, and 4 bytes of options: an MSS of 1460.
@@ -157,14 +157,17 @@ fn test_malformed_tcp_option_is_a_quirk() {
     let mut malformed = syn.clone();
     malformed[41] = 5; // the MSS option is always 4 bytes long
 
-    for (packet, expected) in [(syn, false), (malformed, true)] {
+    let broken = Malformed { position: 0, content: vec![2, 5, 0x05, 0xb4] };
+    for (packet, expected) in [(syn, vec![]), (malformed, vec![broken])] {
         let mut processor = TcpPacketProcessor::new(100, None, None);
-        let signature = match processor.process(&Frame::new(LinkType::RawIp, packet)) {
-            Ok(Outcome::Result(result)) => result.syn.map(|syn| syn.sig.to_string()),
+        let sig = match processor.process(&Frame::new(LinkType::RawIp, packet)) {
+            Ok(Outcome::Result(result)) => result.syn.map(|syn| syn.sig),
             _ => None,
         }
         .unwrap_or_else(|| panic!("no SYN fingerprint"));
-        assert_eq!(signature.contains("bad"), expected, "{signature}");
+        let signature = sig.to_string();
+        assert_eq!(signature.contains("bad"), !expected.is_empty(), "{signature}");
+        assert_eq!(sig.malformed, expected);
         assert!(signature.contains(":1460:"), "{signature}");
     }
 }

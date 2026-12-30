@@ -139,8 +139,8 @@ fn test_malformed_header_line_reaches_the_observation() {
     };
     // The signature only has the valid header; the line httparse skipped is still visible.
     assert_eq!(request.matching.horder.len(), 1);
-    assert_eq!(request.malformed_lines.len(), 1);
-    assert_eq!(request.malformed_lines[0].line, "Host : example.com");
+    assert_eq!(request.malformed.len(), 1);
+    assert_eq!(request.malformed[0].content, b"Host : example.com");
 }
 
 #[test]

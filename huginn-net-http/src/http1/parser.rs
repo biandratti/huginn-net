@@ -1,8 +1,8 @@
 use crate::http;
 use crate::http::common::{
-    HeaderSource, HttpCookie, HttpHeader, MalformedHeaderLine, header_value, is_interim,
-    parse_cookie_values,
+    HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
+use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 
 /// Options of the HTTP/1 parser.
@@ -12,7 +12,7 @@ use crate::shared::parsed::Parsed;
 pub struct Http1Config {
     /// Fill `Http1Request::cookies`. Default true.
     pub parse_cookies: bool,
-    /// An invalid header line is an error. Default false: it goes to `malformed_lines`.
+    /// An invalid header line is an error. Default false: it goes to `malformed`.
     pub strict_parsing: bool,
 }
 
@@ -33,8 +33,9 @@ pub struct Http1Request {
     pub version: http::Version,
     /// The valid headers in wire order.
     pub headers: Vec<HttpHeader>,
-    /// The lines that are not valid headers.
-    pub malformed_lines: Vec<MalformedHeaderLine>,
+    /// The lines that are not valid headers (RFC 9112, 5), such as `Host : a`, without
+    /// their line ending. The position is the one of the header that follows in `headers`.
+    pub malformed: Vec<Malformed>,
     /// The cookies of every `Cookie` header.
     pub cookies: Vec<HttpCookie>,
     /// The last `Referer` header.
@@ -66,8 +67,9 @@ pub struct Http1Response {
     pub reason_phrase: String,
     /// The valid headers in wire order.
     pub headers: Vec<HttpHeader>,
-    /// The lines that are not valid headers.
-    pub malformed_lines: Vec<MalformedHeaderLine>,
+    /// The lines that are not valid headers (RFC 9112, 5), such as `Host : a`, without
+    /// their line ending. The position is the one of the header that follows in `headers`.
+    pub malformed: Vec<Malformed>,
     /// `Content-Length` as sent, also if it is not a number.
     pub content_length: Option<String>,
     /// The first `Transfer-Encoding` header, as sent.
@@ -166,7 +168,7 @@ impl Http1Parser {
             return Err(wire_error(httparse::Error::Token, data, true));
         };
         let request_line = first_line(line)?;
-        let (headers, malformed_lines) = self.read_headers(lines, request.headers)?;
+        let (headers, malformed) = self.read_headers(lines, request.headers)?;
 
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
         let cookies = if self.config.parse_cookies {
@@ -197,7 +199,7 @@ impl Http1Parser {
             accept_language: header_value(&headers, "accept-language"),
             raw_request_line: request_line.to_string(),
             headers,
-            malformed_lines,
+            malformed,
             cookies,
             referer,
         };
@@ -239,7 +241,7 @@ impl Http1Parser {
         // No reason phrase on the wire is an empty one.
         let reason_phrase = response.reason.unwrap_or_default().to_string();
 
-        let (headers, malformed_lines) = self.read_headers(lines, response.headers)?;
+        let (headers, malformed) = self.read_headers(lines, response.headers)?;
 
         Ok(Http1Response {
             version: version(minor, status_line)?,
@@ -251,7 +253,7 @@ impl Http1Parser {
             content_type: header_value(&headers, "content-type"),
             raw_status_line: status_line.to_string(),
             headers,
-            malformed_lines,
+            malformed,
         })
     }
 
@@ -261,9 +263,9 @@ impl Http1Parser {
         &self,
         lines: impl Iterator<Item = &'d [u8]>,
         parsed: &[httparse::Header<'_>],
-    ) -> Result<(Vec<HttpHeader>, Vec<MalformedHeaderLine>), Http1ParseError> {
+    ) -> Result<(Vec<HttpHeader>, Vec<Malformed>), Http1ParseError> {
         let mut headers = Vec::with_capacity(parsed.len());
-        let mut malformed_lines = Vec::new();
+        let mut malformed = Vec::new();
         let mut next_parsed = parsed.iter().peekable();
         for line in lines {
             match next_parsed.next_if(|header| is_line_of(line, header)) {
@@ -279,13 +281,12 @@ impl Http1Parser {
                         String::from_utf8_lossy(line).into_owned(),
                     ));
                 }
-                None => malformed_lines.push(MalformedHeaderLine {
-                    line: String::from_utf8_lossy(line).into_owned(),
-                    position: headers.len(),
-                }),
+                None => {
+                    malformed.push(Malformed { position: headers.len(), content: line.to_vec() })
+                }
             }
         }
-        Ok((headers, malformed_lines))
+        Ok((headers, malformed))
     }
 
     /// HTTP/1.x cookie parsing - single cookie header with '; ' separation according to RFC 6265

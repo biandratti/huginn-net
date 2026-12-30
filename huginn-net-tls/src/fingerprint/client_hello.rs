@@ -4,33 +4,35 @@ use super::grease::filter_grease_values;
 use super::grease::filter_s1_extensions;
 use super::ja4::{Ja4Mode, Ja4Payload};
 use super::version::TlsVersion;
+use crate::shared::malformed::Malformed;
 use sha2::{Digest, Sha256};
 #[cfg(feature = "stable-v1")]
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-/// TLS ClientHello Signature
+/// What a ClientHello says. The JA4 is computed from it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Signature {
+pub struct ClientHello {
     /// TLS version (used in JA4_a)
     pub version: TlsVersion,
     /// Cipher suites (used in JA4_b)
     pub cipher_suites: Vec<u16>,
     /// Extensions, without GREASE, also the ones whose content is broken (used in JA4_c)
     pub extensions: Vec<u16>,
-    /// Elliptic curves (not used in JA4), empty if not sent. `Err` has the content of their extension if
-    /// it cannot be read
-    pub elliptic_curves: Result<Vec<u16>, Vec<u8>>,
-    /// Elliptic curve point formats (not used in JA4), as [`Self::elliptic_curves`]
-    pub elliptic_curve_point_formats: Result<Vec<u8>, Vec<u8>>,
+    /// Elliptic curves (not used in JA4)
+    pub elliptic_curves: Vec<u16>,
+    /// Elliptic curve point formats (not used in JA4)
+    pub elliptic_curve_point_formats: Vec<u8>,
     /// Signature algorithms (used in JA4_c)
     pub signature_algorithms: Vec<u16>,
     /// Server Name Indication. A name that is not UTF-8 has its other bytes escaped, as `\xff`.
-    /// `Err` has the content of its extension if it cannot be read: JA4_a only looks at whether the
-    /// extension is there
-    pub sni: Result<Option<String>, Vec<u8>>,
+    /// JA4_a only looks at whether the extension is there
+    pub sni: Option<String>,
     /// First value of Application-Layer Protocol Negotiation, as sent (used in JA4_a)
     pub alpn: Option<Vec<u8>>,
+    /// The contents of `server_name`, `supported_groups` and `ec_point_formats` that cannot be read,
+    /// with the position of the extension in `extensions`. JA4 does not use them
+    pub malformed: Vec<Malformed>,
 }
 
 /// The two characters of JA4_a for the first ALPN value.
@@ -64,7 +66,7 @@ pub fn hash12(input: &str) -> String {
         })
 }
 
-impl Signature {
+impl ClientHello {
     /// Generate JA4 fingerprint according to official FoxIO specification
     #[inline]
     pub fn generate_ja4(&self) -> Ja4Payload {

@@ -79,7 +79,7 @@ impl RequestReader {
                 self.close();
             }
         }
-        let read = self.stream.head().len().saturating_add(self.open_block());
+        let read = self.stream.head().len().saturating_add(self.held_frames());
         let is_full = read > MAX_BUFFERED_BYTES || self.stream.held() > MAX_BUFFERED_BYTES;
         if !self.stream.is_done() && (is_lost || is_full) {
             if self.is_http(processors) {
@@ -99,8 +99,8 @@ impl RequestReader {
         }
     }
 
-    /// Bytes of an HTTP/2 header block that has not ended.
-    fn open_block(&self) -> usize {
+    /// Bytes held of an HTTP/2 request that has not ended.
+    fn held_frames(&self) -> usize {
         match &self.next {
             Next::Frame(http2) => http2.held(),
             Next::Request { .. } | Next::Body(..) => 0,

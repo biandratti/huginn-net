@@ -1,6 +1,7 @@
 use crate::error::HuginnNetTlsError;
-use crate::fingerprint::{ObservableTlsPackage, Signature, TLS_GREASE_VALUES, TlsVersion};
+use crate::fingerprint::{ClientHello, ObservableTlsPackage, TLS_GREASE_VALUES, TlsVersion};
 use crate::parser::packet::IpPayload;
+use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 use pnet::packet::Packet;
 use pnet::packet::ipv4::Ipv4Packet;
@@ -88,8 +89,8 @@ pub fn process_tls_tcp(tcp: &TcpPacket<'_>) -> Result<ObservableTlsPackage, Hugi
         return Ok(ObservableTlsPackage { tls_client: None });
     }
     match parse_tls_client_hello(payload) {
-        Ok(Parsed::Complete(signature)) => {
-            Ok(ObservableTlsPackage { tls_client: Some(super::observe(signature, &[])) })
+        Ok(Parsed::Complete(client_hello)) => {
+            Ok(ObservableTlsPackage { tls_client: Some(super::observe(client_hello, &[])) })
         }
         Ok(Parsed::Incomplete) => Err(HuginnNetTlsError::Parse(
             "the ClientHello does not end in the packet".to_string(),
@@ -123,11 +124,11 @@ pub(super) fn has_tls_version(header: &TlsRecordHeader) -> bool {
 /// Parse TLS ClientHello from raw bytes, in one TLS record or split over several
 ///
 /// # Returns
-/// - `Ok(Parsed::Complete(Signature))` if ClientHello was found and parsed successfully
+/// - `Ok(Parsed::Complete(ClientHello))` if ClientHello was found and parsed successfully
 /// - `Ok(Parsed::Incomplete)` if its end has not arrived
 /// - `Err(HuginnNetTlsError::NotClientHello)` if the data is not a ClientHello
 /// - `Err(HuginnNetTlsError)` if something that the fingerprint needs cannot be read
-pub fn parse_tls_client_hello(data: &[u8]) -> Result<Parsed<Signature>, HuginnNetTlsError> {
+pub fn parse_tls_client_hello(data: &[u8]) -> Result<Parsed<ClientHello>, HuginnNetTlsError> {
     // Usually it is one record, but it can be split over several, with no other record in between
     // (RFC 9846, 5.1).
     let error = |reason: &str| Err(HuginnNetTlsError::Parse(reason.to_string()));
@@ -180,14 +181,14 @@ pub fn parse_tls_client_hello(data: &[u8]) -> Result<Parsed<Signature>, HuginnNe
 }
 
 /// Reads a whole ClientHello message, without its type and length.
-fn parse_client_hello_message(message: &[u8]) -> Result<Signature, HuginnNetTlsError> {
+fn parse_client_hello_message(message: &[u8]) -> Result<ClientHello, HuginnNetTlsError> {
     let (rest, client_hello) =
         parse_tls_handshake_client_hello(message).map_err(|e| broken("ClientHello", e))?;
     // The parser takes extensions that are cut off as no extensions.
     if client_hello.ext.is_none() && !rest.is_empty() {
         return Err(HuginnNetTlsError::Parse("incomplete extensions".to_string()));
     }
-    extract_tls_signature_from_client_hello(&client_hello)
+    parse_tls_client_hello_contents(&client_hello)
 }
 
 /// The error for `what`, without the bytes that could not be read.
@@ -212,8 +213,8 @@ fn broken(what: &str, error: nom::Err<nom::error::Error<&[u8]>>) -> HuginnNetTls
 /// }
 /// ```
 pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Result<Parsed<String>, HuginnNetTlsError> {
-    let signature = parse_tls_client_hello(data)?;
-    Ok(signature.map(|signature| signature.generate_ja4().full.value().to_string()))
+    let client_hello = parse_tls_client_hello(data)?;
+    Ok(client_hello.map(|client_hello| client_hello.generate_ja4().full.value().to_string()))
 }
 
 /// Reads what the fingerprint needs from a ClientHello.
@@ -221,16 +222,18 @@ pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Result<Parsed<String>, HuginnN
 /// # Errors
 /// If the list of extensions, or one that JA4 uses (`application_layer_protocol_negotiation`,
 /// `signature_algorithms`, `supported_versions`), cannot be read or is repeated, which RFC 9846 (4.3)
-/// forbids. The content of the others does not change the fingerprint.
-pub fn extract_tls_signature_from_client_hello(
+/// forbids. The content of the others does not change the fingerprint: what cannot be read is in
+/// `malformed`.
+pub fn parse_tls_client_hello_contents(
     client_hello: &TlsClientHelloContents<'_>,
-) -> Result<Signature, HuginnNetTlsError> {
+) -> Result<ClientHello, HuginnNetTlsError> {
     let mut extensions = Vec::new();
-    let mut sni = Ok(None);
+    let mut sni = None;
     let mut alpn = None;
     let mut signature_algorithms = Vec::new();
-    let mut elliptic_curves = Ok(Vec::new());
-    let mut elliptic_curve_point_formats = Ok(Vec::new());
+    let mut elliptic_curves = Vec::new();
+    let mut elliptic_curve_point_formats = Vec::new();
+    let mut malformed = Vec::new();
     let mut supported_versions = None;
 
     let mut remaining = client_hello.ext.unwrap_or_default();
@@ -240,6 +243,9 @@ pub fn extract_tls_signature_from_client_hello(
         let (next, (kind, content)) =
             pair(be_u16, length_data(be_u16))(remaining).map_err(|e| broken("extensions", e))?;
         remaining = next;
+        if TLS_GREASE_VALUES.contains(&kind) {
+            continue;
+        }
         let kind_id = TlsExtensionType(kind);
         // Two of these are two different JA4, and nothing says which one is right.
         if matches!(
@@ -251,14 +257,14 @@ pub fn extract_tls_signature_from_client_hello(
         {
             return Err(HuginnNetTlsError::Parse(format!("repeated extension {kind_id}")));
         }
+        let position = extensions.len();
         extensions.push(kind);
+        let mut keep = || malformed.push(Malformed { position, content: content.to_vec() });
         match kind_id {
-            TlsExtensionType::ServerName => {
-                sni = match host_name(content) {
-                    Ok((_, name)) => Ok(name.map(readable)),
-                    Err(_) => Err(content.to_vec()),
-                };
-            }
+            TlsExtensionType::ServerName => match host_name(content) {
+                Ok((_, name)) => sni = name.map(readable),
+                Err(_) => keep(),
+            },
             TlsExtensionType::ApplicationLayerProtocolNegotiation => {
                 let (_, names) =
                     length_value(be_u16, all_consuming(many0(length_data(be_u8))))(content)
@@ -276,31 +282,28 @@ pub fn extract_tls_signature_from_client_hello(
                 supported_versions =
                     Some(versions.into_iter().map(TlsVersionId).collect::<Vec<_>>());
             }
-            TlsExtensionType::SupportedGroups => {
-                elliptic_curves = match length_value(be_u16, u16_list)(content) {
-                    Ok((_, groups)) => Ok(without_grease(groups)),
-                    Err(_) => Err(content.to_vec()),
-                };
-            }
-            TlsExtensionType::EcPointFormats => {
-                elliptic_curve_point_formats = match point_formats(content) {
-                    Ok((_, formats)) => Ok(formats.to_vec()),
-                    Err(_) => Err(content.to_vec()),
-                };
-            }
+            TlsExtensionType::SupportedGroups => match length_value(be_u16, u16_list)(content) {
+                Ok((_, groups)) => elliptic_curves = without_grease(groups),
+                Err(_) => keep(),
+            },
+            TlsExtensionType::EcPointFormats => match point_formats(content) {
+                Ok((_, formats)) => elliptic_curve_point_formats = formats.to_vec(),
+                Err(_) => keep(),
+            },
             _ => {}
         }
     }
 
-    Ok(Signature {
+    Ok(ClientHello {
         version: determine_tls_version(&client_hello.version, supported_versions.as_deref()),
         cipher_suites: without_grease(client_hello.ciphers.iter().map(|c| c.0)),
-        extensions: without_grease(extensions),
+        extensions,
         elliptic_curves,
         elliptic_curve_point_formats,
         signature_algorithms,
         sni,
         alpn,
+        malformed,
     })
 }
 

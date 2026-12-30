@@ -27,6 +27,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
+- **Anomalies kept** - TCP options that are cut off or declare a wrong length give the p0f quirk `bad`, and are reported in `malformed`, as sent and with their place in the layout
 - **Typed observable data access** - Access to typed TCP signatures, MTU values, uptime data, and other observable signals for custom fingerprinting and analysis
 - **Extensible fingerprinting** - Build custom fingerprints using typed observable data (`ObservableTcp`, `ObservableMtu`, `ObservableUptime`) without being limited to predefined p0f signatures
 

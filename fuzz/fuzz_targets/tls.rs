@@ -8,7 +8,7 @@ use huginn_net_tls::shared::link::Frame;
 use huginn_net_tls::shared::pool::{Outcome, Processor};
 use huginn_net_tls::tls_process::is_tls_traffic;
 use huginn_net_tls::{
-    LinkType, Parsed, Signature, TlsClientHelloReader, TlsPacketProcessor, parse_tls_client_hello,
+    ClientHello, LinkType, Parsed, TlsClientHelloReader, TlsPacketProcessor, parse_tls_client_hello,
 };
 use libfuzzer_sys::fuzz_target;
 use std::sync::Arc;
@@ -32,15 +32,15 @@ fn received(data: &[u8], size: usize) -> Option<String> {
     let mut reader = TlsClientHelloReader::new();
     let mut found = None;
     for piece in data.chunks(size) {
-        if let Parsed::Complete(signature) = reader.add_bytes(piece).ok()? {
-            found = Some(ja4(&signature));
+        if let Parsed::Complete(client_hello) = reader.add_bytes(piece).ok()? {
+            found = Some(ja4(&client_hello));
         }
     }
     found
 }
 
-fn ja4(signature: &Signature) -> String {
-    signature.generate_ja4().full.to_string()
+fn ja4(client_hello: &ClientHello) -> String {
+    client_hello.generate_ja4().full.to_string()
 }
 
 /// The same data with its first record split in two.
@@ -56,10 +56,10 @@ fn with_two_records(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let Ok(Parsed::Complete(signature)) = parse_tls_client_hello(data) else {
+    let Ok(Parsed::Complete(client_hello)) = parse_tls_client_hello(data) else {
         return;
     };
-    let whole = ja4(&signature);
+    let whole = ja4(&client_hello);
     assert_eq!(received(data, 7).as_ref(), Some(&whole));
     // A connection is only read as TLS if the version of the record is one of TLS.
     if is_tls_traffic(data) {

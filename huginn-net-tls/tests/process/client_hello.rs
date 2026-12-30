@@ -6,7 +6,7 @@
 
 use huginn_net_tls::tls_process::parse_tls_client_hello;
 use huginn_net_tls::{
-    HuginnNetTlsError, ObservableTlsPackage, Parsed, Signature, TlsClientHelloReader,
+    ClientHello, HuginnNetTlsError, Malformed, ObservableTlsPackage, Parsed, TlsClientHelloReader,
     TlsClientOutput, TlsFlows, process_ipv4_packet, process_tls_ipv4, process_tls_ipv6,
 };
 use pnet::packet::ip::IpNextHeaderProtocols;
@@ -125,7 +125,7 @@ fn with_extension(third: Vec<u8>) -> Vec<u8> {
     ])
 }
 
-fn whole(record: &[u8]) -> Signature {
+fn whole(record: &[u8]) -> ClientHello {
     match parse_tls_client_hello(record) {
         Ok(Parsed::Complete(signature)) => signature,
         other => panic!("ClientHello not read: {other:?}"),
@@ -175,6 +175,23 @@ fn test_extension_with_broken_content_does_not_hide_the_others() {
     }
 }
 
+fn malformed(position: usize, content: &[u8]) -> Malformed {
+    Malformed { position, content: content.to_vec() }
+}
+
+/// The position is the one in `extensions`, which has no GREASE.
+#[test]
+fn test_position_of_malformed_extensions_does_not_count_grease() {
+    let signature = whole(&client_hello(&[
+        extension(0x0a0a, &[]),
+        extension(0, &[1]),
+        extension(0x1a1a, &[0]),
+        extension(11, &[2, 0]),
+    ]));
+    assert_eq!(signature.extensions, [0, 11]);
+    assert_eq!(signature.malformed, [malformed(0, &[1]), malformed(1, &[2, 0])]);
+}
+
 /// They keep their place in the JA4, and their content as sent.
 #[test]
 fn test_broken_supported_groups_are_not_hidden() {
@@ -188,10 +205,10 @@ fn test_broken_supported_groups_are_not_hidden() {
         ]);
         assert_eq!(ja4(&record), "t13d0305h2_5559582ccdc4_beb9f91c6f80", "{content:?}");
         let signature = whole(&record);
-        assert_eq!(signature.elliptic_curves, Err(content.to_vec()));
-        assert_eq!(signature.elliptic_curve_point_formats, Ok(vec![]), "not sent");
+        assert!(signature.elliptic_curves.is_empty());
+        assert_eq!(signature.malformed, [malformed(1, content)], "only the one that is broken");
         assert_eq!(signature.extensions, [0, 10, 13, 16, 43]);
-        assert_eq!(signature.sni, Ok(Some("example.com".to_string())));
+        assert_eq!(signature.sni.as_deref(), Some("example.com"));
     }
 }
 
@@ -394,13 +411,14 @@ fn test_names_that_are_not_utf8_are_reported() {
     let output = feed(&mut TlsFlows::new(10), &record)
         .unwrap_or_else(|e| panic!("not read: {e}"))
         .unwrap_or_else(|| panic!("no ClientHello"));
-    assert_eq!(output.sig.sni, Ok(Some("ex\\xffmple".to_string())));
+    assert_eq!(output.sig.sni.as_deref(), Some("ex\\xffmple"));
     assert_eq!(output.sig.alpn.as_deref(), Some("h\\xab"));
     assert_eq!(output.sig.ja4.full.value(), "t13d03056b_5559582ccdc4_beb9f91c6f80");
 
     let empty = client_hello(&[extension(0, &[]), signature_algorithms()]);
     let signature = whole(&empty);
-    assert_eq!(signature.sni, Err(Vec::new()));
+    assert_eq!(signature.sni, None);
+    assert_eq!(signature.malformed, [malformed(0, &[])]);
     assert!(signature.generate_ja4().ja4_a.starts_with("t12d"));
 }
 
@@ -515,16 +533,17 @@ fn test_sni_is_the_name_of_the_host() {
     let name = |kind: u8, name: &[u8]| [&[kind][..], &vec16(name)].concat();
     let (host, other) = (name(0, b"example.com"), name(7, b"other"));
     let cut = [&other[..], &host[..5]].concat();
-    for (names, expected) in [
-        ([&other[..], &host].concat(), Ok(Some("example.com".to_string()))),
-        ([&host[..], &other].concat(), Ok(Some("example.com".to_string()))),
-        (other.clone(), Ok(None)),
-        (cut.clone(), Err(vec16(&cut))),
+    for (names, expected, broken) in [
+        ([&other[..], &host].concat(), Some("example.com"), vec![]),
+        ([&host[..], &other].concat(), Some("example.com"), vec![]),
+        (other.clone(), None, vec![]),
+        (cut.clone(), None, vec![malformed(0, &vec16(&cut))]),
     ] {
         let [_, extensions @ ..] = usual_extensions();
         let record = client_hello(&[&[extension(0, &vec16(&names))][..], &extensions[..]].concat());
         let signature = whole(&record);
-        assert_eq!(signature.sni, expected, "{names:?}");
+        assert_eq!(signature.sni.as_deref(), expected, "{names:?}");
+        assert_eq!(signature.malformed, broken, "{names:?}");
         assert_eq!(ja4(&record), USUAL_JA4);
     }
 }
@@ -700,12 +719,19 @@ impl Flow {
 
 #[test]
 fn test_point_formats() {
-    for (content, expected) in
-        [(&[1, 0][..], Ok(vec![0])), (&[], Err(vec![])), (&[2, 0], Err(vec![2, 0]))]
-    {
+    for (content, expected) in [(&[1, 0][..], Some(vec![0])), (&[], None), (&[2, 0], None)] {
         let record = with_extension(extension(11, content));
         let signature = whole(&record);
-        assert_eq!(signature.elliptic_curve_point_formats, expected);
+        let contents: Vec<_> = signature.malformed.iter().map(|m| &m.content[..]).collect();
+        assert_eq!(
+            contents,
+            if expected.is_some() {
+                vec![]
+            } else {
+                vec![content]
+            }
+        );
+        assert_eq!(signature.elliptic_curve_point_formats, expected.unwrap_or_default());
     }
 }
 
@@ -716,12 +742,14 @@ fn test_unreadable_sni_is_shown() {
     let output = feed(&mut TlsFlows::new(10), &record)
         .unwrap_or_else(|e| panic!("not read: {e}"))
         .unwrap_or_else(|| panic!("no ClientHello"));
-    assert_eq!(output.sig.sni, Err(vec![0, 9, 0]));
+    assert_eq!(output.sig.sni, None);
+    assert_eq!(output.sig.malformed, [malformed(0, &[0, 9, 0])]);
     assert!(output.to_string().contains("SNI:     unreadable\n"), "{output}");
     #[cfg(feature = "json")]
     {
         let json = serde_json::to_value(&output).unwrap_or_else(|e| panic!("no JSON: {e}"));
         assert_eq!(json["sig"]["sni"], serde_json::Value::Null);
-        assert_eq!(json["sig"]["sni_unreadable"], serde_json::json!([0, 9, 0]));
+        let expected = serde_json::json!([{ "extension": 0, "content": [0, 9, 0] }]);
+        assert_eq!(json["sig"]["malformed"], expected);
     }
 }

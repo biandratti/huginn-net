@@ -125,8 +125,7 @@ fn read_snis(segments: &[(usize, &[u8])]) -> Vec<String> {
     }
     for bytes in &packets {
         if let Some(tls) = analyzer.analyze_tcp(captured(bytes)).tls_client {
-            let name = tls.sig.sni.ok().flatten();
-            snis.push(name.unwrap_or_else(|| panic!("no SNI")));
+            snis.push(tls.sig.sni.unwrap_or_else(|| panic!("no SNI")));
         }
     }
     snis

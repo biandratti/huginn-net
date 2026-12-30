@@ -116,6 +116,7 @@ pub use process::{SharedHttpMatcher, SharedObservedOsSource};
 pub use process::{process_ipv4_packet, process_ipv6_packet};
 pub use shared::filter;
 pub use shared::link::{LinkType, UnsupportedLinkType};
+pub use shared::malformed::Malformed;
 pub use shared::parsed::Parsed;
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;

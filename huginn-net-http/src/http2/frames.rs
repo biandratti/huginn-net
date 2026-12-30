@@ -157,6 +157,8 @@ pub(crate) struct HeaderBlock {
     /// In a PUSH_PROMISE: a request that the server makes up, not a message of its sender.
     pub(crate) is_promise: bool,
     pub(crate) fragment: Vec<u8>,
+    /// How many frames follow it.
+    pub(crate) frames_left: usize,
 }
 
 /// The header blocks of every stream in the order they were sent, which is the one HPACK needs. Ends
@@ -189,7 +191,12 @@ pub(crate) fn header_blocks(
             }
             fragment.extend_from_slice(&last.payload);
         }
-        Some(Ok(HeaderBlock { stream_id: start.stream_id, is_promise, fragment }))
+        Some(Ok(HeaderBlock {
+            stream_id: start.stream_id,
+            is_promise,
+            fragment,
+            frames_left: frames.len(),
+        }))
     })
 }
 

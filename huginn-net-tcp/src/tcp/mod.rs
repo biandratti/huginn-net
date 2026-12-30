@@ -8,7 +8,7 @@ pub mod window_size;
 pub use ip_options::IpOptions;
 pub use observable::{ObservableTcp, TcpObservation};
 pub use quirks::QuirkSet;
-pub use syn_options::{ParsedTcpOptions, parse_options_raw};
+pub use syn_options::{TcpOptions, parse_options_raw};
 pub use ttl::{MAX_DIST, calculate_ttl, guess_distance, observed_ttl};
 pub use window_size::{WindowMultiplier, detect_win_multi};
 

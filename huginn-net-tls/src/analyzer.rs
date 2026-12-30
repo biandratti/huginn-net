@@ -134,7 +134,7 @@ impl HuginnNetTls {
     ///
     /// Additive. Empty `excluded` is the shared key. A non-empty list is not
     /// comparable across deployments. Parser-only:
-    /// [`crate::Signature::generate_ja4_stable_v1_excluding`].
+    /// [`crate::ClientHello::generate_ja4_stable_v1_excluding`].
     #[cfg(feature = "stable-v1")]
     #[cfg_attr(docsrs, doc(cfg(feature = "stable-v1")))]
     pub fn with_s1_excluded_extensions(mut self, excluded: impl Into<Arc<[u16]>>) -> Self {

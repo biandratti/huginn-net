@@ -90,7 +90,7 @@ fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> Obser
         lang,
         user_agent: req.user_agent,
         headers: req.headers,
-        malformed_lines: req.malformed_lines,
+        malformed: req.malformed,
         cookies: req.cookies,
         referer: req.referer,
         method: Some(req.method),
@@ -110,7 +110,7 @@ fn convert_http1_response_to_observable(
             expsw: http_common::extract_traffic_classification(res.server.as_deref()),
         },
         headers: res.headers,
-        malformed_lines: res.malformed_lines,
+        malformed: res.malformed,
         status_code: Some(res.status_code),
     }
 }

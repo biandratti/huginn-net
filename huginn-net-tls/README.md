@@ -31,6 +31,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **Pure Rust implementation** - No system libraries required
 - **High performance** - 86K pps full JA4 analysis, 89M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](../benches/README.md))
 - **Parallel processing** - Multi-threaded worker pool for production workloads
+- **Anomalies kept** - A `server_name`, `supported_groups` or `ec_point_formats` extension that cannot be read does not change the JA4, and is reported in `malformed`, as sent and with its place among the extensions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TLS extensions, cipher suites, SNI, ALPN, and other observable signals for custom fingerprinting and analysis
 - **Extensible fingerprinting** - Build custom fingerprints using typed observable data (`ObservableTlsClient`) without being limited to predefined JA4 fingerprints
@@ -77,7 +78,7 @@ future axes added in later releases):
 | Feature     | Default | Description                                                                                    |
 |-------------|---------|------------------------------------------------------------------------------------------------|
 | `full`      | No      | Convenience alias for "everything this version offers" (currently `stable-v1`). Stable across version upgrades; additions land here automatically. |
-| `stable-v1` | No      | Adds `JA4_s1` / `JA4_rs1`: official JA4 minus `S1_SESSION_EXTENSIONS`, so resumption does not split the key. Widen the list per Hello with `Signature::generate_ja4_stable_v1_excluding`, or for the whole analyzer with `HuginnNetTls::with_s1_excluded_extensions`. |
+| `stable-v1` | No      | Adds `JA4_s1` / `JA4_rs1`: official JA4 minus `S1_SESSION_EXTENSIONS`, so resumption does not split the key. Widen the list per Hello with `ClientHello::generate_ja4_stable_v1_excluding`, or for the whole analyzer with `HuginnNetTls::with_s1_excluded_extensions`. |
 | `json`      | No      | Derives `serde::Serialize` on all output types (`TlsClientOutput`). Opt in explicitly: `features = ["full", "json"]`. |
 
 Cherry-pick `stable-v1` directly when you only want the stable JA4 variant:
@@ -150,7 +151,7 @@ If you have the bytes of the connection yourself, for example in a proxy, pass t
 use huginn_net_tls::{HuginnNetTlsError, Parsed, parse_tls_client_hello};
 
 match parse_tls_client_hello(&data) {
-    Ok(Parsed::Complete(signature)) => println!("{}", signature.generate_ja4().full),
+    Ok(Parsed::Complete(client_hello)) => println!("{}", client_hello.generate_ja4().full),
     Ok(Parsed::Incomplete) => println!("read more and call again"),
     Err(HuginnNetTlsError::NotClientHello) => println!("not a ClientHello"),
     Err(e) => println!("broken: {e}"),

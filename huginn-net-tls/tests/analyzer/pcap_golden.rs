@@ -135,11 +135,7 @@ fn assert_connection_matches_snapshot(
         "Connection {connection_index}: TLS version mismatch"
     );
 
-    assert_eq!(
-        actual.sig.sni.as_ref(),
-        Ok(&expected.tls.sni),
-        "Connection {connection_index}: SNI mismatch"
-    );
+    assert_eq!(actual.sig.sni, expected.tls.sni, "Connection {connection_index}: SNI mismatch");
 
     assert_eq!(
         actual.sig.alpn, expected.tls.alpn,
@@ -166,11 +162,7 @@ fn assert_connection_matches_snapshot(
 
     // Elliptic curves presence
     assert_eq!(
-        actual
-            .sig
-            .elliptic_curves
-            .as_ref()
-            .is_ok_and(|curves| !curves.is_empty()),
+        !actual.sig.elliptic_curves.is_empty(),
         expected.tls.has_elliptic_curves,
         "Connection {connection_index}: Elliptic curves presence mismatch"
     );

@@ -13,7 +13,7 @@ use crate::tcp;
 use crate::tcp::observable::{ObservableTcp, TcpObservation};
 use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl, parse_options_raw};
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
-use crate::tcp::{ParsedTcpOptions, PayloadSize};
+use crate::tcp::{PayloadSize, TcpOptions};
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
 use pnet::packet::{
@@ -225,16 +225,16 @@ pub fn process_tcp_ipv6(
 fn tcp_observation(
     ip: IpHeader,
     tcp: &TcpPacket<'_>,
-    options: ParsedTcpOptions,
+    options: TcpOptions,
     quirks: QuirkSet,
     peer_mss: Option<u16>,
     payload_len: u32,
-) -> TcpObservation {
+) -> ObservableTcp {
     let tot_hdr = ip
         .header_bytes
         .saturating_add(u16::from(tcp.get_data_offset()).saturating_mul(4));
 
-    TcpObservation {
+    let matching = TcpObservation {
         version: ip.version,
         ittl: ip.ittl,
         olen: ip.olen,
@@ -252,12 +252,13 @@ fn tcp_observation(
         },
         peer_mss,
         tos: ip.tos,
-    }
+    };
+    ObservableTcp { matching, malformed: options.malformed }
 }
 
 /// The quirks of the TCP header and its options, in a SYN or SYN+ACK.
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
-fn tcp_quirks(tcp: &TcpPacket<'_>, tcp_type: u8, options: &ParsedTcpOptions) -> QuirkSet {
+fn tcp_quirks(tcp: &TcpPacket<'_>, tcp_type: u8, options: &TcpOptions) -> QuirkSet {
     use TcpFlags::{ACK, CWR, ECE, PSH, SYN, URG};
 
     let flags: u8 = tcp.get_flags();
@@ -357,8 +358,8 @@ fn visit_tcp(
             #[cfg(feature = "syn")]
             {
                 let quirks = quirks | tcp_quirks(tcp, tcp_type, &options);
-                let matching = tcp_observation(ip, tcp, options, quirks, None, payload_len);
-                package.tcp_request = Some(ObservableTcp { matching });
+                package.tcp_request =
+                    Some(tcp_observation(ip, tcp, options, quirks, None, payload_len));
             }
         }
         Event::SynAck { peer_mss } => {
@@ -371,8 +372,8 @@ fn visit_tcp(
             #[cfg(feature = "syn-ack")]
             {
                 let quirks = quirks | tcp_quirks(tcp, tcp_type, &options);
-                let matching = tcp_observation(ip, tcp, options, quirks, peer_mss, payload_len);
-                package.tcp_response = Some(ObservableTcp { matching });
+                package.tcp_response =
+                    Some(tcp_observation(ip, tcp, options, quirks, peer_mss, payload_len));
             }
             #[cfg(not(feature = "syn-ack"))]
             let _ = peer_mss;

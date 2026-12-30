@@ -1,10 +1,10 @@
 //! `JA4_s1` list cost: hardcoded denylist vs the caller workaround.
 //!
-//! Measures at `Signature` level. Packet benches in `bench_tls.rs` sit around
+//! Measures at `ClientHello` level. Packet benches in `bench_tls.rs` sit around
 //! 5.6 µs/packet, dominated by TCP reassembly; tens of nanoseconds in the
 //! extension filter are invisible there.
 //!
-//! The workaround (drop a caller-supplied denylist from `Signature::extensions`,
+//! The workaround (drop a caller-supplied denylist from `ClientHello::extensions`,
 //! then `generate_ja4()`) is byte-identical to `generate_ja4_stable_v1()` when
 //! the list is `S1_SESSION_EXTENSIONS`. `generate_ja4_stable_v1_excluding`
 //! is the labeled form of that path: empty `excluded` delegates to the
@@ -16,7 +16,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_tls::{
-    Ja4Payload, LinkType, S1_SESSION_EXTENSIONS, Signature, TlsFlows, packet_parser,
+    ClientHello, Ja4Payload, LinkType, S1_SESSION_EXTENSIONS, TlsFlows, packet_parser,
     process_ipv4_packet, process_ipv6_packet,
 };
 use pcap_file::pcap::PcapReader;
@@ -54,21 +54,22 @@ fn process_tls_packet(
     }
 }
 
-fn signature_from_output(out: huginn_net_tls::TlsClientOutput) -> Signature {
-    Signature {
+fn signature_from_output(out: huginn_net_tls::TlsClientOutput) -> ClientHello {
+    ClientHello {
         version: out.sig.version,
         cipher_suites: out.sig.cipher_suites,
         extensions: out.sig.extensions,
         elliptic_curves: out.sig.elliptic_curves,
-        elliptic_curve_point_formats: Ok(Vec::new()),
+        elliptic_curve_point_formats: Vec::new(),
         signature_algorithms: out.sig.signature_algorithms,
         sni: out.sig.sni,
         alpn: out.sig.alpn.map(String::into_bytes),
+        malformed: out.sig.malformed,
     }
 }
 
 /// First real ClientHello from the candidate captures, via the public packet API.
-fn load_signature() -> Option<(Signature, &'static str)> {
+fn load_signature() -> Option<(ClientHello, &'static str)> {
     for path in PCAP_CANDIDATES {
         let Ok(file) = File::open(path) else {
             continue;
@@ -89,7 +90,7 @@ fn load_signature() -> Option<(Signature, &'static str)> {
     None
 }
 
-fn s1_via_prefilter(sig: &Signature, deny: &[u16]) -> Ja4Payload {
+fn s1_via_prefilter(sig: &ClientHello, deny: &[u16]) -> Ja4Payload {
     let mut custom = sig.clone();
     custom.extensions.retain(|e| !deny.contains(e));
     custom.generate_ja4()

@@ -1,8 +1,8 @@
-use huginn_net_http::Parsed;
 use huginn_net_http::http2_parser::{
     HTTP2_CONNECTION_PREFACE, Http2Config, Http2FrameType, Http2ParseError, Http2Parser,
     is_http2_traffic,
 };
+use huginn_net_http::{Malformed, Parsed};
 
 fn assert_parser_error<T>(
     result: Result<Parsed<T>, Http2ParseError>,
@@ -660,10 +660,10 @@ fn test_settings_frame_with_invalid_payload() {
     let table_size = [0, 1, 0, 0, 0x10, 0];
     let with_rest = [&table_size[..], &[0, 4, 0]].concat();
     for (payload, expected) in [
-        (&[][..], Ok(None)),
-        (&table_size, Ok(Some(4096))),
-        (&table_size[..5], Err(table_size[..5].to_vec())),
-        (&with_rest, Err(with_rest.clone())),
+        (&[][..], Some(None)),
+        (&table_size, Some(Some(4096))),
+        (&table_size[..5], None),
+        (&with_rest, None),
     ] {
         let mut request = request_with_fields(&[]);
         let settings = create_http2_frame(0x04, 0, payload);
@@ -672,7 +672,12 @@ fn test_settings_frame_with_invalid_payload() {
             Ok(Parsed::Complete(request)) => request,
             other => panic!("no request with {payload:?}: {other:?}"),
         };
-        assert_eq!(request.settings.map(|s| s.header_table_size), expected, "{payload:?}");
+        let malformed = match expected {
+            Some(_) => vec![],
+            None => vec![Malformed { position: 0, content: payload.to_vec() }],
+        };
+        assert_eq!(request.malformed, malformed);
+        assert_eq!(request.settings.header_table_size, expected.flatten(), "{payload:?}");
     }
 }
 

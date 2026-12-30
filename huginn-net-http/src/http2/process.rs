@@ -103,7 +103,7 @@ pub fn convert_http2_request_to_observable(
         lang,
         user_agent,
         headers: req.headers,
-        malformed_lines: Vec::new(),
+        malformed: req.malformed,
         cookies: req.cookies,
         referer: req.referer,
         method: Some(req.method),
@@ -124,7 +124,7 @@ pub fn convert_http2_response_to_observable(
             expsw: extract_traffic_classification(res.server.as_deref()),
         },
         headers: res.headers,
-        malformed_lines: Vec::new(),
+        malformed: Vec::new(),
         status_code: Some(res.status),
     }
 }

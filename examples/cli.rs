@@ -327,8 +327,8 @@ fn print_human(output: &FingerprintResult) {
     if let Some(tls) = &output.tls_client {
         let from = support::endpoint(&tls.source.ip, tls.source.port);
         let to = match &tls.sig.sni {
-            Ok(Some(name)) => name.clone(),
-            Ok(None) | Err(_) => support::endpoint(&tls.destination.ip, tls.destination.port),
+            Some(name) => name.clone(),
+            None => support::endpoint(&tls.destination.ip, tls.destination.port),
         };
         support::Event::new(support::Kind::Tls)
             .flow(&from, &to)

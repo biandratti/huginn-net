@@ -1,7 +1,7 @@
 use huginn_net_tls::*;
 
-fn create_test_signature() -> Signature {
-    Signature {
+fn create_test_signature() -> ClientHello {
+    ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![
             0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
@@ -11,10 +11,11 @@ fn create_test_signature() -> Signature {
             0x001b, 0x0000, 0x0033, 0x0010, 0x4469, 0x0017, 0x002d, 0x000d, 0x0005, 0x0023, 0x0012,
             0x002b, 0xff01, 0x000b, 0x000a, 0x0015,
         ],
-        elliptic_curves: Ok(vec![0x001d, 0x0017, 0x0018, 0x0019]),
-        elliptic_curve_point_formats: Ok(vec![0x00]),
+        elliptic_curves: vec![0x001d, 0x0017, 0x0018, 0x0019],
+        elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
-        sni: Ok(Some("example.com".to_string())),
+        sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     }
 }
@@ -84,7 +85,7 @@ fn test_ja4_original_order() {
 }
 
 /// Adds GREASE (RFC 8701) to each list, as browsers do.
-fn add_grease(sig: &mut Signature) {
+fn add_grease(sig: &mut ClientHello) {
     sig.cipher_suites.insert(0, 0x0a0a);
     sig.extensions.insert(0, 0x1a1a);
     sig.extensions.push(0xfafa);
@@ -157,7 +158,7 @@ fn test_sni_indicator() {
     assert!(sig.generate_ja4().ja4_a.contains('d'));
 
     // Hostname parse failure must not flip SNI: FoxIO keys on extension 0x0000
-    sig.sni = Ok(None);
+    sig.sni = None;
     assert!(sig.generate_ja4().ja4_a.contains('d'));
 
     sig.extensions.retain(|&ext| ext != 0x0000);
@@ -232,14 +233,15 @@ fn test_hash12_matches_foxio_vectors() {
 
 #[test]
 fn test_empty_ciphers_and_extensions_hash_to_zeros() {
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![],
         extensions: vec![],
-        elliptic_curves: Ok(vec![]),
-        elliptic_curve_point_formats: Ok(vec![]),
+        elliptic_curves: vec![],
+        elliptic_curve_point_formats: vec![],
         signature_algorithms: vec![],
-        sni: Ok(None),
+        sni: None,
+        malformed: vec![],
         alpn: None,
     };
 
@@ -249,14 +251,15 @@ fn test_empty_ciphers_and_extensions_hash_to_zeros() {
 
 #[test]
 fn test_ja4_c_keeps_underscore_when_extensions_empty() {
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![],
         extensions: vec![],
-        elliptic_curves: Ok(vec![]),
-        elliptic_curve_point_formats: Ok(vec![]),
+        elliptic_curves: vec![],
+        elliptic_curve_point_formats: vec![],
         signature_algorithms: vec![0x0403],
-        sni: Ok(None),
+        sni: None,
+        malformed: vec![],
         alpn: None,
     };
 
@@ -329,7 +332,7 @@ fn test_ja4_format_consistency() {
 
 #[test]
 fn test_known_ja4_comparison() {
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![
             0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
@@ -339,10 +342,11 @@ fn test_known_ja4_comparison() {
             0x0000, 0x0017, 0x0018, 0xff01, 0x000a, 0x000b, 0x0023, 0x0010, 0x000d, 0x0012, 0x0033,
             0x002b, 0x002d, 0x0015, 0x001b, 0x001c,
         ],
-        elliptic_curves: Ok(vec![0x001d, 0x0017, 0x0018, 0x0019]),
-        elliptic_curve_point_formats: Ok(vec![0x00]),
+        elliptic_curves: vec![0x001d, 0x0017, 0x0018, 0x0019],
+        elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
-        sni: Ok(Some("example.com".to_string())),
+        sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -358,7 +362,7 @@ fn test_known_ja4_comparison() {
 #[test]
 fn test_captured_traffic_ja4() {
     // Test with captured traffic data from a real browser
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![
             0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
@@ -369,10 +373,11 @@ fn test_captured_traffic_ja4() {
             0x0012, 0x000d, 0x000b, 0xff01, 0x0000, 0x0023, 0x001b, 0x44cd, 0xfe0d, 0x0033, 0x0005,
             0x0010, 0x000a, 0x002d, 0x0017, 0x002b,
         ],
-        elliptic_curves: Ok(vec![0x001d, 0x0017, 0x0018, 0x0019]),
-        elliptic_curve_point_formats: Ok(vec![0x00]),
+        elliptic_curves: vec![0x001d, 0x0017, 0x0018, 0x0019],
+        elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
-        sni: Ok(Some("example.com".to_string())),
+        sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -599,7 +604,7 @@ fn test_ja4_s1_matches_ja4_without_session_types() {
 }
 
 #[cfg(feature = "stable-v1")]
-fn via_prefilter(sig: &Signature, extra: &[u16]) -> Ja4Payload {
+fn via_prefilter(sig: &ClientHello, extra: &[u16]) -> Ja4Payload {
     let mut custom = sig.clone();
     custom
         .extensions

@@ -3,6 +3,7 @@
 use crate::connection::{Dir, Flows, PSH_ACK, REQUEST, RESPONSE, packet};
 use huginn_net_http::http_process::{HttpFlows, MAX_BUFFERED_BYTES, ObservableHttpPackage};
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
+use huginn_net_http::{Http2Processor, Malformed, Parsed};
 use pnet::packet::tcp::TcpFlags;
 
 const START: u32 = 1001;
@@ -312,6 +313,59 @@ fn test_http2_requests_share_the_header_table() {
         .map(|r| r.user_agent.as_deref())
         .collect();
     assert_eq!(agents, [Some("one"); 3]);
+}
+
+/// Broken SETTINGS are in the request that follows, with the number of their frame, whatever the
+/// segments and the way to read.
+#[test]
+fn test_http2_malformed_settings_are_kept() {
+    let malformed = |position, content: &[u8]| Malformed { position, content: content.to_vec() };
+    let data = http2(&[
+        frame(SETTINGS, 0, 0, b"\x00\x01\x00"),
+        frame(HEADERS, 0, 1, b"\x82"),
+        frame(CONTINUATION, END_HEADERS, 1, &FIRST[1..]),
+        frame(DATA, 0, 1, b"a"),
+        frame(SETTINGS, 0, 0, b"1234567"),
+        frame(SETTINGS, 0, 0, b"8"),
+        frame(HEADERS, END_HEADERS, 3, REPEATED),
+        frame(HEADERS, END_HEADERS, 5, REPEATED),
+        frame(SETTINGS, 0, 0, b"9"),
+    ]);
+    let first = vec![malformed(1, b"\x00\x01\x00")];
+    let second = vec![malformed(5, b"1234567"), malformed(6, b"8")];
+    for size in [1, 7, 20, data.len()] {
+        let read = |mut flows: Flows| -> Vec<Vec<Malformed>> {
+            flows.handshake();
+            let read = segments(&data, size)
+                .into_iter()
+                .flat_map(|(sequence, data)| {
+                    flows
+                        .feed(Dir::ToServer, sequence, PSH_ACK, data)
+                        .http_requests
+                })
+                .map(|request| request.malformed);
+            read.collect()
+        };
+        assert_eq!(read(Flows::new()), std::slice::from_ref(&first), "segments of {size} bytes");
+        let expected = [first.clone(), second.clone(), vec![]];
+        assert_eq!(read(all_requests()), expected, "segments of {size} bytes");
+    }
+    match Http2Processor::new().process_request(&data) {
+        Ok(Parsed::Complete(request)) => assert_eq!(request.malformed, first),
+        other => panic!("not read: {other:?}"),
+    }
+}
+
+/// They are not kept without a limit when no request follows.
+#[test]
+fn test_http2_malformed_settings_are_bounded() {
+    let mut data = http2(&[frame(HEADERS, END_HEADERS, 1, FIRST)]);
+    for _ in 0..2000 {
+        data.extend(frame(SETTINGS, 0, 0, b"1"));
+    }
+    let (requests, errors) = read(&mut open(), &segments(&data, 1460));
+    assert_eq!(requests, ["/1"]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
 }
 
 /// A server can allow frames larger than 16384 bytes. Only their header is needed.

@@ -35,6 +35,7 @@ fn observed(
             peer_mss,
             tos: 0,
         },
+        malformed: Vec::new(),
     }
 }
 

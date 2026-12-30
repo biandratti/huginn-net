@@ -1,5 +1,6 @@
 use super::window_size::{WindowMultiplier, detect_win_multi};
 use super::{IpVersion, PayloadSize, QuirkSet, TcpOption, Ttl};
+use crate::shared::malformed::Malformed;
 use core::fmt;
 use std::fmt::Formatter;
 
@@ -56,6 +57,9 @@ impl TcpObservation {
 pub struct ObservableTcp {
     /// Core matching data for fingerprinting.
     pub matching: TcpObservation,
+    /// The TCP options that are not valid, with their position in `olayout`. The signature only has
+    /// the quirk `bad`.
+    pub malformed: Vec<Malformed>,
 }
 
 // ---------------------------------------------------------------------------

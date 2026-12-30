@@ -53,6 +53,7 @@ fn replay(sig: &Signature) -> ObservableTcp {
             peer_mss: None,
             tos: 0,
         },
+        malformed: Vec::new(),
     }
 }
 

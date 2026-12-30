@@ -1,5 +1,6 @@
-use super::common::{HttpCookie, HttpHeader, MalformedHeaderLine};
+use super::common::{HttpCookie, HttpHeader};
 use super::{Header, Version};
+use crate::shared::malformed::Malformed;
 use core::fmt;
 use std::fmt::Formatter;
 
@@ -51,8 +52,14 @@ pub struct ObservableHttpRequest {
     pub user_agent: Option<String>,
     /// Every header of the request in wire order, `Cookie` and `Referer` included.
     pub headers: Vec<HttpHeader>,
-    /// Header lines of HTTP/1 that are not valid.
-    pub malformed_lines: Vec<MalformedHeaderLine>,
+    /// What is not valid.
+    ///
+    /// - HTTP/1: the lines that are not headers (RFC 9112, 5), such as `Host : a`, without their line
+    ///   ending. The position is the one of the header that follows in `headers`.
+    /// - HTTP/2: the payloads of the SETTINGS frames before the request, and after the previous one,
+    ///   that are not a whole number of parameters. The position is the number of the frame in the
+    ///   connection, from 0.
+    pub malformed: Vec<Malformed>,
     /// The cookies of every `Cookie` header, parsed. The headers themselves are in `headers`.
     pub cookies: Vec<HttpCookie>,
     /// Value of the `Referer` header, which is also in `headers`.
@@ -73,8 +80,9 @@ pub struct ObservableHttpResponse {
     pub matching: HttpResponseObservation,
     /// Every header of the response in wire order.
     pub headers: Vec<HttpHeader>,
-    /// Header lines of HTTP/1 that are not valid.
-    pub malformed_lines: Vec<MalformedHeaderLine>,
+    /// The lines of HTTP/1 that are not valid headers (RFC 9112, 5), such as `Host : a`, without
+    /// their line ending. The position is the one of the header that follows in `headers`.
+    pub malformed: Vec<Malformed>,
     /// The status code, such as 200.
     pub status_code: Option<u16>,
 }

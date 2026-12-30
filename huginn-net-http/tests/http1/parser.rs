@@ -726,18 +726,18 @@ fn test_malformed_header_lines_are_reported_with_their_place() {
         .collect();
     assert_eq!(headers, [("Accept", 0), ("User-Agent", 1)]);
 
-    let malformed: Vec<(&str, usize)> = request
-        .malformed_lines
+    let malformed: Vec<(&[u8], usize)> = request
+        .malformed
         .iter()
-        .map(|l| (l.line.as_str(), l.position))
+        .map(|l| (l.content.as_slice(), l.position))
         .collect();
     assert_eq!(
         malformed,
         [
-            ("Host : example.com", 0),
-            ("X-A: b\u{1}c", 1),
-            ("no colon here", 1),
-            (" folded", 2),
+            (&b"Host : example.com"[..], 0),
+            (b"X-A: b\x01c", 1),
+            (b"no colon here", 1),
+            (b" folded", 2),
         ]
     );
 }
@@ -750,9 +750,9 @@ fn test_malformed_line_is_told_apart_from_a_valid_header_of_the_same_name() {
     let request = unwrap_parser_result(parser.parse_request(data));
     assert_eq!(request.headers.len(), 1);
     assert_eq!(request.headers[0].value.as_deref(), Some("ok"));
-    assert_eq!(request.malformed_lines.len(), 1);
-    assert_eq!(request.malformed_lines[0].line, "X-A: b\u{1}c");
-    assert_eq!(request.malformed_lines[0].position, 0);
+    assert_eq!(request.malformed.len(), 1);
+    assert_eq!(request.malformed[0].content, b"X-A: b\x01c");
+    assert_eq!(request.malformed[0].position, 0);
 }
 
 #[test]
@@ -762,15 +762,15 @@ fn test_well_formed_messages_have_no_malformed_lines() {
     let request = unwrap_parser_result(
         parser.parse_request(b"GET / HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\n\r\n"),
     );
-    assert!(request.malformed_lines.is_empty());
+    assert!(request.malformed.is_empty());
 
     let response = unwrap_parser_result(
-        parser.parse_response(b"HTTP/1.1 200 OK\r\nServer: nginx\r\nBad Name: x\r\n\r\n"),
+        parser.parse_response(b"HTTP/1.1 200 OK\r\nServer: nginx\r\nBad Name: \xff\r\n\r\n"),
     );
     assert_eq!(response.headers.len(), 1);
-    assert_eq!(response.malformed_lines.len(), 1);
-    assert_eq!(response.malformed_lines[0].line, "Bad Name: x");
-    assert_eq!(response.malformed_lines[0].position, 1);
+    assert_eq!(response.malformed.len(), 1);
+    assert_eq!(response.malformed[0].content, b"Bad Name: \xff");
+    assert_eq!(response.malformed[0].position, 1);
 }
 
 #[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
