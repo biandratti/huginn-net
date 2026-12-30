@@ -231,6 +231,8 @@ Only if you call these directly:
 | `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |
 | struct literals of `ObservableTcp`, `Http1Request`, `Http1Response`, `Http2Request`, `ObservableHttpRequest`, `ObservableHttpResponse` and `Signature` (TLS) | add the `malformed` field: `Vec::new()` when all is valid |
 | struct literals of `ObservableHttpRequest`, with the feature `akamai` | add the `akamai` field: `None` if there is no fingerprint |
+| struct literals of `ObservableHttpRequest` | add the `version` field |
+| `p0f` and `to_string()` of `ObservableHttpRequest` without the feature `p0f-request`, for example from `parse_http1_request` | turn on `p0f-request`. For the HTTP version, `request.version` |
 | struct literals of `ObservableHttpRequest` | add the `authority` field too: the value of `:authority` in HTTP/2, `None` in HTTP/1 |
 | `http::request_optional_headers()` and the other five header-list functions | constants: `http::REQUEST_OPTIONAL_HEADERS`, `RESPONSE_OPTIONAL_HEADERS`, `REQUEST_SKIP_VALUE_HEADERS`, `RESPONSE_SKIP_VALUE_HEADERS`, `REQUEST_COMMON_HEADERS`, `RESPONSE_COMMON_HEADERS` (also in `huginn_net_db::http`) |
 | `http::Version::parse(s)`, `s.parse::<Version>()`, `version.as_str()` | removed, nothing used them; match on the `Version` variants (`Display` still prints p0f's `0`/`1`/`2`/`3`/`*`) |
@@ -517,7 +519,7 @@ All crates ship `default = []`. Use `features = ["full"]` to opt into everything
 | `huginn-net-http` | `p0f-request`, `p0f-response`, `akamai` |
 | `huginn-net-tls` | `stable-v1` |
 | `huginn-net-db` | `tcp`, `http` |
-| `huginn-net` | `db`, `tcp-syn`, `tcp-syn-ack`, `tcp-mtu`, `tcp-uptime`, `http-p0f-request`, `http-p0f-response`, `tls-stable-v1` |
+| `huginn-net` | `db`, `tcp-syn`, `tcp-syn-ack`, `tcp-mtu`, `tcp-uptime`, `http-p0f-request`, `http-p0f-response`, `http-akamai`, `tls-stable-v1` |
 
 ---
 

@@ -1,4 +1,4 @@
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 pub(crate) mod body;
 /// The parser.
 pub mod parser;

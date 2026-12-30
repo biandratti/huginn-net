@@ -221,7 +221,7 @@ impl ResultKinds {
         if result.tcp_server_uptime.is_some() {
             note(&mut kinds.tcp, TCP, "server_uptime");
         }
-        #[cfg(feature = "http-p0f-request")]
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
         for _ in &result.http_requests {
             note(&mut kinds.http, HTTP, "request");
         }

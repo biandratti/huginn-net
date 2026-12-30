@@ -1,6 +1,6 @@
-//! The Akamai fingerprint of real clients in the results of the analyzer.
+//! The Akamai fingerprint of real clients in the results of the analyzer, with and without p0f.
 
-use huginn_net_http::{HttpRequestOutput, HuginnNetHttp};
+use huginn_net_http::{HttpRequestOutput, HuginnNetHttp, http};
 use std::sync::mpsc::channel;
 
 fn requests(pcap: &str) -> Vec<HttpRequestOutput> {
@@ -49,11 +49,19 @@ fn test_real_clients() {
                 .contains(&format!("\nAkamai:  {expected}\n")),
             "{first}"
         );
+        assert_eq!(first.to_string().contains("\nSig: "), cfg!(feature = "p0f-request"));
+        assert_eq!(first.sig.version, http::Version::V20);
+        assert!(first.sig.user_agent.is_some(), "{pcap}");
         #[cfg(feature = "json")]
         {
             let json = serde_json::to_value(first).unwrap_or_else(|e| panic!("no JSON: {e}"));
             assert_eq!(json["akamai"], expected);
+            #[cfg(feature = "p0f-request")]
             assert_eq!(json["sig"], first.sig.to_string());
+            #[cfg(not(feature = "p0f-request"))]
+            for p0f in ["sig", "params", "browser_matched", "ua_os"] {
+                assert_eq!(json.get(p0f), None, "{json}");
+            }
         }
     }
 }
@@ -64,6 +72,7 @@ fn test_http1_has_none() {
     assert_eq!(requests.len(), 1);
     for request in requests {
         assert_eq!(request.sig.akamai, None);
+        assert_eq!(request.sig.version, http::Version::V11);
         assert!(!request.to_string().contains("Akamai"), "{request}");
         #[cfg(feature = "json")]
         {

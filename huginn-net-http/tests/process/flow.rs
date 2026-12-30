@@ -20,9 +20,20 @@ fn test_parse_http1_request() {
         Ok(Parsed::Complete(request)) => {
             assert_eq!(request.lang, Some("English".to_string()));
             assert_eq!(request.user_agent, Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string()));
-            assert_eq!(request.p0f.version, http::Version::V11);
+            assert_eq!(request.version, http::Version::V11);
+            #[cfg(feature = "p0f-request")]
+            check_p0f(&request.p0f);
+        }
+        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP request"),
+        Err(e) => panic!("Failed to parse HTTP request: {e}"),
+    }
+}
 
-            let expected_horder = vec![
+#[cfg(feature = "p0f-request")]
+fn check_p0f(p0f: &huginn_net_http::P0fHttpRequest) {
+    assert_eq!(p0f.version, http::Version::V11);
+
+    let expected_horder = vec![
                     http::Header::new("Host"),
                     http::Header::new("Accept").with_value("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
                     http::Header::new("Accept-Language").with_value("en-US,en;q=0.9,es;q=0.8"),
@@ -33,23 +44,19 @@ fn test_parse_http1_request() {
                     http::Header::new("Upgrade-Insecure-Requests").with_value("1"),
                     http::Header::new("User-Agent"),
                 ];
-            assert_eq!(request.p0f.horder, expected_horder);
+    assert_eq!(p0f.horder, expected_horder);
 
-            let expected_habsent = vec![
-                http::Header::new("Accept-Encoding"),
-                http::Header::new("Accept-Charset"),
-                http::Header::new("Keep-Alive"),
-            ];
-            assert_eq!(request.p0f.habsent, expected_habsent);
+    let expected_habsent = vec![
+        http::Header::new("Accept-Encoding"),
+        http::Header::new("Accept-Charset"),
+        http::Header::new("Keep-Alive"),
+    ];
+    assert_eq!(p0f.habsent, expected_habsent);
 
-            assert_eq!(
-                request.p0f.expsw,
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            );
-        }
-        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP request"),
-        Err(e) => panic!("Failed to parse HTTP request: {e}"),
-    }
+    assert_eq!(
+        p0f.expsw,
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    );
 }
 
 #[test]

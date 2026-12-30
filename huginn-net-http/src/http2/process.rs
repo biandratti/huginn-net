@@ -4,7 +4,7 @@ use super::frames::Http2Frame;
 use super::frames::Http2FrameType;
 use super::parser as http2_parser;
 use super::parser::ReadRequest;
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use super::requests::Http2Requests;
 #[cfg(feature = "akamai")]
 use crate::akamai::{Akamai, extractor::extract_akamai_fingerprint};
@@ -62,7 +62,7 @@ impl Http2Processor {
     }
 
     /// Reads the next frame of a connection. Returns its size, and the request if it ends one.
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub(crate) fn read_request(
         &self,
         requests: &mut Http2Requests,
@@ -103,6 +103,17 @@ fn akamai(frames: &[Http2Frame]) -> Option<Akamai> {
     }
 }
 
+/// The usual headers that a request does not have.
+#[cfg(feature = "p0f-request")]
+fn absent_headers(req: &http2_parser::Http2Request) -> Vec<crate::http::Header> {
+    let mut absent = http_common::absent_headers(&req.headers, true);
+    // `:authority` carries the host in HTTP/2 (RFC 9113, 8.3.1).
+    if req.authority.is_some() {
+        absent.retain(|header| header.name != "Host");
+    }
+    absent
+}
+
 /// What is observed of a parsed request. Without `akamai`, which is of the frames: use
 /// [`Http2Processor::process_request`] to get it.
 pub fn convert_http2_request_to_observable(
@@ -112,19 +123,15 @@ pub fn convert_http2_request_to_observable(
     let lang = http_common::header_value(&req.headers, "accept-language")
         .and_then(http_languages::get_highest_quality_language);
 
-    let mut habsent = http_common::absent_headers(&req.headers, true);
-    // `:authority` carries the host in HTTP/2 (RFC 9113, 8.3.1).
-    if req.authority.is_some() {
-        habsent.retain(|header| header.name != "Host");
-    }
-
     ObservableHttpRequest {
+        #[cfg(feature = "p0f-request")]
         p0f: crate::observable::P0fHttpRequest {
             version: req.version,
             horder: http_common::signature_headers(&req.headers, true, str::eq_ignore_ascii_case),
-            habsent,
+            habsent: absent_headers(&req),
             expsw: extract_traffic_classification(user_agent.as_deref()),
         },
+        version: req.version,
         lang,
         user_agent,
         headers: req.headers,

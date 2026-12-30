@@ -1,7 +1,7 @@
 /// The connections and the HTTP data of their packets.
 pub mod flow;
 pub mod processor;
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 mod requests;
 
 pub use flow::{HttpFlows, HttpProcessors, ObservableHttpPackage};
@@ -9,18 +9,22 @@ pub use processor::HttpPacketProcessor;
 
 use self::flow::{Segment, process_segment};
 use crate::error::HuginnNetHttpError;
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
+use crate::http::ObservedOsInput;
 use crate::http::ObservedOsSource;
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use crate::http::observable::ObservableHttpRequest;
 #[cfg(feature = "p0f-response")]
 use crate::http::observable::ObservableHttpResponse;
+#[cfg(feature = "p0f-request")]
+use crate::http::{HttpParams, UaOsAgreement, check_ua_os_agreement};
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::http::{MatchedSignatureNotes, build_params};
-#[cfg(feature = "p0f-request")]
-use crate::http::{ObservedOsInput, check_ua_os_agreement};
 use crate::matcher_api::HttpMatcher;
 #[cfg(feature = "p0f-request")]
-use crate::output::{BrowserQualityMatched, HttpRequestOutput};
+use crate::output::BrowserQualityMatched;
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
+use crate::output::HttpRequestOutput;
 use crate::output::{HttpAnalysisResult, IpPort};
 #[cfg(feature = "p0f-response")]
 use crate::output::{HttpResponseOutput, WebServerQualityMatched};
@@ -86,17 +90,28 @@ fn build_http_result(
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
 ) -> HttpAnalysisResult {
-    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
     let _ = (&http_package, &source, &destination, &matcher, &os_source);
-    #[cfg(all(feature = "p0f-response", not(feature = "p0f-request")))]
+    #[cfg(all(
+        feature = "p0f-response",
+        not(any(feature = "p0f-request", feature = "akamai"))
+    ))]
     let _ = os_source;
 
     HttpAnalysisResult {
-        #[cfg(feature = "p0f-request")]
+        #[cfg(any(feature = "p0f-request", feature = "akamai"))]
         http_requests: http_package
             .http_requests
             .into_iter()
-            .map(|request| request_output(request, source, destination, matcher, os_source))
+            .map(|request| {
+                let os = os_source.map(|os| os.observed_os(source.ip, source.port));
+                let observed = match &os {
+                    None => ObservedOsInput::NoSource,
+                    Some(None) => ObservedOsInput::Missing,
+                    Some(Some(os)) => ObservedOsInput::Present(os),
+                };
+                request_output(request, source, destination, matcher, observed)
+            })
             .collect(),
         #[cfg(feature = "p0f-response")]
         http_response: http_package
@@ -105,64 +120,60 @@ fn build_http_result(
     }
 }
 
-#[cfg(feature = "p0f-request")]
-fn request_output(
-    http_request: ObservableHttpRequest,
+/// The result of a request. Without `p0f-request`, `matcher` and `observed` are not used.
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
+#[doc(hidden)]
+pub fn request_output(
+    request: ObservableHttpRequest,
     source: IpPort,
     destination: IpPort,
     matcher: Option<&dyn HttpMatcher>,
-    os_source: Option<&dyn ObservedOsSource>,
+    observed: ObservedOsInput<'_>,
 ) -> HttpRequestOutput {
-    let (browser_quality, notes, req_match) = match matcher {
-        Some(m) => match m.match_http_request(&http_request.p0f) {
-            Some(req_match) => {
-                let notes = MatchedSignatureNotes {
-                    dishonest: req_match.dishonest,
-                    generic: req_match.browser.kind == OsKind::Generic,
-                };
-                (
-                    BrowserQualityMatched {
-                        browser: Some(req_match.browser.clone()),
-                        quality: MatchQuality::Matched(req_match.rank.clone()),
-                    },
-                    Some(notes),
-                    Some(req_match),
-                )
-            }
-            None => (
-                BrowserQualityMatched { browser: None, quality: MatchQuality::NotMatched },
-                None,
-                None,
-            ),
-        },
-        None => (
-            BrowserQualityMatched { browser: None, quality: MatchQuality::Disabled },
-            None,
-            None,
-        ),
-    };
-
-    let owned_os = os_source.and_then(|s| s.observed_os(source.ip, source.port));
-    let observed = match (os_source, owned_os.as_ref()) {
-        (None, _) => ObservedOsInput::NoSource,
-        (Some(_), None) => ObservedOsInput::Missing,
-        (Some(_), Some(os)) => ObservedOsInput::Present(os),
-    };
+    #[cfg(feature = "p0f-request")]
+    let (params, browser_matched, ua_os) = match_request(&request, matcher, observed);
+    #[cfg(not(feature = "p0f-request"))]
+    let _ = (matcher, observed);
 
     HttpRequestOutput {
         source,
         destination,
-        lang: http_request.lang.clone(),
-        params: build_params(&http_request.p0f.expsw, notes),
-        browser_matched: browser_quality,
-        ua_os: check_ua_os_agreement(
-            http_request.user_agent.as_deref(),
-            req_match.as_ref(),
-            matcher,
-            observed,
-        ),
-        sig: http_request,
+        lang: request.lang.clone(),
+        #[cfg(feature = "p0f-request")]
+        params,
+        #[cfg(feature = "p0f-request")]
+        browser_matched,
+        #[cfg(feature = "p0f-request")]
+        ua_os,
+        sig: request,
     }
+}
+
+/// Compares the p0f fingerprint of a request with the signatures.
+#[cfg(feature = "p0f-request")]
+fn match_request(
+    request: &ObservableHttpRequest,
+    matcher: Option<&dyn HttpMatcher>,
+    observed: ObservedOsInput<'_>,
+) -> (HttpParams, BrowserQualityMatched, UaOsAgreement) {
+    let found = matcher.and_then(|matcher| matcher.match_http_request(&request.p0f));
+    let notes = found.as_ref().map(|found| MatchedSignatureNotes {
+        dishonest: found.dishonest,
+        generic: found.browser.kind == OsKind::Generic,
+    });
+    let quality = match (&found, matcher) {
+        (Some(found), _) => MatchQuality::Matched(found.rank.clone()),
+        (None, Some(_)) => MatchQuality::NotMatched,
+        (None, None) => MatchQuality::Disabled,
+    };
+    let user_agent = request.user_agent.as_deref();
+    let ua_os = check_ua_os_agreement(user_agent, found.as_ref(), matcher, observed);
+    let browser = found.map(|found| found.browser);
+    (
+        build_params(&request.p0f.expsw, notes),
+        BrowserQualityMatched { browser, quality },
+        ua_os,
+    )
 }
 
 #[cfg(feature = "p0f-response")]

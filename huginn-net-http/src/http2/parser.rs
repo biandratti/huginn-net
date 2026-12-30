@@ -58,7 +58,7 @@ impl Http2FrameHeader {
     }
 
     /// Whether its type allows its size.
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub(super) fn has_valid_size(&self) -> bool {
         is_valid_size(&self.frame_type, self.length as usize)
     }

@@ -5,7 +5,7 @@ use huginn_net_http::error::HuginnNetHttpError;
 use huginn_net_http::http_process::{
     HttpFlows, HttpProcessors, ObservableHttpPackage, process_http_ipv4, process_http_ipv6,
 };
-#[cfg(feature = "http-p0f-request")]
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
 use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 use huginn_net_http::observable::ObservableHttpResponse;
@@ -79,7 +79,7 @@ pub struct ObservablePackage {
     pub client_uptime: Option<ObservableUptime>,
     #[cfg(feature = "tcp-uptime")]
     pub server_uptime: Option<ObservableUptime>,
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     pub http_requests: Vec<ObservableHttpRequest>,
     #[cfg(feature = "http-p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
@@ -325,7 +325,11 @@ fn process_ip<P: IpPacketProcessor>(
         feature = "tcp-uptime"
     )))]
     let _ = &tcp_package;
-    #[cfg(not(any(feature = "http-p0f-request", feature = "http-p0f-response")))]
+    #[cfg(not(any(
+        feature = "http-p0f-request",
+        feature = "http-p0f-response",
+        feature = "http-akamai"
+    )))]
     let _ = &http_package;
     Ok(ObservablePackage {
         source,
@@ -342,7 +346,7 @@ fn process_ip<P: IpPacketProcessor>(
         client_uptime: tcp_package.client_uptime,
         #[cfg(feature = "tcp-uptime")]
         server_uptime: tcp_package.server_uptime,
-        #[cfg(feature = "http-p0f-request")]
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
         http_requests: http_package.http_requests,
         #[cfg(feature = "http-p0f-response")]
         http_response: http_package.http_response,

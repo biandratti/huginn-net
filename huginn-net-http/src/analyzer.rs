@@ -73,7 +73,7 @@ pub struct HuginnNetHttp {
     max_connections: NonZeroUsize,
     parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
     shutdown_config: ShutdownConfig,
     counters: Arc<Counters>,
@@ -96,7 +96,7 @@ impl HuginnNetHttp {
             max_connections,
             parallel: None,
             filter_config: None,
-            #[cfg(feature = "p0f-request")]
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             all_requests: false,
             shutdown_config: ShutdownConfig::default(),
             counters: Counters::for_processor::<HttpPacketProcessor>(None),
@@ -148,8 +148,8 @@ impl HuginnNetHttp {
     /// Reads every request of a connection, not only the first (builder pattern).
     ///
     /// Also of the connections already open when the capture starts, from their next HTTP/1 request.
-    #[cfg(feature = "p0f-request")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "p0f-request")))]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+    #[cfg_attr(docsrs, doc(cfg(any(feature = "p0f-request", feature = "akamai"))))]
     pub fn with_all_requests(mut self) -> Self {
         self.all_requests = true;
         self
@@ -174,7 +174,7 @@ impl HuginnNetHttp {
                 self.os_source.as_ref().map(Arc::clone),
                 self.filter_config.clone(),
             );
-            #[cfg(feature = "p0f-request")]
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             if self.all_requests {
                 return processor.with_all_requests();
             }

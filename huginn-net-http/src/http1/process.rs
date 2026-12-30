@@ -54,7 +54,7 @@ impl Http1Processor {
     }
 
     /// As [`Self::process_request`], with the size of the head.
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub(crate) fn read_request(
         &self,
         data: &[u8],
@@ -81,12 +81,14 @@ fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> Obser
         .and_then(http_languages::get_highest_quality_language);
 
     ObservableHttpRequest {
+        #[cfg(feature = "p0f-request")]
         p0f: crate::observable::P0fHttpRequest {
             version: req.version,
             horder: http_common::signature_headers(&req.headers, true, |a, b| a == b),
             habsent: http_common::absent_headers(&req.headers, true),
             expsw: http_common::extract_traffic_classification(req.user_agent.as_deref()),
         },
+        version: req.version,
         lang,
         user_agent: req.user_agent,
         headers: req.headers,

@@ -34,7 +34,7 @@ struct Args {
     shutdown: ShutdownOptions,
 
     /// Read every HTTP request of a connection, not only the first
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     #[arg(long = "all-requests")]
     all_requests: bool,
 
@@ -131,7 +131,7 @@ fn main() {
             info!("Initializing HTTP analyzer in sequential mode");
         }
     }
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     if args.all_requests {
         analyzer = analyzer.with_all_requests();
     }
@@ -186,21 +186,20 @@ fn main() {
 }
 
 fn print_http(output: &HttpAnalysisResult) {
-    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
     let _ = output;
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     for request in &output.http_requests {
-        #[cfg(feature = "akamai")]
-        let akamai = request.sig.akamai.as_ref().map(ToString::to_string);
-        #[cfg(not(feature = "akamai"))]
-        let akamai: Option<String> = None;
-        support::Event::new(support::Kind::HttpRequest)
+        let event = support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
                 request.source.port,
                 &request.destination.ip,
                 request.destination.port,
             )
+            .note_opt(request.lang.as_deref());
+        #[cfg(feature = "p0f-request")]
+        let event = event
             .signature(request.sig.to_string())
             .matched(support::product(request.browser_matched.browser.as_ref().map(|browser| {
                 (browser.name.as_str(), browser.family.as_deref(), browser.variant.as_deref())
@@ -218,10 +217,14 @@ fn print_http(output: &HttpAnalysisResult) {
                     )
                 ),
                 &request.params,
-            )
-            .note_opt(request.lang.as_deref())
-            .note_opt(akamai.as_deref())
-            .emit();
+            );
+        #[cfg(feature = "akamai")]
+        let akamai = request.sig.akamai.as_ref().map(ToString::to_string);
+        #[cfg(all(feature = "p0f-request", feature = "akamai"))]
+        let event = event.note_opt(akamai.as_deref());
+        #[cfg(not(feature = "p0f-request"))]
+        let event = event.signature(akamai.as_deref().unwrap_or("-"));
+        event.emit();
     }
     #[cfg(feature = "p0f-response")]
     if let Some(response) = &output.http_response {

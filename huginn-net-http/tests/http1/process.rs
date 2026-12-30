@@ -22,9 +22,20 @@ fn test_parse_http1_request() {
         Ok(Parsed::Complete(request)) => {
             assert_eq!(request.lang, Some("English".to_string()));
             assert_eq!(request.user_agent, Some("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string()));
-            assert_eq!(request.p0f.version, http::Version::V11);
+            assert_eq!(request.version, http::Version::V11);
+            #[cfg(feature = "p0f-request")]
+            check_p0f(&request.p0f);
+        }
+        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP request"),
+        Err(e) => panic!("Failed to parse HTTP request: {e}"),
+    }
+}
 
-            let expected_horder = vec![
+#[cfg(feature = "p0f-request")]
+fn check_p0f(p0f: &huginn_net_http::P0fHttpRequest) {
+    assert_eq!(p0f.version, http::Version::V11);
+
+    let expected_horder = vec![
                     Header::new("Host"),
                     Header::new("Accept").with_value("text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
                     Header::new("Accept-Language").with_value("en-US,en;q=0.9,es;q=0.8"),
@@ -35,23 +46,19 @@ fn test_parse_http1_request() {
                     Header::new("Upgrade-Insecure-Requests").with_value("1"),
                     Header::new("User-Agent"),
                 ];
-            assert_eq!(request.p0f.horder, expected_horder);
+    assert_eq!(p0f.horder, expected_horder);
 
-            let expected_habsent = vec![
-                Header::new("Accept-Encoding"),
-                Header::new("Accept-Charset"),
-                Header::new("Keep-Alive"),
-            ];
-            assert_eq!(request.p0f.habsent, expected_habsent);
+    let expected_habsent = vec![
+        Header::new("Accept-Encoding"),
+        Header::new("Accept-Charset"),
+        Header::new("Keep-Alive"),
+    ];
+    assert_eq!(p0f.habsent, expected_habsent);
 
-            assert_eq!(
-                request.p0f.expsw,
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            );
-        }
-        Ok(Parsed::Incomplete) => panic!("Incomplete HTTP request"),
-        Err(e) => panic!("Failed to parse HTTP request: {e}"),
-    }
+    assert_eq!(
+        p0f.expsw,
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    );
 }
 
 #[test]
@@ -137,12 +144,15 @@ fn test_malformed_header_line_reaches_the_observation() {
         Ok(Parsed::Complete(request)) => request,
         other => panic!("request must parse, got {other:?}"),
     };
-    // The signature only has the valid header; the line httparse skipped is still visible.
+    // Only the valid header is in `headers`; the line httparse skipped is still visible.
+    assert_eq!(request.headers.len(), 1);
+    #[cfg(feature = "p0f-request")]
     assert_eq!(request.p0f.horder.len(), 1);
     assert_eq!(request.malformed.len(), 1);
     assert_eq!(request.malformed[0].content, b"Host : example.com");
 }
 
+#[cfg(feature = "p0f-request")]
 #[test]
 fn test_cookie_and_referer_are_in_the_signature_at_their_place() {
     let parser = http1_parser::Http1Parser::new();

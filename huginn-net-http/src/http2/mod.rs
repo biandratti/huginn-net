@@ -7,7 +7,7 @@ pub mod frames;
 pub mod parser;
 /// From the parsed message to what is observed.
 pub mod process;
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 pub(crate) mod requests;
 
 #[cfg(feature = "akamai")]

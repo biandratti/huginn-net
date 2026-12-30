@@ -1,19 +1,19 @@
 use crate::error::HuginnNetHttpError;
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use crate::http::observable::ObservableHttpRequest;
 #[cfg(feature = "p0f-response")]
 use crate::http::observable::ObservableHttpResponse;
 use crate::parser::packet::IpPayload;
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use crate::process::requests::RequestReader;
 use crate::shared::connections::Connections;
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use crate::shared::parsed::Parsed;
 #[cfg(feature = "p0f-response")]
 use crate::shared::reassembly::Head;
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use crate::shared::reassembly::StreamHead;
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use pnet::packet::Packet;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
@@ -29,7 +29,7 @@ type ConnectionKey = (Endpoint, Endpoint);
 
 /// Whether `data`, without a whole first line, may start a request. Both the method of HTTP/1 and the
 /// preface of HTTP/2 start with a token character (RFC 9110, 5.6.2); TLS and other protocols do not.
-#[cfg(feature = "p0f-request")]
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 pub(super) fn may_start_request(data: &[u8]) -> bool {
     data.first()
         .is_none_or(|&byte| crate::http1::parser::is_tchar(byte))
@@ -48,11 +48,11 @@ fn may_start_response(data: &[u8]) -> bool {
 }
 
 /// HTTP/1 and HTTP/2 processors: each message goes to the one whose format it has.
-/// Empty when neither `p0f-request` nor `p0f-response` is enabled.
+/// Empty without features.
 pub struct HttpProcessors {
-    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
     pub(super) http1: crate::http1::process::Http1Processor,
-    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
     pub(super) http2: crate::http2::process::Http2Processor,
 }
 
@@ -60,9 +60,9 @@ impl HttpProcessors {
     /// Both processors, with their default parsers.
     pub fn new() -> Self {
         Self {
-            #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+            #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
             http1: crate::http1::process::Http1Processor::new(),
-            #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+            #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
             http2: crate::http2::process::Http2Processor::new(),
         }
     }
@@ -71,7 +71,7 @@ impl HttpProcessors {
     ///
     /// # Errors
     /// [`HuginnNetHttpError::NotHttp`] if it is not one, or another error if it is broken.
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     #[inline]
     pub fn parse_request(
         &self,
@@ -89,7 +89,7 @@ impl HttpProcessors {
     }
 
     /// Whether the data starts an HTTP request, for certain.
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub(super) fn is_request(&self, data: &[u8]) -> bool {
         self.http1.can_process_request(data) || self.http2.can_process_request(data)
     }
@@ -133,7 +133,7 @@ impl Default for HttpProcessors {
 pub struct ObservableHttpPackage {
     /// The first request of its connection, or every one that ends in the packet. See
     /// [`HttpFlows::with_all_requests`].
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub http_requests: Vec<ObservableHttpRequest>,
     /// The first response of its connection.
     #[cfg(feature = "p0f-response")]
@@ -145,7 +145,7 @@ impl ObservableHttpPackage {
     #[must_use]
     pub const fn empty() -> Self {
         Self {
-            #[cfg(feature = "p0f-request")]
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             http_requests: Vec::new(),
             #[cfg(feature = "p0f-response")]
             http_response: None,
@@ -158,7 +158,7 @@ impl ObservableHttpPackage {
 /// The number is our choice, to bound the memory of a connection: HTTP has no limit for a header
 /// section (RFC 9110, 5.4). It is as much as nginx takes by default (`large_client_header_buffers 4
 /// 8k`). p0f keeps 8 KB (`MAX_FLOW_DATA`).
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 #[doc(hidden)]
 pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
 
@@ -185,29 +185,38 @@ fn read_response(
 /// A TCP connection tracked for HTTP.
 struct TcpFlow {
     /// The client: the side that sent the SYN, or the request that it starts with.
-    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
     opener: Endpoint,
     /// Sequence number of its SYN, if it was seen.
-    #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
     syn_sequence: Option<u32>,
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     client: RequestReader,
     #[cfg(feature = "p0f-response")]
     server: StreamHead,
 }
 
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 impl TcpFlow {
     fn is_done(&self) -> bool {
-        #[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
+        #[cfg(all(
+            any(feature = "p0f-request", feature = "akamai"),
+            feature = "p0f-response"
+        ))]
         {
             self.client.is_done() && self.server.is_done()
         }
-        #[cfg(all(feature = "p0f-request", not(feature = "p0f-response")))]
+        #[cfg(all(
+            any(feature = "p0f-request", feature = "akamai"),
+            not(feature = "p0f-response")
+        ))]
         {
             self.client.is_done()
         }
-        #[cfg(all(not(feature = "p0f-request"), feature = "p0f-response"))]
+        #[cfg(all(
+            not(any(feature = "p0f-request", feature = "akamai")),
+            feature = "p0f-response"
+        ))]
         {
             self.server.is_done()
         }
@@ -215,7 +224,7 @@ impl TcpFlow {
 
     /// A FIN ends only the sender's side; the other side may still send.
     fn close(&mut self, from_client: bool) {
-        #[cfg(feature = "p0f-request")]
+        #[cfg(any(feature = "p0f-request", feature = "akamai"))]
         if from_client {
             self.client.close();
         }
@@ -236,7 +245,7 @@ pub struct HttpFlows {
     /// With a request or response read, or being read.
     reading: Connections<ConnectionKey, TcpFlow>,
     evicted: u64,
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
 }
 
@@ -248,14 +257,14 @@ impl HttpFlows {
             waiting: Connections::new(max_connections, FLOW_TTL),
             reading: Connections::new(max_connections, FLOW_TTL),
             evicted: 0,
-            #[cfg(feature = "p0f-request")]
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             all_requests: false,
         }
     }
 
     /// Reads every request of a connection, not only the first. Also of the connections already open
     /// when the capture starts, from their next HTTP/1 request.
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     #[must_use]
     pub fn with_all_requests(mut self) -> Self {
         self.all_requests = true;
@@ -276,7 +285,7 @@ impl HttpFlows {
 }
 
 /// A connection is in one of the two caches.
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 impl HttpFlows {
     /// Starts a connection, over again if the ports are reused. A copy of its SYN does not (RFC 9293,
     /// 3.10.7.4).
@@ -396,8 +405,8 @@ pub fn process_http_ipv6(
 /// wait before a request.
 const FLOW_TTL: Duration = Duration::from_secs(60);
 
-/// Without `p0f-request` or `p0f-response` there is no HTTP head to read.
-#[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+/// Without features there is no HTTP head to read.
+#[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
 pub(super) fn process_segment(
     segment: &Segment<'_>,
     _: &mut HttpFlows,
@@ -407,7 +416,7 @@ pub(super) fn process_segment(
     Ok(ObservableHttpPackage::empty())
 }
 
-#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 pub(super) fn process_segment(
     segment: &Segment<'_>,
     http_flows: &mut HttpFlows,
@@ -432,7 +441,7 @@ pub(super) fn process_segment(
         let flow = TcpFlow {
             opener: *source,
             syn_sequence: Some(tcp.get_sequence()),
-            #[cfg(feature = "p0f-request")]
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             client: RequestReader::new(
                 StreamHead::from_syn(tcp.get_sequence()),
                 http_flows.all_requests,
@@ -444,7 +453,7 @@ pub(super) fn process_segment(
     }
 
     // With every request, one is also enough: its sender is the client.
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     if http_flows.all_requests && !syn && processors.is_request(payload) {
         match http_flows.get_mut(&key) {
             // Its reading ended, for example because a packet was not captured.
@@ -481,7 +490,7 @@ pub(super) fn process_segment(
     let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
     if from_client {
         // Also without data: it may have an error to report.
-        #[cfg(feature = "p0f-request")]
+        #[cfg(any(feature = "p0f-request", feature = "akamai"))]
         {
             match flow.client.feed(sequence, payload, processors) {
                 Ok(requests) => observable_http_package.http_requests = requests,
@@ -516,7 +525,7 @@ pub(super) fn process_segment(
     } else if is_http {
         http_flows.read(key);
     }
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     if from_client && http_flows.all_requests {
         http_flows.reading.renew(&key);
     }

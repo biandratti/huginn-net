@@ -20,7 +20,7 @@
 //! | `tcp-uptime` | No | Pass-through for `huginn-net-tcp/uptime`: uptime estimation for both client and server (`FingerprintResult::tcp_client_uptime` / `tcp_server_uptime`). |
 //! | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, [`HttpRequestOutput`], [`Browser`], [`BrowserQualityMatched`], [`UaOsAgreement`]). |
 //! | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, [`HttpResponseOutput`], [`WebServer`], [`WebServerQualityMatched`]). |
-//! | `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. With `http-p0f-request` it is in `ObservableHttpRequest::akamai`. |
+//! | `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. It is in `ObservableHttpRequest::akamai`, in `FingerprintResult::http_requests`. Works without `http-p0f-request`. |
 //! | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1` via [`huginn_net_tls`]: JA4 minus the session / resumption extension types. Widen the list with `ClientHello::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. |
 //! | `json` | No | Enables [`serde::Serialize`] on [`FingerprintResult`] and analysis output types (pass-through to `huginn-net-tcp/json`, `huginn-net-http/json`, `huginn-net-tls/json`). Not included in `full`. |
 //!
@@ -95,16 +95,18 @@ pub use huginn_net_tcp::tcp::Ttl;
 #[cfg(feature = "http-akamai")]
 pub use huginn_net_http::Akamai;
 pub use huginn_net_http::http;
-#[cfg(feature = "http-p0f-request")]
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
 pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
+#[cfg(feature = "http-p0f-request")]
+pub use huginn_net_http::output::BrowserQualityMatched;
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+pub use huginn_net_http::output::HttpRequestOutput;
 pub use huginn_net_http::output::{
     Browser, MatchQuality as HttpMatchQuality, MatchRank as HttpMatchRank, OsKind as HttpOsKind,
     WebServer,
 };
-#[cfg(feature = "http-p0f-request")]
-pub use huginn_net_http::output::{BrowserQualityMatched, HttpRequestOutput};
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::output::{HttpResponseOutput, WebServerQualityMatched};
 #[cfg(feature = "http-p0f-request")]

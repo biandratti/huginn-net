@@ -2,8 +2,6 @@ mod matchers;
 #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
 #[doc(hidden)]
 pub mod observed_os;
-#[cfg(feature = "http-p0f-request")]
-use matchers::HttpRequestMatchResult;
 #[cfg(feature = "http-p0f-response")]
 use matchers::HttpResponseMatchResult;
 
@@ -12,10 +10,14 @@ use crate::output::FingerprintResult;
 use crate::process::{CapturedPacket, ObservablePackage, ProtocolErrors, StageError};
 use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultKinds};
 use huginn_net_http::http_process::{HttpFlows, HttpProcessors};
-#[cfg(feature = "http-p0f-request")]
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
 use huginn_net_http::output::HttpRequestOutput;
 #[cfg(feature = "http-p0f-response")]
 use huginn_net_http::output::HttpResponseOutput;
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+use huginn_net_http::process::request_output;
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+use huginn_net_http::{HttpMatcher, ObservedOsInput};
 use huginn_net_tcp::ConnectionTracker;
 #[cfg(feature = "tcp-mtu")]
 use huginn_net_tcp::observable::ObservableMtu;
@@ -40,7 +42,7 @@ use tracing::debug;
 #[cfg(feature = "db")]
 use huginn_net_db::Database;
 
-#[cfg(feature = "http-p0f-request")]
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
 pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
@@ -156,7 +158,7 @@ pub struct HuginnNet<'a> {
     pub http_matcher: Option<huginn_net_db::HttpSignatureMatcher<'a>>,
     connection_tracker: ConnectionTracker,
     http_flows: HttpFlows,
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     all_http_requests: bool,
     http_processors: HttpProcessors,
     tls_flows: huginn_net_tls::TlsFlows,
@@ -226,7 +228,7 @@ impl<'a> HuginnNet<'a> {
             http_matcher,
             connection_tracker: ConnectionTracker::new(max_connections.get()),
             http_flows: HttpFlows::new(max_connections.get()),
-            #[cfg(feature = "http-p0f-request")]
+            #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
             all_http_requests: false,
             tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
@@ -266,7 +268,7 @@ impl<'a> HuginnNet<'a> {
         Ok(Self {
             connection_tracker: ConnectionTracker::new(max_connections.get()),
             http_flows: HttpFlows::new(max_connections.get()),
-            #[cfg(feature = "http-p0f-request")]
+            #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
             all_http_requests: false,
             tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
@@ -297,8 +299,11 @@ impl<'a> HuginnNet<'a> {
     /// Reads every HTTP request of a connection, not only the first.
     ///
     /// Also of the connections already open when the capture starts, from their next HTTP/1 request.
-    #[cfg(feature = "http-p0f-request")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "http-p0f-request")))]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+    #[cfg_attr(
+        docsrs,
+        doc(cfg(any(feature = "http-p0f-request", feature = "http-akamai")))
+    )]
     pub fn with_all_http_requests(mut self) -> Self {
         self.all_http_requests = true;
         self.http_flows = self.http_flows.with_all_requests();
@@ -323,7 +328,7 @@ impl<'a> HuginnNet<'a> {
         let max_connections = self.max_connections.get();
         self.connection_tracker = ConnectionTracker::new(max_connections);
         self.http_flows = HttpFlows::new(max_connections);
-        #[cfg(feature = "http-p0f-request")]
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
         if self.all_http_requests {
             self.http_flows = HttpFlows::new(max_connections).with_all_requests();
         }
@@ -585,52 +590,43 @@ impl<'a> HuginnNet<'a> {
                 freq: update.freq,
             });
 
-        #[cfg(feature = "http-p0f-request")]
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
         let http_requests: Vec<HttpRequestOutput> = observable_package
             .http_requests
             .into_iter()
-            .map(|observable_http_request| {
-                #[cfg(all(feature = "db", feature = "tcp-syn"))]
-                let observed_os = if self.config.tcp_enabled {
-                    self.observed_os
-                        .lookup(observable_package.source.ip, observable_package.source.port)
-                } else {
-                    None
+            .map(|request| {
+                let (source, destination) =
+                    (&observable_package.source, &observable_package.destination);
+                #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
+                let os = self
+                    .config
+                    .tcp_enabled
+                    .then(|| self.observed_os.lookup(source.ip, source.port));
+                #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
+                let observed = match &os {
+                    None => ObservedOsInput::NoSource,
+                    Some(None) => ObservedOsInput::Missing,
+                    Some(Some(os)) => ObservedOsInput::Present(os),
                 };
-                #[cfg(all(feature = "db", feature = "tcp-syn"))]
-                let observed = if self.config.tcp_enabled {
-                    match observed_os.as_ref() {
-                        Some(os) => huginn_net_http::ObservedOsInput::Present(os),
-                        None => huginn_net_http::ObservedOsInput::Missing,
-                    }
-                } else {
-                    huginn_net_http::ObservedOsInput::NoSource
-                };
-                #[cfg(not(all(feature = "db", feature = "tcp-syn")))]
-                let observed = huginn_net_http::ObservedOsInput::NoSource;
+                #[cfg(not(all(
+                    feature = "db",
+                    feature = "tcp-syn",
+                    feature = "http-p0f-request"
+                )))]
+                let observed = ObservedOsInput::NoSource;
 
                 #[cfg(feature = "db")]
-                let HttpRequestMatchResult { browser_quality, params, ua_os } =
-                    self.match_http_request(&observable_http_request, observed);
+                let matcher = self.http_matcher.as_ref().map(|m| m as &dyn HttpMatcher);
                 #[cfg(not(feature = "db"))]
-                let HttpRequestMatchResult { browser_quality, params, ua_os } =
-                    Self::match_http_request(&observable_http_request, observed);
+                let matcher: Option<&dyn HttpMatcher> = None;
 
-                HttpRequestOutput {
-                    source: huginn_net_http::output::IpPort::new(
-                        observable_package.source.ip,
-                        observable_package.source.port,
-                    ),
-                    destination: huginn_net_http::output::IpPort::new(
-                        observable_package.destination.ip,
-                        observable_package.destination.port,
-                    ),
-                    lang: observable_http_request.lang.clone(),
-                    browser_matched: browser_quality,
-                    params,
-                    ua_os,
-                    sig: observable_http_request,
-                }
+                request_output(
+                    request,
+                    huginn_net_http::output::IpPort::new(source.ip, source.port),
+                    huginn_net_http::output::IpPort::new(destination.ip, destination.port),
+                    matcher,
+                    observed,
+                )
             })
             .collect();
 
@@ -689,7 +685,7 @@ impl<'a> HuginnNet<'a> {
             tcp_client_uptime: client_uptime,
             #[cfg(feature = "tcp-uptime")]
             tcp_server_uptime: server_uptime,
-            #[cfg(feature = "http-p0f-request")]
+            #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
             http_requests,
             #[cfg(feature = "http-p0f-response")]
             http_response,

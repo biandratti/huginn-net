@@ -157,9 +157,9 @@ consume, or use `full` to opt into everything this version offers:
 | Feature        | Default | Description |
 |----------------|---------|-------------|
 | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades. |
-| `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `HttpRequestOutput`. |
+| `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in `ObservableHttpRequest`, and `browser_matched`, `params` and `ua_os` in `HttpRequestOutput`. |
 | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates `HttpResponseOutput`. |
-| `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. With `p0f-request` it is in `ObservableHttpRequest::akamai`. Also on its own, from the bytes of the client: `Http2FingerprintExtractor` and `extract_akamai_fingerprint*`. |
+| `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in `ObservableHttpRequest::akamai`, without `ObservableHttpRequest::p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: `Http2FingerprintExtractor` and `extract_akamai_fingerprint*`. |
 | `json`          | No      | Derives `serde::Serialize` on all output types (`HttpAnalysisResult`, `HttpRequestOutput`, `HttpResponseOutput`). Opt in explicitly: `features = ["full", "json"]`. |
 
 Common opt-in patterns:
@@ -178,10 +178,11 @@ huginn-net-http = { version = "2.2.2", features = ["akamai"] }
 huginn-net-http = { version = "2.2.2", features = ["p0f-request", "p0f-response"] }
 ```
 
-When neither p0f side is enabled, `process_tcp_packet` short-circuits
+Without any of these features, `process_tcp_packet` short-circuits
 before touching the flow cache or reassembling payloads, so the per-packet
-pipeline cost drops to zero. The `akamai` feature alone does not turn it
-on: it needs `p0f-request`. The always-on raw parsers (`parse_http1_request`,
+pipeline cost drops to zero. The requests are read with `p0f-request` or
+`akamai`: each one adds its fingerprint, and what was read is the same with
+both. The always-on raw parsers (`parse_http1_request`,
 `parse_http2_request`, `Http1Processor`, `Http2Processor`) and the
 `HttpMatcher` trait surface stay compiled in every feature combination
 so external consumers can keep using them.

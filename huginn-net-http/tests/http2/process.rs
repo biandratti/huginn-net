@@ -27,7 +27,7 @@ fn test_http2_request_conversion() {
 
     let observable = convert_http2_request_to_observable(req);
 
-    assert_eq!(observable.p0f.version, http::Version::V20);
+    assert_eq!(observable.version, http::Version::V20);
     assert_eq!(observable.method, Some("GET".to_string()));
     assert_eq!(observable.uri, Some("/test".to_string()));
     assert_eq!(observable.authority.as_deref(), Some("example.com"));
@@ -276,7 +276,7 @@ fn test_conversion_functions_with_complex_data() {
 
     assert_eq!(observable.method, Some("POST".to_string()));
     assert_eq!(observable.uri, Some("/api/test".to_string()));
-    assert_eq!(observable.p0f.version, http::Version::V20);
+    assert_eq!(observable.version, http::Version::V20);
     assert!(!observable.headers.is_empty());
 
     // Test response conversion with all fields
@@ -313,6 +313,7 @@ fn test_conversion_functions_with_complex_data() {
     assert!(!observable.headers.is_empty());
 }
 
+#[cfg(feature = "p0f-request")]
 #[test]
 fn signature_drops_user_agent_value_and_marks_optional_headers() {
     use crate::captures::{client_stream, connection_with_headers, request_pseudo_headers};
@@ -352,6 +353,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     assert_eq!(cache_control.value, None);
 }
 
+#[cfg(feature = "p0f-request")]
 /// The signature of a request with the given `:authority` and headers.
 fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> String {
     let headers = headers
@@ -384,6 +386,7 @@ fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> Strin
     .to_string()
 }
 
+#[cfg(feature = "p0f-request")]
 /// `:authority` carries the host in HTTP/2 (RFC 9113, 8.3.1).
 #[test]
 fn host_is_absent_only_without_authority_and_host() {

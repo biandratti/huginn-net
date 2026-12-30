@@ -45,7 +45,17 @@ pub struct P0fHttpResponse {
 #[derive(Debug, Clone)]
 pub struct ObservableHttpRequest {
     /// The p0f fingerprint, which is compared with the signatures.
+    #[cfg(feature = "p0f-request")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "p0f-request")))]
     pub p0f: P0fHttpRequest,
+    /// The Akamai fingerprint of the client: it is of the connection, and is in its first HTTP/2
+    /// request. `None` in HTTP/1, if the client sent no SETTINGS before the request, or if a frame that
+    /// the fingerprint needs is broken: `malformed` has it.
+    #[cfg(feature = "akamai")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "akamai")))]
+    pub akamai: Option<crate::akamai::Akamai>,
+    /// HTTP/1.0, HTTP/1.1 or HTTP/2.
+    pub version: Version,
     /// The preferred language of `Accept-Language`.
     pub lang: Option<String>,
     /// Value of the `User-Agent` header.
@@ -60,12 +70,6 @@ pub struct ObservableHttpRequest {
     ///   and after the previous one, of a size that their type does not allow. The position is the
     ///   number of the frame in the connection, from 0.
     pub malformed: Vec<Malformed>,
-    /// The Akamai fingerprint of the client: it is of the connection, and is in its first HTTP/2
-    /// request. `None` in HTTP/1, if the client sent no SETTINGS before the request, or if a frame that
-    /// the fingerprint needs is broken: `malformed` has it.
-    #[cfg(feature = "akamai")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "akamai")))]
-    pub akamai: Option<crate::akamai::Akamai>,
     /// The cookies of every `Cookie` header, parsed. The headers themselves are in `headers`.
     pub cookies: Vec<HttpCookie>,
     /// Value of the `Referer` header, which is also in `headers`.
@@ -176,6 +180,7 @@ impl fmt::Display for P0fHttpResponse {
     }
 }
 
+#[cfg(feature = "p0f-request")]
 impl HttpDisplayFormat for ObservableHttpRequest {
     fn get_version(&self) -> Version {
         self.p0f.version
@@ -206,6 +211,8 @@ impl HttpDisplayFormat for ObservableHttpResponse {
     }
 }
 
+/// The text of its p0f fingerprint.
+#[cfg(feature = "p0f-request")]
 impl fmt::Display for ObservableHttpRequest {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         self.format_http_display(f)

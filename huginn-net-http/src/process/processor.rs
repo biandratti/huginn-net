@@ -42,7 +42,7 @@ impl HttpPacketProcessor {
     }
 
     /// See [`HttpFlows::with_all_requests`].
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     #[must_use]
     pub fn with_all_requests(mut self) -> Self {
         self.flows = self.flows.with_all_requests();
@@ -56,7 +56,7 @@ impl Processor for HttpPacketProcessor {
     const PROTOCOL: &'static str = "http";
     // Same order as in `kinds`.
     const RESULT_KINDS: &'static [&'static str] = &[
-        #[cfg(feature = "p0f-request")]
+        #[cfg(any(feature = "p0f-request", feature = "akamai"))]
         "request",
         #[cfg(feature = "p0f-response")]
         "response",
@@ -102,11 +102,11 @@ impl Processor for HttpPacketProcessor {
     }
 
     fn kinds(output: &HttpAnalysisResult, mut kind: impl FnMut(usize)) {
-        #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+        #[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
         let _ = output;
         // The number of results of each `RESULT_KINDS` entry, in the same order.
         let counts = [
-            #[cfg(feature = "p0f-request")]
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             output.http_requests.len(),
             #[cfg(feature = "p0f-response")]
             usize::from(output.http_response.is_some()),

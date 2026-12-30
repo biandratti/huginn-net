@@ -46,6 +46,7 @@ The analyzer gives the second one, which adds the fingerprints:
 | **HTTP/2** | `Http2Request`, `Http2Response` | `ObservableHttpRequest`, `ObservableHttpResponse` | `p0f`, `akamai` (request) |
 | **TLS** | `ClientHello` | `ObservableTlsClient` | `ja4`, `ja4_original`, `ja4_stable_v1` |
 
+- In an HTTP request each fingerprint has its own feature: `p0f` needs `p0f-request`, and `akamai` needs `akamai`. With one of them, or both, the rest is the same.
 - `malformed` is in what you get too. In TLS it is in `client_hello`. HTTP/2 only has it in requests.
 - The fingerprint has the name of its method, and so does its field. `to_string()` gives its text.
 - Only p0f has a database, so only `p0f` is [compared with one](#matching-with-the-p0f-database).
