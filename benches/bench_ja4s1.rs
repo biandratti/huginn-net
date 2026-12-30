@@ -16,7 +16,7 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_tls::{
-    ClientHello, Ja4Payload, LinkType, S1_SESSION_EXTENSIONS, TlsFlows, packet_parser,
+    ClientHello, Ja4, LinkType, S1_SESSION_EXTENSIONS, TlsFlows, packet_parser,
     process_ipv4_packet, process_ipv6_packet,
 };
 use pcap_file::pcap::PcapReader;
@@ -54,20 +54,6 @@ fn process_tls_packet(
     }
 }
 
-fn signature_from_output(out: huginn_net_tls::TlsClientOutput) -> ClientHello {
-    ClientHello {
-        version: out.sig.version,
-        cipher_suites: out.sig.cipher_suites,
-        extensions: out.sig.extensions,
-        elliptic_curves: out.sig.elliptic_curves,
-        elliptic_curve_point_formats: Vec::new(),
-        signature_algorithms: out.sig.signature_algorithms,
-        sni: out.sig.sni,
-        alpn: out.sig.alpn.map(String::into_bytes),
-        malformed: out.sig.malformed,
-    }
-}
-
 /// First real ClientHello from the candidate captures, via the public packet API.
 fn load_signature() -> Option<(ClientHello, &'static str)> {
     for path in PCAP_CANDIDATES {
@@ -83,14 +69,14 @@ fn load_signature() -> Option<(ClientHello, &'static str)> {
         let mut tcp_flows = TlsFlows::new(256);
         while let Some(Ok(pkt)) = reader.next_packet() {
             if let Some(out) = process_tls_packet(pkt.data(), link, &mut tcp_flows) {
-                return Some((signature_from_output(out), path));
+                return Some((out.sig.client_hello, path));
             }
         }
     }
     None
 }
 
-fn s1_via_prefilter(sig: &ClientHello, deny: &[u16]) -> Ja4Payload {
+fn s1_via_prefilter(sig: &ClientHello, deny: &[u16]) -> Ja4 {
     let mut custom = sig.clone();
     custom.extensions.retain(|e| !deny.contains(e));
     custom.generate_ja4()

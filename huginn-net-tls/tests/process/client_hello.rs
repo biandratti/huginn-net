@@ -398,6 +398,18 @@ fn test_broken_client_hello_is_one_error_of_its_connection() {
     assert!(matches!(feed(&mut flows, &broken), Ok(None)));
 }
 
+/// The results have all that the ClientHello says, also what JA4 does not use.
+#[test]
+fn test_output_has_the_whole_client_hello() {
+    let formats = extension(11, &[1, 0]);
+    let record = client_hello(&[server_name(b"example.com"), formats, signature_algorithms()]);
+    let output = feed(&mut TlsFlows::new(10), &record)
+        .unwrap_or_else(|e| panic!("not read: {e}"))
+        .unwrap_or_else(|| panic!("no ClientHello"));
+    assert_eq!(output.sig.client_hello.elliptic_curve_point_formats, [0]);
+    assert_eq!(output.sig.client_hello, whole(&record));
+}
+
 /// The bytes that are not UTF-8 are seen in the results.
 #[test]
 fn test_names_that_are_not_utf8_are_reported() {
@@ -411,8 +423,13 @@ fn test_names_that_are_not_utf8_are_reported() {
     let output = feed(&mut TlsFlows::new(10), &record)
         .unwrap_or_else(|e| panic!("not read: {e}"))
         .unwrap_or_else(|| panic!("no ClientHello"));
-    assert_eq!(output.sig.sni.as_deref(), Some("ex\\xffmple"));
-    assert_eq!(output.sig.alpn.as_deref(), Some("h\\xab"));
+    assert_eq!(output.sig.client_hello.sni.as_deref(), Some("ex\\xffmple"));
+    assert_eq!(output.sig.client_hello.alpn.as_deref(), Some(&b"h\xab"[..]));
+    #[cfg(feature = "json")]
+    {
+        let json = serde_json::to_value(&output).unwrap_or_else(|e| panic!("no JSON: {e}"));
+        assert_eq!(json["sig"]["alpn"], "h\\xab");
+    }
     assert_eq!(output.sig.ja4.full.value(), "t13d03056b_5559582ccdc4_beb9f91c6f80");
 
     let empty = client_hello(&[extension(0, &[]), signature_algorithms()]);
@@ -742,8 +759,8 @@ fn test_unreadable_sni_is_shown() {
     let output = feed(&mut TlsFlows::new(10), &record)
         .unwrap_or_else(|e| panic!("not read: {e}"))
         .unwrap_or_else(|| panic!("no ClientHello"));
-    assert_eq!(output.sig.sni, None);
-    assert_eq!(output.sig.malformed, [malformed(0, &[0, 9, 0])]);
+    assert_eq!(output.sig.client_hello.sni, None);
+    assert_eq!(output.sig.client_hello.malformed, [malformed(0, &[0, 9, 0])]);
     assert!(output.to_string().contains("SNI:     unreadable\n"), "{output}");
     #[cfg(feature = "json")]
     {

@@ -166,19 +166,19 @@ fn main() {
 
 fn print_tls(output: &TlsClientOutput) {
     let from = support::endpoint(&output.source.ip, output.source.port);
-    let to = match &output.sig.sni {
+    let to = match &output.sig.client_hello.sni {
         Some(name) => name.clone(),
         None => support::endpoint(&output.destination.ip, output.destination.port),
     };
     support::Event::new(support::Kind::Tls)
         .flow(&from, &to)
         .signature(output.sig.ja4.full.value())
-        .matched(support::Match::hit(output.sig.version.label()))
+        .matched(support::Match::hit(output.sig.client_hello.version.label()))
         .emit();
     #[cfg(feature = "stable-v1")]
     support::Event::new(support::Kind::TlsS1)
         .flow(&from, &to)
         .signature(output.sig.ja4_stable_v1.full.value())
-        .matched(support::Match::hit(output.sig.version.label()))
+        .matched(support::Match::hit(output.sig.client_hello.version.label()))
         .emit();
 }

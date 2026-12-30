@@ -26,7 +26,7 @@
 //! | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades.                |
 //! | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates [`HttpRequestOutput`]. |
 //! | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates [`HttpResponseOutput`].                           |
-//! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. Standalone API surface ([`Http2FingerprintExtractor`], [`AkamaiFingerprint`], `extract_akamai_fingerprint*`); not invoked by the p0f path. |
+//! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. Standalone API surface ([`Http2FingerprintExtractor`], [`Akamai`], `extract_akamai_fingerprint*`); not invoked by the p0f path. |
 //! | `json`         | No      | Enables [`serde::Serialize`] on [`HttpAnalysisResult`] and HTTP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
 //! When a build disables every feature that would consume a packet's side
@@ -97,7 +97,7 @@ pub mod shared;
 #[cfg(feature = "akamai")]
 pub use akamai::extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
 #[cfg(feature = "akamai")]
-pub use akamai::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
+pub use akamai::{Akamai, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 pub use analyzer::HuginnNetHttp;
 pub use error::*;
 pub use filter::*;

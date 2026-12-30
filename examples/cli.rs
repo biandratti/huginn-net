@@ -326,20 +326,20 @@ fn print_human(output: &FingerprintResult) {
     }
     if let Some(tls) = &output.tls_client {
         let from = support::endpoint(&tls.source.ip, tls.source.port);
-        let to = match &tls.sig.sni {
+        let to = match &tls.sig.client_hello.sni {
             Some(name) => name.clone(),
             None => support::endpoint(&tls.destination.ip, tls.destination.port),
         };
         support::Event::new(support::Kind::Tls)
             .flow(&from, &to)
             .signature(tls.sig.ja4.full.value())
-            .matched(support::Match::hit(tls.sig.version.label()))
+            .matched(support::Match::hit(tls.sig.client_hello.version.label()))
             .emit();
         #[cfg(feature = "tls-stable-v1")]
         support::Event::new(support::Kind::TlsS1)
             .flow(&from, &to)
             .signature(tls.sig.ja4_stable_v1.full.value())
-            .matched(support::Match::hit(tls.sig.version.label()))
+            .matched(support::Match::hit(tls.sig.client_hello.version.label()))
             .emit();
     }
 }

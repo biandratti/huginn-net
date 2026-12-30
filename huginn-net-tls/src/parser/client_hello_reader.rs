@@ -19,7 +19,7 @@ use crate::shared::parsed::Parsed;
 /// reader.add_bytes(&[/* more bytes */]);
 ///
 /// if let Some(client_hello) = reader.client_hello() {
-///     println!("{}", client_hello.generate_ja4().full);
+///     println!("{}", client_hello.generate_ja4());
 /// }
 /// ```
 pub struct TlsClientHelloReader {

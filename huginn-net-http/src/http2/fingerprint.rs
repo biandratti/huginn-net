@@ -1,6 +1,6 @@
 use super::frames::{HTTP2_CONNECTION_PREFACE, Http2Frame};
 use super::parser::Http2Parser;
-use crate::akamai::AkamaiFingerprint;
+use crate::akamai::Akamai;
 use crate::akamai::extractor::{check_next_frame, extract_akamai_fingerprint};
 use crate::error::HuginnNetHttpError;
 use crate::shared::parsed::Parsed;
@@ -39,7 +39,7 @@ pub struct Http2FingerprintExtractor {
     received: usize,
     /// Frames parsed so far: the fingerprint needs all of them, not only the last batch.
     frames: Vec<Http2Frame>,
-    fingerprint: Option<AkamaiFingerprint>,
+    fingerprint: Option<Akamai>,
     /// The fingerprint was returned or an error ended the capture: later bytes are ignored.
     finished: bool,
 }
@@ -93,7 +93,7 @@ impl Http2FingerprintExtractor {
     /// - `data`: New bytes of the connection, in order
     ///
     /// # Returns
-    /// - `Ok(Parsed::Complete(AkamaiFingerprint))` from the call that completes the first request header
+    /// - `Ok(Parsed::Complete(Akamai))` from the call that completes the first request header
     ///   block (HEADERS and its CONTINUATION frames). Later calls give the same
     /// - `Ok(Parsed::Incomplete)` if more data is needed
     /// - `Err(NoSettingsFrame)` if the first request arrived with no SETTINGS frame before it
@@ -127,10 +127,7 @@ impl Http2FingerprintExtractor {
     ///     }
     /// }
     /// ```
-    pub fn add_bytes(
-        &mut self,
-        data: &[u8],
-    ) -> Result<Parsed<AkamaiFingerprint>, HuginnNetHttpError> {
+    pub fn add_bytes(&mut self, data: &[u8]) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
         if self.finished {
             return self
                 .fingerprint
@@ -172,7 +169,7 @@ impl Http2FingerprintExtractor {
     }
 
     /// The fingerprint of what has arrived.
-    fn read(&self) -> Result<Parsed<AkamaiFingerprint>, HuginnNetHttpError> {
+    fn read(&self) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
         let fingerprint = extract_akamai_fingerprint(&self.frames)?;
         if fingerprint == Parsed::Incomplete {
             check_next_frame(&self.parser, &self.pending)?;
@@ -193,10 +190,10 @@ impl Http2FingerprintExtractor {
     /// Get the extracted fingerprint if available
     ///
     /// # Returns
-    /// - `Some(AkamaiFingerprint)` if fingerprint has been extracted
+    /// - `Some(Akamai)` if fingerprint has been extracted
     /// - `None` if fingerprint not yet available
     #[must_use]
-    pub fn get_fingerprint(&self) -> Option<&AkamaiFingerprint> {
+    pub fn get_fingerprint(&self) -> Option<&Akamai> {
         self.fingerprint.as_ref()
     }
 

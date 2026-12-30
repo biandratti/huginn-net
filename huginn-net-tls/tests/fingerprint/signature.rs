@@ -603,8 +603,17 @@ fn test_ja4_s1_matches_ja4_without_session_types() {
     assert_eq!(ja4.raw.value(), s1.raw.value());
 }
 
+#[test]
+fn test_ja4_to_string_is_the_whole_fingerprint() {
+    let sig = create_test_signature();
+    for ja4 in [sig.generate_ja4(), sig.generate_ja4_original()] {
+        assert_eq!(ja4.to_string(), ja4.full.value());
+        assert_eq!(ja4.raw.value(), format!("{}_{}_{}", ja4.ja4_a, ja4.ja4_b, ja4.ja4_c));
+    }
+}
+
 #[cfg(feature = "stable-v1")]
-fn via_prefilter(sig: &ClientHello, extra: &[u16]) -> Ja4Payload {
+fn via_prefilter(sig: &ClientHello, extra: &[u16]) -> Ja4 {
     let mut custom = sig.clone();
     custom
         .extensions

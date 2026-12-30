@@ -1,4 +1,4 @@
-use super::{AkamaiFingerprint, Http2Priority, PseudoHeader, SettingId, SettingParameter};
+use super::{Akamai, Http2Priority, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
 use crate::http2::frames::{
     Http2Frame, Http2FrameType, first_request_end, flag, header_blocks, settings_pairs,
@@ -17,7 +17,7 @@ use loona_hpack::Decoder;
 /// - `data`: Raw HTTP/2 frame data (may include connection preface)
 ///
 /// # Returns
-/// - `Ok(Parsed::Complete(AkamaiFingerprint))` if the data holds a SETTINGS frame and a complete first
+/// - `Ok(Parsed::Complete(Akamai))` if the data holds a SETTINGS frame and a complete first
 ///   request
 /// - `Ok(Parsed::Incomplete)` if the first request has not fully arrived: call again with more data
 /// - `Err(NoSettingsFrame)` if there is no SETTINGS frame before the first request
@@ -40,7 +40,7 @@ use loona_hpack::Decoder;
 /// ```
 pub fn extract_akamai_fingerprint_from_bytes(
     data: &[u8],
-) -> Result<Parsed<AkamaiFingerprint>, HuginnNetHttpError> {
+) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
     let parser = Http2Parser::new();
     let (frames, consumed) = parser.parse_frames(data);
     let fingerprint = extract_akamai_fingerprint(&frames)?;
@@ -50,7 +50,7 @@ pub fn extract_akamai_fingerprint_from_bytes(
     Ok(fingerprint)
 }
 
-/// Builds the [`AkamaiFingerprint`] of an HTTP/2 client from the frames it sent, starting at the
+/// Builds the [`Akamai`] fingerprint of an HTTP/2 client from the frames it sent, starting at the
 /// beginning of the connection.
 ///
 /// Only the frames up to the end of the first request count, so reading more of the connection
@@ -76,7 +76,7 @@ pub fn extract_akamai_fingerprint_from_bytes(
 /// ```
 pub fn extract_akamai_fingerprint(
     frames: &[Http2Frame],
-) -> Result<Parsed<AkamaiFingerprint>, HuginnNetHttpError> {
+) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
     let Some(end) = first_request_end(frames) else {
         return Ok(Parsed::Incomplete);
     };
@@ -85,7 +85,7 @@ pub fn extract_akamai_fingerprint(
     let window_update = extract_window_update(frames)?;
     let priority_frames = extract_priority_frames(frames)?;
     let pseudo_header_order = extract_pseudo_header_order(frames)?;
-    Ok(Parsed::Complete(AkamaiFingerprint::new(
+    Ok(Parsed::Complete(Akamai::new(
         settings,
         window_update,
         priority_frames,

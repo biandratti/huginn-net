@@ -134,14 +134,7 @@ fn observe(client_hello: ClientHello, s1_excluded_extensions: &[u16]) -> Observa
     #[cfg(not(feature = "stable-v1"))]
     let _ = s1_excluded_extensions;
     ObservableTlsClient {
-        version: client_hello.version,
-        sni: client_hello.sni,
-        alpn: client_hello.alpn.as_deref().map(tls::readable),
-        cipher_suites: client_hello.cipher_suites,
-        extensions: client_hello.extensions,
-        signature_algorithms: client_hello.signature_algorithms,
-        elliptic_curves: client_hello.elliptic_curves,
-        malformed: client_hello.malformed,
+        client_hello,
         ja4,
         ja4_original,
         #[cfg(feature = "stable-v1")]

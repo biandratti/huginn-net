@@ -176,7 +176,7 @@ impl fmt::Display for PseudoHeader {
 ///
 /// Example: `1:65536;2:0;3:1000;4:6291456;5:16384;6:262144|15663105|0|m,p,a,s`
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AkamaiFingerprint {
+pub struct Akamai {
     /// SETTINGS frame parameters (order matters)
     pub settings: Vec<SettingParameter>,
     /// Increment of the first connection WINDOW_UPDATE frame, `None` when the client sent none
@@ -188,7 +188,7 @@ pub struct AkamaiFingerprint {
     pub pseudo_header_order: Vec<PseudoHeader>,
 }
 
-impl AkamaiFingerprint {
+impl Akamai {
     /// Create a new Akamai fingerprint directly from its components.
     ///
     /// For production use, prefer
@@ -212,8 +212,8 @@ impl AkamaiFingerprint {
     }
 }
 
-/// The fingerprint, in the format of [`AkamaiFingerprint`].
-impl fmt::Display for AkamaiFingerprint {
+/// The fingerprint, in the format of [`Akamai`].
+impl fmt::Display for Akamai {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let settings = join(&self.settings, ";", |s| format!("{}:{}", s.id.as_u16(), s.value));
         let window_update = match self.window_update {

@@ -88,7 +88,7 @@ Cherry-pick `stable-v1` directly when you only want the stable JA4 variant:
 huginn-net-tls = { version = "2.2.2", features = ["stable-v1"] }
 ```
 
-When `stable-v1` is enabled (included by the `full` alias), `ObservableTlsClient` gains a `ja4_stable_v1: Ja4Payload` field and output includes two extra lines:
+When `stable-v1` is enabled (included by the `full` alias), `ObservableTlsClient` gains a `ja4_stable_v1: Ja4` field and output includes two extra lines:
 
 ```text
   JA4_s1:  t13d0708h2_ed7cf3b2e3d4_49cf42c5a352
@@ -151,7 +151,7 @@ If you have the bytes of the connection yourself, for example in a proxy, pass t
 use huginn_net_tls::{HuginnNetTlsError, Parsed, parse_tls_client_hello};
 
 match parse_tls_client_hello(&data) {
-    Ok(Parsed::Complete(client_hello)) => println!("{}", client_hello.generate_ja4().full),
+    Ok(Parsed::Complete(client_hello)) => println!("{}", client_hello.generate_ja4()),
     Ok(Parsed::Incomplete) => println!("read more and call again"),
     Err(HuginnNetTlsError::NotClientHello) => println!("not a ClientHello"),
     Err(e) => println!("broken: {e}"),

@@ -332,7 +332,7 @@ fn host_name(content: &[u8]) -> nom::IResult<&[u8], Option<&[u8]>> {
 }
 
 /// `bytes` as text. If it is not UTF-8, what is not printable ASCII is escaped, as `\xff`.
-pub(super) fn readable(bytes: &[u8]) -> String {
+pub(crate) fn readable(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_owned(),
         Err(_) => bytes.escape_ascii().to_string(),

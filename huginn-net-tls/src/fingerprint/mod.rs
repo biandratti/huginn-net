@@ -13,6 +13,6 @@ pub use extensions::{
     TLS_EXT_PSK_KEY_EXCHANGE_MODES, TLS_EXT_SERVER_NAME, TLS_EXT_SESSION_TICKET,
 };
 pub use grease::TLS_GREASE_VALUES;
-pub use ja4::{Ja4Fingerprint, Ja4Payload, Ja4RawFingerprint};
+pub use ja4::{Ja4, Ja4Fingerprint, Ja4RawFingerprint};
 pub use observable::{ObservableTlsClient, ObservableTlsPackage};
 pub use version::TlsVersion;

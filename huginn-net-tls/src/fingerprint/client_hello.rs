@@ -2,7 +2,7 @@ use super::extensions::{TLS_EXT_ALPN, TLS_EXT_SERVER_NAME};
 use super::grease::filter_grease_values;
 #[cfg(feature = "stable-v1")]
 use super::grease::filter_s1_extensions;
-use super::ja4::{Ja4Mode, Ja4Payload};
+use super::ja4::{Ja4, Ja4Mode};
 use super::version::TlsVersion;
 use crate::shared::malformed::Malformed;
 use sha2::{Digest, Sha256};
@@ -69,13 +69,13 @@ pub fn hash12(input: &str) -> String {
 impl ClientHello {
     /// Generate JA4 fingerprint according to official FoxIO specification
     #[inline]
-    pub fn generate_ja4(&self) -> Ja4Payload {
+    pub fn generate_ja4(&self) -> Ja4 {
         self.compute_ja4(Ja4Mode::Sorted)
     }
 
     /// Generate JA4 fingerprint with original order
     #[inline]
-    pub fn generate_ja4_original(&self) -> Ja4Payload {
+    pub fn generate_ja4_original(&self) -> Ja4 {
         self.compute_ja4(Ja4Mode::Unsorted)
     }
 
@@ -84,7 +84,7 @@ impl ClientHello {
     #[cfg(feature = "stable-v1")]
     #[cfg_attr(docsrs, doc(cfg(feature = "stable-v1")))]
     #[inline]
-    pub fn generate_ja4_stable_v1(&self) -> Ja4Payload {
+    pub fn generate_ja4_stable_v1(&self) -> Ja4 {
         self.compute_ja4(Ja4Mode::StableV1)
     }
 
@@ -94,7 +94,7 @@ impl ClientHello {
     #[cfg(feature = "stable-v1")]
     #[cfg_attr(docsrs, doc(cfg(feature = "stable-v1")))]
     #[inline]
-    pub fn generate_ja4_stable_v1_excluding(&self, excluded: &[u16]) -> Ja4Payload {
+    pub fn generate_ja4_stable_v1_excluding(&self, excluded: &[u16]) -> Ja4 {
         if excluded.is_empty() {
             return self.generate_ja4_stable_v1();
         }
@@ -104,7 +104,7 @@ impl ClientHello {
     }
 
     /// Core JA4 computation
-    fn compute_ja4(&self, mode: Ja4Mode) -> Ja4Payload {
+    fn compute_ja4(&self, mode: Ja4Mode) -> Ja4 {
         let original_order = mode.is_original_order();
 
         #[cfg(feature = "stable-v1")]
@@ -185,7 +185,7 @@ impl ClientHello {
 
         let (ja4_fingerprint, ja4_raw_fingerprint) =
             mode.into_fingerprints(ja4_hashed, ja4_raw_full);
-        Ja4Payload {
+        Ja4 {
             ja4_a,
             ja4_b: ja4_b_raw,
             ja4_c: ja4_c_raw,
