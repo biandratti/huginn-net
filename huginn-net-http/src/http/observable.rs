@@ -41,7 +41,7 @@ pub struct P0fHttpResponse {
 }
 
 /// A request, the same for HTTP/1 and HTTP/2: what [`Http1Request`](crate::http1_parser::Http1Request)
-/// or [`Http2Request`](crate::http2_parser::Http2Request) read, with its p0f fingerprint.
+/// or [`Http2Request`](crate::http2_parser::Http2Request) read, with its fingerprints.
 #[derive(Debug, Clone)]
 pub struct ObservableHttpRequest {
     /// The p0f fingerprint, which is compared with the signatures.

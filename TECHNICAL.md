@@ -4,6 +4,7 @@ For each fingerprint: what it is based on, what is read, and what happens when t
 
 - [The rule for data that is not valid](#the-rule-for-data-that-is-not-valid)
 - [Summary](#summary)
+- [Matching with the p0f database](#matching-with-the-p0f-database)
 - [TCP](#tcp), [MTU and uptime](#mtu-and-uptime)
 - [HTTP/1](#http1), [HTTP/2](#http2), [Akamai HTTP/2](#akamai-http2)
 - [TLS (JA4)](#tls-ja4)
@@ -35,10 +36,47 @@ A TCP header arrives whole, in one packet, so `Parsed` is not used there.
 | **HTTP** response | HTTP/1 and HTTP/2 | `ObservableHttpResponse` | `P0fHttpResponse` | `p0f` | p0f v3 |
 | **TLS** | ClientHello | `ObservableTlsClient` | `Ja4` | `ja4`, `ja4_original`, `ja4_stable_v1` | FoxIO JA4 |
 
-- `Observable...` is what an analyzer gives: the fingerprint, and what was read with it, such as the headers or the SNI.
+Each protocol has two types. The parser gives the first one: what the data says, never a fingerprint.
+The analyzer gives the second one, which adds the fingerprints:
+
+| | What was read, with `malformed` | What you get | Adds |
+|---|---|---|---|
+| **TCP** | `TcpOptions` | `ObservableTcp` | `p0f` |
+| **HTTP/1** | `Http1Request`, `Http1Response` | `ObservableHttpRequest`, `ObservableHttpResponse` | `p0f` |
+| **HTTP/2** | `Http2Request`, `Http2Response` | `ObservableHttpRequest`, `ObservableHttpResponse` | `p0f`, `akamai` (request) |
+| **TLS** | `ClientHello` | `ObservableTlsClient` | `ja4`, `ja4_original`, `ja4_stable_v1` |
+
+- `malformed` is in what you get too. In TLS it is in `client_hello`. HTTP/2 only has it in requests.
 - The fingerprint has the name of its method, and so does its field. `to_string()` gives its text.
-- Only p0f has a database, so only `p0f` is compared with one.
+- Only p0f has a database, so only `p0f` is [compared with one](#matching-with-the-p0f-database).
 - An analyzer only reads HTTP/2 without TLS. For the Akamai fingerprint of HTTPS, give the decrypted bytes to `extract_akamai_fingerprint_from_bytes` or `Http2FingerprintExtractor`, for example in a proxy.
+
+## Matching with the p0f database
+
+The `p0f` field is compared with the signatures. `malformed`, `akamai` and JA4 are never compared.
+
+| | Compared | Matcher | Database | Section of `p0f.fp` | Match | In the result |
+|---|---|---|---|---|---|---|
+| **TCP** SYN | `P0fTcp` | `TcpMatcher::match_tcp_request` | `TcpDatabase` | `[tcp:request]` | `TcpMatch` | `os_matched` |
+| **TCP** SYN+ACK | `P0fTcp` | `TcpMatcher::match_tcp_response` | `TcpDatabase` | `[tcp:response]` | `TcpMatch` | `os_matched` |
+| **TCP** MTU | the MTU, a `u16` | `TcpMatcher::match_mtu` | `TcpDatabase` | `[mtu]` | `MtuMatch` | `link` |
+| **HTTP** request | `P0fHttpRequest` | `HttpMatcher::match_http_request` | `HttpDatabase` | `[http:request]` | `HttpRequestMatch` | `browser_matched` |
+| **HTTP** User-Agent | its text | `HttpMatcher::match_user_agent` | `HttpDatabase` | `ua_os` of `[http:request]` | `UaOsMatch` | `ua_os` |
+| **HTTP** response | `P0fHttpResponse` | `HttpMatcher::match_http_response` | `HttpDatabase` | `[http:response]` | `HttpResponseMatch` | `web_server_matched` |
+
+- `TcpMatcher` and `HttpMatcher` are traits of `huginn-net-tcp` and `huginn-net-http`, which do not know the database. You can write your own.
+- `huginn-net-db` implements them: `TcpSignatureMatcher` and `HttpSignatureMatcher` borrow the database; `SharedTcpSignatureMatcher` and `SharedHttpSignatureMatcher` own it, for `with_matcher`.
+- A signature of the database is a `Signature` (`tcp::Signature`, `http::Signature`): the same fields as `P0f...`, but it can have wildcards.
+
+| Quality | Meaning |
+|---|---|
+| `Matched(Specific)` | every field fits a signature of a concrete system or program |
+| `Matched(Generic)` | every field fits a generic signature |
+| `Matched(Fuzzy(reason))` | only TCP: it fits with a tolerance of p0f, and `reason` says which |
+| `NotMatched` | no signature fits |
+| `Disabled` | there is no matcher |
+
+The software (`expsw`) does not reject an HTTP signature, as in p0f: if it does not fit, the match is `dishonest`.
 
 ## TCP
 

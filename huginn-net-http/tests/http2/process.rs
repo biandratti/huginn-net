@@ -23,8 +23,6 @@ fn test_http2_request_conversion() {
         frame_sequence: vec![],
         settings: http2_parser::Http2Settings::default(),
         malformed: Vec::new(),
-        #[cfg(feature = "akamai")]
-        akamai: None,
     };
 
     let observable = convert_http2_request_to_observable(req);
@@ -272,8 +270,6 @@ fn test_conversion_functions_with_complex_data() {
             max_header_list_size: Some(8192),
         },
         malformed: Vec::new(),
-        #[cfg(feature = "akamai")]
-        akamai: None,
     };
 
     let observable = convert_http2_request_to_observable(req);
@@ -383,8 +379,6 @@ fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> Strin
         frame_sequence: vec![],
         settings: http2_parser::Http2Settings::default(),
         malformed: Vec::new(),
-        #[cfg(feature = "akamai")]
-        akamai: None,
     })
     .p0f
     .to_string()

@@ -1,7 +1,9 @@
 //! Every request of a connection.
 
 use super::frames::{Http2Frame, Http2FrameType, header_blocks};
-use super::parser::{Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, Http2Request};
+use super::parser::{
+    Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, Http2Request, ReadRequest,
+};
 use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 use loona_hpack::Decoder;
@@ -71,13 +73,14 @@ impl Http2Requests {
             )
     }
 
-    /// Reads the frame at the start of `data`. Returns its size, and the request if it ends one. Only
-    /// the frames with headers, the broken ones and those of the Akamai fingerprint are needed whole.
-    pub(crate) fn read(
+    /// Reads the frame at the start of `data`. Returns its size, and the request with its frames if
+    /// it ends one. Only the frames with headers, the broken ones and those of the Akamai fingerprint
+    /// are needed whole.
+    pub(super) fn read(
         &mut self,
         parser: &Http2Parser,
         data: &[u8],
-    ) -> Result<Parsed<(usize, Option<Http2Request>)>, Http2ParseError> {
+    ) -> Result<Parsed<(usize, Option<ReadRequest>)>, Http2ParseError> {
         let Some(header) = Http2FrameHeader::read(data) else {
             return Ok(Parsed::Incomplete);
         };
@@ -132,6 +135,7 @@ impl Http2Requests {
         let message = Http2Message::new(block.stream_id, fields);
         let request = Http2Parser::request(message, &frames)?;
         let malformed = std::mem::take(&mut self.malformed);
-        Ok(Parsed::Complete((size, Some(Http2Request { malformed, ..request }))))
+        let request = Http2Request { malformed, ..request };
+        Ok(Parsed::Complete((size, Some(ReadRequest { request, frames }))))
     }
 }

@@ -2,8 +2,6 @@ use super::frames::{
     HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, is_valid_size,
     settings_pairs,
 };
-#[cfg(feature = "akamai")]
-use crate::akamai::{Akamai, extractor::extract_akamai_fingerprint};
 use crate::http;
 use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
@@ -161,11 +159,12 @@ pub struct Http2Request {
     /// The payloads of the SETTINGS, WINDOW_UPDATE and PRIORITY frames of a size that their type does
     /// not allow, with their position in `frame_sequence`.
     pub malformed: Vec<Malformed>,
-    /// The Akamai fingerprint of the client, in the first request of a connection. `None` if the
-    /// client sent no SETTINGS before it, or if a frame that the fingerprint needs is broken.
-    #[cfg(feature = "akamai")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "akamai")))]
-    pub akamai: Option<Akamai>,
+}
+
+/// A request, with the frames until its end.
+pub(super) struct ReadRequest {
+    pub(super) request: Http2Request,
+    pub(super) frames: Vec<Http2Frame>,
 }
 
 /// A response.
@@ -248,14 +247,22 @@ impl Http2Parser {
 
     /// The first request of the connection that `data` starts, from its preface.
     pub fn parse_request(&self, data: &[u8]) -> Result<Parsed<Http2Request>, Http2ParseError> {
+        Ok(self.read_request(data)?.map(|read| read.request))
+    }
+
+    /// As [`Self::parse_request`], with the frames until the end of the request.
+    pub(super) fn read_request(&self, data: &[u8]) -> Result<Parsed<ReadRequest>, Http2ParseError> {
         if !data.starts_with(HTTP2_CONNECTION_PREFACE) {
             return Err(Http2ParseError::InvalidPreface);
         }
-        let (frames, consumed) = self.parse_frames(data);
-        let Some((message, frames)) = self.first_message(&frames)? else {
+        let (mut frames, consumed) = self.parse_frames(data);
+        let Some((message, read)) = self.first_message(&frames)? else {
             return self.incomplete(data, consumed);
         };
-        Self::request(message, frames).map(Parsed::Complete)
+        let read = read.len();
+        frames.truncate(read);
+        let request = Self::request(message, &frames)?;
+        Ok(Parsed::Complete(ReadRequest { request, frames }))
     }
 
     /// The request of a message that came in `frames`.
@@ -298,8 +305,6 @@ impl Http2Parser {
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
             settings: Self::extract_settings(frames),
             malformed: Self::malformed_frames(frames),
-            #[cfg(feature = "akamai")]
-            akamai: Self::akamai(frames),
         })
     }
 
@@ -447,16 +452,6 @@ impl Http2Parser {
             return Err(Http2ParseError::HeaderListTooLarge(self.config.max_header_list_size));
         }
         Ok(headers)
-    }
-
-    /// The Akamai fingerprint of the connection that starts with `frames`.
-    #[cfg(feature = "akamai")]
-    fn akamai(frames: &[Http2Frame]) -> Option<Akamai> {
-        match extract_akamai_fingerprint(frames) {
-            Ok(Parsed::Complete(akamai)) => Some(akamai),
-            // What is broken is in `malformed`: the request is still valid.
-            Ok(Parsed::Incomplete) | Err(_) => None,
-        }
     }
 
     fn malformed_frames(frames: &[Http2Frame]) -> Vec<Malformed> {

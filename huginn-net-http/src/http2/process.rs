@@ -1,8 +1,13 @@
+#[cfg(feature = "akamai")]
+use super::frames::Http2Frame;
 #[cfg(feature = "p0f-response")]
 use super::frames::Http2FrameType;
 use super::parser as http2_parser;
+use super::parser::ReadRequest;
 #[cfg(feature = "p0f-request")]
 use super::requests::Http2Requests;
+#[cfg(feature = "akamai")]
+use crate::akamai::{Akamai, extractor::extract_akamai_fingerprint};
 use crate::error::HuginnNetHttpError;
 use crate::http::common as http_common;
 use crate::http::languages as http_languages;
@@ -64,7 +69,7 @@ impl Http2Processor {
         data: &[u8],
     ) -> Result<Parsed<(usize, Option<ObservableHttpRequest>)>, HuginnNetHttpError> {
         http_common::observe(requests.read(&self.parser, data), HTTP2_REQUEST, |(size, request)| {
-            (size, request.map(convert_http2_request_to_observable))
+            (size, request.map(observe_request))
         })
     }
 
@@ -79,7 +84,27 @@ impl Http2Processor {
 
 const HTTP2_REQUEST: &str = "HTTP/2 request";
 
-/// What is observed of a parsed request.
+/// What is observed of a request and its frames.
+fn observe_request(ReadRequest { request, frames }: ReadRequest) -> ObservableHttpRequest {
+    let observable = convert_http2_request_to_observable(request);
+    #[cfg(feature = "akamai")]
+    let observable = ObservableHttpRequest { akamai: akamai(&frames), ..observable };
+    drop(frames);
+    observable
+}
+
+/// The Akamai fingerprint of the connection that starts with `frames`.
+#[cfg(feature = "akamai")]
+fn akamai(frames: &[Http2Frame]) -> Option<Akamai> {
+    match extract_akamai_fingerprint(frames) {
+        Ok(Parsed::Complete(akamai)) => Some(akamai),
+        // What is broken is in `malformed`: the request is still valid.
+        Ok(Parsed::Incomplete) | Err(_) => None,
+    }
+}
+
+/// What is observed of a parsed request. Without `akamai`, which is of the frames: use
+/// [`Http2Processor::process_request`] to get it.
 pub fn convert_http2_request_to_observable(
     req: http2_parser::Http2Request,
 ) -> ObservableHttpRequest {
@@ -105,7 +130,7 @@ pub fn convert_http2_request_to_observable(
         headers: req.headers,
         malformed: req.malformed,
         #[cfg(feature = "akamai")]
-        akamai: req.akamai,
+        akamai: None,
         cookies: req.cookies,
         referer: req.referer,
         method: Some(req.method),
@@ -136,11 +161,7 @@ pub fn parse_http2_request(
     data: &[u8],
     parser: &http2_parser::Http2Parser,
 ) -> Result<Parsed<ObservableHttpRequest>, HuginnNetHttpError> {
-    http_common::observe(
-        parser.parse_request(data),
-        HTTP2_REQUEST,
-        convert_http2_request_to_observable,
-    )
+    http_common::observe(parser.read_request(data), HTTP2_REQUEST, observe_request)
 }
 
 fn parse_http2_response(
