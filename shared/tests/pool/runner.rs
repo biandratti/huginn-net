@@ -2,8 +2,8 @@
 
 use super::{LONG, assert_accounted, assert_invalid_input, counts, parallel};
 use crate::cases::support::{
-    ERROR, EVICTED, FILTERED, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet,
-    source,
+    ERROR, EVICTED, FILTERED, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, RESULT_AND_ERROR,
+    TestProcessor, packet, source,
 };
 use crate::lib::shared::link::{Frame, Next};
 use crate::lib::shared::pool::run;
@@ -45,6 +45,26 @@ fn test_sequential_run_counts_every_outcome() {
     assert_eq!(counts(&stats.results), vec![("a", 2), ("b", 1)]);
     assert!(stats.pool.is_none());
     assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![vec![0], vec![0, 1]]);
+}
+
+#[test]
+fn test_a_result_with_an_error_counts_as_both() {
+    let (tx, rx) = mpsc::channel();
+    let counters = Counters::for_processor::<TestProcessor>(None);
+    run(
+        source(vec![packet(0, RESULT_AND_ERROR)]),
+        None,
+        &shutdown(LONG),
+        None,
+        TestProcessor::new,
+        &tx,
+        &counters,
+    )
+    .unwrap_or_else(|e| panic!("run failed: {e}"));
+    let stats = counters.snapshot();
+    assert_eq!((stats.processed, stats.errors), (1, 1));
+    assert_eq!(counts(&stats.results), vec![("a", 1), ("b", 0)]);
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![vec![0]]);
 }
 
 #[test]

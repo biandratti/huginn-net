@@ -75,7 +75,7 @@ fn run_pcap_with_matcher(pcap_path: &str) -> Vec<HttpAnalysisResult> {
 
     let mut results = Vec::new();
     while let Ok(r) = rx.try_recv() {
-        if r.http_request.is_some() || r.http_response.is_some() {
+        if !r.http_requests.is_empty() || r.http_response.is_some() {
             results.push(r);
         }
     }
@@ -109,8 +109,8 @@ fn assert_quality(actual: &MatchQuality, expected: &str, ctx: &str) {
 fn assert_connection(actual: &HttpAnalysisResult, expected: &ConnectionSnapshot, idx: usize) {
     if let Some(exp_req) = &expected.http_request {
         let req = actual
-            .http_request
-            .as_ref()
+            .http_requests
+            .first()
             .unwrap_or_else(|| panic!("connection {idx}: expected HTTP request, found none"));
 
         assert_eq!(

@@ -1,3 +1,4 @@
+use huginn_net_http::Parsed;
 use huginn_net_http::http;
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 use huginn_net_http::http2_process::{
@@ -11,7 +12,7 @@ fn test_http2_request_conversion() {
     // Create a mock HTTP/2 request
     let req = http2_parser::Http2Request {
         method: "GET".to_string(),
-        path: "/test".to_string(),
+        path: Some("/test".to_string()),
         authority: Some("example.com".to_string()),
         scheme: Some("https".to_string()),
         version: http::Version::V20,
@@ -21,11 +22,12 @@ fn test_http2_request_conversion() {
         stream_id: 1,
         frame_sequence: vec![],
         settings: http2_parser::Http2Settings::default(),
+        malformed: Vec::new(),
     };
 
     let observable = convert_http2_request_to_observable(req);
 
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.version, http::Version::V20);
     assert_eq!(observable.method, Some("GET".to_string()));
     assert_eq!(observable.uri, Some("/test".to_string()));
     assert_eq!(observable.authority.as_deref(), Some("example.com"));
@@ -45,9 +47,9 @@ fn test_http2_response_conversion() {
 
     let observable = convert_http2_response_to_observable(res);
 
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.p0f.version, http::Version::V20);
     assert_eq!(observable.status_code, Some(200));
-    assert_eq!(observable.matching.expsw, "nginx/1.20");
+    assert_eq!(observable.p0f.expsw, "nginx/1.20");
 }
 
 #[test]
@@ -191,11 +193,11 @@ fn test_parse_http2_request_error_handling() {
     let result = processor.process_request(invalid_data);
     assert!(result.is_err());
 
-    // Valid preface but no frames should return Ok(None)
+    // Valid preface but no frames should return Ok(Parsed::Incomplete)
     let result = processor.process_request(HTTP2_CONNECTION_PREFACE);
     match result {
-        Ok(None) => {} // Expected
-        Ok(Some(_)) => panic!("Should return None for preface without frames"),
+        Ok(Parsed::Incomplete) => {} // Expected
+        Ok(Parsed::Complete(_)) => panic!("Should return None for preface without frames"),
         Err(e) => panic!("Should not error for valid preface: {e:?}"),
     }
 }
@@ -204,11 +206,11 @@ fn test_parse_http2_request_error_handling() {
 fn test_parse_http2_response_error_handling() {
     let processor = Http2Processor::new();
 
-    // Empty data should return Ok(None)
+    // Empty data should return Ok(Parsed::Incomplete)
     let result = processor.process_response(&[]);
     match result {
-        Ok(None) => {} // Expected
-        Ok(Some(_)) => panic!("Should return None for empty data"),
+        Ok(Parsed::Incomplete) => {} // Expected
+        Ok(Parsed::Complete(_)) => panic!("Should return None for empty data"),
         Err(e) => panic!("Should not error for empty data: {e:?}"),
     }
 
@@ -217,9 +219,9 @@ fn test_parse_http2_response_error_handling() {
     let result = processor.process_response(&invalid_frame);
     // Should handle gracefully (either error or None)
     match result {
-        Ok(None) => {} // Acceptable
-        Err(_) => {}   // Also acceptable
-        Ok(Some(_)) => panic!("Should not return valid response for invalid frame"),
+        Ok(Parsed::Incomplete) => {} // Acceptable
+        Err(_) => {}                 // Also acceptable
+        Ok(Parsed::Complete(_)) => panic!("Should not return valid response for invalid frame"),
     }
 }
 
@@ -237,7 +239,7 @@ fn test_conversion_functions_with_complex_data() {
     // Test request conversion with all fields
     let req = http2_parser::Http2Request {
         method: "POST".to_string(),
-        path: "/api/test".to_string(),
+        path: Some("/api/test".to_string()),
         authority: Some("api.example.com:443".to_string()),
         scheme: Some("https".to_string()),
         version: http::Version::V20,
@@ -267,13 +269,14 @@ fn test_conversion_functions_with_complex_data() {
             max_frame_size: Some(16384),
             max_header_list_size: Some(8192),
         },
+        malformed: Vec::new(),
     };
 
     let observable = convert_http2_request_to_observable(req);
 
     assert_eq!(observable.method, Some("POST".to_string()));
     assert_eq!(observable.uri, Some("/api/test".to_string()));
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.version, http::Version::V20);
     assert!(!observable.headers.is_empty());
 
     // Test response conversion with all fields
@@ -306,10 +309,11 @@ fn test_conversion_functions_with_complex_data() {
     let observable = convert_http2_response_to_observable(res);
 
     assert_eq!(observable.status_code, Some(201));
-    assert_eq!(observable.matching.version, http::Version::V20);
+    assert_eq!(observable.p0f.version, http::Version::V20);
     assert!(!observable.headers.is_empty());
 }
 
+#[cfg(feature = "p0f-request")]
 #[test]
 fn signature_drops_user_agent_value_and_marks_optional_headers() {
     use crate::captures::{client_stream, connection_with_headers, request_pseudo_headers};
@@ -319,7 +323,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     // user-agent is in the signature without its value.
     let curl = match parse_http2_request(&client_stream("http2-curl-8.5.pcap"), &Http2Parser::new())
     {
-        Ok(Some(req)) => req.matching,
+        Ok(Parsed::Complete(req)) => req.p0f,
         other => panic!("{other:?}"),
     };
     let Some(ua) = curl.horder.iter().find(|h| h.name == "user-agent") else {
@@ -335,7 +339,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     block.extend_from_slice(b"test");
     let observation =
         match parse_http2_request(&connection_with_headers(&block), &Http2Parser::new()) {
-            Ok(Some(req)) => req.matching,
+            Ok(Parsed::Complete(req)) => req.p0f,
             other => panic!("{other:?}"),
         };
     let Some(cache_control) = observation
@@ -349,6 +353,7 @@ fn signature_drops_user_agent_value_and_marks_optional_headers() {
     assert_eq!(cache_control.value, None);
 }
 
+#[cfg(feature = "p0f-request")]
 /// The signature of a request with the given `:authority` and headers.
 fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> String {
     let headers = headers
@@ -365,7 +370,7 @@ fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> Strin
         .collect();
     convert_http2_request_to_observable(http2_parser::Http2Request {
         method: "GET".to_string(),
-        path: "/".to_string(),
+        path: Some("/".to_string()),
         authority: authority.map(str::to_string),
         scheme: Some("https".to_string()),
         version: http::Version::V20,
@@ -375,11 +380,13 @@ fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> Strin
         stream_id: 1,
         frame_sequence: vec![],
         settings: http2_parser::Http2Settings::default(),
+        malformed: Vec::new(),
     })
-    .matching
+    .p0f
     .to_string()
 }
 
+#[cfg(feature = "p0f-request")]
 /// `:authority` carries the host in HTTP/2 (RFC 9113, 8.3.1).
 #[test]
 fn host_is_absent_only_without_authority_and_host() {

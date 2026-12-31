@@ -18,7 +18,7 @@ fn analyze(path: &str, filter: FilterConfig) -> Result<Vec<String>, String> {
     Ok(receiver
         .try_iter()
         .filter_map(|r| {
-            let request = r.http_request.map(|r| r.to_string());
+            let request = r.http_requests.first().map(|r| r.to_string());
             request.or(r.http_response.map(|r| r.to_string()))
         })
         .collect())

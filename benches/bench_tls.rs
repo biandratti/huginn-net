@@ -351,7 +351,8 @@ fn tcp_offset(packet: &Frame) -> Option<usize> {
                 (ipv4.packet().as_ptr(), usize::from(ipv4.get_header_length()).checked_mul(4)?)
             }
             huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => (ipv6.packet().as_ptr(), 40),
-            huginn_net_tls::packet_parser::IpPacket::None => return None,
+            huginn_net_tls::packet_parser::IpPacket::CutOff
+            | huginn_net_tls::packet_parser::IpPacket::None => return None,
         };
     (ip as usize)
         .checked_sub(packet.data.as_ptr() as usize)?
@@ -430,7 +431,8 @@ fn process_tls_packet(
         huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => {
             process_ipv6_packet(&ipv6, tcp_flows, &[]).ok().flatten()
         }
-        huginn_net_tls::packet_parser::IpPacket::None => None,
+        huginn_net_tls::packet_parser::IpPacket::CutOff
+        | huginn_net_tls::packet_parser::IpPacket::None => None,
     }
 }
 
@@ -709,7 +711,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
                     // Force evaluation of JA4 fingerprints
                     let _ = &result.sig.ja4.full;
                     let _ = &result.sig.ja4.raw;
-                    let _ = &result.sig.version;
+                    let _ = &result.sig.client_hello.version;
                 }
             }
         })
@@ -744,7 +746,7 @@ fn bench_tls_packet_parsing_performance(c: &mut Criterion) {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     let _ = &result.sig.ja4.full;
                     let _ = &result.sig.ja4.raw;
-                    let _ = &result.sig.version;
+                    let _ = &result.sig.client_hello.version;
                 }
             }
         },
@@ -837,7 +839,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     // Collect all TLS information
                     results.push((
-                        result.sig.version,
+                        result.sig.client_hello.version,
                         result.sig.ja4.full.clone(),
                         result.sig.ja4.raw.clone(),
                         result.source,
@@ -884,7 +886,7 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
             for packet in packets.iter() {
                 if let Some(result) = process_tls_packet(packet, &mut tcp_flows) {
                     results.push((
-                        result.sig.version,
+                        result.sig.client_hello.version,
                         result.sig.ja4.full.clone(),
                         result.sig.ja4.raw.clone(),
                         result.source,

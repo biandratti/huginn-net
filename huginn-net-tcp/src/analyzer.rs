@@ -55,7 +55,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///     .analyze_file("capture.pcap", tx, None)?;
 /// ```
 ///
-/// **Parallel, with statistics:**
+/// **Parallel, with metrics:**
 ///
 /// ```no_run
 /// use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
@@ -121,7 +121,7 @@ impl HuginnNetTcp {
     /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
     /// by connection.
     ///
-    /// Resets the statistics: take [`Self::stats`] after this call.
+    /// Resets the metrics: take [`Self::stats`] after this call.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
         self.counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
@@ -142,7 +142,7 @@ impl HuginnNetTcp {
         self
     }
 
-    /// Statistics handle, readable from any thread. Cumulative over `analyze_*` calls.
+    /// Metrics handle, readable from any thread. Cumulative over `analyze_*` calls.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }
@@ -162,11 +162,7 @@ impl HuginnNetTcp {
             )
         };
         pool::run(
-            || {
-                capture
-                    .next_frame()
-                    .map_err(|e| HuginnNetTcpError::Parse(format!("Error reading packet: {e}")))
-            },
+            || capture.next_frame(),
             cancel_signal.as_deref(),
             &self.shutdown_config,
             self.parallel.as_ref(),
@@ -189,8 +185,7 @@ impl HuginnNetTcp {
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let capture = Capture::interface(interface_name)
-            .map_err(|e| HuginnNetTcpError::Parse(e.to_string()))?;
+        let capture = Capture::interface(interface_name)?;
         debug!("Using network interface: {interface_name}");
 
         self.process_with(capture, sender, cancel_signal)
@@ -209,8 +204,7 @@ impl HuginnNetTcp {
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let capture = Capture::file(path)
-            .map_err(|e| HuginnNetTcpError::Parse(format!("Failed to open capture file: {e}")))?;
+        let capture = Capture::file(path)?;
 
         self.process_with(capture, sender, cancel_signal)
     }

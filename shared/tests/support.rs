@@ -30,6 +30,9 @@ pub(crate) const PANIC: u8 = 6;
 /// Three connections evicted.
 pub(crate) const EVICTED: u8 = 7;
 
+/// A result of kind `a`, and an error.
+pub(crate) const RESULT_AND_ERROR: u8 = 8;
+
 pub(crate) struct TestProcessor {
     gate: Option<mpsc::Receiver<()>>,
     evicted: u64,
@@ -53,12 +56,15 @@ impl Processor for TestProcessor {
     const PROTOCOL: &'static str = "test";
     const RESULT_KINDS: &'static [&'static str] = &["a", "b"];
 
-    fn process(&mut self, packet: &Frame) -> Result<Outcome<Vec<usize>>, String> {
+    fn process(&mut self, packet: &Frame) -> Result<Outcome<Vec<usize>, String>, String> {
         match packet.data.get(1).copied() {
             Some(NOTHING) => Ok(Outcome::Nothing),
             Some(FILTERED) => Ok(Outcome::Filtered),
             Some(RESULT_A) => Ok(Outcome::Result(vec![0])),
             Some(RESULT_AB) => Ok(Outcome::Result(vec![0, 1])),
+            Some(RESULT_AND_ERROR) => {
+                Ok(Outcome::ResultAndError(vec![0], "bad end of the packet".to_string()))
+            }
             Some(GATE) => {
                 if let Some(gate) = &self.gate {
                     let _ = gate.recv();

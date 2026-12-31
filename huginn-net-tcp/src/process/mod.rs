@@ -148,18 +148,14 @@ fn analysis_result(
         syn: package.tcp_request.map(|sig| SynTCPOutput {
             source: source.clone(),
             destination: destination.clone(),
-            os_matched: classify_tcp_match(matcher, &sig.matching, |m| {
-                m.match_tcp_request(&sig.matching)
-            }),
+            os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_request(&sig.p0f)),
             sig,
         }),
         #[cfg(feature = "syn-ack")]
         syn_ack: package.tcp_response.map(|sig| SynAckTCPOutput {
             source: source.clone(),
             destination: destination.clone(),
-            os_matched: classify_tcp_match(matcher, &sig.matching, |m| {
-                m.match_tcp_response(&sig.matching)
-            }),
+            os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_response(&sig.p0f)),
             sig,
         }),
         #[cfg(feature = "mtu")]
@@ -220,7 +216,7 @@ fn uptime_output(
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
 fn classify_tcp_match<F>(
     matcher: Option<&dyn TcpMatcher>,
-    obs: &crate::observable::TcpObservation,
+    obs: &crate::observable::P0fTcp,
     call: F,
 ) -> OSQualityMatched
 where

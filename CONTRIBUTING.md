@@ -32,7 +32,7 @@ Changes affecting public APIs should also update the relevant `README.md` inside
 
 ### Shared code (`shared/`)
 
-The worker pool, the statistics and the capture lifecycle are the same in `huginn-net-tcp`, `huginn-net-http` and `huginn-net-tls`. They live once in `shared/` at the repository root (a plain folder, not a crate) and are linked into each protocol crate with symlinks:
+The worker pool, the metrics and the capture lifecycle are the same in `huginn-net-tcp`, `huginn-net-http` and `huginn-net-tls`. They live once in `shared/` at the repository root (a plain folder, not a crate) and are linked into each protocol crate with symlinks:
 
 - `huginn-net-{tcp,http,tls}/src/shared` -> `../../shared/src`
 - `huginn-net-{tcp,http,tls}/tests/shared/cases` -> `../../../shared/tests`

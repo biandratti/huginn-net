@@ -7,6 +7,7 @@
 pub mod connections;
 pub mod filter;
 pub mod link;
+pub mod parse;
 pub mod pool;
 pub mod reassembly;
 pub mod shutdown;

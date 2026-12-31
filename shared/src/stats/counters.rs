@@ -93,7 +93,9 @@ impl Counters {
         let blocks = workers.map_or(1, NonZeroUsize::get);
         Arc::new(Self {
             protocol,
-            result_kinds: result_kinds.get(..MAX_RESULT_KINDS).unwrap_or(result_kinds),
+            result_kinds: result_kinds
+                .split_at(result_kinds.len().min(MAX_RESULT_KINDS))
+                .0,
             parallel: workers.is_some(),
             ignored: Counter::default(),
             workers: (0..blocks).map(|_| WorkerCounters::default()).collect(),
@@ -205,7 +207,7 @@ fn read_worker(
     }
 }
 
-/// Read access to an analyzer's statistics, from any thread. Cheap to clone.
+/// Read access to an analyzer's metrics, from any thread. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct StatsHandle(Arc<Counters>);
 

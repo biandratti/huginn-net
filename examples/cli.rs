@@ -28,6 +28,11 @@ struct Args {
     #[command(flatten)]
     stats: StatsOptions,
 
+    /// Read every HTTP request of a connection, not only the first
+    #[cfg(feature = "http-p0f-request")]
+    #[arg(long = "all-requests")]
+    all_requests: bool,
+
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
@@ -73,7 +78,7 @@ fn build_filter(filter_options: &FilterOptions) -> Option<FilterConfig> {
                 info!("Filter: IP address {}", ip_str);
             }
             Err(e) => {
-                error!("Invalid IP address '{}': {}", ip_str, e);
+                error!("Invalid filter: {e}");
                 std::process::exit(1);
             }
         }
@@ -129,6 +134,11 @@ fn main() {
 
     if let Some(filter_cfg) = filter_config {
         analyzer = analyzer.with_filter(filter_cfg);
+    }
+
+    #[cfg(feature = "http-p0f-request")]
+    if args.all_requests {
+        analyzer = analyzer.with_all_http_requests();
     }
 
     // Sequential: only the drain delay applies.
@@ -258,7 +268,7 @@ fn print_human(output: &FingerprintResult) {
         }
     }
     #[cfg(feature = "http-p0f-request")]
-    if let Some(request) = &output.http_request {
+    for request in &output.http_requests {
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
@@ -316,21 +326,20 @@ fn print_human(output: &FingerprintResult) {
     }
     if let Some(tls) = &output.tls_client {
         let from = support::endpoint(&tls.source.ip, tls.source.port);
-        let to = tls
-            .sig
-            .sni
-            .clone()
-            .unwrap_or_else(|| support::endpoint(&tls.destination.ip, tls.destination.port));
+        let to = match &tls.sig.client_hello.sni {
+            Some(name) => name.clone(),
+            None => support::endpoint(&tls.destination.ip, tls.destination.port),
+        };
         support::Event::new(support::Kind::Tls)
             .flow(&from, &to)
             .signature(tls.sig.ja4.full.value())
-            .matched(support::Match::hit(tls.sig.version.label()))
+            .matched(support::Match::hit(tls.sig.client_hello.version.label()))
             .emit();
         #[cfg(feature = "tls-stable-v1")]
         support::Event::new(support::Kind::TlsS1)
             .flow(&from, &to)
             .signature(tls.sig.ja4_stable_v1.full.value())
-            .matched(support::Match::hit(tls.sig.version.label()))
+            .matched(support::Match::hit(tls.sig.client_hello.version.label()))
             .emit();
     }
 }

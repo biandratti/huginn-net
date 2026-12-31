@@ -9,7 +9,7 @@ use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
-use crate::shared::link::{Frame, is_tcp};
+use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
 
 /// Filters, parses, tracks and matches TCP packets.
@@ -52,7 +52,10 @@ impl Processor for TcpPacketProcessor {
         "server_uptime",
     ];
 
-    fn process(&mut self, packet: &Frame) -> Result<Outcome<TcpAnalysisResult>, HuginnNetTcpError> {
+    fn process(
+        &mut self,
+        packet: &Frame,
+    ) -> Result<Outcome<TcpAnalysisResult, HuginnNetTcpError>, HuginnNetTcpError> {
         if let Some(filter) = &self.filter {
             if !raw_filter::apply(&packet.data, packet.link, filter) {
                 return Ok(Outcome::Filtered);
@@ -60,6 +63,9 @@ impl Processor for TcpPacketProcessor {
         }
         let matcher = self.matcher.as_deref().map(|m| m as &dyn TcpMatcher);
         let result = match parse_packet(&packet.data, packet.link) {
+            IpPacket::CutOff => {
+                return Err(HuginnNetTcpError::Parse("IP header cut off".to_string()));
+            }
             // Not TCP: nothing to report, not an error.
             packet if !packet.is_tcp() => return Ok(Outcome::Nothing),
             IpPacket::Ipv4(ipv4) => {
@@ -114,7 +120,7 @@ impl Processor for TcpPacketProcessor {
     }
 
     fn accepts(packet: &Frame) -> bool {
-        is_tcp(&packet.data, packet.link)
+        may_be_tcp(&packet.data, packet.link)
     }
 
     fn route(packet: &Frame) -> Option<usize> {

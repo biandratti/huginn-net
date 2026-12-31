@@ -1,0 +1,23 @@
+GET /1 HTTP/1.1
+Host: a
+
+POST /2 HTTP/1.1
+Content-Length: 19
+
+GET /b HTTP/1.1
+
+
+POST /3 HTTP/1.1
+Transfer-Encoding: chunked
+
+13;a=b
+GET /b HTTP/1.1
+
+
+0
+A: b
+
+GET /4 HTTP/1.1
+Upgrade: websocket
+
+‚a

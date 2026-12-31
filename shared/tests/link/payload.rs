@@ -92,10 +92,11 @@ fn test_later_ipv6_fragment_is_not_read_as_a_header() {
 }
 
 #[test]
-fn test_cut_off_ipv6_extension_header_is_not_tcp() {
+fn test_cut_off_ipv6_extension_header_is_told_apart() {
     let packet = ipv6(HOP_BY_HOP, &[&[TCP, 1], [0; 14].as_slice()].concat());
     for len in 40..packet.len() {
-        assert_eq!(read(&packet[..len]).0, HOP_BY_HOP, "{len}");
+        let cut = parse_packet(&packet[..len], LinkType::RawIp);
+        assert!(matches!(cut, IpPacket::CutOff), "{len}: {cut:?}");
     }
     assert_eq!(read(&packet).0, TCP);
 }

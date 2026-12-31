@@ -1,12 +1,13 @@
 use thiserror::Error;
 
+/// Why a packet gives no result.
 #[derive(Error, Debug)]
 pub enum HuginnNetTcpError {
-    /// Packet parsing failed.
+    /// The packet cannot be read.
     #[error("Parse error: {0}")]
     Parse(String),
 
-    /// Unsupported protocol.
+    /// The IP packet does not carry TCP.
     #[error("Unsupported protocol: {0}")]
     UnsupportedProtocol(String),
 
@@ -14,15 +15,11 @@ pub enum HuginnNetTcpError {
     #[error("Invalid TCP flags: {0}")]
     InvalidTcpFlags(u8),
 
-    /// Unexpected packet.
-    #[error("Invalid package: {0}")]
-    UnexpectedPackage(String),
-
-    /// Invalid parallel configuration.
-    #[error("Invalid parallel configuration: {0}")]
+    /// The analyzer, or its parallel mode, cannot be built like this.
+    #[error("Invalid configuration: {0}")]
     InvalidConfig(#[from] crate::shared::pool::InvalidConfig),
 
-    /// A worker thread could not be started.
+    /// The interface or the capture file cannot be read, or a worker thread could not be started.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

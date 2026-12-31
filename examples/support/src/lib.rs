@@ -51,10 +51,10 @@ impl ShutdownOptions {
     }
 }
 
-/// Statistics logging.
+/// Metrics logging.
 #[derive(clap::Args, Debug)]
 pub struct StatsOptions {
-    /// Seconds between statistics logs (0: only at the end). On a terminal they go to the log
+    /// Seconds between metrics logs (0: only at the end). On a terminal they go to the log
     /// file only
     #[arg(long = "stats-interval", value_name = "SECS", default_value_t = 10)]
     pub stats_interval: u64,
@@ -114,7 +114,7 @@ pub fn initialize_logging(log_file: Option<String>) {
         }
     };
 
-    // Periodic statistics go to the log file only; the status block shows them.
+    // Periodic metrics go to the log file only; the status block shows them.
     let stderr = (|| StderrAboveStatus).with_filter(|meta| meta.target() != STATS_TARGET);
     let writer = stderr.with_max_level(tracing::Level::INFO).and(file);
     let result = tracing::subscriber::set_global_default(

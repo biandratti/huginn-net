@@ -1,17 +1,24 @@
 use super::HttpParams;
 
+/// Where a header was read from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HeaderSource {
+    /// A header line of HTTP/1.
     Http1Line,
+    /// A pseudo-header of HTTP/2, such as `:method`.
     Http2PseudoHeader,
+    /// A header of HTTP/2.
     Http2Header,
+    /// A header of HTTP/3.
     Http3Header,
 }
 
 /// Represents an HTTP header with metadata
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpHeader {
+    /// Its name, as sent.
     pub name: String,
+    /// Its value, as sent. `None` if it is empty in HTTP/2.
     pub value: Option<String>,
     /// Position in the original header sequence (0-based)
     pub position: usize,
@@ -20,30 +27,27 @@ pub struct HttpHeader {
 }
 
 impl HttpHeader {
+    /// A header at the given position.
     pub fn new(name: &str, value: Option<&str>, position: usize, source: HeaderSource) -> Self {
         Self { name: name.to_string(), value: value.map(String::from), position, source }
     }
 }
 
-/// A header line of an HTTP/1 message that is not a valid header (RFC 9112 section 5), such as
-/// `Host : a`, a line without a colon or a folded continuation line. It is kept as observed: it
-/// is not in `headers` and not in the signature.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MalformedHeaderLine {
-    /// The line as received, without its line ending. Invalid UTF-8 is replaced by U+FFFD.
-    pub line: String,
-    /// Where the line sits among the valid headers: the `position` of the header that follows
-    /// it, or the number of headers when it is the last line.
-    pub position: usize,
-}
-
 /// Represents an HTTP cookie
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpCookie {
+    /// Its name.
     pub name: String,
+    /// Its value. `None` without a `=`.
     pub value: Option<String>,
     /// Position in the cookie header (0-based)
     pub position: usize,
+}
+
+/// Whether another response follows this one (RFC 9110, 15.2). After a 101 the connection is no longer
+/// HTTP/1, and HTTP/2 does not have it (RFC 9113, 8.6).
+pub(crate) const fn is_interim(status: u16) -> bool {
+    matches!(status, 100 | 102..=199)
 }
 
 /// Value of the first header with this name, compared without case.
@@ -96,7 +100,9 @@ pub fn build_params(software: &str, matched: Option<MatchedSignatureNotes>) -> H
 
 /// What the winning signature contributes to [`HttpParams`].
 pub struct MatchedSignatureNotes {
+    /// Whether its software contradicts the traffic.
     pub dishonest: bool,
+    /// Whether it is a generic one, not of a concrete product.
     pub generic: bool,
 }
 
@@ -150,12 +156,20 @@ pub fn extract_traffic_classification(value: Option<&str>) -> String {
 
 /// Turns a parser result into an observation, logging and wrapping parse errors.
 pub(crate) fn observe<T, O, E: std::fmt::Display>(
-    parsed: Result<Option<T>, E>,
+    parsed: Result<crate::shared::parse::Parsed<T>, E>,
     what: &str,
     convert: impl FnOnce(T) -> O,
-) -> Result<Option<O>, crate::error::HuginnNetHttpError> {
-    parsed.map(|message| message.map(convert)).map_err(|e| {
-        tracing::debug!("Failed to parse {what}: {e}");
-        crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {e}"))
-    })
+) -> Result<crate::shared::parse::Parsed<O>, crate::error::HuginnNetHttpError> {
+    parsed
+        .map(|message| message.map(convert))
+        .map_err(|error| parse_error(error, what))
+}
+
+/// Logs and wraps the error of a parser.
+pub(crate) fn parse_error(
+    error: impl std::fmt::Display,
+    what: &str,
+) -> crate::error::HuginnNetHttpError {
+    tracing::debug!("Failed to parse {what}: {error}");
+    crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {error}"))
 }

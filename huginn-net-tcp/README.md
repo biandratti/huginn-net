@@ -7,8 +7,8 @@
   [![crates.io](https://img.shields.io/crates/v/huginn-net-tcp.svg)](https://crates.io/crates/huginn-net-tcp)
   [![Downloads](https://img.shields.io/crates/d/huginn-net-tcp.svg)](https://crates.io/crates/huginn-net-tcp)
   [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/biandratti/huginn-net#license)
-  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](#ci)
-  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](#security)
+  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml)
+  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml)
   [![Pure Rust](https://img.shields.io/badge/pure-Rust-brightgreen.svg)](https://deps.rs/repo/github/biandratti/huginn-net)
   [![MSRV](https://img.shields.io/crates/msrv/huginn-net-tcp.svg)](https://crates.io/crates/huginn-net-tcp)
 
@@ -22,11 +22,12 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 ### Why choose huginn-net-tcp?
 
 - **No third-party tools** - No tshark, wireshark, or external tools required
-- **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](#differences-from-p0f))
+- **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
-- **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
+- **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
+- **Anomalies kept** - TCP options that are cut off or declare a wrong length give the p0f quirk `bad`, and are reported in `malformed`, as sent and with their place in the layout
 - **Typed observable data access** - Access to typed TCP signatures, MTU values, uptime data, and other observable signals for custom fingerprinting and analysis
 - **Extensible fingerprinting** - Build custom fingerprints using typed observable data (`ObservableTcp`, `ObservableMtu`, `ObservableUptime`) without being limited to predefined p0f signatures
 
@@ -196,7 +197,14 @@ fn main() -> Result<(), HuginnNetTcpError> {
 }
 ```
 
-For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-tcp.rs`](../examples/cli-tcp.rs).
+For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-tcp.rs`](https://github.com/biandratti/huginn-net/blob/master/examples/cli-tcp.rs).
+
+### Errors
+
+A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
+[metrics](#metrics), and the next one is read. `analyze_network` and `analyze_file` return an
+error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
+[TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md).
 
 ### Capture formats
 
@@ -231,9 +239,9 @@ full, the packet is dropped and counted rather than slowing capture down.
 production, parallel mode was validated on such traffic and is the recommended mode for live
 capture. The benchmarks measure the cost of each stage to compare changes; their pcap is one
 connection, so its parallel numbers show the dispatch cost, not the scaling
-([benches](../benches/README.md#parallel-mode)).
+([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#parallel-mode)).
 
-### Statistics
+### Metrics
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
@@ -302,36 +310,11 @@ let analyzer = HuginnNetTcp::new(1000)?
 
 **Note on Uptime Estimation:** Linux 4.10+ and current macOS start the TCP timestamps at a random number: the clock advances at the right speed, but the uptime shown is not the real one. Windows does not send timestamps by default, so there is usually no uptime. This feature works best on legacy systems, embedded devices, and network equipment. `Freq` is the measured clock of the host, from the capture time of two packets that may be only 25 ms apart: network delays change it, and the uptime with it.
 
-### Differences from p0f
-
-Signatures, MTU, uptime and the way connections are followed are the ones of
-p0f 3.09b, and were compared with it on the same captures. These differences are
-on purpose:
-
-| | p0f | huginn-net-tcp |
-|---|---|---|
-| Uptime: a packet is compared with | the last SYN or SYN+ACK of the host, also from another connection | the SYN or SYN+ACK of its own connection, because current systems can start each connection at a random number (RFC 7323, sections 5.4 and 7.1) |
-| Connections that are not HTTP, such as TLS, or whose HTTP was already read | no longer followed, so mostly without uptime | followed, with uptime |
-| SYN+ACK without its SYN | ignored | signature and MTU, without uptime: the capture may only have one direction |
-| SYN of NMap | no MTU | MTU |
-| IPv6 packet with extension headers (RFC 8200) | ignored | read, with their length in `olen` |
-| Packet without a length, captured before the network card splits it | ignored | read |
-| MTU above 65535 | reported | not reported |
-| TCP options | stops after 24 and reports the quirk `bad`; `opt+` skips the last byte | all are read; `opt+` counts the last byte too |
-| Signature for IPv4 only (`4:...`) | also matched with IPv6 packets | only with IPv4 packets, as the format says |
-| Distance of a packet close to the signature of a tool, such as NMap, that is not reported | 0 | guessed from the TTL, as for any unknown packet |
-| Signature with a TTL such as `64-` | its length of IP options is read wrong if it is not 0 | read as it is written |
-| Quirk `ack+` | checks one bit of the number, so some are missed | any number that is not 0 |
-| Connections older than 30 seconds | looked for every 50 packets | no longer followed after exactly 30 seconds |
-
-The uptime of a connection that ends right after its handshake is sometimes
-reported by p0f only, from an earlier connection of the same host.
-
 ## Huginn Net Ecosystem
 
-This crate is part of the Huginn Net ecosystem. For multi-protocol analysis, see **[huginn-net](../huginn-net/README.md)**. For protocol-specific analysis:
-- **[huginn-net-http](../huginn-net-http/README.md)** - Browser detection, HTTP/1.x & HTTP/2 fingerprinting
-- **[huginn-net-tls](../huginn-net-tls/README.md)** - JA4 fingerprinting, TLS version detection
+This crate is part of the Huginn Net ecosystem. For multi-protocol analysis, see **[huginn-net](https://github.com/biandratti/huginn-net/blob/master/huginn-net/README.md)**. For protocol-specific analysis:
+- **[huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md)** - Browser detection, HTTP/1.x & HTTP/2 fingerprinting
+- **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** - JA4 fingerprinting, TLS version detection
 
 ## Documentation
 

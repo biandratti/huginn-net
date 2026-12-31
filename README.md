@@ -5,8 +5,8 @@
 
   [![docs](https://docs.rs/huginn-net/badge.svg)](https://docs.rs/huginn-net)
   [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/biandratti/huginn-net#license)
-  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](#ci)
-  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](#security)
+  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml)
+  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml)
   [![Pure Rust](https://img.shields.io/badge/pure-Rust-brightgreen.svg)](https://deps.rs/repo/github/biandratti/huginn-net)
   [![MSRV](https://img.shields.io/crates/msrv/huginn-net.svg)](https://crates.io/crates/huginn-net)
   [![codecov](https://codecov.io/github/biandratti/huginn-net/graph/badge.svg?token=ZPZKFIR4YL)](https://codecov.io/github/biandratti/huginn-net)
@@ -40,6 +40,8 @@ Passive fingerprinting infers information about remote hosts without sending any
 | **TCP** | OS fingerprint, p0f-style |
 
 Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored`.
+
+What each fingerprint is based on, its RFCs, and what happens with data that is not valid: [TECHNICAL.md](TECHNICAL.md).
 
 
 ## Crates

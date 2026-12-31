@@ -39,7 +39,8 @@ fn test_both_directions_of_a_connection_reach_the_same_worker() {
     }
 }
 
-/// What is accepted has a route, and nothing else has one.
+/// What is accepted has a route, and nothing else has one. A cut off IP header is not known to be
+/// something else, so it is an error.
 #[test]
 fn test_only_tcp_is_accepted_and_routed() {
     let tcp = ipv4(([192, 168, 1, 1], 50000), ([10, 0, 0, 1], 443));
@@ -53,7 +54,7 @@ fn test_only_tcp_is_accepted_and_routed() {
         ("TCP header cut off", with(|data| data.truncate(14 + 20 + 8)), true),
         ("UDP", with(|data| data[23] = 17), false),
         ("ARP", with(|data| data[13] = 0x06), false),
-        ("IP header cut off", with(|data| data.truncate(14 + 8)), false),
+        ("IP header cut off", with(|data| data.truncate(14 + 8)), true),
         ("empty", with(Vec::clear), false),
     ];
     for (name, packet, expected) in cases {

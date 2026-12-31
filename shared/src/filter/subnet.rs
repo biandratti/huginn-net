@@ -1,5 +1,6 @@
 //! Filter by subnet.
 
+use crate::shared::pool::InvalidConfig;
 use pnet::ipnetwork::{IpNetwork, Ipv4Network, Ipv6Network};
 use std::net::IpAddr;
 
@@ -53,7 +54,7 @@ impl SubnetFilter {
     ///
     /// # Errors
     ///
-    /// Returns an error if the CIDR notation is invalid
+    /// [`InvalidConfig::Subnet`] if the text is not a subnet
     ///
     /// # Examples
     ///
@@ -61,11 +62,11 @@ impl SubnetFilter {
     /// let filter = SubnetFilter::new()
     ///     .allow("192.168.1.0/24")?;
     /// ```
-    pub fn allow(mut self, cidr: &str) -> Result<Self, String> {
-        let network: IpNetwork = cidr.parse().map_err(|e| format!("Invalid CIDR: {e}"))?;
-        match network {
-            IpNetwork::V4(v4) => self.ipv4_subnets.push(v4),
-            IpNetwork::V6(v6) => self.ipv6_subnets.push(v6),
+    pub fn allow(mut self, cidr: &str) -> Result<Self, InvalidConfig> {
+        match cidr.parse() {
+            Ok(IpNetwork::V4(v4)) => self.ipv4_subnets.push(v4),
+            Ok(IpNetwork::V6(v6)) => self.ipv6_subnets.push(v6),
+            Err(_) => return Err(InvalidConfig::Subnet(cidr.to_string())),
         }
         Ok(self)
     }
@@ -74,7 +75,7 @@ impl SubnetFilter {
     ///
     /// # Errors
     ///
-    /// Returns an error if any CIDR notation is invalid
+    /// [`InvalidConfig::Subnet`] with the first text that is not a subnet
     ///
     /// # Examples
     ///
@@ -82,7 +83,7 @@ impl SubnetFilter {
     /// let filter = SubnetFilter::new()
     ///     .allow_list(vec!["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"])?;
     /// ```
-    pub fn allow_list(mut self, cidrs: Vec<&str>) -> Result<Self, String> {
+    pub fn allow_list(mut self, cidrs: Vec<&str>) -> Result<Self, InvalidConfig> {
         for cidr in cidrs {
             self = self.allow(cidr)?;
         }

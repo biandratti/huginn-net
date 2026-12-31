@@ -4,10 +4,13 @@ use crate::observable::ObservableHttpResponse;
 use std::fmt;
 use std::fmt::Formatter;
 
+/// The server that matched, and how well.
 #[derive(Debug)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct WebServerQualityMatched {
+    /// The server. `None` if no signature matched.
     pub web_server: Option<WebServer>,
+    /// How well it matched.
     pub quality: MatchQuality,
 }
 

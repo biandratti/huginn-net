@@ -7,12 +7,12 @@ use huginn_net_db::tcp::{
 };
 use huginn_net_db::{TcpDatabase, TcpSignatureMatcher};
 use huginn_net_tcp::matcher_api::TcpMatcher;
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::{MatchQuality, OSQualityMatched};
 use huginn_net_tcp::ttl::guess_distance;
 
-fn observation(ittl: Ttl, tos: u8) -> TcpObservation {
-    TcpObservation {
+fn observation(ittl: Ttl, tos: u8) -> P0fTcp {
+    P0fTcp {
         version: IpVersion::V4,
         ittl,
         olen: 0,

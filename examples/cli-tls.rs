@@ -58,8 +58,8 @@ fn build_filter(port: Option<u16>, ip: Option<String>) -> Option<FilterConfig> {
                 info!("Filter: IP address {}", ip_str);
             }
             Err(e) => {
-                error!("Invalid IP address '{}': {}", ip_str, e);
-                return None;
+                error!("Invalid filter: {e}");
+                std::process::exit(1);
             }
         }
     }
@@ -135,7 +135,7 @@ fn main() {
         return;
     }
 
-    thread::spawn(move || {
+    let analysis = thread::spawn(move || {
         let result = match &args.command {
             Commands::Live { mode: LiveMode::Single { interface } }
             | Commands::Live { mode: LiveMode::Parallel { interface, .. } } => {
@@ -156,6 +156,9 @@ fn main() {
     for output in receiver {
         print_tls(&output);
     }
+    if analysis.join().is_err() {
+        error!("TLS analysis panicked");
+    }
 
     stats_monitor.finish();
     info!("Analysis shutdown completed");
@@ -163,20 +166,19 @@ fn main() {
 
 fn print_tls(output: &TlsClientOutput) {
     let from = support::endpoint(&output.source.ip, output.source.port);
-    let to = output
-        .sig
-        .sni
-        .clone()
-        .unwrap_or_else(|| support::endpoint(&output.destination.ip, output.destination.port));
+    let to = match &output.sig.client_hello.sni {
+        Some(name) => name.clone(),
+        None => support::endpoint(&output.destination.ip, output.destination.port),
+    };
     support::Event::new(support::Kind::Tls)
         .flow(&from, &to)
         .signature(output.sig.ja4.full.value())
-        .matched(support::Match::hit(output.sig.version.label()))
+        .matched(support::Match::hit(output.sig.client_hello.version.label()))
         .emit();
     #[cfg(feature = "stable-v1")]
     support::Event::new(support::Kind::TlsS1)
         .flow(&from, &to)
         .signature(output.sig.ja4_stable_v1.full.value())
-        .matched(support::Match::hit(output.sig.version.label()))
+        .matched(support::Match::hit(output.sig.client_hello.version.label()))
         .emit();
 }

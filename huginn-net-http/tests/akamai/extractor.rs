@@ -1,8 +1,11 @@
+use crate::complete;
 use huginn_net_http::akamai_extractor::{
     extract_akamai_fingerprint, parse_priority_payload, parse_settings_payload,
     parse_window_update_payload,
 };
-use huginn_net_http::{Http2Frame, HuginnNetHttpError, SettingId, SettingParameter};
+use huginn_net_http::{
+    Http2Frame, HuginnNetHttpError, Malformed, Parsed, SettingId, SettingParameter,
+};
 
 #[test]
 fn test_parse_settings_payload() {
@@ -75,6 +78,12 @@ fn test_parse_window_update_payload_firefox() {
     if let Some(increment) = result {
         assert_eq!(increment, 12517377);
     }
+}
+
+/// The first bit is reserved and is not part of the increment (RFC 9113, 6.9).
+#[test]
+fn test_parse_window_update_payload_reserved_bit() {
+    assert_eq!(parse_window_update_payload(&[0x80, 0xBF, 0x00, 0x01]), Some(12517377));
 }
 
 #[test]
@@ -152,20 +161,19 @@ fn test_headers_priority_flag_pseudo_headers_not_empty_regression() {
     ];
     let headers_frame = Http2Frame::new(0x1, 0x24, 1, headers_payload);
 
-    let fp = extract_akamai_fingerprint(&[settings_frame, headers_frame])
-        .unwrap_or_else(|e| panic!("fingerprint must be produced from SETTINGS + HEADERS: {e}"));
+    let fp = complete(&[settings_frame, headers_frame]);
 
     assert!(
         !fp.pseudo_header_order.is_empty(),
         "pseudo-header segment must not be empty (bug: priority bytes consumed as HPACK); \
          fingerprint='{}'",
-        fp.fingerprint
+        fp
     );
     assert!(
-        !fp.fingerprint.ends_with('|'),
+        !fp.to_string().ends_with('|'),
         "fingerprint must not end with '|' (empty pseudo-headers); \
          fingerprint='{}'",
-        fp.fingerprint
+        fp
     );
 
     // :method must be the first pseudo-header decoded
@@ -174,7 +182,7 @@ fn test_headers_priority_flag_pseudo_headers_not_empty_regression() {
         fp.pseudo_header_order[0],
         PseudoHeader::Method,
         "first pseudo-header must be :method; fingerprint='{}'",
-        fp.fingerprint
+        fp
     );
 }
 
@@ -190,11 +198,10 @@ fn test_headers_no_priority_flag_pseudo_headers_decoded() {
         vec![0x82, 0x84, 0x86], // :method GET, :path /, :scheme https
     );
 
-    let fp = extract_akamai_fingerprint(&[settings_frame, headers_frame])
-        .unwrap_or_else(|e| panic!("fingerprint must be produced: {e}"));
+    let fp = complete(&[settings_frame, headers_frame]);
 
-    assert!(!fp.pseudo_header_order.is_empty(), "fingerprint='{}'", fp.fingerprint);
-    assert!(!fp.fingerprint.ends_with('|'), "fingerprint='{}'", fp.fingerprint);
+    assert!(!fp.pseudo_header_order.is_empty(), "fingerprint='{fp}'");
+    assert!(!fp.to_string().ends_with('|'), "fingerprint='{fp}'");
 
     use huginn_net_http::PseudoHeader;
     assert_eq!(fp.pseudo_header_order[0], PseudoHeader::Method);
@@ -243,10 +250,7 @@ fn request() -> Http2Frame {
 }
 
 fn fingerprint_of(frames: &[Http2Frame]) -> String {
-    match extract_akamai_fingerprint(frames) {
-        Ok(fingerprint) => fingerprint.fingerprint,
-        Err(e) => panic!("expected a fingerprint, got: {e}"),
-    }
+    complete(frames).to_string()
 }
 
 #[test]
@@ -295,17 +299,36 @@ fn test_frames_with_an_invalid_size_are_errors() {
     }
 }
 
+/// A broken frame that the fingerprint does not use is in `malformed`, as in the request.
+#[test]
+fn test_frames_that_the_fingerprint_does_not_use_can_be_broken() {
+    let settings = Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec());
+    let second_settings = Http2Frame::new(0x4, 0, 0, vec![0x00, 0x03]);
+    let stream_window = Http2Frame::new(0x8, 0, 1, vec![0x00]);
+    let after_the_request = Http2Frame::new(0x2, 0, 3, vec![0x00]);
+    let frames = [settings, second_settings, stream_window, request(), after_the_request];
+
+    let expected = vec![
+        Malformed { position: 1, content: vec![0x00, 0x03] },
+        Malformed { position: 2, content: vec![0x00] },
+    ];
+    match extract_akamai_fingerprint(&frames) {
+        Ok(Parsed::Complete(parsed)) => {
+            assert_eq!(parsed.akamai.to_string(), "3:100|00|0|m,s,p");
+            assert_eq!(parsed.malformed, expected);
+        }
+        other => panic!("expected a fingerprint, got: {other:?}"),
+    }
+}
+
 #[test]
 fn test_window_update_of_zero_is_kept_as_sent() {
     let settings = Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec());
     let zero = Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x00, 0x00]);
 
-    let fingerprint = match extract_akamai_fingerprint(&[settings, zero, request()]) {
-        Ok(fingerprint) => fingerprint,
-        Err(e) => panic!("expected a fingerprint, got: {e}"),
-    };
+    let fingerprint = complete(&[settings, zero, request()]);
     assert_eq!(fingerprint.window_update, Some(0));
-    assert_eq!(fingerprint.fingerprint, "3:100|0|0|m,s,p");
+    assert_eq!(fingerprint.to_string(), "3:100|0|0|m,s,p");
 }
 
 #[test]
@@ -344,23 +367,14 @@ fn test_frames_after_the_first_request_are_not_part_of_the_fingerprint() {
 
     let through_request = [settings.clone(), window_update.clone(), request.clone()];
     let expected = "1:65536|1000|0|m,s,p";
-    match extract_akamai_fingerprint(&through_request) {
-        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, expected),
-        Err(e) => panic!("{e}"),
-    }
+    assert_eq!(fingerprint_of(&through_request), expected);
 
     // Frames a caller happened to read after the request change nothing.
     let later_window_update = Http2Frame::new(0x8, 0, 0, vec![0x00, 0x00, 0x00, 0x07]);
     let with_later = [settings.clone(), request.clone(), priority.clone(), later_window_update];
-    match extract_akamai_fingerprint(&with_later) {
-        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, "1:65536|00|0|m,s,p"),
-        Err(e) => panic!("{e}"),
-    }
+    assert_eq!(fingerprint_of(&with_later), "1:65536|00|0|m,s,p");
 
     // Before the request, the same PRIORITY frame is part of it.
     let with_earlier = [settings, window_update, priority, request];
-    match extract_akamai_fingerprint(&with_earlier) {
-        Ok(fingerprint) => assert_eq!(fingerprint.fingerprint, "1:65536|1000|3:0:0:201|m,s,p"),
-        Err(e) => panic!("{e}"),
-    }
+    assert_eq!(fingerprint_of(&with_earlier), "1:65536|1000|3:0:0:201|m,s,p");
 }

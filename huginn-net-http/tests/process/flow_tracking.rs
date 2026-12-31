@@ -1,121 +1,13 @@
 //! HTTP flow tracking and reassembly.
 
+use crate::connection::{Dir, Flows, PSH_ACK, REQUEST, RESPONSE, packet};
 use huginn_net_http::HuginnNetHttpError;
-use huginn_net_http::http_process::{
-    HttpFlows, HttpProcessors, MAX_BUFFERED_BYTES, ObservableHttpPackage, process_http_ipv4,
-    process_http_ipv6,
-};
+use huginn_net_http::http_process::{MAX_BUFFERED_BYTES, process_http_ipv4, process_http_ipv6};
 use huginn_net_http::http2_parser::HTTP2_CONNECTION_PREFACE;
 use pnet::packet::ip::IpNextHeaderProtocols;
-use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
+use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
-use pnet::packet::tcp::{MutableTcpPacket, TcpFlags, TcpPacket};
-use std::net::Ipv4Addr;
-
-const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
-const SERVER: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
-const CLIENT_PORT: u16 = 50000;
-const SERVER_PORT: u16 = 80;
-
-const REQUEST: &[u8] =
-    b"GET / HTTP/1.1\r\nHost: example.com\r\nUser-Agent: curl/8.0\r\nAccept: */*\r\n\r\n";
-const RESPONSE: &[u8] =
-    b"HTTP/1.1 200 OK\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: 0\r\n\r\n";
-
-#[derive(Clone, Copy)]
-enum Dir {
-    ToServer,
-    ToClient,
-}
-
-/// An IPv4 + TCP packet (no link layer).
-fn packet(dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> Vec<u8> {
-    let (src, dst, sport, dport) = match dir {
-        Dir::ToServer => (CLIENT, SERVER, CLIENT_PORT, SERVER_PORT),
-        Dir::ToClient => (SERVER, CLIENT, SERVER_PORT, CLIENT_PORT),
-    };
-    let total = 40usize.saturating_add(payload.len());
-    let mut buffer = vec![0u8; total];
-    {
-        let mut ip = MutableIpv4Packet::new(&mut buffer)
-            .unwrap_or_else(|| panic!("buffer too small for IPv4"));
-        ip.set_version(4);
-        ip.set_header_length(5);
-        ip.set_total_length(u16::try_from(total).unwrap_or_else(|e| panic!("too long: {e}")));
-        ip.set_ttl(64);
-        ip.set_next_level_protocol(IpNextHeaderProtocols::Tcp);
-        ip.set_source(src);
-        ip.set_destination(dst);
-    }
-    {
-        let mut tcp = MutableTcpPacket::new(&mut buffer[20..])
-            .unwrap_or_else(|| panic!("buffer too small for TCP"));
-        tcp.set_source(sport);
-        tcp.set_destination(dport);
-        tcp.set_sequence(seq);
-        tcp.set_data_offset(5);
-        tcp.set_flags(flags);
-        tcp.set_window(65535);
-        tcp.set_payload(payload);
-    }
-    buffer
-}
-
-struct Flows {
-    connections: HttpFlows,
-    processors: HttpProcessors,
-}
-
-impl Flows {
-    fn new() -> Self {
-        Self { connections: HttpFlows::new(100), processors: HttpProcessors::new() }
-    }
-
-    fn feed(&mut self, dir: Dir, seq: u32, flags: u8, payload: &[u8]) -> ObservableHttpPackage {
-        self.feed_packet(&packet(dir, seq, flags, payload))
-    }
-
-    fn feed_packet(&mut self, bytes: &[u8]) -> ObservableHttpPackage {
-        self.try_packet(bytes)
-            .unwrap_or_else(|e| panic!("processing failed: {e}"))
-    }
-
-    fn try_packet(&mut self, bytes: &[u8]) -> Result<ObservableHttpPackage, HuginnNetHttpError> {
-        let ip = Ipv4Packet::new(bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
-        process_http_ipv4(&ip, &mut self.connections, &self.processors)
-    }
-
-    /// Sends `data` in segments of `size` bytes. Returns how many heads were read and how many errors.
-    fn send(&mut self, dir: Dir, data: &[u8], size: usize) -> (usize, usize) {
-        let mut seq = match dir {
-            Dir::ToServer => 1001u32,
-            Dir::ToClient => 5001,
-        };
-        let (mut heads, mut errors) = (0usize, 0usize);
-        for segment in data.chunks(size) {
-            match self.try_packet(&packet(dir, seq, PSH_ACK, segment)) {
-                Ok(read) if read.http_request.is_some() || read.http_response.is_some() => {
-                    heads = heads.saturating_add(1);
-                }
-                Ok(_) => {}
-                Err(_) => errors = errors.saturating_add(1),
-            }
-            seq = seq.wrapping_add(u32::try_from(segment.len()).unwrap_or(0));
-        }
-        (heads, errors)
-    }
-
-    fn tracked(&mut self) -> usize {
-        self.connections.tracked()
-    }
-
-    fn handshake(&mut self) {
-        self.feed(Dir::ToServer, 1000, TcpFlags::SYN, &[]);
-        self.feed(Dir::ToClient, 5000, TcpFlags::SYN | TcpFlags::ACK, &[]);
-    }
-}
-
-const PSH_ACK: u8 = TcpFlags::PSH | TcpFlags::ACK;
+use pnet::packet::tcp::{TcpFlags, TcpPacket};
 
 #[test]
 fn test_full_exchange_parses_both_sides_and_removes_the_flow() {
@@ -124,7 +16,7 @@ fn test_full_exchange_parses_both_sides_and_removes_the_flow() {
     assert_eq!(flows.tracked(), 1);
 
     let request = flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
-    assert!(request.http_request.is_some());
+    assert!(!request.http_requests.is_empty());
     assert!(request.http_response.is_none());
 
     // Removed on the server's packet, though keyed by the client.
@@ -144,14 +36,14 @@ fn test_split_request_is_reassembled_in_sequence_order() {
     assert!(
         flows
             .feed(Dir::ToServer, tail_seq, PSH_ACK, tail)
-            .http_request
-            .is_none()
+            .http_requests
+            .is_empty()
     );
     assert!(
-        flows
+        !flows
             .feed(Dir::ToServer, 1001, PSH_ACK, head)
-            .http_request
-            .is_some()
+            .http_requests
+            .is_empty()
     );
 }
 
@@ -170,13 +62,14 @@ fn test_retransmitted_segment_is_ignored() {
         assert!(
             flows
                 .feed(Dir::ToServer, 1001, PSH_ACK, head)
-                .http_request
-                .is_none()
+                .http_requests
+                .is_empty()
         );
     }
     let request = flows.feed(Dir::ToServer, tail_seq, PSH_ACK, tail);
     let request = request
-        .http_request
+        .http_requests
+        .first()
         .unwrap_or_else(|| panic!("request not parsed"));
     assert_eq!(request.user_agent.as_deref(), Some("curl/8.0"));
     let headers: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
@@ -192,7 +85,7 @@ fn test_no_flow_without_the_client_syn() {
     for i in 0..100u32 {
         let seq = 5001u32.saturating_add(i.saturating_mul(1000));
         let out = flows.feed(Dir::ToClient, seq, PSH_ACK, RESPONSE);
-        assert!(out.http_request.is_none() && out.http_response.is_none());
+        assert!(out.http_requests.is_empty() && out.http_response.is_none());
     }
     assert_eq!(flows.tracked(), 0);
 }
@@ -206,8 +99,8 @@ fn test_side_that_is_not_http_is_given_up_and_the_flow_removed() {
     assert!(
         flows
             .feed(Dir::ToServer, 1001, PSH_ACK, &tls)
-            .http_request
-            .is_none()
+            .http_requests
+            .is_empty()
     );
     assert_eq!(flows.tracked(), 1);
     assert!(
@@ -316,7 +209,7 @@ fn test_request_carrying_the_fin_still_gets_the_response() {
     let mut flows = Flows::new();
     flows.handshake();
     let request = flows.feed(Dir::ToServer, 1001, TcpFlags::FIN | PSH_ACK, REQUEST);
-    assert!(request.http_request.is_some());
+    assert!(!request.http_requests.is_empty());
     assert!(
         flows
             .feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE)
@@ -354,18 +247,18 @@ fn test_new_syn_on_the_same_ports_starts_the_flow_over() {
     let mut flows = Flows::new();
     flows.handshake();
     assert!(
-        flows
+        !flows
             .feed(Dir::ToServer, 1001, PSH_ACK, REQUEST)
-            .http_request
-            .is_some()
+            .http_requests
+            .is_empty()
     );
-    // Port reuse.
-    flows.handshake();
+    // Port reuse: another initial sequence number.
+    flows.feed(Dir::ToServer, 9000, TcpFlags::SYN, &[]);
     assert!(
-        flows
-            .feed(Dir::ToServer, 1001, PSH_ACK, REQUEST)
-            .http_request
-            .is_some()
+        !flows
+            .feed(Dir::ToServer, 9001, PSH_ACK, REQUEST)
+            .http_requests
+            .is_empty()
     );
 }
 
@@ -374,7 +267,7 @@ fn test_request_in_the_syn_is_parsed() {
     let mut flows = Flows::new();
     // TCP Fast Open.
     let out = flows.feed(Dir::ToServer, 1000, TcpFlags::SYN, REQUEST);
-    assert!(out.http_request.is_some());
+    assert!(!out.http_requests.is_empty());
 }
 
 #[test]
@@ -392,14 +285,14 @@ fn test_request_across_the_sequence_wrap_is_reassembled() {
     assert!(
         flows
             .feed(Dir::ToServer, tail_seq, PSH_ACK, tail)
-            .http_request
-            .is_none()
+            .http_requests
+            .is_empty()
     );
     assert!(
-        flows
+        !flows
             .feed(Dir::ToServer, head_seq, PSH_ACK, head)
-            .http_request
-            .is_some()
+            .http_requests
+            .is_empty()
     );
 }
 
@@ -427,12 +320,12 @@ fn test_other_connections_do_not_evict_a_half_read_request() {
         assert!(
             flows
                 .feed(Dir::ToServer, 1001, PSH_ACK, head)
-                .http_request
-                .is_none()
+                .http_requests
+                .is_empty()
         );
         open_many(&mut flows, tls);
         let out = flows.feed(Dir::ToServer, 1021, PSH_ACK, tail);
-        assert!(out.http_request.is_some(), "request lost, tls: {tls}");
+        assert!(!out.http_requests.is_empty(), "request lost, tls: {tls}");
     }
 }
 
@@ -460,7 +353,7 @@ fn test_first_ip_fragment_is_read() {
     let mut flows = Flows::new();
     flows.handshake();
     let out = flows.feed_packet(&request_fragment(0x2000));
-    assert!(out.http_request.is_some());
+    assert!(!out.http_requests.is_empty());
 }
 
 /// Only the first fragment has a TCP header: the data of the others may look like one.
@@ -476,10 +369,10 @@ fn test_later_ip_fragment_is_an_error() {
     }
     // The connection was not touched.
     assert!(
-        flows
+        !flows
             .feed(Dir::ToServer, 1001, PSH_ACK, REQUEST)
-            .http_request
-            .is_some()
+            .http_requests
+            .is_empty()
     );
 }
 
@@ -521,7 +414,7 @@ fn from_ports(flows: &mut Flows, ports: std::ops::Range<u16>, bytes: &[u8]) -> u
         .filter(|port| {
             let mut bytes = bytes.to_vec();
             bytes[20..22].copy_from_slice(&port.to_be_bytes());
-            flows.feed_packet(&bytes).http_request.is_some()
+            !flows.feed_packet(&bytes).http_requests.is_empty()
         })
         .count()
 }
@@ -567,4 +460,82 @@ fn test_connections_one_after_another_are_not_counted() {
         from_ports(&mut flows, port, &reset);
     }
     assert_eq!(flows.connections.take_evicted(), 0);
+}
+
+const INTERIM: &[u8] = b"HTTP/1.1 103 Early Hints\r\nLink: </a.css>\r\n\r\n";
+
+/// The server's results when it sends `data` in segments of `size` bytes.
+fn responses(data: &[u8], size: usize) -> Vec<(Option<u16>, String)> {
+    let mut flows = Flows::new();
+    flows.handshake();
+    flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    let mut seq = 5001u32;
+    let mut read = Vec::new();
+    for segment in data.chunks(size) {
+        let package = flows.feed(Dir::ToClient, seq, PSH_ACK, segment);
+        read.extend(
+            package
+                .http_response
+                .map(|response| (response.status_code, response.p0f.to_string())),
+        );
+        seq = seq.wrapping_add(u32::try_from(segment.len()).unwrap_or_else(|e| panic!("{e}")));
+    }
+    read
+}
+
+/// RFC 9110, 15.2: a 1xx response is interim, and there can be several.
+#[test]
+fn test_interim_responses_are_skipped() {
+    let expected = responses(RESPONSE, usize::MAX);
+    assert_eq!(expected[0].0, Some(200));
+    let data = [b"HTTP/1.1 100 Continue\r\n\r\n", INTERIM, INTERIM, RESPONSE].concat();
+    for size in 1..=data.len() {
+        assert_eq!(responses(&data, size), expected, "segments of {size} bytes");
+    }
+    assert_eq!(responses(INTERIM, usize::MAX), []);
+}
+
+/// After it the connection is no longer HTTP/1: no other response comes.
+#[test]
+fn test_switching_protocols_is_the_response() {
+    let data =
+        b"HTTP/1.1 101 Switching Protocols\r\nServer: nginx\r\nUpgrade: websocket\r\n\r\n\x81";
+    let read = responses(data, usize::MAX);
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].0, Some(101));
+}
+
+/// SETTINGS and a response whose header block goes on in a CONTINUATION frame.
+#[test]
+fn test_http2_response_in_any_segments() {
+    let data = [
+        &[0, 0, 0, 4, 0, 0, 0, 0, 0][..],
+        // HEADERS with `:status: 200`, and `server: nginx` in the CONTINUATION.
+        &[0, 0, 1, 1, 0, 0, 0, 0, 1, 0x88],
+        &[0, 0, 8, 9, 4, 0, 0, 0, 1, 0x0f, 39, 5],
+        b"nginx",
+    ]
+    .concat();
+    let expected = responses(&data, usize::MAX);
+    assert_eq!(expected.len(), 1);
+    assert_eq!(expected[0].0, Some(200));
+    assert!(expected[0].1.ends_with(":nginx"), "{}", expected[0].1);
+    for size in 1..data.len() {
+        assert_eq!(responses(&data, size), expected, "segments of {size} bytes");
+    }
+}
+
+/// RFC 9293, 3.10.7.4: a SYN inside a connection does not start another.
+#[test]
+fn test_late_copy_of_the_syn_is_ignored() {
+    let mut flows = Flows::new();
+    flows.handshake();
+    let request = flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    assert!(!request.http_requests.is_empty());
+
+    flows.feed(Dir::ToServer, 1000, TcpFlags::SYN, &[]);
+    let copy = flows.feed(Dir::ToServer, 1001, PSH_ACK, REQUEST);
+    assert!(copy.http_requests.is_empty());
+    let response = flows.feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE);
+    assert!(response.http_response.is_some());
 }

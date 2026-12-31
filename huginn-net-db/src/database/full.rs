@@ -32,7 +32,7 @@ impl Database {
     /// signatures and mappings used for analysis.
     ///
     /// # Errors
-    /// Returns `HuginnNetError::MissConfiguration` if the embedded default fingerprint file
+    /// Returns [`DatabaseError::InvalidConfiguration`](crate::error::DatabaseError::InvalidConfiguration) if the embedded default fingerprint file
     /// cannot be parsed. This indicates a critical issue with the bundled fingerprint data
     /// or the parser itself.
     pub fn load_default() -> Result<Self, crate::error::DatabaseError> {

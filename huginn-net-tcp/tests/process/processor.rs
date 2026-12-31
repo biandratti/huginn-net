@@ -3,7 +3,7 @@ use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::tcp::{Quirk, QuirkSet};
 use huginn_net_tcp::{
-    FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
+    FilterConfig, HuginnNetTcp, Malformed, PortFilter, TcpAnalysisResult, TcpPacketProcessor,
 };
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
@@ -72,6 +72,7 @@ fn test_syn_is_a_result_with_its_kinds() {
         }
         Ok(Outcome::Nothing) => panic!("SYN reported nothing"),
         Ok(Outcome::Filtered) => panic!("SYN filtered without a filter"),
+        Ok(Outcome::ResultAndError(_, e)) => panic!("packet failed: {e}"),
         Err(e) => panic!("SYN failed: {e}"),
     }
 }
@@ -123,6 +124,7 @@ fn test_only_fingerprints_are_results() {
             }
             Ok(Outcome::Nothing) => {}
             Ok(Outcome::Filtered) => panic!("filtered without a filter"),
+            Ok(Outcome::ResultAndError(_, e)) => panic!("packet failed: {e}"),
             Err(e) => panic!("packet failed: {e}"),
         }
     }
@@ -142,7 +144,7 @@ fn test_sequential_analyzer_sends_no_empty_results() {
     assert!(results.iter().all(has_fingerprint), "empty result sent");
 }
 
-/// A malformed option gives the quirk `bad`, as in p0f.
+/// A malformed option gives the quirk `bad`, as in p0f, and is kept as sent.
 #[test]
 fn test_malformed_tcp_option_is_a_quirk() {
     // IPv4 and TCP headers, and 4 bytes of options: an MSS of 1460.
@@ -157,14 +159,17 @@ fn test_malformed_tcp_option_is_a_quirk() {
     let mut malformed = syn.clone();
     malformed[41] = 5; // the MSS option is always 4 bytes long
 
-    for (packet, expected) in [(syn, false), (malformed, true)] {
+    let broken = Malformed { position: 0, content: vec![2, 5, 0x05, 0xb4] };
+    for (packet, expected) in [(syn, vec![]), (malformed, vec![broken])] {
         let mut processor = TcpPacketProcessor::new(100, None, None);
-        let signature = match processor.process(&Frame::new(LinkType::RawIp, packet)) {
-            Ok(Outcome::Result(result)) => result.syn.map(|syn| syn.sig.to_string()),
+        let sig = match processor.process(&Frame::new(LinkType::RawIp, packet)) {
+            Ok(Outcome::Result(result)) => result.syn.map(|syn| syn.sig),
             _ => None,
         }
         .unwrap_or_else(|| panic!("no SYN fingerprint"));
-        assert_eq!(signature.contains("bad"), expected, "{signature}");
+        let signature = sig.to_string();
+        assert_eq!(signature.contains("bad"), !expected.is_empty(), "{signature}");
+        assert_eq!(sig.malformed, expected);
         assert!(signature.contains(":1460:"), "{signature}");
     }
 }
@@ -200,8 +205,8 @@ fn test_ipv6_syn_has_no_ip_options() {
         _ => None,
     }
     .unwrap_or_else(|| panic!("no SYN fingerprint"));
-    assert_eq!(syn.sig.matching.olen, 0);
-    assert_eq!(syn.sig.matching.mss, Some(1440));
+    assert_eq!(syn.sig.p0f.olen, 0);
+    assert_eq!(syn.sig.p0f.mss, Some(1440));
 }
 
 /// `olen` is the length of the IPv6 extension headers, as p0f defines it.
@@ -218,8 +223,8 @@ fn test_ipv6_syn_behind_an_extension_header() {
         _ => None,
     }
     .unwrap_or_else(|| panic!("no SYN fingerprint"));
-    assert_eq!(syn.sig.matching.olen, 8);
-    assert_eq!(syn.sig.matching.mss, Some(1440));
+    assert_eq!(syn.sig.p0f.olen, 8);
+    assert_eq!(syn.sig.p0f.mss, Some(1440));
 }
 
 /// As in IPv4: a fragment is an error. So are extension headers that `olen` cannot count.
@@ -291,7 +296,7 @@ fn syn_quirks(ip: &[u8]) -> QuirkSet {
     let tcp = [0, 80, 0, 80, 0, 0, 0, 1, 0, 0, 0, 0, 0x50, 2, 1, 0, 0, 0, 0, 0];
     let frame = Frame::new(LinkType::RawIp, [ip, &tcp].concat());
     match TcpPacketProcessor::new(1, None, None).process(&frame) {
-        Ok(Outcome::Result(TcpAnalysisResult { syn: Some(syn), .. })) => syn.sig.matching.quirks,
+        Ok(Outcome::Result(TcpAnalysisResult { syn: Some(syn), .. })) => syn.sig.p0f.quirks,
         _ => panic!("no SYN"),
     }
 }

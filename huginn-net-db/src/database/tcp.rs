@@ -6,7 +6,7 @@ use crate::database::collection::FingerprintCollection;
 use crate::database::constants::DEFAULT_FP_CONTENTS;
 use crate::database::keys::TcpIndexKey;
 use crate::tcp;
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 
 /// TCP-only fingerprint database: IP/TCP (layer-3/4) signatures plus MTU mappings.
 ///
@@ -18,8 +18,8 @@ use huginn_net_tcp::observable::TcpObservation;
 pub struct TcpDatabase {
     pub classes: Vec<String>,
     pub mtu: Vec<(String, Vec<u16>)>,
-    pub tcp_request: FingerprintCollection<TcpObservation, tcp::Signature, TcpIndexKey>,
-    pub tcp_response: FingerprintCollection<TcpObservation, tcp::Signature, TcpIndexKey>,
+    pub tcp_request: FingerprintCollection<P0fTcp, tcp::Signature, TcpIndexKey>,
+    pub tcp_response: FingerprintCollection<P0fTcp, tcp::Signature, TcpIndexKey>,
 }
 
 #[cfg(feature = "tcp")]

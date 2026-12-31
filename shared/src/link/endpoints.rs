@@ -25,7 +25,7 @@ impl TcpEndpoints {
     #[inline]
     pub fn of(frame: &[u8], link: LinkType) -> Option<Self> {
         let TcpPeers { src: (src_ip, src_port), dst: (dst_ip, dst_port) } =
-            TcpPeers::of(frame, link)?;
+            TcpPeers::of(&parse_packet(frame, link))?;
         Some(Self { src_ip, dst_ip, src_port: src_port?, dst_port: dst_port? })
     }
 }
@@ -40,15 +40,14 @@ pub(crate) struct TcpPeers {
 }
 
 impl TcpPeers {
-    /// `None` if `frame` is not TCP over IPv4 or IPv6.
+    /// `None` if `packet` is not TCP.
     #[inline]
-    pub(crate) fn of(frame: &[u8], link: LinkType) -> Option<Self> {
-        let packet = parse_packet(frame, link);
+    pub(crate) fn of(packet: &IpPacket<'_>) -> Option<Self> {
         let payload = packet.payload().filter(IpPayload::is_tcp)?;
-        let (src_ip, dst_ip) = match &packet {
+        let (src_ip, dst_ip) = match packet {
             IpPacket::Ipv4(ip) => (ip.get_source().into(), ip.get_destination().into()),
             IpPacket::Ipv6(ip) => (ip.get_source().into(), ip.get_destination().into()),
-            IpPacket::None => return None,
+            IpPacket::CutOff | IpPacket::None => return None,
         };
         let tcp = TcpPacket::new(payload.data);
         Some(Self {
@@ -58,8 +57,9 @@ impl TcpPeers {
     }
 }
 
-/// Whether `frame` is TCP over IPv4 or IPv6, even if its TCP header is cut off.
+/// Whether `frame` is TCP over IPv4 or IPv6, or its IP header is cut off, so nothing says what it is.
 #[inline]
-pub fn is_tcp(frame: &[u8], link: LinkType) -> bool {
-    parse_packet(frame, link).is_tcp()
+pub fn may_be_tcp(frame: &[u8], link: LinkType) -> bool {
+    let packet = parse_packet(frame, link);
+    matches!(packet, IpPacket::CutOff) || packet.is_tcp()
 }

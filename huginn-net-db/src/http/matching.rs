@@ -2,13 +2,13 @@
 
 use crate::database::HttpIndexKey;
 use crate::db_matching_trait::{DatabaseSignature, NoFuzziness, ObservedFingerprint, SignatureFit};
-use huginn_net_http::observable::{HttpRequestObservation, HttpResponseObservation};
+use huginn_net_http::observable::{P0fHttpRequest, P0fHttpResponse};
 
 use super::{
     Header, Signature, Version, absent_headers_match, headers_match, http_version_matches,
 };
 
-impl ObservedFingerprint for HttpRequestObservation {
+impl ObservedFingerprint for P0fHttpRequest {
     type Key = HttpIndexKey;
 
     fn generate_index_key(&self) -> Self::Key {
@@ -16,7 +16,7 @@ impl ObservedFingerprint for HttpRequestObservation {
     }
 }
 
-impl ObservedFingerprint for HttpResponseObservation {
+impl ObservedFingerprint for P0fHttpResponse {
     type Key = HttpIndexKey;
 
     fn generate_index_key(&self) -> Self::Key {
@@ -46,10 +46,10 @@ impl Signature {
     }
 }
 
-impl DatabaseSignature<HttpRequestObservation> for Signature {
+impl DatabaseSignature<P0fHttpRequest> for Signature {
     type Fuzziness = NoFuzziness;
 
-    fn fit(&self, observed: &HttpRequestObservation) -> Option<SignatureFit<NoFuzziness>> {
+    fn fit(&self, observed: &P0fHttpRequest) -> Option<SignatureFit<NoFuzziness>> {
         self.http_fit(observed.version, &observed.horder)
     }
     fn generate_index_keys_for_db_entry(&self) -> Vec<HttpIndexKey> {
@@ -57,10 +57,10 @@ impl DatabaseSignature<HttpRequestObservation> for Signature {
     }
 }
 
-impl DatabaseSignature<HttpResponseObservation> for Signature {
+impl DatabaseSignature<P0fHttpResponse> for Signature {
     type Fuzziness = NoFuzziness;
 
-    fn fit(&self, observed: &HttpResponseObservation) -> Option<SignatureFit<NoFuzziness>> {
+    fn fit(&self, observed: &P0fHttpResponse) -> Option<SignatureFit<NoFuzziness>> {
         self.http_fit(observed.version, &observed.horder)
     }
     fn generate_index_keys_for_db_entry(&self) -> Vec<HttpIndexKey> {

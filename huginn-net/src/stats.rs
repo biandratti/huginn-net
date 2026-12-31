@@ -1,4 +1,4 @@
-//! Analyzer statistics, one block per protocol.
+//! Analyzer metrics, one block per protocol.
 //!
 //! Each enabled protocol is counted as its own crate's analyzer would count it: every TCP packet
 //! is `processed` once per protocol, and each result counts under its protocol. Blocks are
@@ -15,7 +15,7 @@ use huginn_net_tcp::{AnalyzerStats, Metric, StatsHandle};
 use std::fmt;
 use std::sync::Arc;
 
-/// Statistics of a [`HuginnNet`](crate::HuginnNet) analyzer, one block per protocol. `None` for
+/// Metrics of a [`HuginnNet`](crate::HuginnNet) analyzer, one block per protocol. `None` for
 /// a protocol disabled in [`AnalysisConfig`].
 ///
 /// An unreadable IP or TCP header is an error for every protocol. A non-TCP packet is
@@ -24,12 +24,12 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HuginnNetStats {
-    /// TCP statistics; results `syn`, `syn_ack`, `client_mtu`, `server_mtu`, `client_uptime`,
+    /// TCP metrics; results `syn`, `syn_ack`, `client_mtu`, `server_mtu`, `client_uptime`,
     /// `server_uptime`.
     pub tcp: Option<AnalyzerStats>,
-    /// HTTP statistics; results `request`, `response`.
+    /// HTTP metrics; results `request`, `response`.
     pub http: Option<AnalyzerStats>,
-    /// TLS statistics; results `client_hello`.
+    /// TLS metrics; results `client_hello`.
     pub tls: Option<AnalyzerStats>,
 }
 
@@ -55,7 +55,7 @@ impl fmt::Display for HuginnNetStats {
     }
 }
 
-/// Read access to a [`HuginnNet`](crate::HuginnNet) analyzer's statistics. Cheap to clone.
+/// Read access to a [`HuginnNet`](crate::HuginnNet) analyzer's metrics. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct HuginnNetStatsHandle {
     tcp: Option<StatsHandle>,
@@ -148,10 +148,12 @@ impl ProtocolCounters {
 
     /// Counts each error under its protocol.
     pub(crate) fn protocol_errors(&self, errors: &ProtocolErrors) {
-        for (counters, error) in
-            [(&self.tcp, &errors.tcp), (&self.http, &errors.http), (&self.tls, &errors.tls)]
-        {
-            if error.is_some() {
+        for (counters, failed) in [
+            (&self.tcp, errors.tcp.is_some()),
+            (&self.http, errors.http.is_some()),
+            (&self.tls, errors.tls.is_some()),
+        ] {
+            if failed {
                 with_work(counters, |work| work.errors.incr());
             }
         }
@@ -219,8 +221,8 @@ impl ResultKinds {
         if result.tcp_server_uptime.is_some() {
             note(&mut kinds.tcp, TCP, "server_uptime");
         }
-        #[cfg(feature = "http-p0f-request")]
-        if result.http_request.is_some() {
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+        for _ in &result.http_requests {
             note(&mut kinds.http, HTTP, "request");
         }
         #[cfg(feature = "http-p0f-response")]

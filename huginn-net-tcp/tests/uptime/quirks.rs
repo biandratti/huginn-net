@@ -56,7 +56,7 @@ fn test_zero_ts_val_and_non_zero_ts_ecr_are_quirks() {
         let observed = process(&mut tracker, &packet(CLIENT, SERVER, TcpFlags::SYN, ts))
             .tcp_request
             .unwrap_or_else(|| panic!("SYN not observed"));
-        let quirks = observed.matching.quirks;
+        let quirks = observed.p0f.quirks;
         (
             quirks.contains(Quirk::OwnTimestampZero),
             quirks.contains(Quirk::PeerTimestampNonZero),

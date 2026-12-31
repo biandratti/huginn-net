@@ -5,8 +5,9 @@ use super::tls::{
     MAX_CLIENT_HELLO, MAX_PLAINTEXT, has_tls_version, is_handshake_record, read_client_hello,
 };
 use crate::error::HuginnNetTlsError;
-use crate::fingerprint::Signature;
+use crate::fingerprint::ClientHello;
 use crate::shared::connections::Connections;
+use crate::shared::parse::Parsed;
 use crate::shared::reassembly::{Head, StreamHead};
 use std::time::Duration;
 use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};
@@ -36,6 +37,8 @@ pub struct TlsFlows {
 
 /// Client side of a connection with data.
 struct Client {
+    /// Sequence number of its SYN: the one before its first byte.
+    syn_sequence: u32,
     /// The ClientHello being read. Done once it is read.
     hello: StreamHead,
     /// Sequence number of the packet that completed the last ClientHello.
@@ -43,8 +46,8 @@ struct Client {
 }
 
 impl Client {
-    const fn new(hello: StreamHead) -> Self {
-        Self { hello, read_at: None }
+    const fn new(syn_sequence: u32) -> Self {
+        Self { syn_sequence, hello: StreamHead::from_syn(syn_sequence), read_at: None }
     }
 
     /// Adds data. Returns each ClientHello once, or why it cannot be read.
@@ -55,7 +58,7 @@ impl Client {
         &mut self,
         sequence: u32,
         payload: &[u8],
-    ) -> Option<Result<Signature, HuginnNetTlsError>> {
+    ) -> Option<Result<ClientHello, HuginnNetTlsError>> {
         if self
             .read_at
             .is_some_and(|read_at| self.hello.is_done() && is_after(sequence, read_at))
@@ -63,11 +66,11 @@ impl Client {
         {
             self.hello = StreamHead::new();
         }
-        let signature = self
+        let client_hello = self
             .hello
             .feed(sequence, payload, MAX_CLIENT_HELLO, read_head)?;
         self.read_at = Some(sequence);
-        Some(signature)
+        Some(client_hello)
     }
 
     /// Whether the data is not TLS: done without any ClientHello.
@@ -99,8 +102,16 @@ impl TlsFlows {
         self.opened.count().saturating_add(self.reading.count())
     }
 
-    /// Starts a connection, over again if the ports are reused, on the client's SYN.
+    /// Starts a connection, over again if the ports are reused, on the client's SYN. A copy of its SYN
+    /// does not (RFC 9293, 3.10.7.4).
     pub(super) fn open(&mut self, key: FlowKey, syn_sequence: u32) {
+        if self
+            .reading
+            .get_mut(&key)
+            .is_some_and(|client| client.syn_sequence == syn_sequence)
+        {
+            return;
+        }
         self.reading.remove(&key);
         // Not a loss: a ClientHello is read without its SYN too.
         let _ = self.opened.insert(key, syn_sequence);
@@ -115,20 +126,21 @@ impl TlsFlows {
         key: FlowKey,
         sequence: u32,
         payload: &[u8],
-    ) -> Option<Result<Signature, HuginnNetTlsError>> {
+    ) -> Option<Result<ClientHello, HuginnNetTlsError>> {
         if let Some(client) = self.reading.get_mut(&key) {
-            let signature = client.feed(sequence, payload);
+            let client_hello = client.feed(sequence, payload);
             if client.is_given_up() {
                 self.reading.remove(&key);
             }
-            return signature;
+            return client_hello;
         }
-        let mut client = match self.opened.remove(&key) {
-            Some(syn_sequence) => Client::new(StreamHead::from_syn(syn_sequence)),
-            None if starts_client_hello(payload) => Client::new(StreamHead::new()),
+        let syn_sequence = match self.opened.remove(&key) {
+            Some(syn_sequence) => syn_sequence,
+            None if starts_client_hello(payload) => sequence.wrapping_sub(1),
             None => return None,
         };
-        let signature = client.feed(sequence, payload);
+        let mut client = Client::new(syn_sequence);
+        let client_hello = client.feed(sequence, payload);
         // Given up at once if it is not TLS: never takes a place in `reading`.
         if !client.is_given_up() {
             let evicted = self.reading.insert(key, client);
@@ -136,7 +148,7 @@ impl TlsFlows {
                 self.evicted = self.evicted.saturating_add(1);
             }
         }
-        signature
+        client_hello
     }
 
     /// Forgets the connection a FIN or RST belongs to, sent by either side.
@@ -179,7 +191,7 @@ fn starts_client_hello(payload: &[u8]) -> bool {
 }
 
 /// Reads the ClientHello at the start of the client's data. Rejected if there is none.
-fn read_head(data: &[u8]) -> Head<Result<Signature, HuginnNetTlsError>> {
+fn read_head(data: &[u8]) -> Head<Result<ClientHello, HuginnNetTlsError>> {
     let hello = skip_change_cipher_spec(data);
     // Not TLS is seen in the first bytes, without waiting for a whole record.
     let is_other = match parse_tls_record_header(hello) {
@@ -194,11 +206,11 @@ fn read_head(data: &[u8]) -> Head<Result<Signature, HuginnNetTlsError>> {
         return Head::Rejected;
     }
     match read_client_hello(hello) {
-        Ok(Some(signature)) => Head::Parsed(Ok(signature)),
-        Ok(None) if data.len() > MAX_CLIENT_HELLO => {
+        Ok(Parsed::Complete(client_hello)) => Head::Parsed(Ok(client_hello)),
+        Ok(Parsed::Incomplete) if data.len() > MAX_CLIENT_HELLO => {
             Head::Parsed(Err(HuginnNetTlsError::Parse("ClientHello too large".to_string())))
         }
-        Ok(None) => Head::Incomplete,
+        Ok(Parsed::Incomplete) => Head::Incomplete,
         Err(e) => Head::Parsed(Err(e)),
     }
 }

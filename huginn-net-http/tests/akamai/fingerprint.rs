@@ -1,6 +1,6 @@
 use huginn_net_http::akamai_extractor::extract_akamai_fingerprint;
 use huginn_net_http::{
-    AkamaiFingerprint, Http2Frame, Http2Priority, PseudoHeader, SettingId, SettingParameter,
+    Akamai, Http2Frame, Http2Priority, Parsed, PseudoHeader, SettingId, SettingParameter,
 };
 
 #[test]
@@ -19,9 +19,9 @@ fn test_akamai_fingerprint_chrome() {
         PseudoHeader::Authority,
         PseudoHeader::Scheme,
     ];
-    let fp = AkamaiFingerprint::new(settings, Some(15663105), vec![], pseudo_headers);
+    let fp = Akamai::new(settings, Some(15663105), vec![], pseudo_headers);
     assert_eq!(
-        fp.fingerprint,
+        fp.to_string(),
         "1:65536;2:0;3:1000;4:6291456;5:16384;6:262144|15663105|0|m,p,a,s"
     );
 }
@@ -39,8 +39,8 @@ fn test_akamai_fingerprint_firefox() {
         PseudoHeader::Authority,
         PseudoHeader::Scheme,
     ];
-    let fp = AkamaiFingerprint::new(settings, Some(12517377), vec![], pseudo_headers);
-    assert_eq!(fp.fingerprint, "1:65536;4:131072;5:16384|12517377|0|m,p,a,s");
+    let fp = Akamai::new(settings, Some(12517377), vec![], pseudo_headers);
+    assert_eq!(fp.to_string(), "1:65536;4:131072;5:16384|12517377|0|m,p,a,s");
 }
 
 #[test]
@@ -59,23 +59,23 @@ fn test_akamai_fingerprint_with_priorities() {
         PseudoHeader::Authority,
         PseudoHeader::Scheme,
     ];
-    let fp = AkamaiFingerprint::new(settings, Some(15663105), priorities, pseudo_headers);
-    assert_eq!(fp.fingerprint, "1:65536;2:1|15663105|1:0:0:221,3:0:0:201|m,p,a,s");
+    let fp = Akamai::new(settings, Some(15663105), priorities, pseudo_headers);
+    assert_eq!(fp.to_string(), "1:65536;2:1|15663105|1:0:0:221,3:0:0:201|m,p,a,s");
 }
 
 #[test]
 fn test_empty_fingerprint() {
-    let fp = AkamaiFingerprint::new(vec![], None, vec![], vec![]);
-    assert_eq!(fp.fingerprint, "|00|0|");
+    let fp = Akamai::new(vec![], None, vec![], vec![]);
+    assert_eq!(fp.to_string(), "|00|0|");
 }
 
 #[test]
 fn test_window_update_of_zero_is_not_written_as_absent() {
     // `00` means no WINDOW_UPDATE frame. A frame with an increment of 0 is written as sent.
-    let absent = AkamaiFingerprint::new(vec![], None, vec![], vec![]);
-    let zero = AkamaiFingerprint::new(vec![], Some(0), vec![], vec![]);
-    assert_eq!(absent.fingerprint, "|00|0|");
-    assert_eq!(zero.fingerprint, "|0|0|");
+    let absent = Akamai::new(vec![], None, vec![], vec![]);
+    let zero = Akamai::new(vec![], Some(0), vec![], vec![]);
+    assert_eq!(absent.to_string(), "|00|0|");
+    assert_eq!(zero.to_string(), "|0|0|");
 }
 
 #[test]
@@ -89,8 +89,8 @@ fn test_priority_max_weight_display() {
     // The wire byte is the weight - 1: 255 is weight 256 (RFC 9113 section 6.3).
     let priority = Http2Priority { stream_id: 1, exclusive: false, depends_on: 0, weight: 255 };
     assert!(format!("{priority}").contains("weight=256"));
-    let fp = AkamaiFingerprint::new(vec![], None, vec![priority], vec![]);
-    assert_eq!(fp.fingerprint, "|00|1:0:0:256|");
+    let fp = Akamai::new(vec![], None, vec![priority], vec![]);
+    assert_eq!(fp.to_string(), "|00|1:0:0:256|");
 }
 
 #[test]
@@ -118,10 +118,9 @@ fn test_pseudo_header_display() {
 }
 
 #[test]
-fn test_no_settings_returns_error() {
-    use huginn_net_http::HuginnNetHttpError;
+fn test_no_frames_need_more_data() {
     let result = extract_akamai_fingerprint(&[]);
-    assert!(matches!(result, Err(HuginnNetHttpError::NoSettingsFrame)));
+    assert!(matches!(result, Ok(Parsed::Incomplete)), "{result:?}");
 }
 
 #[test]

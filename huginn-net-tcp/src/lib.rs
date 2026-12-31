@@ -6,7 +6,7 @@
 //! This crate is intentionally **independent of any signature database**.
 //! It exposes:
 //! - [`tcp`] pure data types describing a TCP fingerprint.
-//! - [`TcpObservation`] what was observed on the wire.
+//! - [`P0fTcp`] what was observed on the wire.
 //! - [`matcher_api::TcpMatcher`] the trait any database/matcher implements
 //!   to provide OS/MTU matches.
 //! - [`HuginnNetTcp`] the high-level capture/processing entry point that
@@ -47,7 +47,7 @@
 //! huginn-net-tcp = { version = "2.0.0", features = ["syn"] }
 //! ```
 //!
-//! ## Parallel mode and statistics
+//! ## Parallel mode and metrics
 //!
 //! [`HuginnNetTcp::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers by
 //! connection.
@@ -84,10 +84,11 @@ pub use process::TcpPacketProcessor;
 pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
 pub use shared::filter;
 pub use shared::link::{LinkType, UnsupportedLinkType};
+pub use shared::parse::Malformed;
 pub use shared::pool::{InvalidConfig, ParallelConfig};
 pub use shared::shutdown::ShutdownConfig;
 pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
-pub use tcp::observable::{ObservableTcp, TcpObservation};
+pub use tcp::observable::{ObservableTcp, P0fTcp};
 #[cfg(feature = "uptime")]
 pub use uptime::{ObservableUptime, TcpTimestamp};
 
@@ -107,7 +108,7 @@ pub mod ip_options {
 pub mod observable {
     #[cfg(feature = "mtu")]
     pub use crate::mtu::ObservableMtu;
-    pub use crate::tcp::observable::{ObservableTcp, TcpObservation};
+    pub use crate::tcp::observable::{ObservableTcp, P0fTcp};
     #[cfg(feature = "uptime")]
     pub use crate::uptime::ObservableUptime;
 }

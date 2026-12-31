@@ -1,4 +1,5 @@
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::Malformed;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::syn_options::parse_options_raw;
 use huginn_net_tcp::tcp::{IpVersion, PayloadSize, Quirk, QuirkSet, TcpOption};
 
@@ -26,14 +27,14 @@ struct ObsInput<'a> {
     pclass: PayloadSize,
 }
 
-fn build_obs(input: ObsInput<'_>) -> TcpObservation {
+fn build_obs(input: ObsInput<'_>) -> P0fTcp {
     let parsed = parse_options_raw(input.options);
     let ittl = huginn_net_tcp::ttl::calculate_ttl(input.raw_ttl);
     let tot_hdr = input
         .ip_hdr_len
         .saturating_add(20)
         .saturating_add(u16::try_from(input.options.len()).unwrap_or(0));
-    TcpObservation {
+    P0fTcp {
         version: input.version,
         ittl,
         olen: input.olen,
@@ -50,7 +51,7 @@ fn build_obs(input: ObsInput<'_>) -> TcpObservation {
     }
 }
 
-fn ipv4_obs(raw_ttl: u8, window: u16, options: &[u8]) -> TcpObservation {
+fn ipv4_obs(raw_ttl: u8, window: u16, options: &[u8]) -> P0fTcp {
     build_obs(ObsInput {
         version: IpVersion::V4,
         ip_hdr_len: 20,
@@ -117,6 +118,26 @@ fn test_unknown_option_kind() {
     assert_eq!(obs.olayout, vec![TcpOption::Unknown(254)]);
 }
 
+fn malformed(position: usize, content: &[u8]) -> Malformed {
+    Malformed { position, content: content.to_vec() }
+}
+
+/// Reading goes on after a known option with a wrong length, so there can be more than one.
+#[test]
+fn test_every_malformed_option_is_kept() {
+    let parsed = parse_options_raw(&[2, 5, 0x05, 0xb4, 1, 3, 9, 7, 4, 2, 8, 10, 0]);
+    assert_eq!(
+        parsed.malformed,
+        [
+            malformed(0, &[2, 5, 0x05, 0xb4]),
+            malformed(2, &[3, 9, 7]),
+            malformed(4, &[8, 10, 0]),
+        ]
+    );
+    assert_eq!(parsed.olayout.get(4), Some(&TcpOption::TS));
+    assert_eq!(parsed.quirks, QuirkSet::from_iter([Quirk::OptBad]));
+}
+
 #[test]
 fn test_truncated_tlv_stops_gracefully() {
     // MSS option declares length=4, but only 3 bytes are available, truncated.
@@ -126,13 +147,13 @@ fn test_truncated_tlv_stops_gracefully() {
     assert_eq!(parsed.olayout, vec![TcpOption::Nop, TcpOption::Mss]);
     assert!(parsed.mss.is_none());
     assert!(parsed.wscale.is_none());
-    assert!(parsed.malformed);
+    assert_eq!(parsed.malformed, [malformed(1, &[2, 4, 0x05])]);
 }
 
 #[test]
 fn test_valid_options_not_malformed() {
     let parsed = parse_options_raw(&linux_syn_options());
-    assert!(!parsed.malformed);
+    assert_eq!(parsed.malformed, []);
 }
 
 #[test]
@@ -153,7 +174,7 @@ fn test_partial_data_returned_on_malformed() {
         vec![TcpOption::Mss, TcpOption::Nop, TcpOption::Ws, TcpOption::TS]
     );
     assert_eq!(parsed.timestamp, None);
-    assert!(parsed.malformed);
+    assert_eq!(parsed.malformed, [malformed(3, &[8, 10, 0, 0, 0, 1])]);
 }
 
 #[test]
@@ -162,7 +183,7 @@ fn test_timestamps_and_trailing_bytes() {
     assert_eq!(parsed.timestamp, Some(258));
     assert_eq!(parsed.quirks, QuirkSet::from_iter([Quirk::PeerTimestampNonZero]));
     assert_eq!(parsed.olayout, vec![TcpOption::TS, TcpOption::Eol(2)]);
-    assert!(!parsed.malformed);
+    assert_eq!(parsed.malformed, []);
 
     let trailing = parse_options_raw(&[0, 0, 7]).quirks;
     assert_eq!(trailing, QuirkSet::from_iter([Quirk::TrailinigNonZero]));
@@ -191,7 +212,8 @@ fn test_wrong_length_of_a_known_option_is_malformed_but_read() {
         let parsed = parse_options_raw(&[2, length, 0x05, 0xb4, 3, 3, 7]);
         assert_eq!((parsed.mss, parsed.wscale), (Some(1460), Some(7)), "length {length}");
         assert_eq!(parsed.olayout, vec![TcpOption::Mss, TcpOption::Ws], "length {length}");
-        assert!(parsed.malformed, "length {length}");
+        let expected = [malformed(0, &[2, length, 0x05, 0xb4])];
+        assert_eq!(parsed.malformed, expected, "length {length}");
     }
 }
 
@@ -202,7 +224,8 @@ fn test_wrong_length_of_an_unknown_option_stops() {
         for length in [0, 1, 41] {
             let parsed = parse_options_raw(&[kind, length, 1, 1]);
             assert_eq!(parsed.olayout, vec![option], "{kind}, length {length}");
-            assert!(parsed.malformed, "{kind}, length {length}");
+            let expected = [malformed(0, &[kind, length, 1, 1])];
+            assert_eq!(parsed.malformed, expected, "{kind}, length {length}");
         }
     }
 }
@@ -226,7 +249,7 @@ fn test_shortest_and_longest_length_of_an_option() {
             options[..2].copy_from_slice(&[kind, length]);
             let valid = (shortest..=longest).contains(&length);
             let parsed = parse_options_raw(&options);
-            assert_eq!(parsed.malformed, !valid, "kind {kind}, length {length}");
+            assert_eq!(parsed.malformed.is_empty(), valid, "kind {kind}, length {length}");
         }
     }
 }

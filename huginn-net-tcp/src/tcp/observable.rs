@@ -1,14 +1,15 @@
 use super::window_size::{WindowMultiplier, detect_win_multi};
 use super::{IpVersion, PayloadSize, QuirkSet, TcpOption, Ttl};
+use crate::shared::parse::Malformed;
 use core::fmt;
 use std::fmt::Formatter;
 
-/// Represents observed TCP characteristics from network traffic.
+/// The p0f fingerprint of a SYN or SYN+ACK. `to_string()` gives its text.
 ///
 /// Pure data: no matching/scoring methods. The matcher in `huginn-net-db`
 /// borrows this struct and compares it against database signatures.
 #[derive(Clone, Debug, PartialEq)]
-pub struct TcpObservation {
+pub struct P0fTcp {
     /// IP version
     pub version: IpVersion,
     /// Initial TTL used by the OS.
@@ -38,7 +39,7 @@ pub struct TcpObservation {
     pub tos: u8,
 }
 
-impl TcpObservation {
+impl P0fTcp {
     /// Window as an MSS/MTU multiple, when it is one.
     pub fn window_multiplier(&self) -> Option<WindowMultiplier> {
         detect_win_multi(
@@ -54,15 +55,18 @@ impl TcpObservation {
 
 #[derive(Debug, Clone)]
 pub struct ObservableTcp {
-    /// Core matching data for fingerprinting.
-    pub matching: TcpObservation,
+    /// The p0f fingerprint, which is compared with the signatures.
+    pub p0f: P0fTcp,
+    /// The TCP options that are not valid, with their position in `olayout`. The signature only has
+    /// the quirk `bad`.
+    pub malformed: Vec<Malformed>,
 }
 
 // ---------------------------------------------------------------------------
 // Display implementations
 // ---------------------------------------------------------------------------
 
-impl fmt::Display for TcpObservation {
+impl fmt::Display for P0fTcp {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         // Without the option, p0f writes 0: a `*` is any value in a signature.
         let mss = self.mss.unwrap_or(0);
@@ -91,6 +95,6 @@ impl fmt::Display for TcpObservation {
 
 impl fmt::Display for ObservableTcp {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.matching.fmt(f)
+        self.p0f.fmt(f)
     }
 }

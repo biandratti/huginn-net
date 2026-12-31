@@ -43,4 +43,12 @@ fn test_invalid_config_display() {
         InvalidConfig::ZeroQueueSize.to_string(),
         "the worker queue size must be at least 1"
     );
+    assert_eq!(
+        InvalidConfig::IpAddress("a".to_string()).to_string(),
+        "not an IP address: \"a\""
+    );
+    assert_eq!(
+        InvalidConfig::Subnet("a".to_string()).to_string(),
+        "not a subnet in CIDR notation: \"a\""
+    );
 }

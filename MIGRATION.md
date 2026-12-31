@@ -58,7 +58,7 @@ analyzer.analyze_file(path, sender, None)?;
 
 Same in `HuginnNetHttp` and `HuginnNetTls`.
 
-### Statistics
+### Metrics
 
 ```rust
 // before: parallel mode only
@@ -67,7 +67,7 @@ let stats: Option<PoolStats> = analyzer.stats();
 // after: both modes; take the handle before the run, read it from any thread
 let stats = analyzer.stats();
 analyzer.analyze_file(path, sender, None)?;
-let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.pool
+let snapshot: AnalyzerStats = stats.snapshot(); // pool metrics in snapshot.pool
 ```
 
 | Before | After |
@@ -82,9 +82,35 @@ let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.p
 
 ### Errors
 
-`Misconfiguration` is removed from `HuginnNetTcpError`, `HuginnNetHttpError` and
-`HuginnNetTlsError`. New variants: `InvalidConfig(InvalidConfig)` and `Io(std::io::Error)`; an
-exhaustive `match` needs both arms.
+The four error types have the same variants for the same problems:
+
+| Variant | What failed |
+|---|---|
+| `Parse(reason)` | the packet, or what it carries, cannot be read |
+| `UnsupportedProtocol(name)` | the packet is not TCP |
+| `InvalidConfig(reason)` | the analyzer or its filters cannot be built like this |
+| `Io(error)` | the interface, the capture file or a thread |
+
+| Before | After |
+|---|---|
+| `Misconfiguration` of the TCP, HTTP and TLS errors | `InvalidConfig` or `Io` |
+| `Parse` for an interface or a file that cannot be read | `Io` |
+| `String` from `allow` and `allow_list` of `IpFilter` and `SubnetFilter` | `InvalidConfig::IpAddress(text)`, `InvalidConfig::Subnet(text)` |
+| `HuginnNetTcpError::UnexpectedPackage` | `Parse` |
+| `HuginnNetTlsError::Unknown` | removed, never returned |
+| `HuginnNetError::MissConfiguration` | `InvalidConfig`, `Io`, `Database`, `NoProtocol` or `NoDatabase` |
+| `HuginnNetError::{UnexpectedPackage, InvalidTcpFlags, UnsupportedEthernetType, Unknown}` | removed. What fails in one protocol is in `ObservablePackage::errors`, with the error of its crate |
+
+### Data that has not fully arrived
+
+Every parser gives the same answers, in HTTP, TLS and Akamai:
+
+| Answer | Meaning |
+|---|---|
+| `Ok(Parsed::Complete(value))` | all of it has arrived |
+| `Ok(Parsed::Incomplete)` | read more and call again |
+| `Err(NotHttp)` (from `HttpProcessors`), `Err(NotClientHello)` | another protocol |
+| another `Err` | broken |
 
 ### Result channel
 
@@ -145,45 +171,77 @@ Only if you call these directly:
 | `huginn_net_tcp`: `process_ipv4_packet`, `process_ipv6_packet`, `tcp_process::process_tcp_ipv4`, `process_tcp_ipv6`; `huginn_net`: `process::process_ipv4`, `process_ipv6` | one more argument after the packet, the `SystemTime` when it was captured |
 | `TcpTimestamp::now(ts_val)`, `TcpTimestamp::new(ts_val, recv_time_ms)` | `TcpTimestamp { ts_val, received }`, with the `SystemTime` when the packet was captured |
 | `UptimeTracker`, `Connection`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved`; `process::flow_state` | removed: `process_ipv4_packet` and `process_ipv6_packet` give the uptime, and `ConnectionTracker` keeps what it needs |
-| `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f; `malformed` is still `true`. Also `true` if an option declares a wrong length |
+| `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f |
+| `ParsedTcpOptions::malformed: bool` | `Vec<Malformed>`, the options that are not valid: use `!malformed.is_empty()`. An option that declares a wrong length is there too |
 | `Ttl::Value(ttl)` and `Ttl::Bad(0)` in `ittl` of an observed packet | match `Ttl::Guess(ttl)` when there is no distance (`65+?`), and `Ttl::Distance(ttl, hops)` up to 35 hops, not 30. `ttl::observed_ttl(&ittl)` gives the TTL of any of them |
-| a TCP signature as text with `*` when the packet has no MSS or window scale option, such as `mss*44,*` | `0`, as in p0f: `mss*44,0`. `mss` and `wscale` of `TcpObservation` are still `None` |
+| a TCP signature as text with `*` when the packet has no MSS or window scale option, such as `mss*44,*` | `0`, as in p0f: `mss*44,0`. `mss` and `wscale` of `P0fTcp` are still `None` |
+| `ParsedTcpOptions` | `TcpOptions` |
 | struct literals of `ParsedTcpOptions` | add `timestamp` and `quirks` |
+| `huginn_net_tcp::observable::TcpObservation` | `P0fTcp` |
+| `huginn_net_http::observable::HttpRequestObservation`, `HttpResponseObservation` | `P0fHttpRequest`, `P0fHttpResponse` |
+| the field `matching` of `ObservableTcp`, `ObservableHttpRequest` and `ObservableHttpResponse` | `p0f`: `result.sig.matching` is `result.sig.p0f` |
 | struct literals of `TcpObservation` | add `timestamp`, the sender's timestamp of the packet |
 | `filter::config::{FilterConfig, PortFilter, ..}` | `filter::{FilterConfig, PortFilter, ..}`, or from the crate root |
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |
-| `huginn_net_tls::Signature.alpn: Option<String>` | `Option<Vec<u8>>`, the bytes as sent. `ObservableTlsClient.alpn` is still a `String` |
+| `huginn_net_tls::Signature` | `ClientHello`, with the same JA4 methods |
+| `TlsClientHelloReader::get_signature()`, `signature_parsed()` | `parsed()`, `is_complete()` |
+| `extract_tls_signature_from_client_hello(contents)` | `parse_tls_client_hello_contents(contents)` |
+| `huginn_net_tls::Signature.alpn: Option<String>` | `Option<Vec<u8>>`, the bytes as sent |
+| `version`, `sni`, `alpn`, `cipher_suites`, `extensions`, `signature_algorithms`, `elliptic_curves` of `ObservableTlsClient` | in its `client_hello`: `tls.sig.sni` is `tls.sig.client_hello.sni`. `alpn` is the bytes as sent: for text, `alpn.as_deref().map(String::from_utf8_lossy)`. The JSON is the same |
+| `huginn_net_tls::Ja4Payload` | `Ja4`, with the same fields. `ja4.to_string()` gives the text of `ja4.full` |
 | `huginn_net_tls::first_last_alpn(alpn)` | removed: they are the last two characters of `signature.generate_ja4().ja4_a` |
 | `process_tls_ipv4`, `process_tls_ipv6`, `process_tls_tcp` returning `Ok` without a `tls_client` when the ClientHello or the TCP header is broken, or the ClientHello does not end in the packet | they return `Err`. `Ok` without a `tls_client` only if the packet has no ClientHello |
 | `process_http_ipv4`, `process_http_ipv6` returning `Ok` without results when the TCP header is cut off | they return `Err` |
+| `process_http_ipv4`, `process_http_ipv6`, and `process_ipv4_packet`, `process_ipv6_packet` of `huginn_net_http`, returning `Err` when a request or response is broken | the first two: `Ok`, with the error in `ObservableHttpPackage::error`. The other two: `Ok((result, error))`, where `error` is an `Option`. `Err` only if the packet has no whole TCP header |
+| `Http2Request.path: String` | `Option<String>`: a `CONNECT` has none |
+| struct literals of `ObservableHttpPackage` | add the `error` field: `None` if there is none |
 | `huginn_net_tcp::tcp::WindowSize::Mss(u8)`, `Mtu(u8)` | `Mss(u16)`, `Mtu(u16)` |
-| `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning a signature when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read, or one of those extensions is repeated | they return `Err`: the JA4 would be wrong |
+| `http_request: Option<_>` in `HttpAnalysisResult`, `FingerprintResult` and `ObservableHttpPackage` (also in JSON) | `http_requests: Vec<_>`: `for request in result.http_requests`. At most one, unless you turn on `with_all_requests()` |
+| `packet_parser::IpPacket::None` for an IP packet whose header is cut off | `IpPacket::CutOff` |
+| `Http1Request::content_length`, `Http1Response::content_length`: `Option<usize>` | `Option<String>`, as sent |
+| `parse_tls_client_hello`, `extract_tls_signature_from_client_hello` returning `Ok` when the ALPN, `signature_algorithms`, `supported_versions` or the list of extensions cannot be read, or one of those extensions is repeated | they return `Err`: the JA4 would be wrong |
 | `huginn_net_tls::process_ipv4_packet` / `process_ipv6_packet` with `TtlCache<FlowKey, TlsClientHelloReader>` | `TlsFlows::new(max_connections)` |
 | `huginn_net_http`: `process_ipv4_packet`, `process_ipv6_packet`, `process_http_ipv4`, `process_http_ipv6` with `TtlCache<FlowKey, TcpFlow>`; types `FlowKey`, `TcpFlow` | `HttpFlows::new(max_connections)`; the types are removed |
 | `huginn_net`: `ObservablePackage::extract`, `process::process_ipv4` / `process_ipv6` | `&mut huginn_net_http::HttpFlows` instead of `TtlCache<FlowKey, TcpFlow>`, and one more argument after the HTTP processors: `&mut huginn_net_tls::TlsFlows` |
 | `huginn_net`: `Err` from those functions when TCP, HTTP or TLS failed on the packet | `Ok`, with the error in `ObservablePackage::errors` and the results of the other protocols. `Err` only if the packet is not TCP or its headers are unreadable |
-| `has_complete_data` (processors), `http1_process::has_complete_headers`, `http2_process::has_complete_data` | removed: `process_request` / `process_response` return `Ok(None)` while the data is incomplete |
+| `has_complete_data` (processors), `http1_process::has_complete_headers`, `http2_process::has_complete_data` | removed: `process_request` / `process_response` return `Ok(Parsed::Incomplete)` |
 | `http1_process::looks_like_http1_response` | removed: `Http1Processor::can_process_response` |
 | `Http2Parser<'a>`, e.g. `Http2Parser<'static>` | `Http2Parser` |
 | `Http2Config { max_frame_size, max_streams, enable_hpack, strict_parsing }` | `Http2Config { max_frame_size, max_header_list_size }` (or `..Http2Config::default()`): the removed fields had no effect; `max_header_list_size` (default 65536) bounds the decoded header list |
 | `Http1Config { preserve_header_order, .. }` | remove the field: header order is always kept |
 | `Http1Config { max_headers, max_request_line_length, max_header_length, .. }` | remove the fields: the parser has no limits. If you call it with data you do not control, bound the data |
-| `Http1ParseError::{HeaderTooLong, TooManyHeaders}` | removed, never returned: drop those match arms |
-| `HttpProcessors::parse_request(data)` / `parse_response(data)` returning `Option` | `Result<Option<_>, HuginnNetHttpError>`: `Err` if the message is broken. For the same as before: `.ok().flatten()` |
-| `Http2ParseError::{InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
-| exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
-| exhaustive `match` on `HuginnNetHttpError` | add arms for `NoRequestHeaders` and `MalformedFrame(reason)` |
-| `AkamaiFingerprint.window_update: u32`, `0` when the client sent no WINDOW_UPDATE | `Option<u32>`, `None` when it sent none. `AkamaiFingerprint::new` and `generate_fingerprint_string` take the `Option` too |
-| `AkamaiFingerprint.hash`, `AkamaiFingerprint::hash_fingerprint(s)` | removed, and the `akamai` feature no longer pulls in `sha2`. If you need a short key, hash `akamai_http.fingerprint` yourself: it was the first 16 bytes of its SHA-256, in hex |
-| struct literals of `AkamaiFingerprint` | remove the `hash` field, or build it with `AkamaiFingerprint::new(..)` |
-| `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok` with an empty pseudo-header order when the first request had not arrived | they return `Err(NoRequestHeaders)`: a fingerprint is complete or there is none. Treat that error as "read more and call again", or use `Http2FingerprintExtractor`, which waits |
-| `Http2FingerprintExtractor::add_bytes` returning `Some` on the call that brings SETTINGS | it returns `Some` on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame` and `NoRequestHeaders` are now errors of `add_bytes`; after an error call `reset()` |
-| `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `matching` |
+| `Http1ParseError::{HeaderTooLong, TooManyHeaders, IncompleteData}` | removed, never returned: drop those match arms |
+| `HttpProcessors::parse_request(data)` / `parse_response(data)` returning `Option` | `Result<Parsed<_>, HuginnNetHttpError>`: `Err(NotHttp)` if it is not HTTP, another `Err` if the message is broken |
+| `Ok(Some(value))` / `Ok(None)` from `parse_request`, `parse_response`, `process_request`, `process_response`, `parse_http1_request`, `parse_http1_response`, `parse_http2_request`, `TlsClientHelloReader::add_bytes`, `Http2FingerprintExtractor::add_bytes` | `Ok(Parsed::Complete(value))` / `Ok(Parsed::Incomplete)` |
+| `Http2Parser::parse_request` / `parse_response` returning `Ok(None)` for a frame over `max_frame_size` | they return `Err(FrameTooLarge(size))` |
+| `add_bytes` of those two, called again after the fingerprint or an error: `Ok(None)` | the same fingerprint, or an error until `reset()` |
+| `TlsClientHelloReader::add_bytes` returning `Ok(None)` for data that is not a ClientHello | `Err(NotClientHello)` |
+| `parse_tls_client_hello(data)` returning `Ok(signature)`, and `Err(Parse)` if more data is needed | `Ok(Parsed::Complete(parsed))`, `Ok(Parsed::Incomplete)` |
+| `parse_tls_client_hello`, `TlsClientHelloReader::add_bytes` returning the `Signature`, and `signature.generate_ja4()` | they return `ParsedTls`: `parsed.ja4`, `parsed.ja4_original`, `parsed.ja4_stable_v1`, and `parsed.client_hello` for the rest |
+| `parse_tls_client_hello_ja4(data)` returning `Option<String>` | `Result<Parsed<String>, HuginnNetTlsError>` |
+| `Http2ParseError::{IncompleteFrame, InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
+| exhaustive `match` on `Http2ParseError` | add arms for `HeaderListTooLarge(limit)`, `InvalidStatusCode(status)` and `MalformedHeaderBlock(reason)` |
+| exhaustive `match` on `HuginnNetHttpError` | add arms for `NotHttp`, `NoRequestHeaders` and `MalformedFrame(reason)` |
+| `AkamaiFingerprint` | `Akamai`. The functions keep their names |
+| `AkamaiFingerprint.window_update: u32`, `0` when the client sent no WINDOW_UPDATE | `Option<u32>`, `None` when it sent none. `Akamai::new` takes the `Option` too |
+| `AkamaiFingerprint.fingerprint`, `AkamaiFingerprint::generate_fingerprint_string(..)` | `akamai_http.to_string()`, which printed a report of several lines |
+| `AkamaiFingerprint.hash`, `AkamaiFingerprint::hash_fingerprint(s)` | removed, and the `akamai` feature no longer pulls in `sha2`. If you need a short key, hash `akamai_http.to_string()` yourself: it was the first 16 bytes of its SHA-256, in hex |
+| struct literals of `AkamaiFingerprint` | remove the `hash` and `fingerprint` fields, or build it with `Akamai::new(..)` |
+| `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok(fingerprint)`, with an empty pseudo-header order when the first request had not arrived | `Ok(Parsed::Complete(parsed))`, `Ok(Parsed::Incomplete)` |
+| `extract_akamai_fingerprint`, `extract_akamai_fingerprint_from_bytes`, `Http2FingerprintExtractor::add_bytes` returning the fingerprint | they return `ParsedAkamai`: the fingerprint is `parsed.akamai` |
+| `Http2FingerprintExtractor`, `http2_fingerprint_extractor` | `AkamaiReader`, `akamai_reader` |
+| `Http2FingerprintExtractor::get_fingerprint()` | `parsed()`: `reader.parsed().map(\|parsed\| &parsed.akamai)` |
+| `Http2FingerprintExtractor::fingerprint_extracted()` | `is_complete()` |
+| `Http2FingerprintExtractor::add_bytes` returning the fingerprint on the call that brings SETTINGS | on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame`, and `NoRequestHeaders` if there is no request within its limit of bytes, are errors |
+| `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `p0f` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |
 | `Http1ParseError::InvalidMethod` | removed: any RFC 9110 token is a method; an invalid one is `InvalidRequestLine` |
-| `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed_lines.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |
-| struct literals of `Http1Request`, `Http1Response`, `ObservableHttpRequest`, `ObservableHttpResponse` | add the `malformed_lines` field (`Vec::new()` when there are none) |
+| `ParsingMetadata`, `parsing_metadata` on `Http1Request` / `Http1Response` / `Http2Request` / `Http2Response` | removed; `parsing_metadata.has_malformed_headers` is `!malformed.is_empty()` on `Http1Request` / `Http1Response` (and on `ObservableHttpRequest` / `ObservableHttpResponse`), which lists the lines; with `strict_parsing` an invalid header line is still `MalformedHeader` |
+| struct literals of `ObservableTcp`, `Http1Request`, `Http1Response`, `Http2Request`, `ObservableHttpRequest`, `ObservableHttpResponse` and `Signature` (TLS) | add the `malformed` field: `Vec::new()` when all is valid |
+| struct literals of `ObservableHttpRequest`, with the feature `akamai` | add the `akamai` field: `None` if there is no fingerprint |
+| struct literals of `ObservableHttpRequest` | add the `version` field |
+| `p0f` and `to_string()` of `ObservableHttpRequest` without the feature `p0f-request`, for example from `parse_http1_request` | turn on `p0f-request`. For the HTTP version, `request.version` |
 | struct literals of `ObservableHttpRequest` | add the `authority` field too: the value of `:authority` in HTTP/2, `None` in HTTP/1 |
 | `http::request_optional_headers()` and the other five header-list functions | constants: `http::REQUEST_OPTIONAL_HEADERS`, `RESPONSE_OPTIONAL_HEADERS`, `REQUEST_SKIP_VALUE_HEADERS`, `RESPONSE_SKIP_VALUE_HEADERS`, `REQUEST_COMMON_HEADERS`, `RESPONSE_COMMON_HEADERS` (also in `huginn_net_db::http`) |
 | `http::Version::parse(s)`, `s.parse::<Version>()`, `version.as_str()` | removed, nothing used them; match on the `Version` variants (`Display` still prints p0f's `0`/`1`/`2`/`3`/`*`) |
@@ -470,7 +528,7 @@ All crates ship `default = []`. Use `features = ["full"]` to opt into everything
 | `huginn-net-http` | `p0f-request`, `p0f-response`, `akamai` |
 | `huginn-net-tls` | `stable-v1` |
 | `huginn-net-db` | `tcp`, `http` |
-| `huginn-net` | `db`, `tcp-syn`, `tcp-syn-ack`, `tcp-mtu`, `tcp-uptime`, `http-p0f-request`, `http-p0f-response`, `tls-stable-v1` |
+| `huginn-net` | `db`, `tcp-syn`, `tcp-syn-ack`, `tcp-mtu`, `tcp-uptime`, `http-p0f-request`, `http-p0f-response`, `http-akamai`, `tls-stable-v1` |
 
 ---
 

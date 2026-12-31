@@ -2,7 +2,7 @@ use crate::database::{HttpDatabase, Label, Type};
 use crate::db_matching_trait::{FingerprintDb, MatchRank, NoFuzziness};
 use crate::http::expsw_matches;
 use huginn_net_http::matcher_api::{HttpMatcher, HttpRequestMatch, HttpResponseMatch, UaOsMatch};
-use huginn_net_http::observable::{HttpRequestObservation, HttpResponseObservation};
+use huginn_net_http::observable::{P0fHttpRequest, P0fHttpResponse};
 use huginn_net_http::output::{Browser, MatchRank as HttpMatchRank, OsKind, WebServer};
 use std::sync::Arc;
 
@@ -63,10 +63,7 @@ impl From<MatchRank<NoFuzziness>> for HttpMatchRank {
 // Shared matching helpers
 // ---------------------------------------------------------------------------
 
-fn match_http_request_impl(
-    db: &HttpDatabase,
-    obs: &HttpRequestObservation,
-) -> Option<HttpRequestMatch> {
+fn match_http_request_impl(db: &HttpDatabase, obs: &P0fHttpRequest) -> Option<HttpRequestMatch> {
     let found = db.http_request.find_best_match(obs)?;
     Some(HttpRequestMatch {
         browser: Browser::from(found.label),
@@ -75,10 +72,7 @@ fn match_http_request_impl(
     })
 }
 
-fn match_http_response_impl(
-    db: &HttpDatabase,
-    obs: &HttpResponseObservation,
-) -> Option<HttpResponseMatch> {
+fn match_http_response_impl(db: &HttpDatabase, obs: &P0fHttpResponse) -> Option<HttpResponseMatch> {
     let found = db.http_response.find_best_match(obs)?;
     Some(HttpResponseMatch {
         web_server: WebServer::from(found.label),
@@ -107,11 +101,11 @@ fn match_user_agent_impl(db: &HttpDatabase, ua: &str) -> Option<UaOsMatch> {
 // ---------------------------------------------------------------------------
 
 impl<'a> HttpMatcher for HttpSignatureMatcher<'a> {
-    fn match_http_request(&self, obs: &HttpRequestObservation) -> Option<HttpRequestMatch> {
+    fn match_http_request(&self, obs: &P0fHttpRequest) -> Option<HttpRequestMatch> {
         match_http_request_impl(self.database, obs)
     }
 
-    fn match_http_response(&self, obs: &HttpResponseObservation) -> Option<HttpResponseMatch> {
+    fn match_http_response(&self, obs: &P0fHttpResponse) -> Option<HttpResponseMatch> {
         match_http_response_impl(self.database, obs)
     }
 
@@ -146,11 +140,11 @@ impl SharedHttpSignatureMatcher {
 }
 
 impl HttpMatcher for SharedHttpSignatureMatcher {
-    fn match_http_request(&self, obs: &HttpRequestObservation) -> Option<HttpRequestMatch> {
+    fn match_http_request(&self, obs: &P0fHttpRequest) -> Option<HttpRequestMatch> {
         match_http_request_impl(&self.database, obs)
     }
 
-    fn match_http_response(&self, obs: &HttpResponseObservation) -> Option<HttpResponseMatch> {
+    fn match_http_response(&self, obs: &P0fHttpResponse) -> Option<HttpResponseMatch> {
         match_http_response_impl(&self.database, obs)
     }
 

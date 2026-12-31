@@ -60,7 +60,7 @@ use tracing::debug;
 /// }
 /// ```
 ///
-/// **Parallel, with statistics:**
+/// **Parallel, with metrics:**
 ///
 /// ```no_run
 /// use huginn_net_tls::{HuginnNetTls, ParallelConfig};
@@ -116,7 +116,7 @@ impl HuginnNetTls {
     /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
     /// by connection.
     ///
-    /// Resets the statistics: call [`Self::stats`] after this.
+    /// Resets the metrics: call [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
         self.counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
@@ -134,7 +134,7 @@ impl HuginnNetTls {
     ///
     /// Additive. Empty `excluded` is the shared key. A non-empty list is not
     /// comparable across deployments. Parser-only:
-    /// [`crate::Signature::generate_ja4_stable_v1_excluding`].
+    /// [`crate::ClientHello::generate_ja4_stable_v1_excluding`].
     #[cfg(feature = "stable-v1")]
     #[cfg_attr(docsrs, doc(cfg(feature = "stable-v1")))]
     pub fn with_s1_excluded_extensions(mut self, excluded: impl Into<Arc<[u16]>>) -> Self {
@@ -142,7 +142,7 @@ impl HuginnNetTls {
         self
     }
 
-    /// Handle on the analyzer's statistics, cumulative over every `analyze_*` call.
+    /// Handle on the analyzer's metrics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }
@@ -162,11 +162,7 @@ impl HuginnNetTls {
             )
         };
         pool::run(
-            || {
-                capture
-                    .next_frame()
-                    .map_err(|e| HuginnNetTlsError::Parse(format!("Error reading packet: {e}")))
-            },
+            || capture.next_frame(),
             cancel_signal.as_deref(),
             &self.shutdown_config,
             self.parallel.as_ref(),
@@ -189,8 +185,7 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let capture = Capture::interface(interface_name)
-            .map_err(|e| HuginnNetTlsError::Parse(e.to_string()))?;
+        let capture = Capture::interface(interface_name)?;
         debug!("Using network interface: {interface_name}");
 
         self.process_with(capture, sender, cancel_signal)
@@ -209,8 +204,7 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let capture = Capture::file(path)
-            .map_err(|e| HuginnNetTlsError::Parse(format!("Failed to open capture file: {e}")))?;
+        let capture = Capture::file(path)?;
 
         self.process_with(capture, sender, cancel_signal)
     }

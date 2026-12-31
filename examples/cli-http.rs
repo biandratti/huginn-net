@@ -33,6 +33,11 @@ struct Args {
     #[command(flatten)]
     shutdown: ShutdownOptions,
 
+    /// Read every HTTP request of a connection, not only the first
+    #[cfg(feature = "p0f-request")]
+    #[arg(long = "all-requests")]
+    all_requests: bool,
+
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
 }
@@ -59,7 +64,7 @@ fn build_filter(filter_options: &FilterOptions) -> Option<FilterConfig> {
                 info!("Filter: IP address {}", ip_str);
             }
             Err(e) => {
-                error!("Invalid IP address '{}': {}", ip_str, e);
+                error!("Invalid filter: {e}");
                 std::process::exit(1);
             }
         }
@@ -126,6 +131,10 @@ fn main() {
             info!("Initializing HTTP analyzer in sequential mode");
         }
     }
+    #[cfg(feature = "p0f-request")]
+    if args.all_requests {
+        analyzer = analyzer.with_all_requests();
+    }
     if let Some(filter_config) = build_filter(&args.filter) {
         analyzer = analyzer.with_filter(filter_config);
         info!("Packet filtering enabled");
@@ -147,7 +156,7 @@ fn main() {
         support::Snapshot { text: snapshot.to_string(), samples }
     });
 
-    thread::spawn(move || {
+    let analysis = thread::spawn(move || {
         let result = match &args.command {
             Commands::Live { mode: LiveMode::Single { interface } }
             | Commands::Live { mode: LiveMode::Parallel { interface, .. } } => {
@@ -168,6 +177,9 @@ fn main() {
     for output in receiver {
         print_http(&output);
     }
+    if analysis.join().is_err() {
+        error!("HTTP analysis panicked");
+    }
 
     stats_monitor.finish();
     info!("Analysis shutdown completed");
@@ -177,7 +189,7 @@ fn print_http(output: &HttpAnalysisResult) {
     #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
     let _ = output;
     #[cfg(feature = "p0f-request")]
-    if let Some(request) = &output.http_request {
+    for request in &output.http_requests {
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,

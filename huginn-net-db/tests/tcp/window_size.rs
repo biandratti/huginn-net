@@ -2,7 +2,7 @@ use huginn_net_db::tcp::{IpVersion, PayloadSize, Quirk, QuirkSet, TcpOption};
 use huginn_net_db::{TcpDatabase, TcpSignatureMatcher};
 use huginn_net_tcp::ObservableTcp;
 use huginn_net_tcp::matcher_api::TcpMatcher;
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 
 fn observed(
     raw_ttl: u8,
@@ -20,7 +20,7 @@ fn observed(
         .saturating_add(20);
 
     ObservableTcp {
-        matching: TcpObservation {
+        p0f: P0fTcp {
             version: IpVersion::V4,
             ittl: huginn_net_tcp::ttl::calculate_ttl(raw_ttl),
             olen: 0,
@@ -35,6 +35,7 @@ fn observed(
             peer_mss,
             tos: 0,
         },
+        malformed: Vec::new(),
     }
 }
 
@@ -54,7 +55,7 @@ fn matched_request_flavor(syn: &ObservableTcp) -> Option<(String, Option<String>
         Ok(db) => db,
         Err(e) => panic!("failed to load default database: {e}"),
     };
-    let found = TcpSignatureMatcher::new(&db).match_tcp_request(&syn.matching)?;
+    let found = TcpSignatureMatcher::new(&db).match_tcp_request(&syn.p0f)?;
     Some((found.os.name, found.os.variant))
 }
 
@@ -63,7 +64,7 @@ fn matched_response_flavor(syn_ack: &ObservableTcp) -> Option<(String, Option<St
         Ok(db) => db,
         Err(e) => panic!("failed to load default database: {e}"),
     };
-    let found = TcpSignatureMatcher::new(&db).match_tcp_response(&syn_ack.matching)?;
+    let found = TcpSignatureMatcher::new(&db).match_tcp_response(&syn_ack.p0f)?;
     Some((found.os.name, found.os.variant))
 }
 

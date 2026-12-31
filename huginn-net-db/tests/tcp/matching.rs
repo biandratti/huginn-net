@@ -1,10 +1,10 @@
 use huginn_net_db::db_matching_trait::{DatabaseSignature, SignatureFit};
 use huginn_net_db::tcp::{IpVersion, PayloadSize, Quirk, QuirkSet, Signature, Ttl, WindowSize};
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::FuzzyReason;
 
-fn base_observation() -> TcpObservation {
-    TcpObservation {
+fn base_observation() -> P0fTcp {
+    P0fTcp {
         version: IpVersion::V4,
         ittl: Ttl::Value(64),
         olen: 0,

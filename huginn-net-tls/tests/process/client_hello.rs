@@ -6,8 +6,8 @@
 
 use huginn_net_tls::tls_process::parse_tls_client_hello;
 use huginn_net_tls::{
-    HuginnNetTlsError, ObservableTlsPackage, TlsClientHelloReader, TlsClientOutput, TlsFlows,
-    process_ipv4_packet, process_tls_ipv4, process_tls_ipv6,
+    ClientHello, HuginnNetTlsError, Malformed, ObservableTlsPackage, Parsed, TlsClientHelloReader,
+    TlsClientOutput, TlsFlows, process_ipv4_packet, process_tls_ipv4, process_tls_ipv6,
 };
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::{Ipv4Packet, MutableIpv4Packet};
@@ -125,10 +125,15 @@ fn with_extension(third: Vec<u8>) -> Vec<u8> {
     ])
 }
 
+fn whole(record: &[u8]) -> ClientHello {
+    match parse_tls_client_hello(record) {
+        Ok(Parsed::Complete(parsed)) => parsed.client_hello,
+        other => panic!("ClientHello not read: {other:?}"),
+    }
+}
+
 fn ja4(record: &[u8]) -> String {
-    let signature =
-        parse_tls_client_hello(record).unwrap_or_else(|e| panic!("ClientHello not read: {e}"));
-    signature.generate_ja4().full.value().to_string()
+    whole(record).generate_ja4().full.value().to_string()
 }
 
 /// The content of these extensions is not what their RFC says. JA4 only has their type.
@@ -170,9 +175,26 @@ fn test_extension_with_broken_content_does_not_hide_the_others() {
     }
 }
 
-/// Without its list of groups, `supported_groups` is still one of the extensions.
+fn malformed(position: usize, content: &[u8]) -> Malformed {
+    Malformed { position, content: content.to_vec() }
+}
+
+/// The position is the one in `extensions`, which has no GREASE.
 #[test]
-fn test_broken_supported_groups_keep_their_place() {
+fn test_position_of_malformed_extensions_does_not_count_grease() {
+    let signature = whole(&client_hello(&[
+        extension(0x0a0a, &[]),
+        extension(0, &[1]),
+        extension(0x1a1a, &[0]),
+        extension(11, &[2, 0]),
+    ]));
+    assert_eq!(signature.extensions, [0, 11]);
+    assert_eq!(signature.malformed, [malformed(0, &[1]), malformed(1, &[2, 0])]);
+}
+
+/// They keep their place in the JA4, and their content as sent.
+#[test]
+fn test_broken_supported_groups_are_not_hidden() {
     for content in [&[][..], &[0, 3, 0, 29, 0], &[0, 9, 0, 29]] {
         let record = client_hello(&[
             server_name(b"example.com"),
@@ -182,8 +204,9 @@ fn test_broken_supported_groups_keep_their_place() {
             supported_versions(),
         ]);
         assert_eq!(ja4(&record), "t13d0305h2_5559582ccdc4_beb9f91c6f80", "{content:?}");
-        let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
+        let signature = whole(&record);
         assert!(signature.elliptic_curves.is_empty());
+        assert_eq!(signature.malformed, [malformed(1, content)], "only the one that is broken");
         assert_eq!(signature.extensions, [0, 10, 13, 16, 43]);
         assert_eq!(signature.sni.as_deref(), Some("example.com"));
     }
@@ -200,8 +223,7 @@ fn test_only_grease_is_left_out() {
         ja4(&with_extension(extension(0x1a2a, &[0]))),
         "t13d0306h2_5559582ccdc4_b8b7bf050783"
     );
-    let signature = parse_tls_client_hello(&with_extension(extension(0x3a3a, &[0])))
-        .unwrap_or_else(|e| panic!("not read: {e}"));
+    let signature = whole(&with_extension(extension(0x3a3a, &[0])));
     assert_eq!(signature.extensions, [0, 10, 13, 16, 43]);
 }
 
@@ -240,7 +262,7 @@ fn test_broken_client_hello_is_an_error() {
     let whole = with_alpn(alpn(&[b"h2"]));
     let mut cut_block = vec![0, 200];
     cut_block.extend_from_slice(&sni);
-    let mut longer_than_record = whole.clone();
+    let mut longer_than_record = whole;
     longer_than_record[RECORD_HEADER + 3] ^= 1;
     let cases = [
         ("ALPN list cut", with_alpn(extension(16, b"\0\x09\x02h2"))),
@@ -255,13 +277,12 @@ fn test_broken_client_hello_is_an_error() {
         ("half an extension header", client_hello(&[sni, vec![0, 43]])),
         ("extensions cut", client_hello_ending_in(&cut_block)),
         ("message longer than its record", longer_than_record),
-        ("record cut", whole[..whole.len() - 1].to_vec()),
         ("record without data", vec![0x16, 0x03, 0x01, 0, 0]),
     ];
     for (name, record) in cases {
         match parse_tls_client_hello(&record) {
             Err(HuginnNetTlsError::Parse(_)) => {}
-            other => panic!("{name}: {:?}", other.map(|s| s.generate_ja4().full)),
+            other => panic!("{name}: {:?}", other),
         }
     }
 }
@@ -343,10 +364,11 @@ fn test_one_packet_gives_the_client_hello_or_the_error() {
             .unwrap_or_else(|| panic!("no ClientHello"));
         assert_eq!(hello.ja4.full.value(), ja4(&whole));
     }
-    for broken in [&with_alpn(extension(16, &[]))[..], &whole[..100]] {
-        for result in one_packet(broken) {
-            assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))));
-        }
+    for result in one_packet(&with_alpn(extension(16, &[]))) {
+        assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))));
+    }
+    for result in one_packet(&whole[..100]) {
+        assert!(matches!(result, Err(HuginnNetTlsError::Parse(_))));
     }
     // Not a ClientHello: nothing, and no error.
     for other in [&b""[..], b"GET / HTTP/1.1\r\n", &[0x16, 3, 3, 0, 4, 14, 0, 0, 0]] {
@@ -376,6 +398,18 @@ fn test_broken_client_hello_is_one_error_of_its_connection() {
     assert!(matches!(feed(&mut flows, &broken), Ok(None)));
 }
 
+/// The results have all that the ClientHello says, also what JA4 does not use.
+#[test]
+fn test_output_has_the_whole_client_hello() {
+    let formats = extension(11, &[1, 0]);
+    let record = client_hello(&[server_name(b"example.com"), formats, signature_algorithms()]);
+    let output = feed(&mut TlsFlows::new(10), &record)
+        .unwrap_or_else(|e| panic!("not read: {e}"))
+        .unwrap_or_else(|| panic!("no ClientHello"));
+    assert_eq!(output.sig.client_hello.elliptic_curve_point_formats, [0]);
+    assert_eq!(output.sig.client_hello, whole(&record));
+}
+
 /// The bytes that are not UTF-8 are seen in the results.
 #[test]
 fn test_names_that_are_not_utf8_are_reported() {
@@ -389,13 +423,19 @@ fn test_names_that_are_not_utf8_are_reported() {
     let output = feed(&mut TlsFlows::new(10), &record)
         .unwrap_or_else(|e| panic!("not read: {e}"))
         .unwrap_or_else(|| panic!("no ClientHello"));
-    assert_eq!(output.sig.sni.as_deref(), Some("ex\\xffmple"));
-    assert_eq!(output.sig.alpn.as_deref(), Some("h\\xab"));
+    assert_eq!(output.sig.client_hello.sni.as_deref(), Some("ex\\xffmple"));
+    assert_eq!(output.sig.client_hello.alpn.as_deref(), Some(&b"h\xab"[..]));
+    #[cfg(feature = "json")]
+    {
+        let json = serde_json::to_value(&output).unwrap_or_else(|e| panic!("no JSON: {e}"));
+        assert_eq!(json["sig"]["alpn"], "h\\xab");
+    }
     assert_eq!(output.sig.ja4.full.value(), "t13d03056b_5559582ccdc4_beb9f91c6f80");
 
     let empty = client_hello(&[extension(0, &[]), signature_algorithms()]);
-    let signature = parse_tls_client_hello(&empty).unwrap_or_else(|e| panic!("not read: {e}"));
+    let signature = whole(&empty);
     assert_eq!(signature.sni, None);
+    assert_eq!(signature.malformed, [malformed(0, &[])]);
     assert!(signature.generate_ja4().ja4_a.starts_with("t12d"));
 }
 
@@ -503,22 +543,24 @@ fn test_order_and_number_of_extensions() {
     assert_eq!(ja4(&client_hello(&extensions)), "t13d0399h2_5559582ccdc4_46aef60aef64");
 }
 
-/// The other names do not have the host (RFC 6066, 3). The JA4 only says that there is a
-/// `server_name`.
+/// The other names do not have the host (RFC 6066, 3), and a list that is cut off is reported as
+/// sent. The JA4 only says that there is a `server_name`.
 #[test]
 fn test_sni_is_the_name_of_the_host() {
     let name = |kind: u8, name: &[u8]| [&[kind][..], &vec16(name)].concat();
     let (host, other) = (name(0, b"example.com"), name(7, b"other"));
-    for (names, expected) in [
-        ([&other[..], &host].concat(), Some("example.com")),
-        ([&host[..], &other].concat(), Some("example.com")),
-        (other.clone(), None),
-        ([&other[..], &host[..5]].concat(), None),
+    let cut = [&other[..], &host[..5]].concat();
+    for (names, expected, broken) in [
+        ([&other[..], &host].concat(), Some("example.com"), vec![]),
+        ([&host[..], &other].concat(), Some("example.com"), vec![]),
+        (other.clone(), None, vec![]),
+        (cut.clone(), None, vec![malformed(0, &vec16(&cut))]),
     ] {
         let [_, extensions @ ..] = usual_extensions();
         let record = client_hello(&[&[extension(0, &vec16(&names))][..], &extensions[..]].concat());
-        let signature = parse_tls_client_hello(&record).unwrap_or_else(|e| panic!("not read: {e}"));
+        let signature = whole(&record);
         assert_eq!(signature.sni.as_deref(), expected, "{names:?}");
+        assert_eq!(signature.malformed, broken, "{names:?}");
         assert_eq!(ja4(&record), USUAL_JA4);
     }
 }
@@ -591,12 +633,13 @@ fn test_client_hello_split_over_two_records_at_any_byte_is_read() {
         assert_eq!(flows.ja4(&records[1]), expected, "cut at {cut}");
 
         let mut reader = TlsClientHelloReader::new();
-        assert!(matches!(reader.add_bytes(&records[0]), Ok(None)), "cut at {cut}");
-        let signature = reader
-            .add_bytes(&records[1])
-            .unwrap_or_else(|e| panic!("cut at {cut}: {e}"))
-            .unwrap_or_else(|| panic!("cut at {cut}: no ClientHello"));
-        assert_eq!(signature.generate_ja4().full.value(), expected);
+        assert!(matches!(reader.add_bytes(&records[0]), Ok(Parsed::Incomplete)), "cut at {cut}");
+        match reader.add_bytes(&records[1]) {
+            Ok(Parsed::Complete(parsed)) => {
+                assert_eq!(parsed.ja4.full.value(), expected);
+            }
+            other => panic!("cut at {cut}: {other:?}"),
+        }
     }
 }
 
@@ -642,7 +685,7 @@ fn test_split_client_hello_that_does_not_go_on_is_an_error() {
 #[test]
 fn test_split_client_hello_over_the_limit_is_an_error() {
     let whole = with_extension(extension(21, &[0; 3000]));
-    assert!(parse_tls_client_hello(&whole).is_ok());
+    assert!(matches!(parse_tls_client_hello(&whole), Ok(Parsed::Complete(_))));
     let cuts: Vec<usize> = (1..whole.len() - RECORD_HEADER).collect();
     let records = split_records(&whole, &cuts).concat();
     let mut flows = Flow::new();
@@ -688,5 +731,42 @@ impl Flow {
             .unwrap_or_else(|e| panic!("not read: {e}"))
             .unwrap_or_else(|| panic!("no ClientHello"));
         output.sig.ja4.full.value().to_string()
+    }
+}
+
+#[test]
+fn test_point_formats() {
+    for (content, expected) in [(&[1, 0][..], Some(vec![0])), (&[], None), (&[2, 0], None)] {
+        let record = with_extension(extension(11, content));
+        let signature = whole(&record);
+        let contents: Vec<_> = signature.malformed.iter().map(|m| &m.content[..]).collect();
+        assert_eq!(
+            contents,
+            if expected.is_some() {
+                vec![]
+            } else {
+                vec![content]
+            }
+        );
+        assert_eq!(signature.elliptic_curve_point_formats, expected.unwrap_or_default());
+    }
+}
+
+/// A name that cannot be read is not shown as one that was not sent.
+#[test]
+fn test_unreadable_sni_is_shown() {
+    let record = client_hello(&[extension(0, &[0, 9, 0]), signature_algorithms()]);
+    let output = feed(&mut TlsFlows::new(10), &record)
+        .unwrap_or_else(|e| panic!("not read: {e}"))
+        .unwrap_or_else(|| panic!("no ClientHello"));
+    assert_eq!(output.sig.client_hello.sni, None);
+    assert_eq!(output.sig.client_hello.malformed, [malformed(0, &[0, 9, 0])]);
+    assert!(output.to_string().contains("SNI:     unreadable\n"), "{output}");
+    #[cfg(feature = "json")]
+    {
+        let json = serde_json::to_value(&output).unwrap_or_else(|e| panic!("no JSON: {e}"));
+        assert_eq!(json["sig"]["sni"], serde_json::Value::Null);
+        let expected = serde_json::json!([{ "extension": 0, "content": [0, 9, 0] }]);
+        assert_eq!(json["sig"]["malformed"], expected);
     }
 }

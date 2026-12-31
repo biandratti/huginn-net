@@ -1,11 +1,18 @@
+#[cfg(feature = "p0f-request")]
+use huginn_net_http::HTTP2_CONNECTION_PREFACE;
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+use huginn_net_http::HuginnNetHttpError;
+use huginn_net_http::Parsed;
 use huginn_net_http::http;
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+use huginn_net_http::http_process::HttpProcessors;
 use huginn_net_http::http1_parser::{Http1Config, Http1ParseError, Http1Parser};
 
-fn unwrap_parser_result<T>(result: Result<Option<T>, Http1ParseError>) -> T {
+fn unwrap_parser_result<T>(result: Result<Parsed<T>, Http1ParseError>) -> T {
     match result {
-        Ok(Some(value)) => value,
-        Ok(None) => {
-            panic!("Parser returned None when Some was expected")
+        Ok(Parsed::Complete(value)) => value,
+        Ok(Parsed::Incomplete) => {
+            panic!("The data is incomplete")
         }
         Err(e) => {
             panic!("Parser failed with error: {e}")
@@ -13,11 +20,11 @@ fn unwrap_parser_result<T>(result: Result<Option<T>, Http1ParseError>) -> T {
     }
 }
 
-fn assert_parser_none<T>(result: Result<Option<T>, Http1ParseError>) {
+fn assert_incomplete<T>(result: Result<Parsed<T>, Http1ParseError>) {
     match result {
-        Ok(None) => {}
-        Ok(Some(_)) => panic!("Expected None but got Some"),
-        Err(e) => panic!("Expected None but got error: {e}"),
+        Ok(Parsed::Incomplete) => {}
+        Ok(Parsed::Complete(_)) => panic!("Expected incomplete data"),
+        Err(e) => panic!("Expected incomplete data but got error: {e}"),
     }
 }
 
@@ -122,7 +129,7 @@ fn test_incomplete_request() {
     let parser = Http1Parser::new();
     let data = b"GET /path HTTP/1.1\r\nHost: example.com";
 
-    assert_parser_none(parser.parse_request(data));
+    assert_incomplete(parser.parse_request(data));
 }
 
 #[test]
@@ -201,8 +208,8 @@ fn test_header_value_outside_utf8_is_kept() {
 fn test_empty_data() {
     let parser = Http1Parser::new();
 
-    assert_parser_none(parser.parse_request(b""));
-    assert_parser_none(parser.parse_response(b""));
+    assert_incomplete(parser.parse_request(b""));
+    assert_incomplete(parser.parse_response(b""));
 }
 
 #[test]
@@ -211,11 +218,11 @@ fn test_only_request_line() {
 
     // No headers, no empty line
     let data = b"GET / HTTP/1.1";
-    assert_parser_none(parser.parse_request(data));
+    assert_incomplete(parser.parse_request(data));
 
     // With CRLF but no empty line
     let data = b"GET / HTTP/1.1\r\n";
-    assert_parser_none(parser.parse_request(data));
+    assert_incomplete(parser.parse_request(data));
 }
 
 #[test]
@@ -534,82 +541,65 @@ fn test_content_length_parsing() {
     // Valid content length
     let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 42\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert_eq!(result.content_length, Some(42));
+    assert_eq!(result.content_length.as_deref(), Some("42"));
 
-    // Invalid content length (non-numeric)
+    // Not a number: as sent
     let data = b"GET / HTTP/1.1\r\nHost: example.com\r\nContent-Length: abc\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert_eq!(result.content_length, None);
+    assert_eq!(result.content_length.as_deref(), Some("abc"));
 
-    // Multiple content length headers (should use first valid one)
+    // Multiple content length headers (the first one)
     let data =
         b"GET / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 42\r\nContent-Length: 24\r\n\r\n";
     let result = unwrap_parser_result(parser.parse_request(data));
-    assert_eq!(result.content_length, Some(42));
+    assert_eq!(result.content_length.as_deref(), Some("42"));
 }
 
+#[cfg(feature = "p0f-request")]
 #[test]
-fn test_can_parse_detection() {
-    use huginn_net_http::http_process::HttpProcessors;
+fn test_which_data_is_a_request() {
     let processors = HttpProcessors::new();
+    // Methods outside the registered ones too.
+    for data in ["GET / HTTP/1.1", "POST /api HTTP/1.0", "PURGE /cache HTTP/1.1"] {
+        let result = processors.parse_request(format!("{data}\r\n\r\n").as_bytes());
+        assert!(matches!(result, Ok(Parsed::Complete(_))), "{data}: {result:?}");
+    }
+    let incomplete =
+        [&b""[..], b"G", b"GET / HT", b"GET / HTTP/1.1\r\nHost", b"PRI * HTTP/2.0\r\n"];
+    for data in incomplete.into_iter().chain([HTTP2_CONNECTION_PREFACE]) {
+        let result = processors.parse_request(data);
+        assert!(matches!(result, Ok(Parsed::Incomplete)), "{data:?}: {result:?}");
+    }
+    // A TLS record, even its first byte, and text that is not HTTP.
+    for data in [&b"\x16"[..], b"\x16\x03\x01\x02\x00", b"EHLO example.com\r\n"] {
+        let result = processors.parse_request(data);
+        assert!(matches!(result, Err(HuginnNetHttpError::NotHttp)), "{data:?}: {result:?}");
+    }
+}
 
-    // Valid HTTP/1.x requests - should be parseable
-    assert!(
-        processors
-            .parse_request(b"GET / HTTP/1.1\r\n\r\n")
-            .is_ok_and(|head| head.is_some())
-    );
-    assert!(
-        processors
-            .parse_request(b"POST /api HTTP/1.0\r\n\r\n")
-            .is_ok_and(|head| head.is_some())
-    );
-    assert!(
-        processors
-            .parse_request(b"PUT /data HTTP/1.1\r\n\r\n")
-            .is_ok_and(|head| head.is_some())
-    );
-
-    // Valid HTTP/1.x responses - should be parseable
-    assert!(
-        processors
-            .parse_response(b"HTTP/1.1 200 OK\r\n\r\n")
-            .is_ok_and(|head| head.is_some())
-    );
-    assert!(
-        processors
-            .parse_response(b"HTTP/1.0 404 Not Found\r\n\r\n")
-            .is_ok_and(|head| head.is_some())
-    );
-
-    // Methods outside the registered ones are detected too
-    assert!(
-        processors
-            .parse_request(b"PURGE /cache HTTP/1.1\r\n\r\n")
-            .is_ok_and(|head| head.is_some())
-    );
-
-    // Invalid data - should not be parseable
-    assert!(
-        processors
-            .parse_request(b"")
-            .is_ok_and(|head| head.is_none())
-    );
-    assert!(
-        processors
-            .parse_request(b"short")
-            .is_ok_and(|head| head.is_none())
-    );
-    assert!(
-        processors
-            .parse_request(b"INVALID DATA HERE")
-            .is_ok_and(|head| head.is_none())
-    );
-    assert!(
-        processors
-            .parse_request(b"PRI * HTTP/2.0\r\n")
-            .is_ok_and(|head| head.is_none())
-    ); // HTTP/2 preface
+#[cfg(feature = "p0f-response")]
+#[test]
+fn test_which_data_is_a_response() {
+    let processors = HttpProcessors::new();
+    for data in [&b"HTTP/1.1 200 OK\r\n\r\n"[..], b"HTTP/1.0 404 Not Found\r\n\r\n"] {
+        let result = processors.parse_response(data);
+        assert!(matches!(result, Ok(Parsed::Complete(_))), "{data:?}: {result:?}");
+    }
+    // Also a whole HTTP/2 SETTINGS frame. Less than a frame header may be anything.
+    for data in [
+        &b""[..],
+        b"HTTP/1.1 2",
+        b"HTTP/1.1 200 OK\r\nServer",
+        b"\x16\x03",
+        b"\x00\x00\x00\x04\x00\x00\x00\x00\x00",
+    ] {
+        let result = processors.parse_response(data);
+        assert!(matches!(result, Ok(Parsed::Incomplete)), "{data:?}: {result:?}");
+    }
+    for data in [&b"220 example.com ready\r\n"[..], b"HTTP/1.1 OK\r\n\r\n"] {
+        let result = processors.parse_response(data);
+        assert!(matches!(result, Err(HuginnNetHttpError::NotHttp)), "{data:?}: {result:?}");
+    }
 }
 
 #[test]
@@ -621,7 +611,6 @@ fn test_error_display_formatting() {
         Http1ParseError::InvalidVersion("test".to_string()),
         Http1ParseError::InvalidStatusCode("test".to_string()),
         Http1ParseError::MalformedHeader("test".to_string()),
-        Http1ParseError::IncompleteData,
         Http1ParseError::InvalidUtf8,
     ];
 
@@ -650,7 +639,7 @@ fn test_binary_body_does_not_fail_the_head() {
 
     let result = unwrap_parser_result(parser.parse_request(&data));
     assert_eq!(result.method, "POST");
-    assert_eq!(result.content_length, Some(4));
+    assert_eq!(result.content_length.as_deref(), Some("4"));
 }
 
 #[test]
@@ -663,7 +652,7 @@ fn test_mixed_line_endings_split_per_line() {
     assert_eq!(result.reason_phrase, "OK");
     assert_eq!(result.server.as_deref(), Some("nginx"));
     assert_eq!(result.content_type.as_deref(), Some("text/html"));
-    assert_eq!(result.content_length, Some(12));
+    assert_eq!(result.content_length.as_deref(), Some("12"));
     assert_eq!(result.headers.len(), 3);
 }
 
@@ -720,7 +709,7 @@ fn test_invalid_start_is_rejected_before_the_head_is_complete() {
             .parse_request(b"GET / HTTP/2.0\r\nHost: exa")
             .is_err()
     );
-    assert_parser_none(parser.parse_request(b"GET / HTTP/1.1\r\nHost: exa"));
+    assert_incomplete(parser.parse_request(b"GET / HTTP/1.1\r\nHost: exa"));
 }
 
 #[test]
@@ -737,18 +726,18 @@ fn test_malformed_header_lines_are_reported_with_their_place() {
         .collect();
     assert_eq!(headers, [("Accept", 0), ("User-Agent", 1)]);
 
-    let malformed: Vec<(&str, usize)> = request
-        .malformed_lines
+    let malformed: Vec<(&[u8], usize)> = request
+        .malformed
         .iter()
-        .map(|l| (l.line.as_str(), l.position))
+        .map(|l| (l.content.as_slice(), l.position))
         .collect();
     assert_eq!(
         malformed,
         [
-            ("Host : example.com", 0),
-            ("X-A: b\u{1}c", 1),
-            ("no colon here", 1),
-            (" folded", 2),
+            (&b"Host : example.com"[..], 0),
+            (b"X-A: b\x01c", 1),
+            (b"no colon here", 1),
+            (b" folded", 2),
         ]
     );
 }
@@ -761,9 +750,9 @@ fn test_malformed_line_is_told_apart_from_a_valid_header_of_the_same_name() {
     let request = unwrap_parser_result(parser.parse_request(data));
     assert_eq!(request.headers.len(), 1);
     assert_eq!(request.headers[0].value.as_deref(), Some("ok"));
-    assert_eq!(request.malformed_lines.len(), 1);
-    assert_eq!(request.malformed_lines[0].line, "X-A: b\u{1}c");
-    assert_eq!(request.malformed_lines[0].position, 0);
+    assert_eq!(request.malformed.len(), 1);
+    assert_eq!(request.malformed[0].content, b"X-A: b\x01c");
+    assert_eq!(request.malformed[0].position, 0);
 }
 
 #[test]
@@ -773,13 +762,45 @@ fn test_well_formed_messages_have_no_malformed_lines() {
     let request = unwrap_parser_result(
         parser.parse_request(b"GET / HTTP/1.1\r\nHost: example.com\r\nAccept: */*\r\n\r\n"),
     );
-    assert!(request.malformed_lines.is_empty());
+    assert!(request.malformed.is_empty());
 
     let response = unwrap_parser_result(
-        parser.parse_response(b"HTTP/1.1 200 OK\r\nServer: nginx\r\nBad Name: x\r\n\r\n"),
+        parser.parse_response(b"HTTP/1.1 200 OK\r\nServer: nginx\r\nBad Name: \xff\r\n\r\n"),
     );
     assert_eq!(response.headers.len(), 1);
-    assert_eq!(response.malformed_lines.len(), 1);
-    assert_eq!(response.malformed_lines[0].line, "Bad Name: x");
-    assert_eq!(response.malformed_lines[0].position, 1);
+    assert_eq!(response.malformed.len(), 1);
+    assert_eq!(response.malformed[0].content, b"Bad Name: \xff");
+    assert_eq!(response.malformed[0].position, 1);
+}
+
+#[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
+#[test]
+fn test_a_message_cut_anywhere_is_incomplete() {
+    let processors = HttpProcessors::new();
+    let http2 = [
+        HTTP2_CONNECTION_PREFACE,
+        b"\x00\x00\x00\x04\x00\x00\x00\x00\x00",
+        b"\x00\x00\x03\x01\x05\x00\x00\x00\x01\x82\x86\x84",
+    ]
+    .concat();
+    for request in [&b"GET / HTTP/1.1\r\nHost: a\r\n\r\n"[..], &http2] {
+        assert!(matches!(processors.parse_request(request), Ok(Parsed::Complete(_))));
+        for cut in 0..request.len() {
+            let result = processors.parse_request(&request[..cut]);
+            assert!(matches!(result, Ok(Parsed::Incomplete)), "cut at {cut}: {result:?}");
+        }
+    }
+    // SETTINGS, then HEADERS with `:status 200`.
+    let http2 = [
+        &b"\x00\x00\x00\x04\x00\x00\x00\x00\x00"[..],
+        b"\x00\x00\x01\x01\x05\x00\x00\x00\x01\x88",
+    ]
+    .concat();
+    for response in [&b"HTTP/1.1 200 OK\r\nServer: a\r\n\r\n"[..], &http2] {
+        assert!(matches!(processors.parse_response(response), Ok(Parsed::Complete(_))));
+        for cut in 0..response.len() {
+            let result = processors.parse_response(&response[..cut]);
+            assert!(matches!(result, Ok(Parsed::Incomplete)), "cut at {cut}: {result:?}");
+        }
+    }
 }

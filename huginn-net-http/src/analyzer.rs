@@ -31,7 +31,7 @@ use tracing::debug;
 ///     let (tx, rx) = mpsc::channel();
 ///     HuginnNetHttp::new(1000)?.analyze_file("capture.pcap", tx, None)?;
 ///     for result in rx {
-///         if let Some(req) = result.http_request { println!("{req}"); }
+///         for req in result.http_requests { println!("{req}"); }
 ///     }
 ///     Ok(())
 /// }
@@ -52,7 +52,7 @@ use tracing::debug;
 ///     .analyze_file("capture.pcap", tx, None)?;
 /// ```
 ///
-/// **Parallel, with statistics:**
+/// **Parallel, with metrics:**
 ///
 /// ```no_run
 /// use huginn_net_http::{HuginnNetHttp, ParallelConfig};
@@ -73,6 +73,8 @@ pub struct HuginnNetHttp {
     max_connections: NonZeroUsize,
     parallel: Option<ParallelConfig>,
     filter_config: Option<FilterConfig>,
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+    all_requests: bool,
     shutdown_config: ShutdownConfig,
     counters: Arc<Counters>,
 }
@@ -94,6 +96,8 @@ impl HuginnNetHttp {
             max_connections,
             parallel: None,
             filter_config: None,
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+            all_requests: false,
             shutdown_config: ShutdownConfig::default(),
             counters: Counters::for_processor::<HttpPacketProcessor>(None),
         })
@@ -107,7 +111,7 @@ impl HuginnNetHttp {
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Packets are routed to workers by connection. Resets the statistics, so call
+    /// Packets are routed to workers by connection. Resets the metrics, so call
     /// [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
@@ -141,7 +145,17 @@ impl HuginnNetHttp {
         self
     }
 
-    /// Handle on the analyzer's statistics, cumulative over every `analyze_*` call.
+    /// Reads every request of a connection, not only the first (builder pattern).
+    ///
+    /// Also of the connections already open when the capture starts, from their next HTTP/1 request.
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+    #[cfg_attr(docsrs, doc(cfg(any(feature = "p0f-request", feature = "akamai"))))]
+    pub fn with_all_requests(mut self) -> Self {
+        self.all_requests = true;
+        self
+    }
+
+    /// Handle on the analyzer's metrics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }
@@ -154,19 +168,20 @@ impl HuginnNetHttp {
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
         let processor = || {
-            HttpPacketProcessor::new(
+            let processor = HttpPacketProcessor::new(
                 self.max_connections.get(),
                 self.matcher.as_ref().map(Arc::clone),
                 self.os_source.as_ref().map(Arc::clone),
                 self.filter_config.clone(),
-            )
+            );
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+            if self.all_requests {
+                return processor.with_all_requests();
+            }
+            processor
         };
         pool::run(
-            || {
-                capture
-                    .next_frame()
-                    .map_err(|e| HuginnNetHttpError::Parse(format!("Error reading packet: {e}")))
-            },
+            || capture.next_frame(),
             cancel_signal.as_deref(),
             &self.shutdown_config,
             self.parallel.as_ref(),
@@ -189,8 +204,7 @@ impl HuginnNetHttp {
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
-        let capture = Capture::interface(interface_name)
-            .map_err(|e| HuginnNetHttpError::Parse(e.to_string()))?;
+        let capture = Capture::interface(interface_name)?;
         debug!("Using network interface: {interface_name}");
 
         self.process_with(capture, sender, cancel_signal)
@@ -209,8 +223,7 @@ impl HuginnNetHttp {
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
-        let capture = Capture::file(path)
-            .map_err(|e| HuginnNetHttpError::Parse(format!("Failed to open capture file: {e}")))?;
+        let capture = Capture::file(path)?;
 
         self.process_with(capture, sender, cancel_signal)
     }

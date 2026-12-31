@@ -131,38 +131,41 @@ fn assert_connection_matches_snapshot(
     };
 
     assert_eq!(
-        actual.sig.version, expected_version,
+        actual.sig.client_hello.version, expected_version,
         "Connection {connection_index}: TLS version mismatch"
     );
 
-    assert_eq!(actual.sig.sni, expected.tls.sni, "Connection {connection_index}: SNI mismatch");
-
     assert_eq!(
-        actual.sig.alpn, expected.tls.alpn,
-        "Connection {connection_index}: ALPN mismatch"
+        actual.sig.client_hello.sni, expected.tls.sni,
+        "Connection {connection_index}: SNI mismatch"
     );
 
+    // The snapshots have it as text, with what is not ASCII escaped.
+    let alpn = &actual.sig.client_hello.alpn;
+    let alpn = alpn.as_ref().map(|alpn| alpn.escape_ascii().to_string());
+    assert_eq!(alpn, expected.tls.alpn, "Connection {connection_index}: ALPN mismatch");
+
     assert_eq!(
-        actual.sig.cipher_suites.len(),
+        actual.sig.client_hello.cipher_suites.len(),
         expected.tls.cipher_suites_count,
         "Connection {connection_index}: Cipher suites count mismatch"
     );
 
     assert_eq!(
-        actual.sig.extensions.len(),
+        actual.sig.client_hello.extensions.len(),
         expected.tls.extensions_count,
         "Connection {connection_index}: Extensions count mismatch"
     );
 
     assert_eq!(
-        !actual.sig.signature_algorithms.is_empty(),
+        !actual.sig.client_hello.signature_algorithms.is_empty(),
         expected.tls.has_signature_algorithms,
         "Connection {connection_index}: Signature algorithms presence mismatch"
     );
 
     // Elliptic curves presence
     assert_eq!(
-        !actual.sig.elliptic_curves.is_empty(),
+        !actual.sig.client_hello.elliptic_curves.is_empty(),
         expected.tls.has_elliptic_curves,
         "Connection {connection_index}: Elliptic curves presence mismatch"
     );
@@ -348,12 +351,12 @@ fn test_pcap_group_yields_single_ja4_s1() {
     let (results, _) = analyze_pcap_file(&snapshot.pcap_path);
     assert!(results.len() > 1, "need several hellos to group");
 
-    let mut groups: BTreeMap<(String, String, String), Vec<&TlsClientOutput>> = BTreeMap::new();
+    let mut groups: BTreeMap<_, Vec<&TlsClientOutput>> = BTreeMap::new();
     for out in &results {
         let key = (
             out.source.ip.to_string(),
-            out.sig.sni.clone().unwrap_or_default(),
-            out.sig.alpn.clone().unwrap_or_default(),
+            out.sig.client_hello.sni.clone(),
+            out.sig.client_hello.alpn.clone().unwrap_or_default(),
         );
         groups.entry(key).or_default().push(out);
     }
@@ -435,6 +438,6 @@ fn test_analyzer_s1_excluded_extensions_widens_denylist() {
             widened[i].sig.ja4_stable_v1.full.value()
         );
         assert_eq!(canonical[i].sig.ja4.full.value(), widened[i].sig.ja4.full.value());
-        assert!(canonical[i].sig.extensions.contains(&0x44cd));
+        assert!(canonical[i].sig.client_hello.extensions.contains(&0x44cd));
     }
 }

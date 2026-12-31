@@ -7,7 +7,7 @@ use crate::filter::raw as raw_filter;
 use crate::output::TlsClientOutput;
 use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
-use crate::shared::link::{Frame, is_tcp};
+use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
 use std::sync::Arc;
 
@@ -37,7 +37,10 @@ impl Processor for TlsPacketProcessor {
     const PROTOCOL: &'static str = "tls";
     const RESULT_KINDS: &'static [&'static str] = &["client_hello"];
 
-    fn process(&mut self, packet: &Frame) -> Result<Outcome<TlsClientOutput>, HuginnNetTlsError> {
+    fn process(
+        &mut self,
+        packet: &Frame,
+    ) -> Result<Outcome<TlsClientOutput, HuginnNetTlsError>, HuginnNetTlsError> {
         if let Some(filter) = &self.filter {
             if !raw_filter::apply(&packet.data, packet.link, filter) {
                 return Ok(Outcome::Filtered);
@@ -45,6 +48,9 @@ impl Processor for TlsPacketProcessor {
         }
         let excluded = self.s1_excluded_extensions.as_ref();
         let output = match parse_packet(&packet.data, packet.link) {
+            IpPacket::CutOff => {
+                return Err(HuginnNetTlsError::Parse("IP header cut off".to_string()));
+            }
             // Not TCP: not an error.
             packet if !packet.is_tcp() => return Ok(Outcome::Nothing),
             IpPacket::Ipv4(ipv4) => process_ipv4_packet(&ipv4, &mut self.flows, excluded)?,
@@ -63,7 +69,7 @@ impl Processor for TlsPacketProcessor {
     }
 
     fn accepts(packet: &Frame) -> bool {
-        is_tcp(&packet.data, packet.link)
+        may_be_tcp(&packet.data, packet.link)
     }
 
     fn route(packet: &Frame) -> Option<usize> {

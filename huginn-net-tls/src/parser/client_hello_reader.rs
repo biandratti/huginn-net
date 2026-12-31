@@ -1,7 +1,7 @@
 use crate::error::HuginnNetTlsError;
-use crate::fingerprint::Signature;
-use crate::process::tls::{MAX_CLIENT_HELLO, read_client_hello};
-use tracing::debug;
+use crate::fingerprint::ParsedTls;
+use crate::process::tls::{MAX_CLIENT_HELLO, parse_tls_client_hello};
+use crate::shared::parse::Parsed;
 
 /// TLS ClientHello reader with incremental parsing support
 ///
@@ -10,21 +10,35 @@ use tracing::debug;
 ///
 /// # Example
 /// ```no_run
-/// use huginn_net_tls::TlsClientHelloReader;
+/// use huginn_net_tls::{HuginnNetTlsError, Parsed, TlsClientHelloReader};
+/// use std::io::Read;
+/// use std::net::TcpListener;
 ///
-/// let mut reader = TlsClientHelloReader::new();
-///
-/// // Add bytes incrementally
-/// reader.add_bytes(&[0x16, 0x03, 0x01, 0x00, 0x4a]);
-/// reader.add_bytes(&[/* more bytes */]);
-///
-/// if let Some(signature) = reader.get_signature() {
-///     println!("Got TLS signature");
+/// fn main() -> Result<(), HuginnNetTlsError> {
+///     let (mut connection, _) = TcpListener::bind("127.0.0.1:8443")?.accept()?;
+///     let mut reader = TlsClientHelloReader::new();
+///     let mut data = [0; 4096];
+///     loop {
+///         let size = connection.read(&mut data)?;
+///         if size == 0 {
+///             println!("The connection ended before the ClientHello");
+///             return Ok(());
+///         }
+///         if let Parsed::Complete(parsed) = reader.add_bytes(&data[..size])? {
+///             println!("{}", parsed.ja4);
+///             return Ok(());
+///         }
+///     }
 /// }
 /// ```
 pub struct TlsClientHelloReader {
+    /// What has arrived of the ClientHello. It can come in several reads, and the parser needs all of it
+    /// from the start each time. Empty, without memory, once the reading ends.
     buffer: Vec<u8>,
-    signature: Option<Signature>,
+    /// What was read. `None` until the ClientHello is complete, and after an error.
+    parsed: Option<ParsedTls>,
+    /// The ClientHello was read, or an error ended the reading: later bytes are ignored.
+    finished: bool,
 }
 
 impl TlsClientHelloReader {
@@ -34,7 +48,7 @@ impl TlsClientHelloReader {
     /// A new `TlsClientHelloReader` instance ready to process TLS ClientHello data
     #[must_use]
     pub fn new() -> Self {
-        Self { buffer: Vec::with_capacity(8192), signature: None }
+        Self { buffer: Vec::new(), parsed: None, finished: false }
     }
 
     /// Add bytes to the buffer and attempt to parse ClientHello
@@ -46,66 +60,62 @@ impl TlsClientHelloReader {
     /// - `data`: New bytes to add to the buffer
     ///
     /// # Returns
-    /// - `Ok(Some(Signature))` if ClientHello was successfully parsed
-    /// - `Ok(None)` if more data is needed or signature already parsed
+    /// - `Ok(Parsed::Complete(ParsedTls))` from the call that completes the ClientHello. Later calls
+    ///   give the same
+    /// - `Ok(Parsed::Incomplete)` if more data is needed
+    /// - `Err(HuginnNetTlsError::NotClientHello)` if the data is not a ClientHello
     /// - `Err(HuginnNetTlsError)` if parsing fails, or the ClientHello is not complete after 16 KB
-    ///   (the longest TLS record, RFC 9846, 5.1). The bytes are discarded
-    pub fn add_bytes(&mut self, data: &[u8]) -> Result<Option<Signature>, HuginnNetTlsError> {
-        if self.signature.is_some() {
-            debug!("Signature already parsed, skipping new bytes.");
-            return Ok(None);
+    ///   (the longest TLS record, RFC 9846, 5.1)
+    ///
+    /// After an error every call is an error, until [`Self::reset`].
+    pub fn add_bytes(&mut self, data: &[u8]) -> Result<Parsed<ParsedTls>, HuginnNetTlsError> {
+        if self.finished {
+            return self.parsed.clone().map(Parsed::Complete).ok_or_else(|| {
+                HuginnNetTlsError::Parse("the reader failed before: reset it".to_string())
+            });
         }
-
         self.buffer.extend_from_slice(data);
 
-        match read_client_hello(&self.buffer) {
-            Ok(Some(signature)) => {
-                self.buffer.clear();
-                self.signature = Some(signature.clone());
-                Ok(Some(signature))
-            }
-            Ok(None) if self.buffer.len() > MAX_CLIENT_HELLO => {
-                self.reset();
-                Err(HuginnNetTlsError::Parse("ClientHello too large".to_string()))
-            }
-            Ok(None) => Ok(None),
-            Err(HuginnNetTlsError::NotClientHello) => {
-                debug!("Not a ClientHello, discarding the buffer");
-                self.reset();
-                Ok(None)
-            }
-            Err(e) => {
-                self.reset();
-                Err(e)
-            }
+        let result = self.read();
+        match &result {
+            Ok(Parsed::Incomplete) => return result,
+            Ok(Parsed::Complete(parsed)) => self.parsed = Some(parsed.clone()),
+            Err(_) => {}
         }
+        self.finished = true;
+        self.buffer = Vec::new();
+        result
     }
 
-    /// Get the parsed signature if available
-    ///
-    /// # Returns
-    /// - `Some(Signature)` if signature has been parsed
-    /// - `None` if signature not yet available
-    #[must_use]
-    pub fn get_signature(&self) -> Option<&Signature> {
-        self.signature.as_ref()
+    /// The ClientHello of what has arrived.
+    fn read(&self) -> Result<Parsed<ParsedTls>, HuginnNetTlsError> {
+        let parsed = parse_tls_client_hello(&self.buffer)?;
+        if matches!(parsed, Parsed::Incomplete) && self.buffer.len() > MAX_CLIENT_HELLO {
+            return Err(HuginnNetTlsError::Parse("ClientHello too large".to_string()));
+        }
+        Ok(parsed)
     }
 
-    /// Check if signature has been parsed
+    /// What was read, if the ClientHello has been read
+    #[must_use]
+    pub fn parsed(&self) -> Option<&ParsedTls> {
+        self.parsed.as_ref()
+    }
+
+    /// Whether the ClientHello has been read
     ///
     /// # Returns
-    /// `true` if signature is available, `false` otherwise
+    /// `true` if it has, `false` otherwise
     #[must_use]
-    pub fn signature_parsed(&self) -> bool {
-        self.signature.is_some()
+    pub fn is_complete(&self) -> bool {
+        self.parsed.is_some()
     }
 
     /// Reset the reader to process a new ClientHello
     ///
-    /// Clears the buffer and resets parsing state, allowing the reader to be reused.
+    /// Forgets what has arrived and what was read.
     pub fn reset(&mut self) {
-        self.buffer.clear();
-        self.signature = None;
+        *self = Self::new();
     }
 
     /// Get the current buffer size

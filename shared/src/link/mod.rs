@@ -15,7 +15,7 @@ mod pcapng;
 
 pub use capture::{Capture, Next};
 pub(crate) use endpoints::TcpPeers;
-pub use endpoints::{TcpEndpoints, is_tcp};
+pub use endpoints::{TcpEndpoints, may_be_tcp};
 pub use frame::Frame;
 pub use link_type::{LinkType, UnsupportedLinkType};
 pub use live::LiveCapture;

@@ -87,7 +87,10 @@ fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
 
 /// Number of results with a request and with a response.
 fn count(results: &[HttpAnalysisResult]) -> (usize, usize) {
-    let requests = results.iter().filter(|r| r.http_request.is_some()).count();
+    let requests = results
+        .iter()
+        .filter(|r| !r.http_requests.is_empty())
+        .count();
     let responses = results.iter().filter(|r| r.http_response.is_some()).count();
     (requests, responses)
 }
@@ -171,9 +174,9 @@ fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
 }
 
-/// Unprocessed packets are reported as discarded; result counters match what was sent.
+/// The results counted are the ones sent, also when the shutdown deadline discards packets.
 #[test]
-fn test_parallel_zero_shutdown_timeout_reports_discarded() {
+fn test_parallel_zero_shutdown_timeout_counts_the_results_sent() {
     let path = synthetic_pcap("timeout");
     let shutdown = ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() };
     let (results, stats) = analyze_parallel(&path, 1, shutdown);

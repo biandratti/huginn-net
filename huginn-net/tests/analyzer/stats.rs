@@ -1,9 +1,9 @@
-//! Analyzer statistics.
+//! Analyzer metrics.
 
 use huginn_net::output::FingerprintResult;
 use huginn_net::{
     AnalysisConfig, AnalyzerStats, FilterConfig, HuginnNet, HuginnNetError, HuginnNetStats,
-    PortFilter,
+    InvalidConfig, PortFilter,
 };
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::collections::BTreeSet;
@@ -93,7 +93,7 @@ fn assert_results_match(stats: &HuginnNetStats, results: &[FingerprintResult]) {
     assert_eq!(kind(tcp, "client_uptime"), sent(results, |r| r.tcp_client_uptime.is_some()));
     assert_eq!(kind(tcp, "server_uptime"), sent(results, |r| r.tcp_server_uptime.is_some()));
     let http = block(&stats.http, "http");
-    assert_eq!(kind(http, "request"), sent(results, |r| r.http_request.is_some()));
+    assert_eq!(kind(http, "request"), sent(results, |r| !r.http_requests.is_empty()));
     assert_eq!(kind(http, "response"), sent(results, |r| r.http_response.is_some()));
     let tls = block(&stats.tls, "tls");
     assert_eq!(kind(tls, "client_hello"), sent(results, |r| r.tls_client.is_some()));
@@ -180,10 +180,11 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
     // IPv4 protocol byte (Ethernet 14 + offset 9) set to UDP.
     let mut udp = first.clone();
     udp[23] = 17;
-    // TCP header cut short.
-    let mut broken = first;
-    broken.truncate(14 + 20 + 8);
-    packets = vec![(timestamp, udp), (timestamp, broken)];
+    // TCP and IP headers cut short.
+    let (mut cut_tcp, mut cut_ip) = (first.clone(), first);
+    cut_tcp.truncate(14 + 20 + 8);
+    cut_ip.truncate(14 + 19);
+    packets = vec![(timestamp, udp), (timestamp, cut_tcp), (timestamp, cut_ip)];
     let path = write_pcap("stages", &packets);
 
     let mut analyzer = analyzer(AnalysisConfig::default());
@@ -193,9 +194,9 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
 
     assert!(results.is_empty());
     for block in stats.protocols() {
-        assert_eq!((block.packets, block.ignored), (2, 1), "{}", block.protocol);
-        assert_eq!(block.processed, 1, "{}", block.protocol);
-        assert_eq!(block.errors, 1, "{}", block.protocol);
+        assert_eq!((block.packets, block.ignored), (3, 1), "{}", block.protocol);
+        assert_eq!(block.processed, 2, "{}", block.protocol);
+        assert_eq!(block.errors, 2, "{}", block.protocol);
     }
 }
 
@@ -255,7 +256,7 @@ fn test_failing_protocol_does_not_stop_the_others() {
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
-    assert_eq!(sent(&results, |r| r.http_request.is_some()), 1);
+    assert_eq!(sent(&results, |r| !r.http_requests.is_empty()), 1);
     assert_results_match(&stats, &results);
     assert_eq!(block(&stats.tcp, "tcp").errors, 1);
     assert_eq!(block(&stats.http, "http").errors, 0);
@@ -318,7 +319,7 @@ fn test_connections_forgotten_for_lack_of_room_are_counted() {
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
-    assert_eq!(sent(&results, |r| r.http_request.is_some()), 100);
+    assert_eq!(sent(&results, |r| !r.http_requests.is_empty()), 100);
     assert_eq!(block(&stats.http, "http").evicted, 100);
     assert_eq!(block(&stats.tcp, "tcp").evicted, 100, "without their SYN+ACK");
     assert_eq!(block(&stats.tls, "tls").evicted, 0, "no ClientHello was being read");
@@ -329,9 +330,7 @@ fn test_connections_forgotten_for_lack_of_room_are_counted() {
 fn test_no_connections_is_refused() {
     let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
     match HuginnNet::new(None, 0, Some(config)) {
-        Err(HuginnNetError::MissConfiguration(reason)) => {
-            assert_eq!(reason, "max_connections must be at least 1");
-        }
+        Err(HuginnNetError::InvalidConfig(InvalidConfig::ZeroMaxConnections)) => {}
         Err(e) => panic!("other error: {e}"),
         Ok(_) => panic!("zero connections accepted"),
     }
@@ -346,9 +345,7 @@ fn test_no_protocol_is_refused() {
         matcher_enabled: false,
     };
     match HuginnNet::new(None, 1000, Some(config)) {
-        Err(HuginnNetError::MissConfiguration(reason)) => {
-            assert_eq!(reason, "at least one protocol must be enabled");
-        }
+        Err(HuginnNetError::NoProtocol) => {}
         Err(e) => panic!("other error: {e}"),
         Ok(_) => panic!("an analyzer without protocols accepted"),
     }
@@ -406,4 +403,25 @@ fn test_blocks_match_the_protocol_crates() {
     assert_eq!(block(&stats.http, "http").to_string(), http.stats().snapshot().to_string());
     assert_eq!(block(&stats.tls, "tls").to_string(), tls.stats().snapshot().to_string());
     assert_eq!(block(&stats.tcp, "tcp").to_string(), tcp.stats().snapshot().to_string());
+}
+
+#[test]
+fn test_every_http_request_is_an_option() {
+    for (path, requests) in
+        [("../pcap/http-keep-alive.pcap", 4), ("../pcap/http2-requests.pcap", 10)]
+    {
+        let read = |mut analyzer: HuginnNet<'static>, expected: u64| {
+            // Each run starts with the same options.
+            for runs in 1..=2 {
+                let results = run(&mut analyzer, path);
+                let sent: usize = results.iter().map(|r| r.http_requests.len()).sum();
+                assert_eq!(u64::try_from(sent), Ok(expected), "{path}");
+                let stats = analyzer.stats().snapshot();
+                assert_eq!(kind(block(&stats.http, "http"), "request"), expected * runs, "{path}");
+                assert!(stats.protocols().all(|block| block.errors == 0), "{path}");
+            }
+        };
+        read(analyzer(AnalysisConfig::default()), 1);
+        read(analyzer(AnalysisConfig::default()).with_all_http_requests(), requests);
+    }
 }

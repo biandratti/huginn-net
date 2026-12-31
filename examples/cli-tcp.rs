@@ -60,7 +60,7 @@ fn build_filter(filter_options: &FilterOptions) -> Option<FilterConfig> {
                 info!("Filter: IP address {}", ip_str);
             }
             Err(e) => {
-                error!("Invalid IP address '{}': {}", ip_str, e);
+                error!("Invalid filter: {e}");
                 std::process::exit(1);
             }
         }
@@ -170,7 +170,7 @@ fn main() {
         return;
     }
 
-    thread::spawn(move || {
+    let analysis = thread::spawn(move || {
         let result = {
             match &args.command {
                 Commands::Live { mode: LiveMode::Single { interface } } => {
@@ -196,6 +196,9 @@ fn main() {
     // Ends when the analyzer stops, after draining.
     for output in receiver {
         print_tcp(&output);
+    }
+    if analysis.join().is_err() {
+        error!("TCP analysis panicked");
     }
 
     stats_monitor.finish();

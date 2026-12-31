@@ -9,13 +9,15 @@ use tracing::debug;
 
 /// What processing one packet produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Outcome<T> {
+pub enum Outcome<T, E> {
     /// The raw filter rejected the packet.
     Filtered,
     /// Processed, nothing to report.
     Nothing,
     /// A result to send.
     Result(T),
+    /// A result to send, and why the rest of the packet could not be read.
+    ResultAndError(T, E),
 }
 
 /// Protocol-specific packet processing, used in sequential mode and by every worker.
@@ -30,7 +32,13 @@ pub trait Processor: Send + 'static {
     const RESULT_KINDS: &'static [&'static str];
 
     /// Processes one packet.
-    fn process(&mut self, packet: &Frame) -> Result<Outcome<Self::Output>, Self::Error>;
+    ///
+    /// # Errors
+    /// If it could not be read and gives no result.
+    fn process(
+        &mut self,
+        packet: &Frame,
+    ) -> Result<Outcome<Self::Output, Self::Error>, Self::Error>;
 
     /// Connections evicted with results pending, since the last call.
     fn take_evicted(&mut self) -> u64;
@@ -65,34 +73,48 @@ pub fn process_one<P: Processor>(
     counters.processed.incr();
     let outcome = processor.process(packet);
     counters.evicted.add(processor.take_evicted());
+    let count_error = |error: P::Error| {
+        counters.errors.incr();
+        debug!("{} packet not processed: {error}", P::PROTOCOL);
+    };
     match outcome {
-        Ok(Outcome::Result(output)) => {
-            // Counted once sent: `send` takes the output.
-            let mut kinds = [0u64; MAX_RESULT_KINDS];
-            P::kinds(&output, |kind| {
-                if let Some(n) = kinds.get_mut(kind) {
-                    *n = n.saturating_add(1);
-                }
-            });
-            if results.send(output).is_err() {
-                return false;
-            }
-            for (count, n) in counters.results.iter().zip(kinds) {
-                if n > 0 {
-                    count.add(n);
-                }
-            }
-            true
+        Ok(Outcome::Result(output)) => send::<P>(output, results, counters),
+        Ok(Outcome::ResultAndError(output, error)) => {
+            count_error(error);
+            send::<P>(output, results, counters)
         }
         Ok(Outcome::Nothing) => true,
         Ok(Outcome::Filtered) => {
             counters.filtered.incr();
             true
         }
-        Err(e) => {
-            counters.errors.incr();
-            debug!("{} packet not processed: {e}", P::PROTOCOL);
+        Err(error) => {
+            count_error(error);
             true
         }
     }
+}
+
+/// Sends a result and counts it. Returns `false` once the result receiver is gone.
+fn send<P: Processor>(
+    output: P::Output,
+    results: &mpsc::Sender<P::Output>,
+    counters: &WorkSide,
+) -> bool {
+    // Counted once sent: `send` takes the output.
+    let mut kinds = [0u64; MAX_RESULT_KINDS];
+    P::kinds(&output, |kind| {
+        if let Some(n) = kinds.get_mut(kind) {
+            *n = n.saturating_add(1);
+        }
+    });
+    if results.send(output).is_err() {
+        return false;
+    }
+    for (count, n) in counters.results.iter().zip(kinds) {
+        if n > 0 {
+            count.add(n);
+        }
+    }
+    true
 }

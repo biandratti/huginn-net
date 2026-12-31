@@ -6,7 +6,7 @@ use crate::database::collection::FingerprintCollection;
 use crate::database::constants::DEFAULT_FP_CONTENTS;
 use crate::database::keys::HttpIndexKey;
 use crate::http;
-use huginn_net_http::observable::{HttpRequestObservation, HttpResponseObservation};
+use huginn_net_http::observable::{P0fHttpRequest, P0fHttpResponse};
 
 /// HTTP-only fingerprint database: HTTP (layer-7) signatures plus User-Agent → OS mappings.
 ///
@@ -18,9 +18,8 @@ use huginn_net_http::observable::{HttpRequestObservation, HttpResponseObservatio
 pub struct HttpDatabase {
     pub classes: Vec<String>,
     pub ua_os: Vec<(String, Option<String>)>,
-    pub http_request: FingerprintCollection<HttpRequestObservation, http::Signature, HttpIndexKey>,
-    pub http_response:
-        FingerprintCollection<HttpResponseObservation, http::Signature, HttpIndexKey>,
+    pub http_request: FingerprintCollection<P0fHttpRequest, http::Signature, HttpIndexKey>,
+    pub http_response: FingerprintCollection<P0fHttpResponse, http::Signature, HttpIndexKey>,
 }
 
 #[cfg(feature = "http")]

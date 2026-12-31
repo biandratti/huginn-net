@@ -5,14 +5,13 @@ pub mod tls;
 pub use flow::TlsFlows;
 pub use processor::TlsPacketProcessor;
 pub use tls::{
-    determine_tls_version, extract_tls_signature_from_client_hello, is_tls_traffic,
-    parse_tls_client_hello, parse_tls_client_hello_ja4, process_tls_ipv4, process_tls_ipv6,
-    process_tls_tcp,
+    determine_tls_version, is_tls_traffic, parse_tls_client_hello, parse_tls_client_hello_contents,
+    parse_tls_client_hello_ja4, process_tls_ipv4, process_tls_ipv6, process_tls_tcp,
 };
 
 use crate::error::HuginnNetTlsError;
+use crate::fingerprint::ClientHello;
 use crate::fingerprint::ObservableTlsClient;
-use crate::fingerprint::Signature;
 use crate::output::{IpPort, TlsClientOutput};
 use crate::parser::packet::IpPayload;
 use pnet::packet::Packet;
@@ -102,44 +101,40 @@ fn process_tcp_packet(
         flows.open(flow_key, tcp.get_sequence());
     }
 
-    let mut signature = None;
+    let mut client_hello = None;
     if !payload.is_empty() {
         // SYN takes one sequence number (TCP Fast Open data comes after it).
         let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
-        signature = flows.feed(flow_key, sequence, payload);
+        client_hello = flows.feed(flow_key, sequence, payload);
     }
 
     if flags & (TcpFlags::FIN | TcpFlags::RST) != 0 {
         flows.close(flow_key);
     }
 
-    Ok(signature.transpose()?.map(|signature| TlsClientOutput {
-        source: IpPort::new(src_ip, src_port),
-        destination: IpPort::new(dst_ip, dst_port),
-        sig: observe(signature, s1_excluded_extensions),
-    }))
+    Ok(client_hello
+        .transpose()?
+        .map(|client_hello| TlsClientOutput {
+            source: IpPort::new(src_ip, src_port),
+            destination: IpPort::new(dst_ip, dst_port),
+            sig: observe(client_hello, s1_excluded_extensions),
+        }))
 }
 
 /// Builds the observable fingerprints of a parsed ClientHello.
-fn observe(signature: Signature, s1_excluded_extensions: &[u16]) -> ObservableTlsClient {
-    let ja4 = signature.generate_ja4();
-    let ja4_original = signature.generate_ja4_original();
+fn observe(client_hello: ClientHello, s1_excluded_extensions: &[u16]) -> ObservableTlsClient {
+    let ja4 = client_hello.generate_ja4();
+    let ja4_original = client_hello.generate_ja4_original();
     #[cfg(feature = "stable-v1")]
     let ja4_stable_v1 = if s1_excluded_extensions.is_empty() {
-        signature.generate_ja4_stable_v1()
+        client_hello.generate_ja4_stable_v1()
     } else {
-        signature.generate_ja4_stable_v1_excluding(s1_excluded_extensions)
+        client_hello.generate_ja4_stable_v1_excluding(s1_excluded_extensions)
     };
     #[cfg(not(feature = "stable-v1"))]
     let _ = s1_excluded_extensions;
     ObservableTlsClient {
-        version: signature.version,
-        sni: signature.sni,
-        alpn: signature.alpn.as_deref().map(tls::readable),
-        cipher_suites: signature.cipher_suites,
-        extensions: signature.extensions,
-        signature_algorithms: signature.signature_algorithms,
-        elliptic_curves: signature.elliptic_curves,
+        client_hello,
         ja4,
         ja4_original,
         #[cfg(feature = "stable-v1")]

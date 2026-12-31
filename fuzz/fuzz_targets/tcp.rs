@@ -3,7 +3,7 @@
 
 use huginn_net_db::{TcpDatabase, TcpSignatureMatcher};
 use huginn_net_tcp::matcher_api::{TcpMatch, TcpMatcher};
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::MatchRank;
 use huginn_net_tcp::shared::link::Frame;
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
@@ -18,7 +18,7 @@ const MAX_HEADERS: usize = 120;
 /// Checks that the printed signature, copied to a database, matches the packet it comes from.
 fn check_signature(
     section: &str,
-    observed: &TcpObservation,
+    observed: &P0fTcp,
     find: impl Fn(&TcpSignatureMatcher<'_>) -> Option<TcpMatch>,
 ) {
     // A guessed initial TTL is only for reading, and p0f does not accept a 0 either.
@@ -74,12 +74,12 @@ fuzz_target!(|data: &[u8]| {
     check_cut(data, &result);
     if let Some(syn) = result.syn {
         let _ = syn.to_string();
-        let observed = &syn.sig.matching;
+        let observed = &syn.sig.p0f;
         check_signature("tcp:request", observed, |db| db.match_tcp_request(observed));
     }
     if let Some(syn_ack) = result.syn_ack {
         let _ = syn_ack.to_string();
-        let observed = &syn_ack.sig.matching;
+        let observed = &syn_ack.sig.p0f;
         check_signature("tcp:response", observed, |db| db.match_tcp_response(observed));
     }
     let _ = result.client_mtu.map(|mtu| mtu.to_string());

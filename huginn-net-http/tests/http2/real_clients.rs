@@ -1,6 +1,7 @@
 //! Requests of real browsers and curl (`pcap/http2-*.pcap`).
 
 use crate::captures::{client_stream, connection_with_headers, request_pseudo_headers};
+use huginn_net_http::Parsed;
 use huginn_net_http::http2_parser::{Http2ParseError, Http2Parser};
 
 struct Client {
@@ -28,11 +29,11 @@ const CLIENTS: &[Client] = &[
 fn p0f_parser_reads_real_browser_requests() {
     for client in CLIENTS {
         let request = match Http2Parser::new().parse_request(&client_stream(client.pcap)) {
-            Ok(Some(request)) => request,
+            Ok(Parsed::Complete(request)) => request,
             other => panic!("{}: {other:?}", client.pcap),
         };
         assert_eq!(request.method, "GET", "{}", client.pcap);
-        assert_eq!(request.path, "/", "{}", client.pcap);
+        assert_eq!(request.path.as_deref(), Some("/"), "{}", client.pcap);
         assert_eq!(request.authority.as_deref(), Some("localhost:8443"), "{}", client.pcap);
         let ua = request
             .headers
@@ -56,7 +57,7 @@ fn p0f_parser_does_not_share_hpack_state_between_connections() {
     block_a.push(0x03);
     block_a.extend_from_slice(b"aaa");
     match parser.parse_request(&connection_with_headers(&block_a)) {
-        Ok(Some(request)) => {
+        Ok(Parsed::Complete(request)) => {
             assert!(request.headers.iter().any(|h| h.name == "x-secret"));
         }
         other => panic!("connection A: {other:?}"),
@@ -116,8 +117,8 @@ fn akamai_golden_snapshots_of_real_clients() {
     assert_eq!(clients.len(), CLIENTS.len(), "one snapshot per capture");
     for AkamaiClient { name, pcap, expected_fingerprint: expected } in clients {
         let actual = match extract_akamai_fingerprint_from_bytes(&client_stream(&pcap)) {
-            Ok(fingerprint) => fingerprint,
-            Err(e) => panic!("{name}: {e}"),
+            Ok(Parsed::Complete(parsed)) => parsed.akamai,
+            other => panic!("{name}: {other:?}"),
         };
         let settings: Vec<String> = actual.settings.iter().map(ToString::to_string).collect();
         let pseudo_headers: Vec<String> = actual
@@ -125,7 +126,7 @@ fn akamai_golden_snapshots_of_real_clients() {
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert_eq!(actual.fingerprint, expected.signature, "{name}: signature");
+        assert_eq!(actual.to_string(), expected.signature, "{name}: signature");
         assert_eq!(settings, expected.settings, "{name}: settings");
         assert_eq!(actual.window_update, expected.window_update, "{name}: window update");
         assert_eq!(
@@ -154,8 +155,10 @@ fn akamai_fingerprint_is_the_same_when_headers_continue() {
         assert!(!splits.is_empty(), "{pcap}");
         for split in splits {
             match extract_akamai_fingerprint_from_bytes(&split) {
-                Ok(fp) => assert_eq!(fp.fingerprint, *expected, "{pcap}"),
-                Err(e) => panic!("{pcap}: {e}"),
+                Ok(Parsed::Complete(parsed)) => {
+                    assert_eq!(parsed.akamai.to_string(), *expected, "{pcap}")
+                }
+                other => panic!("{pcap}: {other:?}"),
             }
         }
     }
@@ -174,23 +177,23 @@ fn frame_ends(bytes: &[u8]) -> Vec<usize> {
     ends
 }
 
-/// Feeds `bytes` to the incremental extractor in pieces that end at `cuts`.
+/// Feeds `bytes` to the reader in pieces that end at `cuts`.
 #[cfg(feature = "akamai")]
 fn incremental(bytes: &[u8], cuts: &[usize]) -> Option<String> {
-    use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
+    use huginn_net_http::akamai_reader::AkamaiReader;
 
-    let mut extractor = Http2FingerprintExtractor::new();
+    let mut reader = AkamaiReader::new();
     let mut start = 0usize;
     for &end in cuts.iter().chain(std::iter::once(&bytes.len())) {
         if end <= start {
             continue;
         }
-        if let Err(e) = extractor.add_bytes(&bytes[start..end]) {
+        if let Err(e) = reader.add_bytes(&bytes[start..end]) {
             panic!("add_bytes failed after {end} bytes: {e}");
         }
         start = end;
     }
-    extractor.get_fingerprint().map(|fp| fp.fingerprint.clone())
+    reader.parsed().map(|parsed| parsed.akamai.to_string())
 }
 
 #[cfg(feature = "akamai")]

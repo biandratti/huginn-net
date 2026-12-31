@@ -1,4 +1,4 @@
-//! [`StreamHead`]: in-order bytes from the start, plus the segments held past a gap.
+//! [`StreamHead`]: in-order bytes from where the reading is, plus the segments held past a gap.
 
 /// Result of reading the reassembled head.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,11 +24,16 @@ impl Pending {
     }
 }
 
-/// The first bytes of one TCP direction, buffered until a reader parses or rejects them or a
-/// byte limit is exceeded. The reader runs only when the head grows.
+/// The next bytes to read of one TCP direction.
+///
+/// [`Self::feed`] reads only its first bytes. To read more, [`Self::push`] each segment, and
+/// [`Self::consume`] what was read of [`Self::head`].
 pub struct StreamHead {
-    /// Sequence number of the first byte: SYN + 1, or the first segment fed if no SYN was seen.
+    /// Sequence number of the first byte: SYN + 1, or the first segment fed if no SYN was seen. Moves
+    /// with what is consumed.
     start: Option<u32>,
+    /// Consumed bytes still to come. Nothing is held meanwhile.
+    skip: usize,
     /// Contiguous bytes from the start.
     head: Vec<u8>,
     /// Bytes past a gap, ordered by offset. Never overlapping or touching.
@@ -45,6 +50,7 @@ impl StreamHead {
     pub const fn new() -> Self {
         Self {
             start: None,
+            skip: 0,
             head: Vec::new(),
             pending: Vec::new(),
             pending_bytes: 0,
@@ -55,8 +61,14 @@ impl StreamHead {
     /// Creates an empty head for the direction whose SYN carried `syn_sequence`.
     #[must_use]
     pub const fn from_syn(syn_sequence: u32) -> Self {
+        Self::starting_at(syn_sequence.wrapping_add(1))
+    }
+
+    /// Creates an empty head whose first byte is at `sequence`.
+    #[must_use]
+    pub const fn starting_at(sequence: u32) -> Self {
         let mut head = Self::new();
-        head.start = Some(syn_sequence.wrapping_add(1));
+        head.start = Some(sequence);
         head
     }
 
@@ -86,27 +98,53 @@ impl StreamHead {
         limit: usize,
         read: impl FnOnce(&[u8]) -> Head<T>,
     ) -> Option<T> {
+        let grew = self.push(sequence, payload, limit);
+        match grew.then(|| read(&self.head)) {
+            Some(Head::Parsed(value)) => {
+                self.close();
+                return Some(value);
+            }
+            Some(Head::Rejected) => self.close(),
+            Some(Head::Incomplete) | None if self.held() > limit => self.close(),
+            Some(Head::Incomplete) | None => {}
+        }
+        None
+    }
+
+    /// Adds the segment at `sequence`. Returns whether the head grew.
+    ///
+    /// What comes before the start is ignored, and so is a segment more than `limit` bytes past it.
+    /// Without a SYN, the first segment sets the start.
+    pub fn push(&mut self, sequence: u32, payload: &[u8], limit: usize) -> bool {
         if self.done || payload.is_empty() {
-            return None;
+            return false;
         }
         let start = *self.start.get_or_insert(sequence);
-        let position = sequence.wrapping_sub(start);
-        let Ok(offset) = usize::try_from(position) else {
-            return None;
+        let ahead = sequence.wrapping_sub(start);
+        // Sequence numbers wrap: past half of them, it is behind (RFC 9293, 3.4).
+        let (offset, repeated) = if ahead <= u32::MAX / 2 {
+            (ahead, 0)
+        } else {
+            (0, start.wrapping_sub(sequence))
         };
+        let (Ok(offset), Ok(repeated)) = (usize::try_from(offset), usize::try_from(repeated))
+        else {
+            return false;
+        };
+        let Some(payload) = payload.get(repeated..) else {
+            return false;
+        };
+        let (offset, payload) = self.skip_consumed(offset, payload);
         if offset > limit {
-            return None;
+            return false;
         }
 
         if offset > self.head.len() {
             self.hold(offset, payload);
-            if self.head.len().saturating_add(self.pending_bytes) > limit {
-                self.close();
-            }
-            return None;
+            return false;
         }
         if !self.append(offset, payload) {
-            return None;
+            return false;
         }
         while self
             .pending
@@ -117,23 +155,76 @@ impl StreamHead {
             self.pending_bytes = self.pending_bytes.saturating_sub(next.data.len());
             self.append(next.offset, &next.data);
         }
+        true
+    }
 
-        match read(&self.head) {
-            Head::Parsed(value) => {
-                self.close();
-                Some(value)
-            }
-            Head::Rejected => {
-                self.close();
-                None
-            }
-            Head::Incomplete => {
-                if self.head.len().saturating_add(self.pending_bytes) > limit {
-                    self.close();
-                }
-                None
-            }
+    /// Whether [`Self::push`] ignores a segment because it is more than `limit` bytes past the start.
+    #[must_use]
+    pub fn is_too_far(&self, sequence: u32, limit: usize) -> bool {
+        self.start.is_some_and(|start| {
+            let ahead = sequence.wrapping_sub(start);
+            ahead <= u32::MAX / 2 && ahead as usize > self.skip.saturating_add(limit)
+        })
+    }
+
+    /// Moves the start over the consumed bytes that this segment has, or that were sent before it.
+    /// Returns the rest of the segment.
+    fn skip_consumed<'d>(&mut self, offset: usize, payload: &'d [u8]) -> (usize, &'d [u8]) {
+        let skipped = self.skip.min(offset.saturating_add(payload.len()));
+        self.skip = self.skip.saturating_sub(skipped);
+        self.advance(skipped);
+        // `skipped` never goes past the end of the segment.
+        let (_, rest) = payload.split_at(skipped.saturating_sub(offset));
+        (offset.saturating_sub(skipped), rest)
+    }
+
+    /// Moves the start. Sequence numbers wrap, so the upper bits of `count` do not matter.
+    fn advance(&mut self, count: usize) {
+        self.start = self.start.map(|start| start.wrapping_add(count as u32));
+    }
+
+    /// Contiguous bytes from the start.
+    #[must_use]
+    pub fn head(&self) -> &[u8] {
+        &self.head
+    }
+
+    /// Bytes held, also the ones past a gap.
+    #[must_use]
+    pub fn held(&self) -> usize {
+        self.head.len().saturating_add(self.pending_bytes)
+    }
+
+    /// Drops the next `count` bytes, also the ones that have not arrived.
+    pub fn consume(&mut self, count: usize) {
+        let read = count.min(self.head.len());
+        self.head.drain(..read);
+        self.advance(read);
+        self.skip = count.saturating_sub(read);
+
+        self.pending_bytes = 0;
+        // The offsets are from here, and a segment with consumed bytes moves the start.
+        let Some(start) = self.start else {
+            return;
+        };
+        for held in std::mem::take(&mut self.pending) {
+            // Pushed again: it may have consumed bytes, or follow the head now.
+            let offset = held.offset.saturating_sub(read);
+            self.push(start.wrapping_add(offset as u32), &held.data, usize::MAX);
         }
+    }
+
+    /// Reads again from `sequence`, after [`Self::close`]. Returns whether it does: not if that comes
+    /// before what was read.
+    pub fn restart(&mut self, sequence: u32) -> bool {
+        let is_ahead = self
+            .start
+            .is_none_or(|start| sequence.wrapping_sub(start) <= u32::MAX / 2);
+        let restarts = self.done && is_ahead;
+        if restarts {
+            *self = Self::starting_at(sequence);
+        }
+        restarts
     }
 
     /// Appends the part of `data` (at `offset`, within the head) past the head's end. Returns
@@ -183,6 +274,7 @@ impl StreamHead {
     /// Marks the direction done and frees its buffers.
     pub fn close(&mut self) {
         self.done = true;
+        self.skip = 0;
         self.head = Vec::new();
         self.pending = Vec::new();
         self.pending_bytes = 0;

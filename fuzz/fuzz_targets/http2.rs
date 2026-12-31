@@ -7,8 +7,7 @@ mod http;
 use http::check_http;
 use huginn_net_http::akamai_extractor::extract_akamai_fingerprint;
 use huginn_net_http::{
-    HTTP2_CONNECTION_PREFACE, Http2FingerprintExtractor, Http2Frame, Http2FrameType, Http2Parser,
-    Http2Processor,
+    AkamaiReader, Http2Frame, Http2FrameType, Http2Parser, Http2Processor, Parsed, ParsedAkamai,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -19,18 +18,23 @@ const END_HEADERS: u8 = 0x04;
 const PADDED: u8 = 0x08;
 const PRIORITY: u8 = 0x20;
 
-/// The Akamai fingerprint of `data`, received in pieces of `size` bytes.
-fn received(data: &[u8], size: usize) -> Option<String> {
-    let mut extractor = Http2FingerprintExtractor::new();
-    data.chunks(size)
-        .find_map(|piece| extractor.add_bytes(piece).transpose())?
-        .ok()
-        .map(|akamai| akamai.fingerprint)
+/// What the reader gives for `data`, received in pieces of `size` bytes.
+fn received(data: &[u8], size: usize) -> Option<ParsedAkamai> {
+    let mut reader = AkamaiReader::new();
+    let mut found = None;
+    for piece in data.chunks(size) {
+        if let Parsed::Complete(parsed) = reader.add_bytes(piece).ok()? {
+            found = Some(parsed);
+        }
+    }
+    found
 }
 
-fn fingerprint(frames: &[Http2Frame]) -> Option<String> {
-    let akamai = extract_akamai_fingerprint(frames).ok()?;
-    Some(akamai.fingerprint)
+fn fingerprint(frames: &[Http2Frame]) -> Option<ParsedAkamai> {
+    match extract_akamai_fingerprint(frames) {
+        Ok(Parsed::Complete(parsed)) => Some(parsed),
+        Ok(Parsed::Incomplete) | Err(_) => None,
+    }
 }
 
 /// The same frames, with half of each HEADERS in a CONTINUATION.
@@ -54,25 +58,19 @@ fn with_continuations(frames: &[Http2Frame]) -> Vec<Http2Frame> {
 fuzz_target!(|data: &[u8]| {
     // Also what an analyzer does not send to this parser.
     let http2 = Http2Processor::new();
-    let _ = http2.process_request(data);
+    let request = http2.process_request(data);
     let _ = http2.process_response(data);
 
     let (frames, _) = Http2Parser::new().parse_frames(data);
-    let akamai = fingerprint(&frames);
-    assert_eq!(received(data, data.len().max(1)), akamai);
-    assert_eq!(fingerprint(&with_continuations(&frames)), akamai);
-    // Known error: a second preface is skipped if it arrives in another read.
-    let preface = HTTP2_CONNECTION_PREFACE;
-    let prefaces = data
-        .windows(preface.len())
-        .filter(|bytes| bytes == &preface);
-    if prefaces.count() <= usize::from(data.starts_with(preface)) {
-        assert_eq!(received(data, 7), akamai);
+    let parsed = fingerprint(&frames);
+    assert_eq!(received(data, data.len().max(1)), parsed);
+    if let Ok(Parsed::Complete(request)) = request {
+        assert_eq!(request.akamai.as_ref(), parsed.as_ref().map(|parsed| &parsed.akamai));
+        if let Some(parsed) = &parsed {
+            assert_eq!(request.malformed, parsed.malformed);
+        }
     }
-
-    // Known error: a second header block, such as trailers, counts if it is in the same segment.
-    let is_headers = |frame: &&Http2Frame| frame.frame_type == Http2FrameType::Headers;
-    if frames.iter().filter(is_headers).count() <= 1 {
-        check_http(data);
-    }
+    assert_eq!(fingerprint(&with_continuations(&frames)), parsed);
+    assert_eq!(received(data, 7), parsed);
+    check_http(data);
 });

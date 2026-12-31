@@ -1,6 +1,6 @@
 use huginn_net_tls::tls::TlsVersion;
 use huginn_net_tls::tls_process::{
-    determine_tls_version, extract_tls_signature_from_client_hello, is_tls_traffic,
+    determine_tls_version, is_tls_traffic, parse_tls_client_hello_contents,
 };
 use huginn_net_tls::*;
 
@@ -120,14 +120,15 @@ fn test_parse_client_hello_success() {
     record.extend_from_slice(&handshake);
 
     let result = parse_tls_client_hello(&record);
-    let sig =
-        result.unwrap_or_else(|e| panic!("Expected Ok(sig) for valid ClientHello, got: {e:?}"));
+    let Ok(Parsed::Complete(parsed)) = result else {
+        panic!("Expected a complete ClientHello, got: {result:?}");
+    };
+    let sig = parsed.client_hello;
     assert_eq!(sig.cipher_suites, cipher_suites);
     assert!(sig.sni.is_none());
     assert!(sig.alpn.is_none());
     assert!(sig.extensions.is_empty());
-    let ja4 = sig.generate_ja4();
-    assert!(ja4.ja4_a.starts_with("t12i")); // TLS 1.2, no SNI
+    assert!(parsed.ja4.ja4_a.starts_with("t12i")); // TLS 1.2, no SNI
 }
 
 #[test]
@@ -185,8 +186,8 @@ fn test_elliptic_curve_point_formats_parsing() {
     // This test verifies that elliptic_curve_point_formats are parsed correctly
     // even though they're not used in JA4 generation
 
-    // Verify that the field exists in the Signature struct
-    let sig = Signature {
+    // Verify that the field exists in the ClientHello struct
+    let sig = ClientHello {
         version: TlsVersion::V1_2,
         cipher_suites: vec![0x1301],
         extensions: vec![0x000b], // ec_point_formats extension
@@ -194,6 +195,7 @@ fn test_elliptic_curve_point_formats_parsing() {
         elliptic_curve_point_formats: vec![0x00], // uncompressed point format
         signature_algorithms: vec![0x0403],
         sni: None,
+        malformed: vec![],
         alpn: None,
     };
 
@@ -208,10 +210,10 @@ fn test_elliptic_curve_point_formats_parsing() {
 #[test]
 fn test_signature_parsing_functional_approach() {
     // This test verifies that the functional parsing approach works correctly
-    // without using mut and creates a complete Signature in one pass
+    // without using mut and creates a complete ClientHello in one pass
 
     // Create a test signature to verify all fields are accessible
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![0x1301, 0x1302],
         extensions: vec![0x0000, 0x0010, 0x000d],
@@ -219,6 +221,7 @@ fn test_signature_parsing_functional_approach() {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804],
         sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -226,7 +229,7 @@ fn test_signature_parsing_functional_approach() {
     assert_eq!(sig.version, TlsVersion::V1_3);
     assert_eq!(sig.cipher_suites.len(), 2);
     assert_eq!(sig.extensions.len(), 3);
-    assert_eq!(sig.elliptic_curves.len(), 2);
+    assert_eq!(sig.elliptic_curves, vec![0x001d, 0x0017]);
     assert_eq!(sig.elliptic_curve_point_formats, vec![0x00]);
     assert_eq!(sig.signature_algorithms.len(), 2);
     assert!(sig.sni.is_some());
@@ -264,7 +267,7 @@ fn test_extract_signature_with_mock_client_hello() {
     };
 
     // Should succeed and generate JA4 with empty extension fields (matching JA4 spec)
-    let result = extract_tls_signature_from_client_hello(&client_hello);
+    let result = parse_tls_client_hello_contents(&client_hello);
     assert!(result.is_ok(), "Failed to extract TLS signature from ClientHello");
 
     let signature = match result {
@@ -309,7 +312,7 @@ fn test_extract_signature_grease_filtering() {
     };
 
     // Mock the extension parsing by providing minimal valid extension data
-    let result = extract_tls_signature_from_client_hello(&client_hello);
+    let result = parse_tls_client_hello_contents(&client_hello);
     assert!(result.is_ok(), "Failed to extract TLS signature for GREASE test");
     let signature = match result {
         Ok(sig) => sig,
@@ -326,7 +329,7 @@ fn test_extract_signature_grease_filtering() {
 
 #[test]
 fn test_signature_struct_completeness() {
-    let signature = Signature {
+    let signature = ClientHello {
         version: TlsVersion::V1_2,
         cipher_suites: vec![0x1301, 0x1302],
         extensions: vec![0x0000, 0x0010, 0x000d],
@@ -334,6 +337,7 @@ fn test_signature_struct_completeness() {
         elliptic_curve_point_formats: vec![0x00], // uncompressed
         signature_algorithms: vec![0x0403, 0x0804],
         sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -344,7 +348,7 @@ fn test_signature_struct_completeness() {
     assert_eq!(signature.elliptic_curves, vec![0x001d, 0x0017]);
     assert_eq!(signature.elliptic_curve_point_formats, vec![0x00]);
     assert_eq!(signature.signature_algorithms, vec![0x0403, 0x0804]);
-    assert_eq!(signature.sni, Some("example.com".to_string()));
+    assert_eq!(signature.sni.as_deref(), Some("example.com"));
     assert_eq!(signature.alpn, Some(b"h2".to_vec()));
 
     // Verify JA4 generation works with complete signature

@@ -7,8 +7,8 @@
   [![crates.io](https://img.shields.io/crates/v/huginn-net.svg)](https://crates.io/crates/huginn-net)
   [![Downloads](https://img.shields.io/crates/d/huginn-net.svg)](https://crates.io/crates/huginn-net)
   [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/biandratti/huginn-net#license)
-  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](#ci)
-  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](#security)
+  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml)
+  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml)
   [![Pure Rust](https://img.shields.io/badge/pure-Rust-brightgreen.svg)](https://deps.rs/repo/github/biandratti/huginn-net)
   [![MSRV](https://img.shields.io/crates/msrv/huginn-net.svg)](https://crates.io/crates/huginn-net)
 
@@ -24,8 +24,8 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
-- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](../huginn-net-tcp/README.md#differences-from-p0f))
+- **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
 - **Typed observable data access** - Access to typed TCP signatures, HTTP headers, TLS extensions, and other observable signals for custom fingerprinting and analysis
@@ -65,8 +65,9 @@ consume, or use `full` to opt into everything this version offers:
 | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
 | `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU of both client and server (`FingerprintResult::tcp_client_mtu` / `tcp_server_mtu`). |
 | `tcp-uptime` | No | Pass-through for `huginn-net-tcp/uptime`: uptime estimation for both client and server (`FingerprintResult::tcp_client_uptime` / `tcp_server_uptime`). |
-| `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_request`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
+| `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
 | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, `HttpResponseOutput`, `WebServer`, `WebServerQualityMatched`). |
+| `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. It is in `ObservableHttpRequest::akamai`, in `FingerprintResult::http_requests`. Works without `http-p0f-request`. |
 | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1`: official JA4 minus the session / resumption extension types. |
 | `json` | No | Derives `serde::Serialize` on all output types (`FingerprintResult` and its fields). Enables JSON serialization via `serde_json`. Independent of `full` — opt in explicitly: `features = ["full", "json"]`. |
 
@@ -123,11 +124,11 @@ When `tls-stable-v1` is enabled (included by the `full` alias), `TlsClient` outp
 
 `JA4_s1` drops the extension types in `S1_SESSION_EXTENSIONS`, so resumption does
 not change the key. See
-[`huginn-net-tls/JA4S1.md`](../huginn-net-tls/JA4S1.md).
+[`huginn-net-tls/JA4S1.md`](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/JA4S1.md).
 
 ### Examples & Tutorials
 
-**[Complete Usage Guide](../examples/README.md)** - Detailed examples with:
+**[Complete Usage Guide](https://github.com/biandratti/huginn-net/blob/master/examples/README.md)** - Detailed examples with:
 - **Three sources**, analyzed in the same way:
   - **Live**: a network interface, through [`pnet`](https://crates.io/crates/pnet)
   - **pcap** files, through [`pcap-file`](https://crates.io/crates/pcap-file)
@@ -136,9 +137,7 @@ not change the key. See
 
 ### Basic Usage, with database (TCP + HTTP + TLS)
 
-Because `HuginnNet<'a>` borrows from `Database`, the typical pattern is to
-load the database and create the analyzer **inside the capture thread**,
-so the borrow lives for the whole capture loop:
+`HuginnNet<'a>` borrows the `Database`, so the capture runs in a scoped thread, which can use it:
 
 ```rust
 use huginn_net::{Database, FilterConfig, FingerprintResult, HuginnNet, PortFilter, SubnetFilter};
@@ -153,45 +152,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
 
-    std::thread::spawn(move || {
-        // Load p0f database inside the thread; the analyzer borrows from it
-        let db = match Database::load_default() {
-            Ok(db) => db,
-            Err(e) => {
-                eprintln!("Failed to load database: {e}");
-                return;
-            }
-        };
+    // The analyzer borrows the database
+    let db = Database::load_default()?;
+    let mut analyzer = HuginnNet::new(Some(&db), 1000, None)?.with_filter(filter);
 
-        let mut analyzer = match HuginnNet::new(Some(&db), 1000, None) {
-            Ok(a) => a.with_filter(filter),
-            Err(e) => {
-                eprintln!("Failed to create analyzer: {e}");
-                return;
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // Or a pcap or pcapng file: analyzer.analyze_file("traffic.pcap", sender, None)
+            if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
+                eprintln!("Analysis error: {e}");
             }
-        };
+        });
 
-        if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
-            eprintln!("Analysis error: {e}");
+        for result in receiver {
+            if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
+            if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
+            if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
+            if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
+            if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
+            if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
+            for http_request in result.http_requests           { println!("{http_request}"); }
+            if let Some(http_response)      = result.http_response      { println!("{http_response}"); }
+            if let Some(tls_client)         = result.tls_client         { println!("{tls_client}"); }
         }
-
-        // Or a pcap or pcapng file:
-        // if let Err(e) = analyzer.analyze_file("traffic.pcap", sender, None) {
-        //     eprintln!("Analysis error: {e}");
-        // }
     });
-
-    for result in receiver {
-        if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
-        if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
-        if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
-        if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
-        if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
-        if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
-        if let Some(http_request)       = result.http_request       { println!("{http_request}"); }
-        if let Some(http_response)      = result.http_response      { println!("{http_response}"); }
-        if let Some(tls_client)         = result.tls_client         { println!("{tls_client}"); }
-    }
 
     Ok(())
 }
@@ -211,17 +195,11 @@ use huginn_net::{FingerprintResult, HuginnNet};
 use std::sync::mpsc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut analyzer = HuginnNet::new_observable(1000, None)?;
+
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
 
     std::thread::spawn(move || {
-        let mut analyzer = match HuginnNet::new_observable(1000, None) {
-            Ok(a) => a,
-            Err(e) => {
-                eprintln!("Failed to create analyzer: {e}");
-                return;
-            }
-        };
-
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
         }
@@ -235,7 +213,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](../examples/cli.rs).
+For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](https://github.com/biandratti/huginn-net/blob/master/examples/cli.rs).
+
+### Errors
+
+A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
+[metrics](#metrics), and the next one is read. `analyze_network` and `analyze_file` return an
+error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
+[TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md).
 
 ### Capture formats
 
@@ -252,7 +237,7 @@ The library supports packet filtering to reduce processing overhead and focus on
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net/latest/huginn_net/filter/index.html) for complete details.
 
-### Statistics
+### Metrics
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
@@ -336,9 +321,9 @@ For production deployments or high-throughput scenarios, use the protocol-specif
 
 | Crate | Purpose | Parallel Support | Best For |
 |-------|---------|------------------|----------|
-| **[huginn-net-tcp](../huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Flow-based hash routing | Live capture, connection tracking |
-| **[huginn-net-http](../huginn-net-http/README.md)** | HTTP browser/server detection | Flow-based hash routing | Live capture, request/response matching |
-| **[huginn-net-tls](../huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
+| **[huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Flow-based hash routing | Live capture, connection tracking |
+| **[huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md)** | HTTP browser/server detection | Flow-based hash routing | Live capture, request/response matching |
+| **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
 
 **Performance Notes:**
 > **When to use `huginn-net`:** Quick prototyping, general analysis, capture file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode.

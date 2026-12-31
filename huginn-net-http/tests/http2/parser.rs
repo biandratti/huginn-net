@@ -2,9 +2,10 @@ use huginn_net_http::http2_parser::{
     HTTP2_CONNECTION_PREFACE, Http2Config, Http2FrameType, Http2ParseError, Http2Parser,
     is_http2_traffic,
 };
+use huginn_net_http::{Malformed, Parsed};
 
 fn assert_parser_error<T>(
-    result: Result<Option<T>, Http2ParseError>,
+    result: Result<Parsed<T>, Http2ParseError>,
     expected_discriminant: Http2ParseError,
 ) {
     match result {
@@ -66,7 +67,7 @@ fn request_with_fields(fields: &[(&str, &str)]) -> Vec<u8> {
 
 fn request_cookies(fields: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
     match Http2Parser::new().parse_request(&request_with_fields(fields)) {
-        Ok(Some(request)) => request
+        Ok(Parsed::Complete(request)) => request
             .cookies
             .into_iter()
             .map(|c| (c.name, c.value))
@@ -134,8 +135,8 @@ fn test_empty_data() {
     // Only preface, no frames
     let result = parser.parse_request(HTTP2_CONNECTION_PREFACE);
     match result {
-        Ok(None) => {} // Expected: no request without frames
-        Ok(Some(_)) => panic!("Should not return a request without frames"),
+        Ok(Parsed::Incomplete) => {} // Expected: no request without frames
+        Ok(Parsed::Complete(_)) => panic!("Should not return a request without frames"),
         Err(e) => panic!("Should not error: {e:?}"),
     }
 }
@@ -150,8 +151,8 @@ fn test_incomplete_frame_header() {
 
     let result = parser.parse_request(&data);
     match result {
-        Ok(None) => {} // Expected: incomplete data
-        Ok(Some(_)) => panic!("Should not return a request with incomplete data"),
+        Ok(Parsed::Incomplete) => {} // Expected: incomplete data
+        Ok(Parsed::Complete(_)) => panic!("Should not return a request with incomplete data"),
         Err(e) => panic!("Should not error: {e:?}"),
     }
 }
@@ -173,12 +174,7 @@ fn test_frame_too_large() {
     frame.extend_from_slice(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x01]); // Headers frame, stream 1
 
     let data = create_http2_request_with_preface(&[frame]);
-    let result = parser.parse_request(&data);
-    match result {
-        Ok(None) => {} // Expected: frame too large
-        Ok(Some(_)) => panic!("Should not return a request with frame too large"),
-        Err(e) => panic!("Should not error: {e:?}"),
-    }
+    assert_parser_error(parser.parse_request(&data), Http2ParseError::FrameTooLarge(20000));
 }
 
 #[test]
@@ -194,8 +190,8 @@ fn test_incomplete_frame_payload() {
     let data = create_http2_request_with_preface(&[frame]);
     let result = parser.parse_request(&data);
     match result {
-        Ok(None) => {} // Expected: incomplete payload
-        Ok(Some(_)) => panic!("Should not return a request with incomplete payload"),
+        Ok(Parsed::Incomplete) => {} // Expected: incomplete payload
+        Ok(Parsed::Complete(_)) => panic!("Should not return a request with incomplete payload"),
         Err(e) => panic!("Should not error: {e:?}"),
     }
 }
@@ -210,8 +206,8 @@ fn test_zero_length_frame() {
 
     let result = parser.parse_request(&data);
     match result {
-        Ok(None) => {} // Expected: no headers frame
-        Ok(Some(_)) => panic!("Should not return a request without headers frame"),
+        Ok(Parsed::Incomplete) => {} // Expected: no headers frame
+        Ok(Parsed::Complete(_)) => panic!("Should not return a request without headers frame"),
         Err(e) => panic!("Should not error: {e:?}"),
     }
 }
@@ -227,8 +223,8 @@ fn test_maximum_valid_frame_size() {
 
     let result = parser.parse_request(&data);
     match result {
-        Ok(None) => {} // Expected: no headers frame, only data frame
-        Ok(Some(_)) => panic!("Should not return a request without headers frame"),
+        Ok(Parsed::Incomplete) => {} // Expected: no headers frame, only data frame
+        Ok(Parsed::Complete(_)) => panic!("Should not return a request without headers frame"),
         Err(e) => panic!("Should not error: {e:?}"),
     }
 }
@@ -243,8 +239,8 @@ fn test_invalid_stream_id_zero_for_headers() {
 
     let result = parser.parse_request(&data);
     match result {
-        Ok(None) => {} // Expected: invalid stream ID 0
-        Ok(Some(_)) => panic!("Should not return a request with invalid stream ID"),
+        Ok(Parsed::Incomplete) => {} // Expected: invalid stream ID 0
+        Ok(Parsed::Complete(_)) => panic!("Should not return a request with invalid stream ID"),
         Err(e) => panic!("Should not error: {e:?}"),
     }
 }
@@ -260,9 +256,9 @@ fn test_multiple_frames_parsing() {
     let data = create_http2_request_with_preface(&[settings_frame, headers_frame]);
     let result = parser.parse_request(&data);
 
-    // Should handle gracefully - either Ok(None) or Err due to invalid HPACK
+    // Should handle gracefully - either Ok(Parsed::Incomplete) or Err due to invalid HPACK
     match result {
-        Ok(None) => {
+        Ok(Parsed::Incomplete) => {
             // Expected: no valid request parsed due to invalid HPACK
         }
         Err(Http2ParseError::HpackDecodingFailed) => {
@@ -287,7 +283,7 @@ fn test_arithmetic_overflow_protection() {
     let result = parser.parse_request(&data);
 
     // Should handle overflow gracefully without panicking
-    assert!(result.is_ok());
+    assert_parser_error(result, Http2ParseError::FrameTooLarge(0xFF_FFFF));
 }
 
 #[test]
@@ -302,8 +298,10 @@ fn test_hpack_decoding_failure() {
     let result = parser.parse_request(&data);
     // Should handle HPACK decoding failure gracefully
     match result {
-        Ok(None) => {} // Expected: HPACK decoding failed or no valid request
-        Ok(Some(_)) => panic!("Should not return a request with HPACK decoding failure"),
+        Ok(Parsed::Incomplete) => {} // Expected: HPACK decoding failed or no valid request
+        Ok(Parsed::Complete(_)) => {
+            panic!("Should not return a request with HPACK decoding failure")
+        }
         Err(_) => {} // Also expected: HPACK decoding error
     }
 }
@@ -320,8 +318,10 @@ fn test_missing_required_headers() {
     let result = parser.parse_request(&data);
     // Should either fail HPACK decoding or missing headers check
     match result {
-        Ok(None) => {} // Expected: missing required headers or HPACK failure
-        Ok(Some(_)) => panic!("Should not return a request with missing required headers"),
+        Ok(Parsed::Incomplete) => {} // Expected: missing required headers or HPACK failure
+        Ok(Parsed::Complete(_)) => {
+            panic!("Should not return a request with missing required headers")
+        }
         Err(_) => {} // Also expected: HPACK decoding error
     }
 }
@@ -336,8 +336,8 @@ fn test_response_parsing_without_preface() {
     let result = parser.parse_response(&frame);
     // Should handle gracefully (likely HPACK failure)
     match result {
-        Ok(None) => {} // Expected: HPACK failure or no valid response
-        Ok(Some(_)) => panic!("Should not return a response with HPACK failure"),
+        Ok(Parsed::Incomplete) => {} // Expected: HPACK failure or no valid response
+        Ok(Parsed::Complete(_)) => panic!("Should not return a response with HPACK failure"),
         Err(_) => {} // Also expected: HPACK decoding error
     }
 }
@@ -506,15 +506,17 @@ fn test_stream_id_edge_cases() {
         if should_find_stream {
             // Should attempt to parse (likely fail on HPACK but find the stream)
             match result {
-                Ok(None) => {} // Expected: HPACK failure but stream found
-                Ok(Some(_)) => panic!("Should not return a request with HPACK failure"),
+                Ok(Parsed::Incomplete) => {} // Expected: HPACK failure but stream found
+                Ok(Parsed::Complete(_)) => panic!("Should not return a request with HPACK failure"),
                 Err(_) => {} // Also expected: HPACK decoding error
             }
         } else {
             // Should return None (no valid stream found)
             match result {
-                Ok(None) => {} // Expected: no valid stream
-                Ok(Some(_)) => panic!("Should not return a request with invalid stream"),
+                Ok(Parsed::Incomplete) => {} // Expected: no valid stream
+                Ok(Parsed::Complete(_)) => {
+                    panic!("Should not return a request with invalid stream")
+                }
                 Err(e) => panic!("Should not error for invalid stream: {e:?}"),
             }
         }
@@ -587,7 +589,8 @@ fn test_error_display_formatting() {
         Http2ParseError::InvalidPreface,
         Http2ParseError::FrameTooLarge(999999),
         Http2ParseError::MissingRequiredHeaders,
-        Http2ParseError::IncompleteFrame,
+        Http2ParseError::InvalidStatusCode("abc".to_string()),
+        Http2ParseError::MalformedHeaderBlock("no end".to_string()),
         Http2ParseError::HpackDecodingFailed,
     ];
 
@@ -611,8 +614,7 @@ fn test_config_edge_cases() {
     let data = create_http2_request_with_preface(&[frame]);
     let result = parser.parse_request(&data);
 
-    // Should handle configuration limits gracefully
-    assert!(result.is_ok());
+    assert_parser_error(result, Http2ParseError::FrameTooLarge(2));
 }
 
 #[test]
@@ -629,10 +631,10 @@ fn test_multiple_streams_handling() {
 
     // Should handle multiple streams and pick the first valid one
     match result {
-        Ok(Some(req)) => {
+        Ok(Parsed::Complete(req)) => {
             assert_eq!(req.stream_id, 1); // Should pick stream 1 (first HEADERS frame)
         }
-        Ok(None) => {}
+        Ok(Parsed::Incomplete) => {}
         Err(_) => {}
     }
 }
@@ -654,20 +656,30 @@ fn test_continuation_frames() {
     }
 }
 
+/// Each parameter has 6 bytes (RFC 9113, 6.5.1). A broken one is not the same as one that was not sent.
 #[test]
 fn test_settings_frame_with_invalid_payload() {
-    let parser = Http2Parser::new();
-
-    // Create SETTINGS frame with invalid payload (not multiple of 6 bytes)
-    let invalid_settings = create_http2_frame(0x04, 0, &[0x00, 0x01, 0x00, 0x00, 0x10]); // 5 bytes instead of 6
-    let headers_frame = create_http2_frame(0x01, 1, &[0x00]);
-
-    let data = create_http2_request_with_preface(&[invalid_settings, headers_frame]);
-    let result = parser.parse_request(&data);
-
-    // Should handle malformed SETTINGS gracefully
-    match result {
-        Ok(_) | Err(_) => {} // Both outcomes acceptable
+    let table_size = [0, 1, 0, 0, 0x10, 0];
+    let with_rest = [&table_size[..], &[0, 4, 0]].concat();
+    for (payload, expected) in [
+        (&[][..], Some(None)),
+        (&table_size, Some(Some(4096))),
+        (&table_size[..5], None),
+        (&with_rest, None),
+    ] {
+        let mut request = request_with_fields(&[]);
+        let settings = create_http2_frame(0x04, 0, payload);
+        request.splice(HTTP2_CONNECTION_PREFACE.len()..HTTP2_CONNECTION_PREFACE.len(), settings);
+        let request = match Http2Parser::new().parse_request(&request) {
+            Ok(Parsed::Complete(request)) => request,
+            other => panic!("no request with {payload:?}: {other:?}"),
+        };
+        let malformed = match expected {
+            Some(_) => vec![],
+            None => vec![Malformed { position: 0, content: payload.to_vec() }],
+        };
+        assert_eq!(request.malformed, malformed);
+        assert_eq!(request.settings.header_table_size, expected.flatten(), "{payload:?}");
     }
 }
 
@@ -717,8 +729,8 @@ fn test_data_frame_without_headers() {
 
     // Should return None (no valid request without HEADERS)
     match result {
-        Ok(None) => {} // Expected
-        Ok(Some(_)) => panic!("Should not return request without HEADERS frame"),
+        Ok(Parsed::Incomplete) => {} // Expected
+        Ok(Parsed::Complete(_)) => panic!("Should not return request without HEADERS frame"),
         Err(_) => {} // Also acceptable
     }
 }
@@ -735,8 +747,8 @@ fn test_stream_id_zero_for_headers() {
 
     // Should return None (no valid stream found)
     match result {
-        Ok(None) => {} // Expected
-        Ok(Some(_)) => panic!("Should not return request with invalid stream ID"),
+        Ok(Parsed::Incomplete) => {} // Expected
+        Ok(Parsed::Complete(_)) => panic!("Should not return request with invalid stream ID"),
         Err(_) => {} // Also acceptable
     }
 }
@@ -761,30 +773,38 @@ fn test_mixed_frame_types_sequence() {
 
     // Should handle mixed frame sequence properly
     match result {
-        Ok(Some(req)) => {
+        Ok(Parsed::Complete(req)) => {
             assert_eq!(req.stream_id, 1);
             assert!(req.frame_sequence.len() >= 2); // Should have at least SETTINGS and HEADERS
         }
-        Ok(None) => {} // Acceptable if HPACK fails
-        Err(_) => {}   // Also acceptable for HPACK errors
+        Ok(Parsed::Incomplete) => {} // Acceptable if HPACK fails
+        Err(_) => {}                 // Also acceptable for HPACK errors
     }
 }
 
+/// A broken status is not a missing one.
 #[test]
 fn test_response_with_invalid_status() {
-    let parser = Http2Parser::new();
+    let parse = |fields: &[(&str, &str)]| {
+        Http2Parser::new().parse_response(&headers(1, &literals(NOT_INDEXED, fields)))
+    };
+    for status in ["", "abc", "20", "2000", "+20", "2 0", "99999"] {
+        match parse(&[(":status", status), ("server", "nginx")]) {
+            Err(Http2ParseError::InvalidStatusCode(sent)) => assert_eq!(sent, status),
+            other => panic!("{status:?}: {other:?}"),
+        }
+    }
+    let missing = parse(&[("server", "nginx")]);
+    assert!(matches!(missing, Err(Http2ParseError::MissingRequiredHeaders)), "{missing:?}");
+}
 
-    // Create response frame that would result in missing :status pseudo-header
-    let headers_frame = create_http2_frame(0x01, 1, &[0x00]); // Headers without proper HPACK encoding
-
-    let result = parser.parse_response(&headers_frame);
-
-    // Should handle missing :status gracefully
-    match result {
-        Ok(None) => {}                                     // Expected when :status is missing
-        Err(Http2ParseError::MissingRequiredHeaders) => {} // Also expected
-        Err(Http2ParseError::HpackDecodingFailed) => {}    // HPACK might fail first
-        other => panic!("Unexpected result: {other:?}"),
+/// A request has no status: one does not change how it is read.
+#[test]
+fn test_status_of_a_request_is_not_read() {
+    for status in ["100", "abc"] {
+        let request =
+            Http2Parser::new().parse_request(&request_with_fields(&[(":status", status)]));
+        assert!(matches!(request, Ok(Parsed::Complete(_))), "{status}: {request:?}");
     }
 }
 
@@ -818,11 +838,11 @@ fn test_large_stream_id() {
 
     // Should handle large stream IDs
     match result {
-        Ok(Some(req)) => {
+        Ok(Parsed::Complete(req)) => {
             assert_eq!(req.stream_id, max_stream_id);
         }
-        Ok(None) => {} // Acceptable if HPACK fails
-        Err(_) => {}   // Also acceptable
+        Ok(Parsed::Incomplete) => {} // Acceptable if HPACK fails
+        Err(_) => {}                 // Also acceptable
     }
 }
 
@@ -852,7 +872,7 @@ fn test_cookie_and_referer_stay_in_headers_at_their_place_http2() {
         ("accept", "text/html"),
     ]);
     let request = match Http2Parser::new().parse_request(&data) {
-        Ok(Some(request)) => request,
+        Ok(Parsed::Complete(request)) => request,
         other => panic!("{other:?}"),
     };
     let cookies: Vec<_> = request
@@ -890,11 +910,11 @@ fn request_header_block() -> Vec<u8> {
 
 fn assert_request_decoded(data: &[u8]) {
     let request = match Http2Parser::new().parse_request(data) {
-        Ok(Some(request)) => request,
+        Ok(Parsed::Complete(request)) => request,
         other => panic!("request must decode, got {other:?}"),
     };
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/");
+    assert_eq!(request.path.as_deref(), Some("/"));
     assert_eq!(request.authority.as_deref(), Some("localhost"));
     let ua = request.headers.iter().find(|h| h.name == "user-agent");
     assert_eq!(ua.and_then(|h| h.value.as_deref()), Some("test"));
@@ -941,6 +961,14 @@ fn test_header_block_split_over_continuation_is_decoded_as_one_block() {
     assert_request_decoded(&create_http2_request_with_preface(&[headers, continuation]));
 }
 
+/// The error says what is broken in the frames, and not that HPACK failed.
+fn assert_broken_block<T: std::fmt::Debug>(result: Result<T, Http2ParseError>, reason: &str) {
+    match result {
+        Err(Http2ParseError::MalformedHeaderBlock(why)) if why.contains(reason) => {}
+        other => panic!("expected a broken block with {reason:?}, got {other:?}"),
+    }
+}
+
 #[test]
 fn test_headers_with_pad_length_beyond_payload_fail() {
     let mut payload = vec![200];
@@ -948,10 +976,7 @@ fn test_headers_with_pad_length_beyond_payload_fail() {
     let headers =
         frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PADDED, 1, &payload);
     let data = create_http2_request_with_preface(&[headers]);
-    assert_parser_error(
-        Http2Parser::new().parse_request(&data),
-        Http2ParseError::HpackDecodingFailed,
-    );
+    assert_broken_block(Http2Parser::new().parse_request(&data), "pad length 200");
 }
 
 #[test]
@@ -959,10 +984,7 @@ fn test_headers_with_priority_flag_and_short_payload_fail() {
     let headers =
         frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PRIORITY, 1, &[0x80, 0]);
     let data = create_http2_request_with_preface(&[headers]);
-    assert_parser_error(
-        Http2Parser::new().parse_request(&data),
-        Http2ParseError::HpackDecodingFailed,
-    );
+    assert_broken_block(Http2Parser::new().parse_request(&data), "PRIORITY flag set");
 }
 
 #[test]
@@ -977,13 +999,13 @@ fn test_open_header_block_cut_on_a_header_boundary_is_incomplete() {
 
     let partial = create_http2_request_with_preface(std::slice::from_ref(&headers));
     match Http2Parser::new().parse_request(&partial) {
-        Ok(None) => {}
+        Ok(Parsed::Incomplete) => {}
         other => panic!("open header block must be incomplete, got {other:?}"),
     }
 
     let complete = create_http2_request_with_preface(&[headers, continuation]);
     let request = match Http2Parser::new().parse_request(&complete) {
-        Ok(Some(request)) => request,
+        Ok(Parsed::Complete(request)) => request,
         other => panic!("request must decode, got {other:?}"),
     };
     let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
@@ -1022,17 +1044,142 @@ fn test_header_list_limit_is_configurable_and_exact() {
     let data = create_http2_request_with_preface(&[headers]);
 
     let request = match Http2Parser::new().parse_request(&data) {
-        Ok(Some(request)) => request,
+        Ok(Parsed::Complete(request)) => request,
         other => panic!("request under the default limit must decode, got {other:?}"),
     };
     assert_eq!(request.headers.len(), 3);
 
     let exact = Http2Config { max_header_list_size: 12_223, ..Http2Config::default() };
-    assert!(matches!(Http2Parser::with_config(exact).parse_request(&data), Ok(Some(_))));
+    assert!(matches!(
+        Http2Parser::with_config(exact).parse_request(&data),
+        Ok(Parsed::Complete(_))
+    ));
 
     let one_short = Http2Config { max_header_list_size: 12_222, ..Http2Config::default() };
     match Http2Parser::with_config(one_short).parse_request(&data) {
         Err(Http2ParseError::HeaderListTooLarge(12_222)) => {}
         other => panic!("expected HeaderListTooLarge(12222), got {other:?}"),
     }
+}
+
+/// HPACK literals: indexed ones enter the table that every stream shares (RFC 7541, 6.2).
+fn literals(first_byte: u8, fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut block = Vec::new();
+    for (name, value) in fields {
+        block.extend([first_byte, name.len() as u8]);
+        block.extend(name.bytes());
+        block.push(value.len() as u8);
+        block.extend(value.bytes());
+    }
+    block
+}
+
+const NOT_INDEXED: u8 = 0;
+const INDEXED: u8 = 0x40;
+/// The last literal that entered the table.
+const LAST_INDEXED: u8 = 0x80 | 62;
+
+fn headers(stream_id: u32, block: &[u8]) -> Vec<u8> {
+    frame_with_flags(0x01, FLAG_END_HEADERS, stream_id, block)
+}
+
+/// Stream, status and headers of the response at the start of `frames`.
+fn response_of(frames: &[Vec<u8>]) -> Option<(u32, u16, Vec<String>)> {
+    let response = match Http2Parser::new().parse_response(&frames.concat()) {
+        Ok(Parsed::Complete(response)) => response,
+        Ok(Parsed::Incomplete) => return None,
+        Err(e) => panic!("not read: {e}"),
+    };
+    let headers = response
+        .headers
+        .iter()
+        .map(|h| format!("{}={}", h.name, h.value.as_deref().unwrap_or("-")));
+    Some((response.stream_id, response.status, headers.collect()))
+}
+
+#[test]
+fn test_trailers_are_not_headers_of_the_response() {
+    let response = headers(1, &literals(NOT_INDEXED, &[(":status", "200"), ("server", "nginx")]));
+    let expected = Some((1, 200, vec!["server=nginx".to_string()]));
+    assert_eq!(response_of(std::slice::from_ref(&response)), expected);
+
+    let trailers = headers(1, &literals(NOT_INDEXED, &[("grpc-status", "0")]));
+    let broken = headers(1, &[0xff]);
+    let open = frame_with_flags(0x01, 0, 1, &[]);
+    for next in [trailers, broken, open] {
+        assert_eq!(response_of(&[response.clone(), next]), expected);
+    }
+}
+
+#[test]
+fn test_trailers_are_not_headers_of_the_request() {
+    let trailers = headers(1, &literals(NOT_INDEXED, &[("x-checksum", "1")]));
+    let data = [request_with_fields(&[("accept", "*/*")]), trailers].concat();
+    let request = Http2Parser::new().parse_request(&data);
+    let Ok(Parsed::Complete(request)) = request else {
+        panic!("not read: {request:?}");
+    };
+    let names: Vec<&str> = request.headers.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["accept"]);
+}
+
+/// RFC 9113, 8.1: any number of interim responses come before the final one.
+#[test]
+fn test_interim_responses_are_skipped() {
+    let interim =
+        |status| headers(1, &literals(NOT_INDEXED, &[(":status", status), ("link", "a")]));
+    let last = headers(1, &literals(NOT_INDEXED, &[(":status", "200"), ("server", "nginx")]));
+    assert_eq!(response_of(&[interim("103")]), None);
+    assert_eq!(
+        response_of(&[interim("100"), interim("103"), last]),
+        Some((1, 200, vec!["server=nginx".to_string()]))
+    );
+}
+
+/// The header blocks before the final response, of any stream, change the HPACK table it uses
+/// (RFC 9113, 4.3).
+#[test]
+fn test_header_blocks_are_decoded_in_the_order_they_were_sent() {
+    let last = headers(1, &[0x88, LAST_INDEXED]); // `:status: 200` and `server: nginx`
+    let expected = Some((1, 200, vec!["server=nginx".to_string()]));
+    let interim = [
+        literals(NOT_INDEXED, &[(":status", "103")]),
+        literals(INDEXED, &[("server", "nginx")]),
+    ];
+    assert_eq!(response_of(&[headers(1, &interim.concat()), last.clone()]), expected);
+
+    // PUSH_PROMISE: padding length, promised stream, header block and padding (RFC 9113, 6.6).
+    let block = literals(INDEXED, &[("server", "nginx")]);
+    let promise = [&[2, 0, 0, 0, 2][..], &block, &[0, 0]].concat();
+    let promise = frame_with_flags(0x05, FLAG_END_HEADERS | FLAG_PADDED, 1, &promise);
+    assert_eq!(response_of(&[promise, last]), expected);
+}
+
+/// No other frame comes inside a header block (RFC 9113, 4.3).
+#[test]
+fn test_frame_inside_a_header_block_is_an_error() {
+    let (first, rest) = (&[0x88][..], &[0x0f, 39, 1, b'a'][..]);
+    let start = frame_with_flags(0x01, 0, 1, first);
+    let end = frame_with_flags(0x09, FLAG_END_HEADERS, 1, rest);
+    assert!(response_of(&[start.clone(), end.clone()]).is_some());
+    for other in [
+        create_http2_frame(0x06, 0, &[0; 8]),
+        frame_with_flags(0x09, FLAG_END_HEADERS, 3, rest),
+        headers(1, first),
+    ] {
+        let data = [start.clone(), other, end.clone()].concat();
+        let response = Http2Parser::new().parse_response(&data);
+        assert_broken_block(response, "frame inside it");
+    }
+}
+
+/// A frame of any size, without its payload: enough to know that it will not be read.
+const FRAME_TOO_LARGE: [u8; 9] = [0x00, 0x40, 0x01, 0x01, 0x04, 0x00, 0x00, 0x00, 0x01];
+
+#[test]
+fn test_a_frame_too_large_is_an_error_at_once() {
+    let parser = Http2Parser::new();
+    let request = [HTTP2_CONNECTION_PREFACE, &FRAME_TOO_LARGE].concat();
+    assert_parser_error(parser.parse_request(&request), Http2ParseError::FrameTooLarge(0));
+    assert_parser_error(parser.parse_response(&FRAME_TOO_LARGE), Http2ParseError::FrameTooLarge(0));
 }

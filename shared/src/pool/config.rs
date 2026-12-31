@@ -42,8 +42,8 @@ impl ParallelConfig {
     }
 }
 
-/// Why an analyzer or its [`ParallelConfig`] could not be built.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why an analyzer, its [`ParallelConfig`] or its filters could not be built.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InvalidConfig {
     /// `max_connections` was zero.
@@ -52,6 +52,10 @@ pub enum InvalidConfig {
     ZeroWorkers,
     /// `queue_size` was zero.
     ZeroQueueSize,
+    /// This text of an IP filter is not an IP address.
+    IpAddress(String),
+    /// This text of a subnet filter is not a subnet in CIDR notation.
+    Subnet(String),
 }
 
 impl fmt::Display for InvalidConfig {
@@ -60,6 +64,8 @@ impl fmt::Display for InvalidConfig {
             Self::ZeroMaxConnections => write!(f, "max_connections must be at least 1"),
             Self::ZeroWorkers => write!(f, "parallel mode needs at least one worker"),
             Self::ZeroQueueSize => write!(f, "the worker queue size must be at least 1"),
+            Self::IpAddress(text) => write!(f, "not an IP address: {text:?}"),
+            Self::Subnet(text) => write!(f, "not a subnet in CIDR notation: {text:?}"),
         }
     }
 }

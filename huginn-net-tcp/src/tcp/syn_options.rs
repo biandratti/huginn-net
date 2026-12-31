@@ -2,17 +2,18 @@
 //!
 //! Provides [`parse_options_raw`] for decoding TCP options from raw bytes (TLV encoding, RFC 9293, 3.2).
 //! Pair it with [`crate::ttl::calculate_ttl`] and [`crate::window_size::detect_win_multi`]
-//! to assemble a complete [`crate::observable::TcpObservation`].
+//! to assemble a complete [`crate::observable::P0fTcp`].
 
+use crate::shared::parse::Malformed;
 use crate::tcp::{Quirk, QuirkSet, TcpOption};
 use pnet::packet::tcp::{
     TcpOptionNumbers::{EOL, MSS, NOP, SACK, SACK_PERMITTED, TIMESTAMPS, WSCALE},
     TcpOptionPacket,
 };
 
-/// Decoded TCP options extracted from a raw SYN packet.
+/// The options of a TCP header, of any packet.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ParsedTcpOptions {
+pub struct TcpOptions {
     /// The options in order. The last one can be cut off, or have a length that makes no sense.
     pub olayout: Vec<TcpOption>,
     /// Maximum Segment Size, if the MSS option was present.
@@ -24,8 +25,9 @@ pub struct ParsedTcpOptions {
     /// The p0f quirks of the options, those of a repeated option added up: `ts1-`, `ts2+`,
     /// `opt+`, `exws` and `bad`. p0f only counts `ts2+` in a SYN.
     pub quirks: QuirkSet,
-    /// Whether an option is cut off or declares a wrong length (p0f quirk `bad`).
-    pub malformed: bool,
+    /// The options that are cut off or declare a wrong length (p0f quirk `bad`), with their
+    /// position in `olayout`. If the end of one is not known, its content is all that follows.
+    pub malformed: Vec<Malformed>,
 }
 
 /// Parses raw TCP options bytes (TLV encoding, RFC 9293, 3.2), as p0f does.
@@ -57,14 +59,14 @@ pub struct ParsedTcpOptions {
 /// assert_eq!(parsed.wscale, Some(6));
 /// assert!(parsed.olayout.contains(&TcpOption::TS));
 /// ```
-pub fn parse_options_raw(buf: &[u8]) -> ParsedTcpOptions {
-    let mut parsed = ParsedTcpOptions {
+pub fn parse_options_raw(buf: &[u8]) -> TcpOptions {
+    let mut parsed = TcpOptions {
         olayout: Vec::with_capacity(8),
         mss: None,
         wscale: None,
         timestamp: None,
         quirks: QuirkSet::EMPTY,
-        malformed: false,
+        malformed: Vec::new(),
     };
     let mut remaining = buf;
 
@@ -72,7 +74,9 @@ pub fn parse_options_raw(buf: &[u8]) -> ParsedTcpOptions {
         let kind = option.get_number();
         let layout = match kind {
             EOL => {
-                let padding = remaining.get(1..).unwrap_or_default();
+                let Some((_, padding)) = remaining.split_first() else {
+                    break;
+                };
                 parsed.olayout.push(TcpOption::Eol(padding.len() as u8));
                 if padding.iter().any(|&byte| byte != 0) {
                     parsed.quirks.insert(Quirk::TrailinigNonZero);
@@ -87,6 +91,7 @@ pub fn parse_options_raw(buf: &[u8]) -> ParsedTcpOptions {
             TIMESTAMPS => TcpOption::TS,
             other => TcpOption::Unknown(other.0),
         };
+        let position = parsed.olayout.len();
         parsed.olayout.push(layout);
 
         let declared = option.get_length_raw().first().copied();
@@ -102,11 +107,15 @@ pub fn parse_options_raw(buf: &[u8]) -> ParsedTcpOptions {
         let Some((bytes, rest)) =
             size.and_then(|size| remaining.split_at_checked(usize::from(size)))
         else {
-            parsed.malformed = true;
+            parsed
+                .malformed
+                .push(Malformed { position, content: remaining.to_vec() });
             break;
         };
         if kind != NOP && declared != size {
-            parsed.malformed = true;
+            parsed
+                .malformed
+                .push(Malformed { position, content: bytes.to_vec() });
         }
         match (kind, bytes) {
             (MSS, &[_, _, high, low]) => parsed.mss = Some(u16::from_be_bytes([high, low])),
@@ -131,7 +140,7 @@ pub fn parse_options_raw(buf: &[u8]) -> ParsedTcpOptions {
         remaining = rest;
     }
 
-    if parsed.malformed {
+    if !parsed.malformed.is_empty() {
         parsed.quirks.insert(Quirk::OptBad);
     }
     parsed

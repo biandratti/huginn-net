@@ -6,10 +6,10 @@
 use crate::database::{FingerprintCollection, TcpIndexKey};
 use crate::db_matching_trait::DatabaseSignature;
 use crate::tcp::{IpVersion, PayloadSize, Quirk, Signature, TcpOption, Ttl, WindowSize};
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use tracing::{debug, info};
 
-type TcpCollection = FingerprintCollection<TcpObservation, Signature, TcpIndexKey>;
+type TcpCollection = FingerprintCollection<P0fTcp, Signature, TcpIndexKey>;
 
 /// A pair of signatures in the same bucket that both fit the same observation
 /// exactly at the same tier. The first name is the one that would win under
@@ -23,7 +23,7 @@ pub struct AmbiguousExactPair {
 
 /// Build a packet that the signature itself would match exactly, when the
 /// signature is concrete enough to pin one down.
-fn synthetic_observation(sig: &Signature) -> Option<TcpObservation> {
+fn synthetic_observation(sig: &Signature) -> Option<P0fTcp> {
     let version = match sig.version {
         IpVersion::Any => IpVersion::V4,
         v => v,
@@ -63,7 +63,7 @@ fn synthetic_observation(sig: &Signature) -> Option<TcpObservation> {
         p => p,
     };
 
-    Some(TcpObservation {
+    Some(P0fTcp {
         version,
         ittl,
         olen: sig.olen,

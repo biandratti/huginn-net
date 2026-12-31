@@ -50,6 +50,7 @@ fn test_only_requests_and_responses_are_results() {
             Ok(Outcome::Result(result)) => found.extend(kinds(&result)),
             Ok(Outcome::Nothing) => {}
             Ok(Outcome::Filtered) => panic!("filtered without a filter"),
+            Ok(Outcome::ResultAndError(_, e)) => panic!("packet failed: {e}"),
             Err(e) => panic!("packet failed: {e}"),
         }
     }

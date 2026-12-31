@@ -1,19 +1,33 @@
+/// From the frames or bytes of a connection to the fingerprint.
 pub mod extractor;
 pub use extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
+/// The fingerprint, as the bytes of a client arrive.
+pub mod reader;
+pub use reader::AkamaiReader;
 
+use crate::http::names::pseudo;
+use crate::shared::parse::Malformed;
 use std::fmt;
 
 /// HTTP/2 SETTINGS parameter id: ids 1-6 from RFC 9113 section 6.5.2, 9 from RFC 9218 (its
 /// registered name is `SETTINGS_NO_RFC7540_PRIORITIES`, hence the variant name).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingId {
+    /// `SETTINGS_HEADER_TABLE_SIZE` (1).
     HeaderTableSize,
+    /// `SETTINGS_ENABLE_PUSH` (2).
     EnablePush,
+    /// `SETTINGS_MAX_CONCURRENT_STREAMS` (3).
     MaxConcurrentStreams,
+    /// `SETTINGS_INITIAL_WINDOW_SIZE` (4).
     InitialWindowSize,
+    /// `SETTINGS_MAX_FRAME_SIZE` (5).
     MaxFrameSize,
+    /// `SETTINGS_MAX_HEADER_LIST_SIZE` (6).
     MaxHeaderListSize,
+    /// `SETTINGS_NO_RFC7540_PRIORITIES` (9, RFC 9218).
     NoRfc7540Priorities,
+    /// Any other one.
     Unknown(u16),
 }
 
@@ -67,7 +81,9 @@ impl SettingId {
 /// HTTP/2 Setting parameter (ID and value)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingParameter {
+    /// Which setting.
     pub id: SettingId,
+    /// Its value.
     pub value: u32,
 }
 
@@ -82,10 +98,14 @@ impl fmt::Display for SettingParameter {
 /// Weight in HTTP/2 spec is 0-255, but represents 1-256 (add 1 to value)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Http2Priority {
+    /// Stream that the priority is for.
     pub stream_id: u32,
+    /// Whether it is the only stream that depends on `depends_on`.
     pub exclusive: bool,
+    /// Stream it depends on. 0 is the root.
     pub depends_on: u32,
-    pub weight: u8, // 0-255 in frame, represents 1-256
+    /// Its weight as sent: 0 to 255, for 1 to 256.
+    pub weight: u8,
 }
 
 impl fmt::Display for Http2Priority {
@@ -109,22 +129,28 @@ impl fmt::Display for Http2Priority {
 /// - curl (no PRIORITY flag): `:method`, `:scheme`, `:authority`, `:path` → `m,s,a,p`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PseudoHeader {
+    /// `:method`.
     Method,
+    /// `:path`.
     Path,
+    /// `:authority`.
     Authority,
+    /// `:scheme`.
     Scheme,
+    /// `:status`, of a response.
     Status,
+    /// Any other one, with its colon.
     Unknown(String),
 }
 
 impl From<&str> for PseudoHeader {
     fn from(s: &str) -> Self {
         match s {
-            ":method" => Self::Method,
-            ":path" => Self::Path,
-            ":authority" => Self::Authority,
-            ":scheme" => Self::Scheme,
-            ":status" => Self::Status,
+            pseudo::METHOD => Self::Method,
+            pseudo::PATH => Self::Path,
+            pseudo::AUTHORITY => Self::Authority,
+            pseudo::SCHEME => Self::Scheme,
+            pseudo::STATUS => Self::Status,
             other => Self::Unknown(other.to_string()),
         }
     }
@@ -155,7 +181,7 @@ impl fmt::Display for PseudoHeader {
 ///
 /// Example: `1:65536;2:0;3:1000;4:6291456;5:16384;6:262144|15663105|0|m,p,a,s`
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AkamaiFingerprint {
+pub struct Akamai {
     /// SETTINGS frame parameters (order matters)
     pub settings: Vec<SettingParameter>,
     /// Increment of the first connection WINDOW_UPDATE frame, `None` when the client sent none
@@ -165,63 +191,9 @@ pub struct AkamaiFingerprint {
     pub priority_frames: Vec<Http2Priority>,
     /// Pseudo-header order from HEADERS frame
     pub pseudo_header_order: Vec<PseudoHeader>,
-    /// Fingerprint string representation
-    pub fingerprint: String,
 }
 
-impl AkamaiFingerprint {
-    /// Generate the Akamai fingerprint string
-    ///
-    /// Format: `settings|window_update|priorities|pseudo_headers`
-    #[must_use]
-    pub fn generate_fingerprint_string(
-        settings: &[SettingParameter],
-        window_update: Option<u32>,
-        priority_frames: &[Http2Priority],
-        pseudo_header_order: &[PseudoHeader],
-    ) -> String {
-        // Settings: id:value;id:value;...
-        let settings_str = settings
-            .iter()
-            .map(|s| format!("{}:{}", s.id.as_u16(), s.value))
-            .collect::<Vec<_>>()
-            .join(";");
-
-        // Window Update: value or "00" if not present
-        let window_str = match window_update {
-            Some(increment) => increment.to_string(),
-            None => "00".to_string(),
-        };
-
-        // Priority: stream:exclusive:depends_on:weight,...
-        let priority_str = if priority_frames.is_empty() {
-            "0".to_string()
-        } else {
-            priority_frames
-                .iter()
-                .map(|p| {
-                    format!(
-                        "{}:{}:{}:{}",
-                        p.stream_id,
-                        u8::from(p.exclusive),
-                        p.depends_on,
-                        u16::from(p.weight).saturating_add(1) // Weight is the byte + 1 (1-256), RFC 9113 section 6.3
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-
-        // Pseudo-headers: m,p,a,s
-        let pseudo_str = pseudo_header_order
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-
-        format!("{settings_str}|{window_str}|{priority_str}|{pseudo_str}")
-    }
-
+impl Akamai {
     /// Create a new Akamai fingerprint directly from its components.
     ///
     /// For production use, prefer
@@ -241,49 +213,46 @@ impl AkamaiFingerprint {
         priority_frames: Vec<Http2Priority>,
         pseudo_header_order: Vec<PseudoHeader>,
     ) -> Self {
-        let fingerprint = Self::generate_fingerprint_string(
-            &settings,
-            window_update,
-            &priority_frames,
-            &pseudo_header_order,
-        );
-
-        Self { settings, window_update, priority_frames, pseudo_header_order, fingerprint }
+        Self { settings, window_update, priority_frames, pseudo_header_order }
     }
 }
 
-impl fmt::Display for AkamaiFingerprint {
+/// The fingerprint, in the format of [`Akamai`].
+impl fmt::Display for Akamai {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "Akamai HTTP/2 Fingerprint:")?;
-        writeln!(f, "  Fingerprint: {}", self.fingerprint)?;
-        writeln!(f)?;
-        writeln!(f, "  SETTINGS:")?;
-        for setting in &self.settings {
-            writeln!(f, "    {setting}")?;
-        }
-        writeln!(f)?;
-        match self.window_update {
-            Some(increment) => writeln!(f, "  WINDOW_UPDATE: {increment}")?,
-            None => writeln!(f, "  WINDOW_UPDATE: none")?,
-        }
-        writeln!(f)?;
-        if self.priority_frames.is_empty() {
-            writeln!(f, "  PRIORITY: none")?;
+        let settings = join(&self.settings, ";", |s| format!("{}:{}", s.id.as_u16(), s.value));
+        let window_update = match self.window_update {
+            Some(increment) => increment.to_string(),
+            None => "00".to_string(),
+        };
+        let priorities = if self.priority_frames.is_empty() {
+            "0".to_string()
         } else {
-            writeln!(f, "  PRIORITY:")?;
-            for priority in &self.priority_frames {
-                writeln!(f, "    {priority}")?;
-            }
-        }
-        writeln!(f)?;
-        writeln!(
-            f,
-            "  Pseudo-headers: {}",
-            self.pseudo_header_order
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
+            join(&self.priority_frames, ",", |p| {
+                // The weight is the byte + 1 (1-256), RFC 9113 section 6.3.
+                let weight = u16::from(p.weight).saturating_add(1);
+                format!("{}:{}:{}:{weight}", p.stream_id, u8::from(p.exclusive), p.depends_on)
+            })
+        };
+        let pseudo_headers = join(&self.pseudo_header_order, ",", ToString::to_string);
+        write!(f, "{settings}|{window_update}|{priorities}|{pseudo_headers}")
     }
+}
+
+fn join<T>(items: &[T], separator: &str, text: impl Fn(&T) -> String) -> String {
+    items.iter().map(text).collect::<Vec<_>>().join(separator)
+}
+
+/// What the parser gives for the bytes of an HTTP/2 client: its Akamai fingerprint, with the broken
+/// frames that it does not use.
+///
+/// From a file or an interface, the analyzer gives `ObservableHttpRequest`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedAkamai {
+    /// The Akamai fingerprint.
+    pub akamai: Akamai,
+    /// The payloads of the SETTINGS, WINDOW_UPDATE and PRIORITY frames of a size that their type does
+    /// not allow, and that the fingerprint does not use. The position is the number of the frame in the
+    /// connection, from 0.
+    pub malformed: Vec<Malformed>,
 }

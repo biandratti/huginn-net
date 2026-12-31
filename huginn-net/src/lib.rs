@@ -18,9 +18,10 @@
 //! | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
 //! | `tcp-mtu` | No | Pass-through for `huginn-net-tcp/mtu`: MTU of both client and server (`FingerprintResult::tcp_client_mtu` / `tcp_server_mtu`). |
 //! | `tcp-uptime` | No | Pass-through for `huginn-net-tcp/uptime`: uptime estimation for both client and server (`FingerprintResult::tcp_client_uptime` / `tcp_server_uptime`). |
-//! | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_request`, [`HttpRequestOutput`], [`Browser`], [`BrowserQualityMatched`], [`UaOsAgreement`]). |
+//! | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, [`HttpRequestOutput`], [`Browser`], [`BrowserQualityMatched`], [`UaOsAgreement`]). |
 //! | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, [`HttpResponseOutput`], [`WebServer`], [`WebServerQualityMatched`]). |
-//! | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1` via [`huginn_net_tls`]: JA4 minus the session / resumption extension types. Widen the list with `Signature::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. |
+//! | `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. It is in `ObservableHttpRequest::akamai`, in `FingerprintResult::http_requests`. Works without `http-p0f-request`. |
+//! | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1` via [`huginn_net_tls`]: JA4 minus the session / resumption extension types. Widen the list with `ClientHello::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. |
 //! | `json` | No | Enables [`serde::Serialize`] on [`FingerprintResult`] and analysis output types (pass-through to `huginn-net-tcp/json`, `huginn-net-http/json`, `huginn-net-tls/json`). Not included in `full`. |
 //!
 //! Each `tcp-*` / `http-*` feature gates the corresponding field on
@@ -43,7 +44,7 @@
 //! huginn-net = { version = "2.0.0", features = ["tcp-syn"] }
 //! ```
 //!
-//! ## Statistics
+//! ## Metrics
 //!
 //! [`HuginnNet::stats`] returns a [`HuginnNetStatsHandle`]. A snapshot, [`HuginnNetStats`],
 //! holds one [`AnalyzerStats`] per enabled protocol. [`HuginnNetStats::metrics`] exports them;
@@ -91,17 +92,21 @@ pub use huginn_net_tcp::output::{
 pub use huginn_net_tcp::tcp;
 pub use huginn_net_tcp::tcp::Ttl;
 
+#[cfg(feature = "http-akamai")]
+pub use huginn_net_http::Akamai;
 pub use huginn_net_http::http;
-#[cfg(feature = "http-p0f-request")]
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
 pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
+#[cfg(feature = "http-p0f-request")]
+pub use huginn_net_http::output::BrowserQualityMatched;
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+pub use huginn_net_http::output::HttpRequestOutput;
 pub use huginn_net_http::output::{
     Browser, MatchQuality as HttpMatchQuality, MatchRank as HttpMatchRank, OsKind as HttpOsKind,
     WebServer,
 };
-#[cfg(feature = "http-p0f-request")]
-pub use huginn_net_http::output::{BrowserQualityMatched, HttpRequestOutput};
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::output::{HttpResponseOutput, WebServerQualityMatched};
 #[cfg(feature = "http-p0f-request")]
@@ -117,8 +122,8 @@ pub use huginn_net_tcp::observable::ObservableTcp;
 
 pub use huginn_net_tcp;
 pub use huginn_net_tcp::{
-    AnalyzerStats, FilterConfig, IpFilter, LinkType, Metric, PortFilter, ResultCount,
-    ShutdownConfig, SubnetFilter, UnsupportedLinkType, metrics,
+    AnalyzerStats, FilterConfig, InvalidConfig, IpFilter, LinkType, Metric, PortFilter,
+    ResultCount, ShutdownConfig, SubnetFilter, UnsupportedLinkType, metrics,
 };
 
 pub use huginn_net_http;

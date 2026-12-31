@@ -194,9 +194,19 @@ fn test_cut_off_frames_have_no_ip_packet() {
     for link in [LinkType::RawIp, LinkType::Null] {
         assert_eq!(link.ip_packet(&[]), None);
     }
-    // An IP header cut off: there is a packet, but it cannot be parsed.
-    let cut = &ipv4([10, 0, 0, 1])[..19];
-    assert!(matches!(parse_packet(cut, LinkType::RawIp), IpPacket::None));
+}
+
+/// Not a packet without IP: nothing says what it had.
+#[test]
+fn test_cut_off_ip_headers_are_told_apart() {
+    for (packet, header) in [(ipv4([10, 0, 0, 1]), 20), (ipv6(), 40)] {
+        for len in 1..header {
+            let cut = parse_packet(&packet[..len], LinkType::RawIp);
+            assert!(matches!(cut, IpPacket::CutOff), "{len} of {header}: {cut:?}");
+        }
+        let whole = parse_packet(&packet[..header], LinkType::RawIp);
+        assert!(!matches!(whole, IpPacket::CutOff | IpPacket::None), "{header}: {whole:?}");
+    }
 }
 
 #[test]

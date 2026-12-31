@@ -1,6 +1,7 @@
 //! `shared::filter` tests.
 
 use crate::lib::shared::filter::{FilterConfig, FilterMode, IpFilter, PortFilter, SubnetFilter};
+use crate::lib::shared::pool::InvalidConfig;
 use std::net::{IpAddr, Ipv4Addr};
 
 const CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1));
@@ -21,6 +22,26 @@ fn test_default_filters_check_both_sides() {
             .allow(&format!("{address}/32"))
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(filter.matches(&CLIENT, &SERVER), "{address}");
+    }
+}
+
+/// The error has the text that is wrong, also in a list.
+#[test]
+fn test_what_is_not_an_address_or_a_subnet_is_an_error() {
+    for text in ["", "a", "10.0.0", "10.0.0.256", "10.0.0.0/8"] {
+        let expected = Some(InvalidConfig::IpAddress(text.to_string()));
+        assert_eq!(IpFilter::new().allow(text).err(), expected);
+        assert_eq!(IpFilter::new().allow_list(vec!["10.0.0.1", text]).err(), expected);
+    }
+    for text in ["", "a", "10.0.0/8", "10.0.0.0/33", "2001:db8::/129"] {
+        let expected = Some(InvalidConfig::Subnet(text.to_string()));
+        assert_eq!(SubnetFilter::new().allow(text).err(), expected);
+        assert_eq!(
+            SubnetFilter::new()
+                .allow_list(vec!["10.0.0.0/8", text])
+                .err(),
+            expected
+        );
     }
 }
 

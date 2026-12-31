@@ -154,6 +154,7 @@ fn sni(output: Option<TlsClientOutput>) -> String {
     output
         .unwrap_or_else(|| panic!("ClientHello not read"))
         .sig
+        .client_hello
         .sni
         .unwrap_or_else(|| panic!("no SNI"))
 }
@@ -338,9 +339,10 @@ fn test_fin_or_rst_from_either_side_removes_the_flow() {
 #[test]
 fn test_new_syn_on_the_same_ports_is_read_again() {
     let mut flows = Flows::new();
-    for _ in 0..2 {
-        flows.handshake();
-        let out = flows.feed(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
+    for client_isn in [CLIENT_ISN, 9000] {
+        flows.handshake_from(client_isn);
+        let start = client_isn.wrapping_add(1);
+        let out = flows.feed(Dir::ToServer, start, PSH_ACK, &client_hello(0));
         assert_eq!(sni(out), SNI);
     }
 }
@@ -541,6 +543,23 @@ fn test_copies_of_a_client_hello_are_not_read_again() {
             .feed(Dir::ToServer, first_seq, PSH_ACK, &first)
             .is_none()
     );
+}
+
+/// RFC 9293, 3.10.7.4: a SYN inside a connection does not start another.
+#[test]
+fn test_late_copy_of_the_syn_is_ignored() {
+    let start = CLIENT_ISN.wrapping_add(1);
+    let hello = client_hello(0);
+    // The second time the first SYN is lost, or comes after the data.
+    for with_syn in [true, false] {
+        let mut flows = Flows::new();
+        if with_syn {
+            flows.handshake();
+        }
+        assert_eq!(sni(flows.feed(Dir::ToServer, start, PSH_ACK, &hello)), SNI);
+        flows.feed(Dir::ToServer, CLIENT_ISN, TcpFlags::SYN, &[]);
+        assert!(flows.feed(Dir::ToServer, start, PSH_ACK, &hello).is_none(), "{with_syn}");
+    }
 }
 
 /// Same ClientHello, other connections: a fingerprint each.

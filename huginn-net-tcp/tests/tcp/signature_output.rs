@@ -1,8 +1,8 @@
-use huginn_net_tcp::observable::TcpObservation;
+use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::tcp::{IpVersion, PayloadSize, Quirk, QuirkSet, TcpOption, Ttl};
 
-fn observation(olayout: Vec<TcpOption>, mss: Option<u16>, wscale: Option<u8>) -> TcpObservation {
-    TcpObservation {
+fn observation(olayout: Vec<TcpOption>, mss: Option<u16>, wscale: Option<u8>) -> P0fTcp {
+    P0fTcp {
         version: IpVersion::V4,
         ittl: Ttl::Distance(64, 0),
         olen: 0,

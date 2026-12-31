@@ -74,10 +74,10 @@ impl Ja4RawFingerprint {
     }
 }
 
-/// JA4 Payload structure following official FoxIO specification
+/// A JA4, following official FoxIO specification. `to_string()` gives the same text as `full`.
 /// Uses elegant sorted/unsorted enums like the original rustica_tls implementation
 #[derive(Debug, Clone, PartialEq)]
-pub struct Ja4Payload {
+pub struct Ja4 {
     /// JA4_a: TLS version + SNI + cipher count + extension count + ALPN
     pub ja4_a: String,
     /// JA4_b: Cipher suites (sorted or original order)
@@ -88,6 +88,13 @@ pub struct Ja4Payload {
     pub full: Ja4Fingerprint,
     /// JA4 raw fingerprint (full, sorted/unsorted)
     pub raw: Ja4RawFingerprint,
+}
+
+/// The JA4, as `full`.
+impl fmt::Display for Ja4 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.full.fmt(f)
+    }
 }
 
 /// Controls the order and filtering mode for JA4 computation

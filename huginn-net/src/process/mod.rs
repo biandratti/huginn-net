@@ -5,7 +5,7 @@ use huginn_net_http::error::HuginnNetHttpError;
 use huginn_net_http::http_process::{
     HttpFlows, HttpProcessors, ObservableHttpPackage, process_http_ipv4, process_http_ipv6,
 };
-#[cfg(feature = "http-p0f-request")]
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
 use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 use huginn_net_http::observable::ObservableHttpResponse;
@@ -24,7 +24,7 @@ use pnet::packet::{ipv4::Ipv4Packet, ipv6::Ipv6Packet};
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-/// Why no protocol could process a packet, for the statistics.
+/// Why no protocol could process a packet, for the metrics.
 ///
 /// - `NotTcp`: not IP or not TCP. Not an error.
 /// - `Packet`: unreadable IP or TCP header. An error for every protocol.
@@ -41,17 +41,20 @@ pub(crate) type StageError = (Stage, HuginnNetError);
 #[derive(Debug, Default)]
 pub struct ProtocolErrors {
     /// TCP error, e.g. invalid flags.
-    pub tcp: Option<HuginnNetError>,
+    pub tcp: Option<HuginnNetTcpError>,
     /// HTTP error.
-    pub http: Option<HuginnNetError>,
+    pub http: Option<HuginnNetHttpError>,
     /// TLS error.
-    pub tls: Option<HuginnNetError>,
+    pub tls: Option<HuginnNetTlsError>,
 }
 
 impl ProtocolErrors {
     /// The errors present: TCP, HTTP, TLS.
-    pub fn iter(&self) -> impl Iterator<Item = &HuginnNetError> {
-        self.tcp.iter().chain(&self.http).chain(&self.tls)
+    pub fn iter(&self) -> impl Iterator<Item = &dyn std::error::Error> {
+        let tcp = self.tcp.iter().map(|e| e as &dyn std::error::Error);
+        let http = self.http.iter().map(|e| e as &dyn std::error::Error);
+        let tls = self.tls.iter().map(|e| e as &dyn std::error::Error);
+        tcp.chain(http).chain(tls)
     }
 }
 
@@ -76,12 +79,13 @@ pub struct ObservablePackage {
     pub client_uptime: Option<ObservableUptime>,
     #[cfg(feature = "tcp-uptime")]
     pub server_uptime: Option<ObservableUptime>,
-    #[cfg(feature = "http-p0f-request")]
-    pub http_request: Option<ObservableHttpRequest>,
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+    pub http_requests: Vec<ObservableHttpRequest>,
     #[cfg(feature = "http-p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
     pub tls_client: Option<ObservableTlsClient>,
-    /// Protocols that failed on this packet. Their results are empty.
+    /// Protocols that failed on this packet. Their results are empty, except the HTTP requests that are
+    /// valid.
     pub errors: ProtocolErrors,
 }
 
@@ -121,7 +125,7 @@ impl ObservablePackage {
         .map_err(|(_, error)| error)
     }
 
-    /// [`Self::extract`], with the reason for the statistics.
+    /// [`Self::extract`], with the reason for the metrics.
     pub(crate) fn extract_staged(
         packet: CapturedPacket<'_>,
         connection_tracker: &mut ConnectionTracker,
@@ -150,10 +154,12 @@ impl ObservablePackage {
                 received,
                 config,
             ),
-            IpPacket::None => Err((
-                Stage::NotTcp,
-                HuginnNetError::UnexpectedPackage("No valid IP packet found".to_string()),
-            )),
+            IpPacket::CutOff => {
+                Err((Stage::Packet, HuginnNetError::Parse("IP header cut off".to_string())))
+            }
+            IpPacket::None => {
+                Err((Stage::NotTcp, HuginnNetError::Parse("No valid IP packet found".to_string())))
+            }
         }
     }
 }
@@ -244,47 +250,6 @@ impl IpPacketProcessor for Ipv6Packet<'_> {
     }
 }
 
-fn http_error(error: HuginnNetHttpError) -> HuginnNetError {
-    match error {
-        HuginnNetHttpError::Parse(msg)
-        | HuginnNetHttpError::MalformedPseudoHeaders(msg)
-        | HuginnNetHttpError::MalformedFrame(msg) => HuginnNetError::Parse(msg),
-        HuginnNetHttpError::UnsupportedProtocol(msg) => HuginnNetError::UnsupportedProtocol(msg),
-        HuginnNetHttpError::NoSettingsFrame => {
-            HuginnNetError::Parse("No SETTINGS frame found".to_string())
-        }
-        e @ (HuginnNetHttpError::InvalidConfig(_)
-        | HuginnNetHttpError::Io(_)
-        | HuginnNetHttpError::NoRequestHeaders) => HuginnNetError::Parse(e.to_string()),
-    }
-}
-
-fn tcp_error(error: HuginnNetTcpError) -> HuginnNetError {
-    match error {
-        HuginnNetTcpError::Parse(msg) => HuginnNetError::Parse(msg),
-        HuginnNetTcpError::UnsupportedProtocol(msg) => HuginnNetError::UnsupportedProtocol(msg),
-        HuginnNetTcpError::InvalidTcpFlags(flags) => HuginnNetError::InvalidTcpFlags(flags),
-        HuginnNetTcpError::UnexpectedPackage(msg) => HuginnNetError::UnexpectedPackage(msg),
-        e @ (HuginnNetTcpError::InvalidConfig(_) | HuginnNetTcpError::Io(_)) => {
-            HuginnNetError::Parse(e.to_string())
-        }
-    }
-}
-
-fn tls_error(error: HuginnNetTlsError) -> HuginnNetError {
-    match error {
-        HuginnNetTlsError::Parse(msg) => HuginnNetError::Parse(msg),
-        HuginnNetTlsError::UnsupportedProtocol(msg) => HuginnNetError::UnsupportedProtocol(msg),
-        HuginnNetTlsError::NotClientHello => {
-            HuginnNetError::Parse("TLS record is not a ClientHello".to_string())
-        }
-        HuginnNetTlsError::Unknown => HuginnNetError::Parse("Unknown TLS error".to_string()),
-        e @ (HuginnNetTlsError::InvalidConfig(_) | HuginnNetTlsError::Io(_)) => {
-            HuginnNetError::Parse(e.to_string())
-        }
-    }
-}
-
 fn process_ip<P: IpPacketProcessor>(
     connection_tracker: &mut ConnectionTracker,
     http_flows: &mut HttpFlows,
@@ -307,17 +272,14 @@ fn process_ip<P: IpPacketProcessor>(
     if payload.is_later_fragment {
         return Err((
             Stage::Packet,
-            HuginnNetError::UnexpectedPackage("IP fragment without a TCP header".to_string()),
+            HuginnNetError::Parse("IP fragment without a TCP header".to_string()),
         ));
     }
 
     let (source_ip, destination_ip) = packet.get_addresses();
-    let tcp_ports = payload.tcp().ok_or_else(|| {
-        (
-            Stage::Packet,
-            HuginnNetError::UnexpectedPackage("Invalid TCP packet".to_string()),
-        )
-    })?;
+    let tcp_ports = payload
+        .tcp()
+        .ok_or_else(|| (Stage::Packet, HuginnNetError::Parse("Invalid TCP packet".to_string())))?;
 
     let source = IpPort { ip: source_ip, port: tcp_ports.get_source() };
     let destination = IpPort { ip: destination_ip, port: tcp_ports.get_destination() };
@@ -327,12 +289,16 @@ fn process_ip<P: IpPacketProcessor>(
     let mut errors = ProtocolErrors::default();
 
     let http_package = if config.http_enabled {
-        packet
-            .process_http(http_flows, http_processors)
-            .unwrap_or_else(|e| {
-                errors.http = Some(http_error(e));
+        match packet.process_http(http_flows, http_processors) {
+            Ok(mut package) => {
+                errors.http = package.error.take();
+                package
+            }
+            Err(error) => {
+                errors.http = Some(error);
                 ObservableHttpPackage::empty()
-            })
+            }
+        }
     } else {
         ObservableHttpPackage::empty()
     };
@@ -341,7 +307,7 @@ fn process_ip<P: IpPacketProcessor>(
         packet
             .process_tcp(received, connection_tracker)
             .unwrap_or_else(|e| {
-                errors.tcp = Some(tcp_error(e));
+                errors.tcp = Some(e);
                 ObservableTCPPackage::empty()
             })
     } else {
@@ -350,7 +316,7 @@ fn process_ip<P: IpPacketProcessor>(
 
     let tls_client = if config.tls_enabled {
         packet.process_tls(tls_flows).unwrap_or_else(|e| {
-            errors.tls = Some(tls_error(e));
+            errors.tls = Some(e);
             None
         })
     } else {
@@ -364,7 +330,11 @@ fn process_ip<P: IpPacketProcessor>(
         feature = "tcp-uptime"
     )))]
     let _ = &tcp_package;
-    #[cfg(not(any(feature = "http-p0f-request", feature = "http-p0f-response")))]
+    #[cfg(not(any(
+        feature = "http-p0f-request",
+        feature = "http-p0f-response",
+        feature = "http-akamai"
+    )))]
     let _ = &http_package;
     Ok(ObservablePackage {
         source,
@@ -381,8 +351,8 @@ fn process_ip<P: IpPacketProcessor>(
         client_uptime: tcp_package.client_uptime,
         #[cfg(feature = "tcp-uptime")]
         server_uptime: tcp_package.server_uptime,
-        #[cfg(feature = "http-p0f-request")]
-        http_request: http_package.http_request,
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+        http_requests: http_package.http_requests,
         #[cfg(feature = "http-p0f-response")]
         http_response: http_package.http_response,
         tls_client: tls_client.map(|output| output.sig),

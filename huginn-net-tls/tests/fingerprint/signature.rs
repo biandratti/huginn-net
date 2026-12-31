@@ -1,7 +1,7 @@
 use huginn_net_tls::*;
 
-fn create_test_signature() -> Signature {
-    Signature {
+fn create_test_signature() -> ClientHello {
+    ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![
             0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
@@ -15,6 +15,7 @@ fn create_test_signature() -> Signature {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
         sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     }
 }
@@ -84,7 +85,7 @@ fn test_ja4_original_order() {
 }
 
 /// Adds GREASE (RFC 8701) to each list, as browsers do.
-fn add_grease(sig: &mut Signature) {
+fn add_grease(sig: &mut ClientHello) {
     sig.cipher_suites.insert(0, 0x0a0a);
     sig.extensions.insert(0, 0x1a1a);
     sig.extensions.push(0xfafa);
@@ -232,7 +233,7 @@ fn test_hash12_matches_foxio_vectors() {
 
 #[test]
 fn test_empty_ciphers_and_extensions_hash_to_zeros() {
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![],
         extensions: vec![],
@@ -240,6 +241,7 @@ fn test_empty_ciphers_and_extensions_hash_to_zeros() {
         elliptic_curve_point_formats: vec![],
         signature_algorithms: vec![],
         sni: None,
+        malformed: vec![],
         alpn: None,
     };
 
@@ -249,7 +251,7 @@ fn test_empty_ciphers_and_extensions_hash_to_zeros() {
 
 #[test]
 fn test_ja4_c_keeps_underscore_when_extensions_empty() {
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![],
         extensions: vec![],
@@ -257,6 +259,7 @@ fn test_ja4_c_keeps_underscore_when_extensions_empty() {
         elliptic_curve_point_formats: vec![],
         signature_algorithms: vec![0x0403],
         sni: None,
+        malformed: vec![],
         alpn: None,
     };
 
@@ -329,7 +332,7 @@ fn test_ja4_format_consistency() {
 
 #[test]
 fn test_known_ja4_comparison() {
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![
             0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
@@ -343,6 +346,7 @@ fn test_known_ja4_comparison() {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
         sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -358,7 +362,7 @@ fn test_known_ja4_comparison() {
 #[test]
 fn test_captured_traffic_ja4() {
     // Test with captured traffic data from a real browser
-    let sig = Signature {
+    let sig = ClientHello {
         version: TlsVersion::V1_3,
         cipher_suites: vec![
             0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014,
@@ -373,6 +377,7 @@ fn test_captured_traffic_ja4() {
         elliptic_curve_point_formats: vec![0x00],
         signature_algorithms: vec![0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601],
         sni: Some("example.com".to_string()),
+        malformed: vec![],
         alpn: Some(b"h2".to_vec()),
     };
 
@@ -598,8 +603,17 @@ fn test_ja4_s1_matches_ja4_without_session_types() {
     assert_eq!(ja4.raw.value(), s1.raw.value());
 }
 
+#[test]
+fn test_ja4_to_string_is_the_whole_fingerprint() {
+    let sig = create_test_signature();
+    for ja4 in [sig.generate_ja4(), sig.generate_ja4_original()] {
+        assert_eq!(ja4.to_string(), ja4.full.value());
+        assert_eq!(ja4.raw.value(), format!("{}_{}_{}", ja4.ja4_a, ja4.ja4_b, ja4.ja4_c));
+    }
+}
+
 #[cfg(feature = "stable-v1")]
-fn via_prefilter(sig: &Signature, extra: &[u16]) -> Ja4Payload {
+fn via_prefilter(sig: &ClientHello, extra: &[u16]) -> Ja4 {
     let mut custom = sig.clone();
     custom
         .extensions

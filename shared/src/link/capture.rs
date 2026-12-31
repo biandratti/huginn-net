@@ -47,7 +47,9 @@ impl Capture {
     ///
     /// If it cannot be opened, or as [`Self::read`].
     pub fn file(path: &str) -> io::Result<Self> {
-        Self::read(File::open(path)?)
+        File::open(path)
+            .and_then(Self::read)
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot open {path}: {e}")))
     }
 
     /// Reads a pcap or pcapng file. Its first bytes tell which one it is.

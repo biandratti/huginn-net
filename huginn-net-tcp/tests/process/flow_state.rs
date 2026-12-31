@@ -324,7 +324,7 @@ fn test_the_syn_ack_gets_the_mss_of_the_syn() {
             .and_then(|result| result.syn_ack)
             .unwrap_or_else(|| panic!("no SYN+ACK"))
             .sig
-            .matching
+            .p0f
             .peer_mss;
         assert_eq!(peer_mss, expected);
     }

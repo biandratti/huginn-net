@@ -1,4 +1,4 @@
-//! Analyzer statistics.
+//! Analyzer metrics.
 
 use huginn_net_http::{
     AnalyzerStats, HttpAnalysisResult, HuginnNetHttp, HuginnNetHttpError, InvalidConfig,
@@ -12,9 +12,13 @@ const PCAP: &str = "../pcap/http-simple-get.pcap";
 const PCAP_PACKETS: u64 = 16;
 
 fn run(analyzer: &mut HuginnNetHttp) -> Vec<HttpAnalysisResult> {
+    run_file(analyzer, PCAP)
+}
+
+fn run_file(analyzer: &mut HuginnNetHttp, path: &str) -> Vec<HttpAnalysisResult> {
     let (sender, receiver) = mpsc::channel();
     analyzer
-        .analyze_file(PCAP, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("analysis failed: {e}"));
     receiver.try_iter().collect()
 }
@@ -35,7 +39,7 @@ fn assert_results_match(stats: &AnalyzerStats, results: &[HttpAnalysisResult]) {
     let sent = |has: fn(&HttpAnalysisResult) -> bool| {
         u64::try_from(results.iter().filter(|r| has(r)).count()).unwrap_or(u64::MAX)
     };
-    assert_eq!(kind(stats, "request"), sent(|r| r.http_request.is_some()));
+    assert_eq!(kind(stats, "request"), sent(|r| !r.http_requests.is_empty()));
     assert_eq!(kind(stats, "response"), sent(|r| r.http_response.is_some()));
 }
 
@@ -136,4 +140,24 @@ fn test_invalid_parallel_config_converts_to_analyzer_error() {
         Err(e) => HuginnNetHttpError::from(e),
     };
     assert!(matches!(error, HuginnNetHttpError::InvalidConfig(InvalidConfig::ZeroWorkers)));
+}
+
+#[test]
+fn test_every_request_is_an_option() {
+    for (path, requests) in
+        [("../pcap/http-keep-alive.pcap", 4), ("../pcap/http2-requests.pcap", 10)]
+    {
+        let new = || HuginnNetHttp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
+        for (mut analyzer, expected) in [
+            (new(), 1),
+            (new().with_all_requests(), requests),
+            (new().with_all_requests().with_parallel(parallel(2)), requests),
+        ] {
+            let results = run_file(&mut analyzer, path);
+            let sent: usize = results.iter().map(|r| r.http_requests.len()).sum();
+            assert_eq!(u64::try_from(sent), Ok(expected), "{path}");
+            let stats = analyzer.stats().snapshot();
+            assert_eq!((kind(&stats, "request"), stats.errors), (expected, 0), "{path}");
+        }
+    }
 }

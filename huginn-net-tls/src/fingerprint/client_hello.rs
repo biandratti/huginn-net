@@ -2,34 +2,37 @@ use super::extensions::{TLS_EXT_ALPN, TLS_EXT_SERVER_NAME};
 use super::grease::filter_grease_values;
 #[cfg(feature = "stable-v1")]
 use super::grease::filter_s1_extensions;
-use super::ja4::{Ja4Mode, Ja4Payload};
+use super::ja4::{Ja4, Ja4Mode};
 use super::version::TlsVersion;
+use crate::shared::parse::Malformed;
 use sha2::{Digest, Sha256};
 #[cfg(feature = "stable-v1")]
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-/// TLS ClientHello Signature
+/// What a ClientHello says. The JA4 is computed from it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Signature {
+pub struct ClientHello {
     /// TLS version (used in JA4_a)
     pub version: TlsVersion,
     /// Cipher suites (used in JA4_b)
     pub cipher_suites: Vec<u16>,
     /// Extensions, without GREASE, also the ones whose content is broken (used in JA4_c)
     pub extensions: Vec<u16>,
-    /// Elliptic curves (parsed for completeness, not used in JA4). Empty if their extension is broken
+    /// Elliptic curves (not used in JA4)
     pub elliptic_curves: Vec<u16>,
-    /// Elliptic curve point formats (parsed for completeness, not used in JA4). Empty if their
-    /// extension is broken
+    /// Elliptic curve point formats (not used in JA4)
     pub elliptic_curve_point_formats: Vec<u8>,
     /// Signature algorithms (used in JA4_c)
     pub signature_algorithms: Vec<u16>,
     /// Server Name Indication. A name that is not UTF-8 has its other bytes escaped, as `\xff`.
-    /// `None` if there is no name that can be read: JA4_a only looks at whether the extension is there
+    /// JA4_a only looks at whether the extension is there
     pub sni: Option<String>,
     /// First value of Application-Layer Protocol Negotiation, as sent (used in JA4_a)
     pub alpn: Option<Vec<u8>>,
+    /// The contents of `server_name`, `supported_groups` and `ec_point_formats` that cannot be read,
+    /// with the position of the extension in `extensions`. JA4 does not use them
+    pub malformed: Vec<Malformed>,
 }
 
 /// The two characters of JA4_a for the first ALPN value.
@@ -63,16 +66,16 @@ pub fn hash12(input: &str) -> String {
         })
 }
 
-impl Signature {
+impl ClientHello {
     /// Generate JA4 fingerprint according to official FoxIO specification
     #[inline]
-    pub fn generate_ja4(&self) -> Ja4Payload {
+    pub fn generate_ja4(&self) -> Ja4 {
         self.compute_ja4(Ja4Mode::Sorted)
     }
 
     /// Generate JA4 fingerprint with original order
     #[inline]
-    pub fn generate_ja4_original(&self) -> Ja4Payload {
+    pub fn generate_ja4_original(&self) -> Ja4 {
         self.compute_ja4(Ja4Mode::Unsorted)
     }
 
@@ -81,7 +84,7 @@ impl Signature {
     #[cfg(feature = "stable-v1")]
     #[cfg_attr(docsrs, doc(cfg(feature = "stable-v1")))]
     #[inline]
-    pub fn generate_ja4_stable_v1(&self) -> Ja4Payload {
+    pub fn generate_ja4_stable_v1(&self) -> Ja4 {
         self.compute_ja4(Ja4Mode::StableV1)
     }
 
@@ -91,7 +94,7 @@ impl Signature {
     #[cfg(feature = "stable-v1")]
     #[cfg_attr(docsrs, doc(cfg(feature = "stable-v1")))]
     #[inline]
-    pub fn generate_ja4_stable_v1_excluding(&self, excluded: &[u16]) -> Ja4Payload {
+    pub fn generate_ja4_stable_v1_excluding(&self, excluded: &[u16]) -> Ja4 {
         if excluded.is_empty() {
             return self.generate_ja4_stable_v1();
         }
@@ -101,7 +104,7 @@ impl Signature {
     }
 
     /// Core JA4 computation
-    fn compute_ja4(&self, mode: Ja4Mode) -> Ja4Payload {
+    fn compute_ja4(&self, mode: Ja4Mode) -> Ja4 {
         let original_order = mode.is_original_order();
 
         #[cfg(feature = "stable-v1")]
@@ -182,7 +185,7 @@ impl Signature {
 
         let (ja4_fingerprint, ja4_raw_fingerprint) =
             mode.into_fingerprints(ja4_hashed, ja4_raw_full);
-        Ja4Payload {
+        Ja4 {
             ja4_a,
             ja4_b: ja4_b_raw,
             ja4_c: ja4_c_raw,
