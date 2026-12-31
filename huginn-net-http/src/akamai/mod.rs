@@ -5,6 +5,7 @@ pub use extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_
 pub mod reader;
 pub use reader::AkamaiReader;
 
+use crate::http::names::pseudo;
 use crate::shared::malformed::Malformed;
 use std::fmt;
 
@@ -145,11 +146,11 @@ pub enum PseudoHeader {
 impl From<&str> for PseudoHeader {
     fn from(s: &str) -> Self {
         match s {
-            ":method" => Self::Method,
-            ":path" => Self::Path,
-            ":authority" => Self::Authority,
-            ":scheme" => Self::Scheme,
-            ":status" => Self::Status,
+            pseudo::METHOD => Self::Method,
+            pseudo::PATH => Self::Path,
+            pseudo::AUTHORITY => Self::Authority,
+            pseudo::SCHEME => Self::Scheme,
+            pseudo::STATUS => Self::Status,
             other => Self::Unknown(other.to_string()),
         }
     }

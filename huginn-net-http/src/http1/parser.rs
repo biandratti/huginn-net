@@ -2,6 +2,7 @@ use crate::http;
 use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
+use crate::http::names;
 use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 
@@ -175,7 +176,7 @@ impl Http1Parser {
             parse_cookie_values(
                 headers
                     .iter()
-                    .filter(|h| is(h, "cookie"))
+                    .filter(|h| is(h, names::COOKIE))
                     .filter_map(|h| h.value.as_deref()),
             )
         } else {
@@ -184,19 +185,19 @@ impl Http1Parser {
         let referer = headers
             .iter()
             .rev()
-            .find(|h| is(h, "referer"))
+            .find(|h| is(h, names::REFERER))
             .and_then(|h| h.value.clone());
 
         let request = Http1Request {
             method: method.to_string(),
             uri: uri.to_string(),
             version: version(minor, request_line)?,
-            content_length: header_value(&headers, "content-length"),
-            transfer_encoding: header_value(&headers, "transfer-encoding"),
-            connection: header_value(&headers, "connection"),
-            host: header_value(&headers, "host"),
-            user_agent: header_value(&headers, "user-agent"),
-            accept_language: header_value(&headers, "accept-language"),
+            content_length: header_value(&headers, names::CONTENT_LENGTH),
+            transfer_encoding: header_value(&headers, names::TRANSFER_ENCODING),
+            connection: header_value(&headers, names::CONNECTION),
+            host: header_value(&headers, names::HOST),
+            user_agent: header_value(&headers, names::USER_AGENT),
+            accept_language: header_value(&headers, names::ACCEPT_LANGUAGE),
             raw_request_line: request_line.to_string(),
             headers,
             malformed,
@@ -245,10 +246,10 @@ impl Http1Parser {
             version: version(minor, status_line)?,
             status_code,
             reason_phrase: reason.to_string(),
-            content_length: header_value(&headers, "content-length"),
-            transfer_encoding: header_value(&headers, "transfer-encoding"),
-            server: header_value(&headers, "server"),
-            content_type: header_value(&headers, "content-type"),
+            content_length: header_value(&headers, names::CONTENT_LENGTH),
+            transfer_encoding: header_value(&headers, names::TRANSFER_ENCODING),
+            server: header_value(&headers, names::SERVER),
+            content_type: header_value(&headers, names::CONTENT_TYPE),
             raw_status_line: status_line.to_string(),
             headers,
             malformed,

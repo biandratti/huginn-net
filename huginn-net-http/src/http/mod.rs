@@ -2,6 +2,7 @@
 pub mod common;
 /// The language of `Accept-Language`.
 pub mod languages;
+pub(crate) mod names;
 /// What is observed of a request or response.
 pub mod observable;
 pub mod ua_os;

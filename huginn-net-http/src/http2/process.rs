@@ -11,6 +11,7 @@ use crate::akamai::{Akamai, PseudoHeader, extractor::fingerprint};
 use crate::error::HuginnNetHttpError;
 use crate::http::common as http_common;
 use crate::http::languages as http_languages;
+use crate::http::names;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 use crate::shared::parsed::Parsed;
 
@@ -119,7 +120,7 @@ fn absent_headers(req: &http2_parser::Http2Request) -> Vec<crate::http::Header> 
     let mut absent = http_common::absent_headers(&req.headers, true);
     // `:authority` carries the host in HTTP/2 (RFC 9113, 8.3.1).
     if req.authority.is_some() {
-        absent.retain(|header| header.name != "Host");
+        absent.retain(|header| !header.name.eq_ignore_ascii_case(names::HOST));
     }
     absent
 }
@@ -129,8 +130,8 @@ fn absent_headers(req: &http2_parser::Http2Request) -> Vec<crate::http::Header> 
 pub fn convert_http2_request_to_observable(
     req: http2_parser::Http2Request,
 ) -> ObservableHttpRequest {
-    let user_agent = http_common::header_value(&req.headers, "user-agent");
-    let lang = http_common::header_value(&req.headers, "accept-language")
+    let user_agent = http_common::header_value(&req.headers, names::USER_AGENT);
+    let lang = http_common::header_value(&req.headers, names::ACCEPT_LANGUAGE)
         .and_then(http_languages::get_highest_quality_language);
 
     ObservableHttpRequest {

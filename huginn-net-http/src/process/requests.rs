@@ -2,6 +2,7 @@
 
 use super::flow::{HttpProcessors, MAX_BUFFERED_BYTES, may_start_request};
 use crate::error::HuginnNetHttpError;
+use crate::http::names;
 use crate::http::observable::ObservableHttpRequest;
 use crate::http1::body::Body;
 use crate::http2::HTTP2_CONNECTION_PREFACE;
@@ -228,11 +229,11 @@ fn read_start(
     }
     let body = Body::of(&request);
     // Another protocol may follow (RFC 9110, 7.8 and 9.3.6).
-    let may_switch = request.method.as_deref() == Some("CONNECT")
+    let may_switch = request.method.as_deref() == Some(names::CONNECT)
         || request
             .headers
             .iter()
-            .any(|header| header.name.eq_ignore_ascii_case("upgrade"));
+            .any(|header| header.name.eq_ignore_ascii_case(names::UPGRADE));
     requests.push(request);
     Ok((Progress::Read(size), Some(Next::Body(body?, !may_switch))))
 }

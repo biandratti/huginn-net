@@ -8,6 +8,7 @@ use crate::http;
 use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
+use crate::http::names::{self, pseudo};
 use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 use loona_hpack::Decoder;
@@ -103,11 +104,11 @@ impl Http2Message {
             // A pseudo-header without a value was sent empty.
             let text = || field.value.clone().unwrap_or_default();
             match field.name.as_str() {
-                ":method" => message.method = Some(text()),
-                ":path" => message.path = Some(text()),
-                ":authority" => message.authority = Some(text()),
-                ":scheme" => message.scheme = Some(text()),
-                ":status" => message.status = Some(text()),
+                pseudo::METHOD => message.method = Some(text()),
+                pseudo::PATH => message.path = Some(text()),
+                pseudo::AUTHORITY => message.authority = Some(text()),
+                pseudo::SCHEME => message.scheme = Some(text()),
+                pseudo::STATUS => message.status = Some(text()),
                 _ => message.headers.push(field),
             }
         }
@@ -336,14 +337,14 @@ impl Http2Parser {
             message
                 .headers
                 .iter()
-                .filter(|h| is(h, "cookie"))
+                .filter(|h| is(h, names::COOKIE))
                 .filter_map(|h| h.value.as_deref()),
         );
         let referer = message
             .headers
             .iter()
             .rev()
-            .find(|h| is(h, "referer"))
+            .find(|h| is(h, names::REFERER))
             .and_then(|h| h.value.clone());
 
         Ok(Http2Request {
@@ -373,8 +374,8 @@ impl Http2Parser {
         Ok(Parsed::Complete(Http2Response {
             status: message.status_code()?,
             version: http::Version::V20,
-            server: header_value(&message.headers, "server"),
-            content_type: header_value(&message.headers, "content-type"),
+            server: header_value(&message.headers, names::SERVER),
+            content_type: header_value(&message.headers, names::CONTENT_TYPE),
             headers: message.headers,
             stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),

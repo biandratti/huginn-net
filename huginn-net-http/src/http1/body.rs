@@ -2,8 +2,8 @@
 //! every request of a connection is read (`with_all_requests`): no signature needs the body.
 
 use crate::error::HuginnNetHttpError;
-use crate::http::Version;
 use crate::http::observable::ObservableHttpRequest;
+use crate::http::{Version, names};
 use crate::shared::parsed::Parsed;
 
 /// The part of a body that comes next. Its bytes are not read, only counted.
@@ -39,14 +39,14 @@ impl Body {
                 .flat_map(|value| value.split(','))
                 .map(str::trim)
         };
-        if let Some(last) = values("transfer-encoding").next_back() {
-            return if last.eq_ignore_ascii_case("chunked") && request.version == Version::V11 {
+        if let Some(last) = values(names::TRANSFER_ENCODING).next_back() {
+            return if last.eq_ignore_ascii_case(names::CHUNKED) && request.version == Version::V11 {
                 Ok(Self::ChunkSize)
             } else {
                 Err(broken(format!("Transfer-Encoding without a known end: {last}")))
             };
         }
-        let mut lengths = values("content-length");
+        let mut lengths = values(names::CONTENT_LENGTH);
         let Some(length) = lengths.next() else {
             return Ok(Self::Bytes(0));
         };
