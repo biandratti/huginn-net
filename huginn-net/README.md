@@ -25,7 +25,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
 - **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
-- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](../huginn-net-tcp/README.md#differences-from-p0f))
+- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](../TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
 - **Typed observable data access** - Access to typed TCP signatures, HTTP headers, TLS extensions, and other observable signals for custom fingerprinting and analysis
@@ -137,9 +137,7 @@ not change the key. See
 
 ### Basic Usage, with database (TCP + HTTP + TLS)
 
-Because `HuginnNet<'a>` borrows from `Database`, the typical pattern is to
-load the database and create the analyzer **inside the capture thread**,
-so the borrow lives for the whole capture loop:
+`HuginnNet<'a>` borrows the `Database`, so the capture runs in a scoped thread, which can use it:
 
 ```rust
 use huginn_net::{Database, FilterConfig, FingerprintResult, HuginnNet, PortFilter, SubnetFilter};
@@ -154,45 +152,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
 
-    std::thread::spawn(move || {
-        // Load p0f database inside the thread; the analyzer borrows from it
-        let db = match Database::load_default() {
-            Ok(db) => db,
-            Err(e) => {
-                eprintln!("Failed to load database: {e}");
-                return;
-            }
-        };
+    // The analyzer borrows the database
+    let db = Database::load_default()?;
+    let mut analyzer = HuginnNet::new(Some(&db), 1000, None)?.with_filter(filter);
 
-        let mut analyzer = match HuginnNet::new(Some(&db), 1000, None) {
-            Ok(a) => a.with_filter(filter),
-            Err(e) => {
-                eprintln!("Failed to create analyzer: {e}");
-                return;
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // Or a pcap or pcapng file: analyzer.analyze_file("traffic.pcap", sender, None)
+            if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
+                eprintln!("Analysis error: {e}");
             }
-        };
+        });
 
-        if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
-            eprintln!("Analysis error: {e}");
+        for result in receiver {
+            if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
+            if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
+            if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
+            if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
+            if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
+            if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
+            for http_request in result.http_requests           { println!("{http_request}"); }
+            if let Some(http_response)      = result.http_response      { println!("{http_response}"); }
+            if let Some(tls_client)         = result.tls_client         { println!("{tls_client}"); }
         }
-
-        // Or a pcap or pcapng file:
-        // if let Err(e) = analyzer.analyze_file("traffic.pcap", sender, None) {
-        //     eprintln!("Analysis error: {e}");
-        // }
     });
-
-    for result in receiver {
-        if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
-        if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
-        if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
-        if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
-        if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
-        if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
-        for http_request in result.http_requests           { println!("{http_request}"); }
-        if let Some(http_response)      = result.http_response      { println!("{http_response}"); }
-        if let Some(tls_client)         = result.tls_client         { println!("{tls_client}"); }
-    }
 
     Ok(())
 }
@@ -212,17 +195,11 @@ use huginn_net::{FingerprintResult, HuginnNet};
 use std::sync::mpsc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut analyzer = HuginnNet::new_observable(1000, None)?;
+
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
 
     std::thread::spawn(move || {
-        let mut analyzer = match HuginnNet::new_observable(1000, None) {
-            Ok(a) => a,
-            Err(e) => {
-                eprintln!("Failed to create analyzer: {e}");
-                return;
-            }
-        };
-
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
         }
@@ -237,6 +214,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](../examples/cli.rs).
+
+### Errors
+
+A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
+[statistics](#statistics), and the next one is read. `analyze_network` and `analyze_file` return an
+error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
+[TECHNICAL.md](../TECHNICAL.md).
 
 ### Capture formats
 

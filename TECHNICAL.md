@@ -5,7 +5,7 @@ For each fingerprint: what it is based on, what is read, and what happens when t
 - [The rule for data that is not valid](#the-rule-for-data-that-is-not-valid)
 - [Summary](#summary)
 - [Matching with the p0f database](#matching-with-the-p0f-database)
-- [TCP](#tcp), [MTU and uptime](#mtu-and-uptime)
+- [TCP](#tcp), [MTU and uptime](#mtu-and-uptime), [Differences from p0f](#differences-from-p0f)
 - [HTTP/1](#http1), [HTTP/2](#http2), [Akamai HTTP/2](#akamai-http2)
 - [TLS (JA4)](#tls-ja4)
 - [Where the errors are seen](#where-the-errors-are-seen)
@@ -19,8 +19,8 @@ It is the same in every protocol:
 |---|---|
 | has not fully arrived | `Ok(Parsed::Incomplete)`: read more and call again |
 | is of another protocol | `Err(NotHttp)`, `Err(NotClientHello)` |
-| is broken, and the fingerprint **needs** it | `Err`: a wrong fingerprint is worse than none |
-| is broken, and the fingerprint **does not need** it | `Ok`, with the broken part in `malformed` |
+| is broken, and the fingerprint **cannot be known** | `Err`: a wrong fingerprint is worse than none |
+| is broken, but the fingerprint **is still right** | `Ok`, with the broken part in `malformed` |
 
 `malformed` is a list of `Malformed { position, content }`: where it was, and its bytes as sent.
 
@@ -91,7 +91,7 @@ The software (`expsw`) does not reject an HTTP signature, as in p0f: if it does 
 ## TCP
 
 - **Fingerprint:** `version:ittl:olen:mss:wsize,scale:olayout:quirks:pclass`, as p0f
-- **Based on:** p0f v3. The [differences](huginn-net-tcp/README.md#differences-from-p0f) are on purpose
+- **Based on:** p0f v3. The [differences](#differences-from-p0f) are on purpose
 - **RFCs:** 9293 (TCP), 791 (IPv4), 8200 (IPv6), 3168 (ECN), 7323 (timestamps)
 
 | What is wrong | Result |
@@ -110,6 +110,31 @@ The software (`expsw`) does not reject an HTTP signature, as in p0f: if it does 
 - **Uptime:** from two timestamps of the same connection (RFC 7323), with the limits of p0f. It is only real if the system starts its timestamps at 0: current ones start at a random number.
 - Neither gives errors of its own: if it cannot be calculated, there is no result.
 
+### Differences from p0f
+
+Signatures, MTU, uptime and the way connections are followed are the ones of
+p0f 3.09b, and were compared with it on the same captures. These differences are
+on purpose:
+
+| | p0f | huginn-net-tcp |
+|---|---|---|
+| Uptime: a packet is compared with | the last SYN or SYN+ACK of the host, also from another connection | the SYN or SYN+ACK of its own connection, because current systems can start each connection at a random number (RFC 7323, sections 5.4 and 7.1) |
+| Connections that are not HTTP, such as TLS, or whose HTTP was already read | no longer followed, so mostly without uptime | followed, with uptime |
+| SYN+ACK without its SYN | ignored | signature and MTU, without uptime: the capture may only have one direction |
+| SYN of NMap | no MTU | MTU |
+| IPv6 packet with extension headers (RFC 8200) | ignored | read, with their length in `olen` |
+| Packet without a length, captured before the network card splits it | ignored | read |
+| MTU above 65535 | reported | not reported |
+| TCP options | stops after 24 and reports the quirk `bad`; `opt+` skips the last byte | all are read; `opt+` counts the last byte too |
+| Signature for IPv4 only (`4:...`) | also matched with IPv6 packets | only with IPv4 packets, as the format says |
+| Distance of a packet close to the signature of a tool, such as NMap, that is not reported | 0 | guessed from the TTL, as for any unknown packet |
+| Signature with a TTL such as `64-` | its length of IP options is read wrong if it is not 0 | read as it is written |
+| Quirk `ack+` | checks one bit of the number, so some are missed | any number that is not 0 |
+| Connections older than 30 seconds | looked for every 50 packets | no longer followed after exactly 30 seconds |
+
+The uptime of a connection that ends right after its handshake is sometimes
+reported by p0f only, from an earlier connection of the same host.
+
 ## HTTP/1
 
 - **Fingerprint:** `version:horder:habsent:expsw`, as p0f
@@ -124,6 +149,9 @@ The software (`expsw`) does not reject an HTTP signature, as in p0f: if it does 
 | A value is not UTF-8 | valid (RFC 9110). Those bytes are replaced in the text |
 | The first line is broken | `Err(Parse)`, or `Err(NotHttp)` if it does not look like HTTP |
 | The headers are larger than 32 KB (analyzer) | `Err(Parse)` |
+
+**Difference from p0f:** if a line is not a header, p0f gives no signature. Here you get the one of the valid headers, and
+it can match the database: look at `malformed` too, because a real browser does not send such a line.
 
 ## HTTP/2
 

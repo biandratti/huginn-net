@@ -22,7 +22,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 ### Why choose huginn-net-tcp?
 
 - **No third-party tools** - No tshark, wireshark, or external tools required
-- **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](#differences-from-p0f))
+- **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](../TECHNICAL.md#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
 - **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
@@ -199,6 +199,13 @@ fn main() -> Result<(), HuginnNetTcpError> {
 
 For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-tcp.rs`](../examples/cli-tcp.rs).
 
+### Errors
+
+A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
+[statistics](#statistics), and the next one is read. `analyze_network` and `analyze_file` return an
+error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
+[TECHNICAL.md](../TECHNICAL.md).
+
 ### Capture formats
 
 `analyze_file` reads pcap and pcapng files, the format of Wireshark. The file says what comes before each IP packet: Ethernet, with or without VLAN tags, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_file` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
@@ -302,31 +309,6 @@ let analyzer = HuginnNetTcp::new(1000)?
 ```
 
 **Note on Uptime Estimation:** Linux 4.10+ and current macOS start the TCP timestamps at a random number: the clock advances at the right speed, but the uptime shown is not the real one. Windows does not send timestamps by default, so there is usually no uptime. This feature works best on legacy systems, embedded devices, and network equipment. `Freq` is the measured clock of the host, from the capture time of two packets that may be only 25 ms apart: network delays change it, and the uptime with it.
-
-### Differences from p0f
-
-Signatures, MTU, uptime and the way connections are followed are the ones of
-p0f 3.09b, and were compared with it on the same captures. These differences are
-on purpose:
-
-| | p0f | huginn-net-tcp |
-|---|---|---|
-| Uptime: a packet is compared with | the last SYN or SYN+ACK of the host, also from another connection | the SYN or SYN+ACK of its own connection, because current systems can start each connection at a random number (RFC 7323, sections 5.4 and 7.1) |
-| Connections that are not HTTP, such as TLS, or whose HTTP was already read | no longer followed, so mostly without uptime | followed, with uptime |
-| SYN+ACK without its SYN | ignored | signature and MTU, without uptime: the capture may only have one direction |
-| SYN of NMap | no MTU | MTU |
-| IPv6 packet with extension headers (RFC 8200) | ignored | read, with their length in `olen` |
-| Packet without a length, captured before the network card splits it | ignored | read |
-| MTU above 65535 | reported | not reported |
-| TCP options | stops after 24 and reports the quirk `bad`; `opt+` skips the last byte | all are read; `opt+` counts the last byte too |
-| Signature for IPv4 only (`4:...`) | also matched with IPv6 packets | only with IPv4 packets, as the format says |
-| Distance of a packet close to the signature of a tool, such as NMap, that is not reported | 0 | guessed from the TTL, as for any unknown packet |
-| Signature with a TTL such as `64-` | its length of IP options is read wrong if it is not 0 | read as it is written |
-| Quirk `ack+` | checks one bit of the number, so some are missed | any number that is not 0 |
-| Connections older than 30 seconds | looked for every 50 packets | no longer followed after exactly 30 seconds |
-
-The uptime of a connection that ends right after its handshake is sometimes
-reported by p0f only, from an earlier connection of the same host.
 
 ## Huginn Net Ecosystem
 

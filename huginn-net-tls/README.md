@@ -143,22 +143,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-tls.rs`](../examples/cli-tls.rs).
 
+### Errors
+
+A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
+[statistics](#statistics), and the next one is read. `analyze_network` and `analyze_file` return an
+error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
+[TECHNICAL.md](../TECHNICAL.md).
+
 ### Only the parser
 
 If you have the bytes of the connection yourself, for example in a proxy, pass them from the start:
 
 ```rust
-use huginn_net_tls::{HuginnNetTlsError, Parsed, parse_tls_client_hello};
+use huginn_net_tls::{Parsed, parse_tls_client_hello};
 
-match parse_tls_client_hello(&data) {
-    Ok(Parsed::Complete(parsed)) => println!("{} {:?}", parsed.ja4, parsed.client_hello.sni),
-    Ok(Parsed::Incomplete) => println!("read more and call again"),
-    Err(HuginnNetTlsError::NotClientHello) => println!("not a ClientHello"),
-    Err(e) => println!("broken: {e}"),
+if let Parsed::Complete(parsed) = parse_tls_client_hello(&data)? {
+    println!("{} {:?}", parsed.ja4, parsed.client_hello.sni);
 }
 ```
 
-`TlsClientHelloReader::add_bytes` gives the same answers and keeps the bytes for you.
+`Parsed::Incomplete` means that more bytes are needed. `TlsClientHelloReader::add_bytes` gives the
+same answers and keeps the bytes for you.
 
 ### Capture formats
 
@@ -207,7 +212,7 @@ println!("{}", stats.snapshot());
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
-sent, per kind. A ClientHello whose JA4 cannot be known, because it is broken, is an error. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
+sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
 `discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 

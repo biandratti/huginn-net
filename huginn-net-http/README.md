@@ -56,29 +56,13 @@ To read **every request**, for example behind a proxy, where one connection carr
 let analyzer = HuginnNetHttp::new(1000)?.with_all_requests();
 ```
 
-| With every request | HTTP/1 | HTTP/2 |
-|--------------------|--------|--------|
-| Connection already open when the capture starts, or idle for more than 60 s | read from its next request | not read |
-| Packet missing in the capture | an error, and read again from a later request | an error, and not read again |
-
 Bodies are skipped, not stored. Of the responses, only the first is read.
 
+If the capture misses a packet or the start of a connection, or the connection is idle for more
+than 60 s, HTTP/1 is read again from a later request. HTTP/2 is not: its headers depend on the
+ones before.
+
 This applies to `HuginnNetHttp` and to HTTP in `huginn-net` (`with_all_http_requests`).
-
-### Only the parser
-
-If you reassemble the data yourself, pass each message from its start:
-
-```rust
-use huginn_net_http::{HttpProcessors, HuginnNetHttpError, Parsed};
-
-match HttpProcessors::new().parse_request(&data) {
-    Ok(Parsed::Complete(request)) => println!("{:?}", request.user_agent),
-    Ok(Parsed::Incomplete) => println!("read more and call again"),
-    Err(HuginnNetHttpError::NotHttp) => println!("not HTTP"),
-    Err(e) => println!("broken: {e}"),
-}
-```
 
 ### What works on HTTPS
 
@@ -124,9 +108,9 @@ if let Parsed::Complete(parsed) = reader.add_bytes(&http2_data)? {
 }
 ```
 
-The answers are the ones of [the parsers](#only-the-parser): `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `AkamaiReader::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB); then it is `Err(NoRequestHeaders)`.
+It is `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `AkamaiReader::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB).
 
-Both give the same fingerprint, and the broken frames that it does not need in `malformed`. If it needs one of them, the reader returns an error; a request has no `akamai`, and the frame is in `malformed`.
+Both give the same fingerprint. For broken frames, see [TECHNICAL.md](../TECHNICAL.md#akamai-http2).
 
 ## Quick Start
 
@@ -279,6 +263,27 @@ fn main() -> Result<(), HuginnNetHttpError> {
 
 For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-http.rs`](../examples/cli-http.rs).
 
+### Errors
+
+A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
+[statistics](#statistics), and the next one is read. `analyze_network` and `analyze_file` return an
+error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
+[TECHNICAL.md](../TECHNICAL.md).
+
+### Only the parser
+
+If you reassemble the data yourself, pass each message from its start:
+
+```rust
+use huginn_net_http::{HttpProcessors, Parsed};
+
+if let Parsed::Complete(request) = HttpProcessors::new().parse_request(&data)? {
+    println!("{:?}", request.user_agent);
+}
+```
+
+`Parsed::Incomplete` means that more bytes are needed.
+
 ### Capture formats
 
 `analyze_file` reads pcap and pcapng files, the format of Wireshark. The file says what comes before each IP packet: Ethernet, with or without VLAN tags, nothing (WireGuard, `tun`), BSD/macOS loopback, or `tcpdump -i any` (Linux cooked, v1 and v2). `analyze_file` returns an error for any other, such as Wi-Fi in monitor mode. `analyze_network` reads any interface on Linux; Ethernet, Wi-Fi, loopback and tunnels on macOS; Ethernet and Wi-Fi on other systems.
@@ -325,8 +330,7 @@ println!("{}", stats.snapshot());
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
-sent, per kind. A request or response that is broken, or whose headers take more than 32 KB, counts in
-`errors`. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
+sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
 `discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
