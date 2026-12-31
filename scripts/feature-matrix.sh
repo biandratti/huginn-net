@@ -22,7 +22,7 @@ group_open()  { [[ -n "${GITHUB_ACTIONS:-}" ]] && echo "::group::$*" || echo ">>
 group_close() { [[ -n "${GITHUB_ACTIONS:-}" ]] && echo "::endgroup::"        || true; }
 
 check_combo() {
-    local crate="$1" features="$2" with_tests="$3" with_bench="$4"
+    local crate="$1" features="$2" with_bench="$3"
 
     local common=(--no-default-features)
     if [[ -n "$features" ]]; then
@@ -41,12 +41,10 @@ check_combo() {
     group_close
     if [[ $rc -ne 0 ]]; then return $rc; fi
 
-    if [[ "$with_tests" == "true" ]]; then
-        group_open "Tests $crate (features='$features')"
-        cargo test -p "$crate" "${common[@]}" --tests || rc=$?
-        group_close
-        if [[ $rc -ne 0 ]]; then return $rc; fi
-    fi
+    group_open "Tests $crate (features='$features')"
+    cargo test -p "$crate" "${common[@]}" --tests || rc=$?
+    group_close
+    if [[ $rc -ne 0 ]]; then return $rc; fi
 
     if [[ "$with_bench" == "true" ]]; then
         group_open "Bench link $crate (features='$features')"
@@ -74,12 +72,12 @@ echo "Running $total feature combinations sequentially..."
 echo
 
 idx=0
-while IFS="$US" read -r crate features with_tests with_bench; do
+while IFS="$US" read -r crate features with_bench; do
     idx=$((idx + 1))
     display_features="${features:-(default)}"
     echo "[$idx/$total] $crate -- $display_features"
 
-    if check_combo "$crate" "$features" "$with_tests" "$with_bench"; then
+    if check_combo "$crate" "$features" "$with_bench"; then
         status=PASS
     else
         status=FAIL
@@ -91,7 +89,6 @@ done < <(
         .[]
         | select($f == "" or (.crate | contains($f)))
         | [.crate, .features,
-           (.with_tests // false | tostring),
            (.with_bench // false | tostring)]
         | join($d)
     ' "$MATRIX"

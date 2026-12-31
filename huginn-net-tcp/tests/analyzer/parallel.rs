@@ -3,8 +3,10 @@
 //! Input: one connection repeated with a new client port per copy, so the workers still have
 //! packets queued at end of file.
 
+use huginn_net_tcp::shared::pool::Processor;
 use huginn_net_tcp::{
     AnalyzerStats, HuginnNetTcp, ParallelConfig, ShutdownConfig, TcpAnalysisResult,
+    TcpPacketProcessor,
 };
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::fs::File;
@@ -12,7 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
+/// One connection, with one result of each kind.
+const SOURCE_PCAP: &str = "../pcap/macos_tcp_flags.pcap";
+const SOURCE_PACKETS: u64 = 43;
 const CONNECTIONS: u16 = 500;
 const MAX_CONNECTIONS: usize = 10_000;
 /// Large enough that `dispatch` never drops a packet.
@@ -85,11 +89,13 @@ fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
     packet
 }
 
-/// (SYN, SYN+ACK) result counts.
-fn count(results: &[TcpAnalysisResult]) -> (usize, usize) {
-    let syn = results.iter().filter(|r| r.syn.is_some()).count();
-    let syn_ack = results.iter().filter(|r| r.syn_ack.is_some()).count();
-    (syn, syn_ack)
+/// How many results there are of each kind.
+fn count(results: &[TcpAnalysisResult]) -> Vec<usize> {
+    let mut counts = vec![0usize; TcpPacketProcessor::RESULT_KINDS.len()];
+    for result in results {
+        TcpPacketProcessor::kinds(result, |kind| counts[kind] = counts[kind].saturating_add(1));
+    }
+    counts
 }
 
 fn analyze_sequential(path: &Path) -> Vec<TcpAnalysisResult> {
@@ -149,11 +155,11 @@ fn assert_same_as_sequential(name: &str, workers: usize) {
     let (results, stats) = analyze_parallel(&path, workers, ShutdownConfig::default());
     let _ = std::fs::remove_file(&path);
 
-    let expected = usize::from(CONNECTIONS);
+    let expected = vec![usize::from(CONNECTIONS); TcpPacketProcessor::RESULT_KINDS.len()];
     let discarded = stats.pool.map_or(0, |p| p.discarded);
-    assert_eq!(sequential, (expected, expected), "sequential (syn, syn_ack)");
+    assert_eq!(sequential, expected, "sequential, by kind");
     assert_eq!(discarded, 0, "parallel with {workers} workers discarded packets");
-    assert_eq!(count(&results), sequential, "parallel with {workers} workers (syn, syn_ack)");
+    assert_eq!(count(&results), sequential, "parallel with {workers} workers, by kind");
 }
 
 /// Packets still queued at end of file are processed.
@@ -175,22 +181,11 @@ fn test_parallel_zero_shutdown_timeout_counts_the_results_sent() {
     let (results, stats) = analyze_parallel(&path, 1, shutdown);
     let _ = std::fs::remove_file(&path);
 
-    let packets_per_connection = 16u64;
-    let total = u64::from(CONNECTIONS).saturating_mul(packets_per_connection);
-    assert_eq!(stats.packets, total);
-    let reported: u64 = stats
+    assert_eq!(stats.packets, u64::from(CONNECTIONS).saturating_mul(SOURCE_PACKETS));
+    let counted: Vec<usize> = stats
         .results
         .iter()
-        .fold(0u64, |sum, r| sum.saturating_add(r.count));
-    let (syn, syn_ack) = count(&results);
-    let kinds = |kind: &str| {
-        stats
-            .results
-            .iter()
-            .find(|r| r.kind == kind)
-            .map_or(0, |r| r.count)
-    };
-    assert_eq!(u64::try_from(syn).unwrap_or(0), kinds("syn"));
-    assert_eq!(u64::try_from(syn_ack).unwrap_or(0), kinds("syn_ack"));
-    assert!(reported >= u64::try_from(results.len()).unwrap_or(0));
+        .map(|r| usize::try_from(r.count).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert_eq!(counted, count(&results));
 }

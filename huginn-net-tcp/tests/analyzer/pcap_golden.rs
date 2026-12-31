@@ -61,6 +61,17 @@ struct UptimeSnapshot {
     raw_frequency: String,
 }
 
+impl TcpAnalysisSnapshot {
+    /// Whether the enabled features report any of it.
+    fn is_reported(&self) -> bool {
+        (cfg!(feature = "syn") && self.syn.is_some())
+            || (cfg!(feature = "syn-ack") && self.syn_ack.is_some())
+            || (cfg!(feature = "mtu") && (self.client_mtu.is_some() || self.server_mtu.is_some()))
+            || (cfg!(feature = "uptime")
+                && (self.client_uptime.is_some() || self.server_uptime.is_some()))
+    }
+}
+
 fn load_snapshot(pcap_file: &str) -> PcapSnapshot {
     let snapshot_path = format!("tests/snapshots/{pcap_file}.json");
     let snapshot_content = fs::read_to_string(&snapshot_path)
@@ -189,16 +200,15 @@ fn test_pcap_with_snapshot(pcap_file: &str) {
     let results = analyze_pcap_file(&snapshot.pcap_path)
         .unwrap_or_else(|e| panic!("Failed to analyze PCAP file: {e}"));
 
-    assert_eq!(
-        results.len(),
-        snapshot.expected_connections,
-        "Expected {} connections in {}, found {}",
-        snapshot.expected_connections,
-        pcap_file,
-        results.len()
-    );
+    assert_eq!(snapshot.connections.len(), snapshot.expected_connections, "{pcap_file}");
+    let connections: Vec<&ConnectionSnapshot> = snapshot
+        .connections
+        .iter()
+        .filter(|connection| connection.tcp_analysis.is_reported())
+        .collect();
+    assert_eq!(results.len(), connections.len(), "results of {pcap_file}");
 
-    for (i, (actual, expected)) in results.iter().zip(snapshot.connections.iter()).enumerate() {
+    for (i, (actual, expected)) in results.iter().zip(connections).enumerate() {
         assert_connection_matches_snapshot(actual, expected, i);
     }
 }

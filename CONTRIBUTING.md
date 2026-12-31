@@ -107,7 +107,7 @@ cargo clippy --workspace --all-features --all-targets -- -D warnings
 # Default features. `--all-features` hides a dependency that only an optional feature uses.
 cargo check
 
-# Feature combinations: builds and clippy for each crate (run when touching cfg/features)
+# Feature combinations: build, clippy and tests for each crate (run when touching cfg/features)
 ./scripts/feature-matrix.sh
 
 # Check for security advisories and license issues

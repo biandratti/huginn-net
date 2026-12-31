@@ -109,7 +109,8 @@ impl Flow {
     /// Whether nothing more will be reported of it.
     #[cfg(not(feature = "uptime"))]
     fn is_done(&self) -> bool {
-        self.acked
+        // After the SYN, only the SYN+ACK is reported.
+        self.acked || cfg!(not(any(feature = "syn-ack", feature = "mtu")))
     }
 
     fn sender(&mut self, segment: &Segment) -> &mut Side {
