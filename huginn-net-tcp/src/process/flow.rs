@@ -11,7 +11,7 @@ use crate::process::flow_state::{Event, Segment};
 use crate::tcp;
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
 use crate::tcp::observable::{ObservableTcp, P0fTcp};
-use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl, parse_options_raw};
+use crate::tcp::{IpOptions, IpVersion, Quirk, QuirkSet, Ttl};
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
 use crate::tcp::{PayloadSize, TcpOptions};
 #[cfg(feature = "uptime")]
@@ -110,114 +110,130 @@ pub fn is_fingerprintable(tcp_type: u8) -> bool {
     tcp_type == SYN || tcp_type == (SYN | ACK)
 }
 
+/// Reads one IPv4 packet: its fingerprint, MTU and uptime, as the features allow.
+///
+/// # Errors
+/// If it is not TCP, is a fragment, or its TCP header or flags are not valid.
 #[inline]
 pub fn process_tcp_ipv4(
     packet: &Ipv4Packet<'_>,
     received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
-    let payload = IpPayload::from(packet);
-    if !payload.is_tcp() {
-        return Err(HuginnNetTcpError::UnsupportedProtocol("IPv4".to_string()));
-    }
-
-    if payload.is_fragment {
-        return Err(HuginnNetTcpError::Parse("IPv4 fragment".to_string()));
-    }
-
-    let version = IpVersion::V4;
-    let ttl_observed: u8 = packet.get_ttl();
-    let ttl: Ttl = tcp::ttl::calculate_ttl(ttl_observed);
-    let tos: u8 = packet.get_dscp();
-    let olen: u8 = IpOptions::calculate_ipv4_length(packet);
-    let mut quirks = QuirkSet::EMPTY;
-
-    if packet.get_ecn() != 0 {
-        quirks.insert(Quirk::Ecn);
-    }
-
-    if (packet.get_flags() & IP4_MBZ) != 0 {
-        quirks.insert(Quirk::MustBeZero);
-    }
-
-    if (packet.get_flags() & Ipv4Flags::DontFragment) != 0 {
-        quirks.insert(Quirk::Df);
-
-        if packet.get_identification() != 0 {
-            quirks.insert(Quirk::NonZeroID);
-        }
-    } else if packet.get_identification() == 0 {
-        quirks.insert(Quirk::ZeroID);
-    }
-
-    let ip = IpHeader {
-        version,
-        ittl: ttl,
-        tos,
-        olen,
-        // IHL counts 32-bit words.
-        header_bytes: u16::from(packet.get_header_length()).saturating_mul(4),
-        payload_bytes: payload.length,
-        source: IpAddr::V4(packet.get_source()),
-        destination: IpAddr::V4(packet.get_destination()),
-    };
-
-    payload
-        .tcp()
-        .ok_or_else(|| {
-            HuginnNetTcpError::Parse("TCP header cut off or with a wrong length".to_string())
-        })
-        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
+    process_segment(TcpSegment::ipv4(packet)?, received, connection_tracker)
 }
 
+/// Reads one IPv6 packet: its fingerprint, MTU and uptime, as the features allow.
+///
+/// # Errors
+/// If it is not TCP, is a fragment, or its TCP header or flags are not valid.
 #[inline]
 pub fn process_tcp_ipv6(
     packet: &Ipv6Packet<'_>,
     received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
-    let payload = IpPayload::from(packet);
+    process_segment(TcpSegment::ipv6(packet)?, received, connection_tracker)
+}
+
+/// A TCP packet, with what its IP header tells.
+pub(super) struct TcpSegment<'a> {
+    tcp: TcpPacket<'a>,
+    ip: IpHeader,
+    /// The ones of the IP header.
+    quirks: QuirkSet,
+}
+
+impl<'a> TcpSegment<'a> {
+    /// # Errors
+    /// If it is not TCP, is a fragment, or has no whole TCP header.
+    #[inline]
+    pub(super) fn ipv4(packet: &'a Ipv4Packet<'_>) -> Result<Self, HuginnNetTcpError> {
+        let payload = IpPayload::from(packet);
+        let tcp = tcp_packet("IPv4", &payload)?;
+
+        let mut quirks = QuirkSet::EMPTY;
+        if packet.get_ecn() != 0 {
+            quirks.insert(Quirk::Ecn);
+        }
+        if (packet.get_flags() & IP4_MBZ) != 0 {
+            quirks.insert(Quirk::MustBeZero);
+        }
+        if (packet.get_flags() & Ipv4Flags::DontFragment) != 0 {
+            quirks.insert(Quirk::Df);
+            if packet.get_identification() != 0 {
+                quirks.insert(Quirk::NonZeroID);
+            }
+        } else if packet.get_identification() == 0 {
+            quirks.insert(Quirk::ZeroID);
+        }
+
+        let ip = IpHeader {
+            version: IpVersion::V4,
+            ittl: tcp::ttl::calculate_ttl(packet.get_ttl()),
+            tos: packet.get_dscp(),
+            olen: IpOptions::calculate_ipv4_length(packet),
+            // IHL counts 32-bit words.
+            header_bytes: u16::from(packet.get_header_length()).saturating_mul(4),
+            payload_bytes: payload.length,
+            source: IpAddr::V4(packet.get_source()),
+            destination: IpAddr::V4(packet.get_destination()),
+        };
+        Ok(Self { tcp, ip, quirks })
+    }
+
+    /// # Errors
+    /// If it is not TCP, is a fragment, has no whole TCP header, or its extension headers are
+    /// longer than `olen` can count.
+    #[inline]
+    pub(super) fn ipv6(packet: &'a Ipv6Packet<'_>) -> Result<Self, HuginnNetTcpError> {
+        let payload = IpPayload::from(packet);
+        let tcp = tcp_packet("IPv6", &payload)?;
+        let olen = u8::try_from(payload.extensions)
+            .map_err(|_| HuginnNetTcpError::Parse("IPv6 extension headers too long".to_string()))?;
+
+        let mut quirks = QuirkSet::EMPTY;
+        if packet.get_flow_label() != 0 {
+            quirks.insert(Quirk::FlowID);
+        }
+        if (packet.get_traffic_class() & ECN) != 0 {
+            quirks.insert(Quirk::Ecn);
+        }
+
+        let ip = IpHeader {
+            version: IpVersion::V6,
+            ittl: tcp::ttl::calculate_ttl(packet.get_hop_limit()),
+            tos: packet.get_traffic_class() >> 2,
+            olen,
+            // The IPv6 header is always 40 bytes.
+            header_bytes: u16::from(olen).saturating_add(40),
+            payload_bytes: payload.length,
+            source: IpAddr::V6(packet.get_source()),
+            destination: IpAddr::V6(packet.get_destination()),
+        };
+        Ok(Self { tcp, ip, quirks })
+    }
+
+    pub(super) fn source(&self) -> (IpAddr, u16) {
+        (self.ip.source, self.tcp.get_source())
+    }
+
+    pub(super) fn destination(&self) -> (IpAddr, u16) {
+        (self.ip.destination, self.tcp.get_destination())
+    }
+}
+
+/// The TCP packet of an IP packet. All of it is needed: a fragment is an error.
+fn tcp_packet<'a>(ip: &str, payload: &IpPayload<'a>) -> Result<TcpPacket<'a>, HuginnNetTcpError> {
     if !payload.is_tcp() {
-        return Err(HuginnNetTcpError::UnsupportedProtocol("IPv6".to_string()));
+        return Err(HuginnNetTcpError::UnsupportedProtocol(ip.to_string()));
     }
-
     if payload.is_fragment {
-        return Err(HuginnNetTcpError::Parse("IPv6 fragment".to_string()));
+        return Err(HuginnNetTcpError::Parse(format!("{ip} fragment")));
     }
-
-    let olen = u8::try_from(payload.extensions)
-        .map_err(|_| HuginnNetTcpError::Parse("IPv6 extension headers too long".to_string()))?;
-    let version = IpVersion::V6;
-    let ttl_observed: u8 = packet.get_hop_limit();
-    let ttl: Ttl = tcp::ttl::calculate_ttl(ttl_observed);
-    let tos: u8 = packet.get_traffic_class() >> 2;
-    let mut quirks = QuirkSet::EMPTY;
-
-    if packet.get_flow_label() != 0 {
-        quirks.insert(Quirk::FlowID);
-    }
-    if (packet.get_traffic_class() & ECN) != 0 {
-        quirks.insert(Quirk::Ecn);
-    }
-
-    let ip = IpHeader {
-        version,
-        ittl: ttl,
-        tos,
-        olen,
-        // The IPv6 header is always 40 bytes.
-        header_bytes: u16::from(olen).saturating_add(40),
-        payload_bytes: payload.length,
-        source: IpAddr::V6(packet.get_source()),
-        destination: IpAddr::V6(packet.get_destination()),
-    };
-
-    payload
-        .tcp()
-        .ok_or_else(|| {
-            HuginnNetTcpError::Parse("TCP header cut off or with a wrong length".to_string())
-        })
-        .and_then(|tcp_packet| visit_tcp(connection_tracker, &tcp_packet, ip, quirks, received))
+    payload.tcp().ok_or_else(|| {
+        HuginnNetTcpError::Parse("TCP header cut off or with a wrong length".to_string())
+    })
 }
 
 /// Builds the observation shared by SYN and SYN+ACK fingerprint paths.
@@ -295,22 +311,21 @@ fn tcp_quirks(tcp: &TcpPacket<'_>, tcp_type: u8, options: &TcpOptions) -> QuirkS
 }
 
 /// Reads one TCP segment: its fingerprint, MTU and uptime, as the features allow.
-fn visit_tcp(
-    connection_tracker: &mut ConnectionTracker,
-    tcp: &TcpPacket<'_>,
-    ip: IpHeader,
-    quirks: QuirkSet,
+pub(super) fn process_segment(
+    segment: TcpSegment<'_>,
     received: SystemTime,
+    connection_tracker: &mut ConnectionTracker,
 ) -> Result<ObservableTCPPackage, HuginnNetTcpError> {
     use TcpFlags::{ACK, FIN, RST, SYN};
 
+    let (sender, receiver) = (segment.source(), segment.destination());
+    let TcpSegment { tcp, ip, quirks } = segment;
     let flags: u8 = tcp.get_flags();
     let tcp_type: u8 = flags & (SYN | ACK | FIN | RST);
     if !is_valid(flags, tcp_type) {
         return Err(HuginnNetTcpError::InvalidTcpFlags(flags));
     }
 
-    let options = parse_options_raw(tcp.get_options_raw());
     let tcp_header = usize::from(tcp.get_data_offset()).saturating_mul(4);
     let payload_len = ip
         .payload_bytes
@@ -318,14 +333,12 @@ fn visit_tcp(
         .and_then(|len| u32::try_from(len).ok())
         .ok_or_else(|| HuginnNetTcpError::Parse("wrong TCP segment length".to_string()))?;
     let event = connection_tracker.flows.follow(&Segment {
-        sender: (ip.source, tcp.get_source()),
-        receiver: (ip.destination, tcp.get_destination()),
+        sender,
+        receiver,
         tcp_type,
         sequence: tcp.get_sequence(),
         payload_len,
-        mss: options.mss,
-        #[cfg(feature = "uptime")]
-        timestamp: options.timestamp,
+        options: tcp.get_options_raw(),
         received,
     });
 
@@ -348,7 +361,7 @@ fn visit_tcp(
     let package = ObservableTCPPackage::empty();
 
     match event {
-        Event::Syn => {
+        Event::Syn(options) => {
             #[cfg(feature = "mtu")]
             {
                 package.client_mtu = options
@@ -357,12 +370,14 @@ fn visit_tcp(
             }
             #[cfg(feature = "syn")]
             {
-                let quirks = quirks | tcp_quirks(tcp, tcp_type, &options);
+                let quirks = quirks | tcp_quirks(&tcp, tcp_type, &options);
                 package.tcp_request =
-                    Some(tcp_observation(ip, tcp, options, quirks, None, payload_len));
+                    Some(tcp_observation(ip, &tcp, options, quirks, None, payload_len));
             }
+            #[cfg(not(any(feature = "syn", feature = "mtu")))]
+            let _ = options;
         }
-        Event::SynAck { peer_mss } => {
+        Event::SynAck { options, peer_mss } => {
             #[cfg(feature = "mtu")]
             {
                 package.server_mtu = options
@@ -371,12 +386,12 @@ fn visit_tcp(
             }
             #[cfg(feature = "syn-ack")]
             {
-                let quirks = quirks | tcp_quirks(tcp, tcp_type, &options);
+                let quirks = quirks | tcp_quirks(&tcp, tcp_type, &options);
                 package.tcp_response =
-                    Some(tcp_observation(ip, tcp, options, quirks, peer_mss, payload_len));
+                    Some(tcp_observation(ip, &tcp, options, quirks, peer_mss, payload_len));
             }
             #[cfg(not(feature = "syn-ack"))]
-            let _ = peer_mss;
+            let _ = (options, peer_mss);
         }
         #[cfg(feature = "uptime")]
         Event::Uptime(HostRole::Client, uptime) => package.client_uptime = Some(uptime),

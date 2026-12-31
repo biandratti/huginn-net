@@ -7,6 +7,7 @@
 use crate::shared::parse::Malformed;
 use crate::tcp::{Quirk, QuirkSet, TcpOption};
 use pnet::packet::tcp::{
+    TcpOptionNumber,
     TcpOptionNumbers::{EOL, MSS, NOP, SACK, SACK_PERMITTED, TIMESTAMPS, WSCALE},
     TcpOptionPacket,
 };
@@ -28,6 +29,56 @@ pub struct TcpOptions {
     /// The options that are cut off or declare a wrong length (p0f quirk `bad`), with their
     /// position in `olayout`. If the end of one is not known, its content is all that follows.
     pub malformed: Vec<Malformed>,
+}
+
+/// The option at the start of some options.
+struct RawOption<'a> {
+    kind: TcpOptionNumber,
+    /// Its bytes and the ones after it. `None` if it is cut off, or its size cannot be known.
+    split: Option<(&'a [u8], &'a [u8])>,
+    /// Whether it declares another size than the one it has.
+    has_wrong_size: bool,
+}
+
+impl<'a> RawOption<'a> {
+    /// `None` if there are no more options.
+    fn first(options: &'a [u8]) -> Option<Self> {
+        let option = TcpOptionPacket::new(options)?;
+        let kind = option.get_number();
+        let declared = option.get_length_raw().first().copied();
+        let size = match kind {
+            EOL | NOP => Some(1),
+            SACK_PERMITTED => Some(2),
+            WSCALE => Some(3),
+            MSS => Some(4),
+            TIMESTAMPS => Some(10),
+            SACK => declared.filter(|size| (10..=34).contains(size)),
+            _ => declared.filter(|size| (2..=40).contains(size)),
+        };
+        Some(Self {
+            kind,
+            split: size.and_then(|size| options.split_at_checked(usize::from(size))),
+            has_wrong_size: !matches!(kind, EOL | NOP) && declared != size,
+        })
+    }
+}
+
+/// The sender's timestamp, the same as [`parse_options_raw`] gives, without the other options.
+#[cfg(feature = "uptime")]
+#[doc(hidden)]
+pub fn parse_timestamp(mut options: &[u8]) -> Option<u32> {
+    let mut timestamp = None;
+    while let Some(RawOption { kind, split: Some((bytes, rest)), .. }) = RawOption::first(options) {
+        match (kind, bytes) {
+            (EOL, _) => break,
+            (TIMESTAMPS, &[_, _, own0, own1, own2, own3, ..]) => {
+                timestamp = Some(u32::from_be_bytes([own0, own1, own2, own3]));
+            }
+            _ => {}
+        }
+        options = rest;
+    }
+    timestamp
 }
 
 /// Parses raw TCP options bytes (TLV encoding, RFC 9293, 3.2), as p0f does.
@@ -70,11 +121,10 @@ pub fn parse_options_raw(buf: &[u8]) -> TcpOptions {
     };
     let mut remaining = buf;
 
-    while let Some(option) = TcpOptionPacket::new(remaining) {
-        let kind = option.get_number();
+    while let Some(RawOption { kind, split, has_wrong_size }) = RawOption::first(remaining) {
         let layout = match kind {
             EOL => {
-                let Some((_, padding)) = remaining.split_first() else {
+                let Some((_, padding)) = split else {
                     break;
                 };
                 parsed.olayout.push(TcpOption::Eol(padding.len() as u8));
@@ -94,25 +144,13 @@ pub fn parse_options_raw(buf: &[u8]) -> TcpOptions {
         let position = parsed.olayout.len();
         parsed.olayout.push(layout);
 
-        let declared = option.get_length_raw().first().copied();
-        let size = match kind {
-            NOP => Some(1),
-            SACK_PERMITTED => Some(2),
-            WSCALE => Some(3),
-            MSS => Some(4),
-            TIMESTAMPS => Some(10),
-            SACK => declared.filter(|size| (10..=34).contains(size)),
-            _ => declared.filter(|size| (2..=40).contains(size)),
-        };
-        let Some((bytes, rest)) =
-            size.and_then(|size| remaining.split_at_checked(usize::from(size)))
-        else {
+        let Some((bytes, rest)) = split else {
             parsed
                 .malformed
                 .push(Malformed { position, content: remaining.to_vec() });
             break;
         };
-        if kind != NOP && declared != size {
+        if has_wrong_size {
             parsed
                 .malformed
                 .push(Malformed { position, content: bytes.to_vec() });

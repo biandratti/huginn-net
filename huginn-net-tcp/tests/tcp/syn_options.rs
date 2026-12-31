@@ -267,6 +267,35 @@ fn test_no_options_panic() {
     }
 }
 
+/// Another option between two timestamps, of every kind and declared length, cut at every byte.
+#[cfg(feature = "uptime")]
+#[test]
+fn test_the_timestamp_is_the_same_without_the_other_options() {
+    use huginn_net_tcp::syn_options::parse_timestamp;
+
+    let timestamp = |value: u8| [8, 10, 0, 0, 0, value, 0, 0, 0, 0];
+    let mut found = Vec::new();
+    for kind in 0..=255u8 {
+        for length in (0..=41u8).chain([255]) {
+            let options = [&timestamp(1)[..], &[kind, length, 0], &timestamp(2)].concat();
+            for cut in 0..=options.len() {
+                let options = &options[..cut];
+                let expected = parse_options_raw(options).timestamp;
+                assert_eq!(parse_timestamp(options), expected, "{options:?}");
+                if !found.contains(&expected) {
+                    found.push(expected);
+                }
+            }
+        }
+    }
+    assert!(
+        [None, Some(1), Some(2)]
+            .iter()
+            .all(|value| found.contains(value)),
+        "{found:?}"
+    );
+}
+
 #[test]
 fn test_windows_syn_options() {
     // Typical Windows SYN: MSS(1460), NOP, WS(8), NOP, NOP, SACK-permitted

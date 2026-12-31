@@ -2,8 +2,7 @@ pub mod flow;
 mod flow_state;
 pub mod processor;
 
-use self::flow as tcp_process;
-use self::flow::ObservableTCPPackage;
+use self::flow::{ObservableTCPPackage, TcpSegment, process_segment};
 use crate::error::HuginnNetTcpError;
 use crate::matcher_api::TcpMatcher;
 #[cfg(feature = "mtu")]
@@ -23,12 +22,10 @@ use crate::output::UptimeOutput;
 use crate::output::{IpPort, TcpAnalysisResult};
 #[cfg(feature = "mtu")]
 use crate::output::{MTUOutput, MTUQualityMatched, MatchRank};
-use crate::parser::packet::IpPayload;
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
-use std::net::IpAddr;
 use std::time::SystemTime;
 
 pub use processor::TcpPacketProcessor;
@@ -51,12 +48,6 @@ impl ConnectionTracker {
     }
 }
 
-pub struct ObservablePackage {
-    pub source: IpPort,
-    pub destination: IpPort,
-    pub tcp_result: TcpAnalysisResult,
-}
-
 /// Processes an IPv4 packet for TCP content.
 ///
 /// `received` is when the packet was captured. The uptime is measured with it.
@@ -67,28 +58,7 @@ pub fn process_ipv4_packet(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-    create_observable_package_ipv4(ipv4, received, connection_tracker, matcher)
-        .map(|pkg| pkg.tcp_result)
-}
-
-fn create_observable_package_ipv4(
-    ipv4: &Ipv4Packet<'_>,
-    received: SystemTime,
-    connection_tracker: &mut ConnectionTracker,
-    matcher: Option<&dyn TcpMatcher>,
-) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = IpPayload::from(ipv4)
-        .tcp()
-        .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
-
-    let source = IpPort { ip: IpAddr::V4(ipv4.get_source()), port: tcp.get_source() };
-    let destination =
-        IpPort { ip: IpAddr::V4(ipv4.get_destination()), port: tcp.get_destination() };
-
-    let tcp_package = tcp_process::process_tcp_ipv4(ipv4, received, connection_tracker)?;
-    let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
-
-    Ok(ObservablePackage { source, destination, tcp_result })
+    process(TcpSegment::ipv4(ipv4)?, received, connection_tracker, matcher)
 }
 
 /// Processes an IPv6 packet for TCP content.
@@ -101,28 +71,19 @@ pub fn process_ipv6_packet(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-    create_observable_package_ipv6(ipv6, received, connection_tracker, matcher)
-        .map(|pkg| pkg.tcp_result)
+    process(TcpSegment::ipv6(ipv6)?, received, connection_tracker, matcher)
 }
 
-fn create_observable_package_ipv6(
-    ipv6: &Ipv6Packet<'_>,
+fn process(
+    segment: TcpSegment<'_>,
     received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
-) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = IpPayload::from(ipv6)
-        .tcp()
-        .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
-
-    let source = IpPort { ip: IpAddr::V6(ipv6.get_source()), port: tcp.get_source() };
-    let destination =
-        IpPort { ip: IpAddr::V6(ipv6.get_destination()), port: tcp.get_destination() };
-
-    let tcp_package = tcp_process::process_tcp_ipv6(ipv6, received, connection_tracker)?;
-    let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
-
-    Ok(ObservablePackage { source, destination, tcp_result })
+) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
+    let end = |(ip, port)| IpPort { ip, port };
+    let (source, destination) = (end(segment.source()), end(segment.destination()));
+    let package = process_segment(segment, received, connection_tracker)?;
+    Ok(analysis_result(package, &source, &destination, matcher))
 }
 
 /// Matches what one packet showed and builds its outputs.

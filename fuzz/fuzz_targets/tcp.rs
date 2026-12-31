@@ -7,11 +7,14 @@ use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::MatchRank;
 use huginn_net_tcp::shared::link::Frame;
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
+use huginn_net_tcp::syn_options::{parse_options_raw, parse_timestamp};
 use huginn_net_tcp::tcp::Ttl;
 use huginn_net_tcp::{LinkType, TcpAnalysisResult, TcpPacketProcessor};
 use libfuzzer_sys::fuzz_target;
 use std::time::SystemTime;
 
+/// The most that a TCP header can have.
+const MAX_OPTIONS: usize = 40;
 /// The longest IPv4 and TCP headers have 60 bytes each. In IPv6 they can be longer.
 const MAX_HEADERS: usize = 120;
 
@@ -68,6 +71,8 @@ fn check_cut(packet: &[u8], whole: &TcpAnalysisResult) {
 }
 
 fuzz_target!(|data: &[u8]| {
+    let options = &data[..data.len().min(MAX_OPTIONS)];
+    assert_eq!(parse_timestamp(options), parse_options_raw(options).timestamp);
     let Some(result) = read(data) else {
         return;
     };

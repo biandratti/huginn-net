@@ -8,6 +8,9 @@
 use crate::output::HostRole;
 use crate::shared::connections::Connections;
 #[cfg(feature = "uptime")]
+use crate::tcp::syn_options::parse_timestamp;
+use crate::tcp::{TcpOptions, parse_options_raw};
+#[cfg(feature = "uptime")]
 use crate::uptime::{Clock, ObservableUptime, TcpTimestamp};
 use pnet::packet::tcp::TcpFlags;
 use std::net::IpAddr;
@@ -33,7 +36,7 @@ impl FlowKey {
 }
 
 /// What a packet tells about its connection.
-pub(super) struct Segment {
+pub(super) struct Segment<'a> {
     pub(super) sender: Endpoint,
     pub(super) receiver: Endpoint,
     /// The SYN, ACK, FIN and RST flags.
@@ -41,19 +44,20 @@ pub(super) struct Segment {
     pub(super) sequence: u32,
     /// Bytes of data on the wire.
     pub(super) payload_len: u32,
-    pub(super) mss: Option<u16>,
-    /// The TSval of the timestamps option.
-    #[cfg(feature = "uptime")]
-    pub(super) timestamp: Option<u32>,
+    /// As sent: most packets need none, or only the timestamp.
+    pub(super) options: &'a [u8],
     pub(super) received: SystemTime,
 }
 
 /// What there is to report of a packet.
 pub(super) enum Event {
     /// The SYN of a new connection.
-    Syn,
+    Syn(TcpOptions),
     /// The first SYN+ACK of a connection, with the MSS of the client if its SYN had one.
-    SynAck { peer_mss: Option<u16> },
+    SynAck {
+        options: TcpOptions,
+        peer_mss: Option<u16>,
+    },
     /// The uptime of the host that sent the packet.
     #[cfg(feature = "uptime")]
     Uptime(HostRole, ObservableUptime),
@@ -72,11 +76,13 @@ struct Side {
 
 impl Side {
     /// After its SYN or SYN+ACK, that takes one sequence number.
-    fn new(handshake: &Segment) -> Self {
+    fn new(handshake: &Segment<'_>, options: &TcpOptions) -> Self {
+        #[cfg(not(feature = "uptime"))]
+        let _ = options;
         Self {
             next_sequence: Some(handshake.sequence.wrapping_add(1)),
             #[cfg(feature = "uptime")]
-            clock: Clock::new(handshake.tcp_timestamp()),
+            clock: Clock::new(handshake.at(options.timestamp)),
         }
     }
 }
@@ -113,7 +119,7 @@ impl Flow {
         self.acked || cfg!(not(any(feature = "syn-ack", feature = "mtu")))
     }
 
-    fn sender(&mut self, segment: &Segment) -> &mut Side {
+    fn sender(&mut self, segment: &Segment<'_>) -> &mut Side {
         if self.client == segment.sender {
             &mut self.client_side
         } else {
@@ -124,28 +130,32 @@ impl Flow {
 
 /// The uptime of the sender, the first time it can be measured.
 #[cfg(feature = "uptime")]
-fn measure(flow: &mut Flow, segment: &Segment) -> Event {
+fn measure(flow: &mut Flow, segment: &Segment<'_>) -> Event {
     let role = if flow.client == segment.sender {
         HostRole::Client
     } else {
         HostRole::Server
     };
+    let clock = &mut flow.sender(segment).clock;
+    if !clock.is_measuring() {
+        return Event::Nothing;
+    }
     segment
-        .tcp_timestamp()
-        .and_then(|timestamp| flow.sender(segment).clock.measure(timestamp))
+        .at(parse_timestamp(segment.options))
+        .and_then(|timestamp| clock.measure(timestamp))
         .map_or(Event::Nothing, |uptime| Event::Uptime(role, uptime))
 }
 
 #[cfg(not(feature = "uptime"))]
-fn measure(_flow: &mut Flow, _segment: &Segment) -> Event {
+fn measure(_flow: &mut Flow, _segment: &Segment<'_>) -> Event {
     Event::Nothing
 }
 
-impl Segment {
-    #[cfg(feature = "uptime")]
-    fn tcp_timestamp(&self) -> Option<TcpTimestamp> {
-        self.timestamp
-            .map(|ts_val| TcpTimestamp { ts_val, received: self.received })
+#[cfg(feature = "uptime")]
+impl Segment<'_> {
+    /// Its timestamp, with when it was captured.
+    fn at(&self, timestamp: Option<u32>) -> Option<TcpTimestamp> {
+        timestamp.map(|ts_val| TcpTimestamp { ts_val, received: self.received })
     }
 }
 
@@ -173,7 +183,7 @@ impl FlowTable {
     }
 
     /// Follows one packet of a connection.
-    pub(super) fn follow(&mut self, segment: &Segment) -> Event {
+    pub(super) fn follow(&mut self, segment: &Segment<'_>) -> Event {
         let key = FlowKey::new(segment.sender, segment.receiver);
         let flow = self
             .flows
@@ -189,24 +199,26 @@ impl FlowTable {
                 Event::Nothing
             }
             (SYN, _) => {
+                let options = parse_options_raw(segment.options);
                 let flow = Flow {
                     client: segment.sender,
                     started: segment.received,
-                    syn_mss: segment.mss.filter(|&mss| mss != 0),
+                    syn_mss: options.mss.filter(|&mss| mss != 0),
                     acked: false,
-                    client_side: Side::new(segment),
+                    client_side: Side::new(segment, &options),
                     server_side: Side::default(),
                 };
                 self.insert(key, flow);
-                Event::Syn
+                Event::Syn(options)
             }
             (SYN_ACK, Some(flow)) => {
                 if flow.acked || flow.client == segment.sender {
                     return Event::Nothing;
                 }
                 flow.acked = true;
-                flow.server_side = Side::new(segment);
-                Event::SynAck { peer_mss: flow.syn_mss }
+                let options = parse_options_raw(segment.options);
+                flow.server_side = Side::new(segment, &options);
+                Event::SynAck { options, peer_mss: flow.syn_mss }
             }
             (SYN_ACK, None) => {
                 // Kept only to report its copies once: without the SYN there is no uptime.
@@ -219,7 +231,7 @@ impl FlowTable {
                     server_side: Side::default(),
                 };
                 self.insert(key, flow);
-                Event::SynAck { peer_mss: None }
+                Event::SynAck { options: parse_options_raw(segment.options), peer_mss: None }
             }
             (_, None) => Event::Nothing,
             (ACK, Some(flow)) => {
