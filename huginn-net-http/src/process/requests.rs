@@ -144,23 +144,29 @@ impl RequestReader {
         requests: &mut Vec<ObservableHttpRequest>,
     ) -> Result<Progress, HuginnNetHttpError> {
         loop {
-            let data = self.stream.head().get(*done..).unwrap_or_default();
+            // A body may end past what has arrived.
+            let Some(data) = self.stream.head().get(*done..) else {
+                return Ok(Progress::Wait);
+            };
             let progress = match &mut self.next {
                 &mut Next::Request { is_http } => {
-                    self.read_start(*done, is_http, processors, requests)?
-                }
-                &mut Next::Body(body, is_http) => {
-                    match body.read(data).map_err(HuginnNetHttpError::Parse)? {
-                        Parsed::Complete((size, next)) => {
-                            self.next = match next {
-                                Some(body) => Next::Body(body, is_http),
-                                None => Next::Request { is_http },
-                            };
-                            Progress::Read(size)
-                        }
-                        Parsed::Incomplete => Progress::Wait,
+                    let (progress, next) =
+                        read_start(data, is_http, self.all, processors, requests)?;
+                    if let Some(next) = next {
+                        self.next = next;
                     }
+                    progress
                 }
+                &mut Next::Body(body, is_http) => match body.read(data)? {
+                    Parsed::Complete((size, next)) => {
+                        self.next = match next {
+                            Some(body) => Next::Body(body, is_http),
+                            None => Next::Request { is_http },
+                        };
+                        Progress::Read(size)
+                    }
+                    Parsed::Incomplete => Progress::Wait,
+                },
                 Next::Frame(http2) => match processors.http2.read_request(http2, data)? {
                     Parsed::Complete((_, Some(request))) if !self.all => {
                         requests.push(request);
@@ -179,49 +185,48 @@ impl RequestReader {
             }
         }
     }
+}
 
-    /// Reads the head of an HTTP/1 request, or the preface of HTTP/2.
-    fn read_start(
-        &mut self,
-        done: usize,
-        is_http: bool,
-        processors: &HttpProcessors,
-        requests: &mut Vec<ObservableHttpRequest>,
-    ) -> Result<Progress, HuginnNetHttpError> {
-        let data = self.stream.head().get(done..).unwrap_or_default();
-        // Some clients send an empty line after a body (RFC 9112, 2.2).
-        if is_http && data.starts_with(b"\r\n") {
-            return Ok(Progress::Read(2));
-        }
-        if data.starts_with(HTTP2_CONNECTION_PREFACE) {
-            self.next = Next::Frame(Box::new(Http2Requests::new()));
-            return Ok(Progress::Read(HTTP2_CONNECTION_PREFACE.len()));
-        }
-        if !processors.http1.can_process_request(data) {
-            return if may_start_request(data) || (is_http && data == b"\r") {
-                Ok(Progress::Wait)
-            } else if is_http {
-                Err(HuginnNetHttpError::Parse("Not a request after the last one".to_string()))
-            } else {
-                Ok(Progress::End)
-            };
-        }
-        let Parsed::Complete((request, size)) = processors.http1.read_request(data)? else {
-            return Ok(Progress::Wait);
-        };
-        if !self.all {
-            requests.push(request);
-            return Ok(Progress::End);
-        }
-        let body = Body::of(&request);
-        // Another protocol may follow (RFC 9110, 7.8 and 9.3.6).
-        let may_switch = request.method.as_deref() == Some("CONNECT")
-            || request
-                .headers
-                .iter()
-                .any(|header| header.name.eq_ignore_ascii_case("upgrade"));
-        requests.push(request);
-        self.next = Next::Body(body.map_err(HuginnNetHttpError::Parse)?, !may_switch);
-        Ok(Progress::Read(size))
+/// Reads the head of an HTTP/1 request, or the preface of HTTP/2. Returns what to read next, if it
+/// changes.
+fn read_start(
+    data: &[u8],
+    is_http: bool,
+    all: bool,
+    processors: &HttpProcessors,
+    requests: &mut Vec<ObservableHttpRequest>,
+) -> Result<(Progress, Option<Next>), HuginnNetHttpError> {
+    // Some clients send an empty line after a body (RFC 9112, 2.2).
+    if is_http && data.starts_with(b"\r\n") {
+        return Ok((Progress::Read(2), None));
     }
+    if data.starts_with(HTTP2_CONNECTION_PREFACE) {
+        let next = Next::Frame(Box::new(Http2Requests::new()));
+        return Ok((Progress::Read(HTTP2_CONNECTION_PREFACE.len()), Some(next)));
+    }
+    if !processors.http1.can_process_request(data) {
+        return if may_start_request(data) || (is_http && data == b"\r") {
+            Ok((Progress::Wait, None))
+        } else if is_http {
+            Err(HuginnNetHttpError::Parse("Not a request after the last one".to_string()))
+        } else {
+            Ok((Progress::End, None))
+        };
+    }
+    let Parsed::Complete((request, size)) = processors.http1.read_request(data)? else {
+        return Ok((Progress::Wait, None));
+    };
+    if !all {
+        requests.push(request);
+        return Ok((Progress::End, None));
+    }
+    let body = Body::of(&request);
+    // Another protocol may follow (RFC 9110, 7.8 and 9.3.6).
+    let may_switch = request.method.as_deref() == Some("CONNECT")
+        || request
+            .headers
+            .iter()
+            .any(|header| header.name.eq_ignore_ascii_case("upgrade"));
+    requests.push(request);
+    Ok((Progress::Read(size), Some(Next::Body(body?, !may_switch))))
 }

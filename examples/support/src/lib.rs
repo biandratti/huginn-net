@@ -345,10 +345,7 @@ impl Event {
     }
 
     pub fn note(mut self, note: impl AsRef<str>) -> Self {
-        self.note = Some(match self.note {
-            Some(before) => format!("{before}  {}", note.as_ref()),
-            None => note.as_ref().to_string(),
-        });
+        self.note = Some(note.as_ref().to_string());
         self
     }
 

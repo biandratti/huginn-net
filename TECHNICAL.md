@@ -134,7 +134,7 @@ The software (`expsw`) does not reject an HTTP signature, as in p0f: if it does 
 |---|---|
 | A SETTINGS, WINDOW_UPDATE or PRIORITY frame of the client has a size that its type does not allow | `malformed`. Position: the number of the frame, from 0 |
 | The headers cannot be decoded (HPACK) | `Err(Parse)` |
-| No `:method` or `:path` in a request, or no `:status` in a response | `Err(Parse)` |
+| No `:method` or `:path` in a request, or no `:status` of three digits in a response | `Err(Parse)` |
 | A frame is larger than 16 KB, or the decoded headers than 64 KB | `Err(Parse)` |
 | The headers, with the frames kept for them, are larger than 32 KB as sent (analyzer) | `Err(Parse)` |
 

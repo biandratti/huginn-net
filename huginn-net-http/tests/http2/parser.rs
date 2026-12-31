@@ -589,6 +589,7 @@ fn test_error_display_formatting() {
         Http2ParseError::InvalidPreface,
         Http2ParseError::FrameTooLarge(999999),
         Http2ParseError::MissingRequiredHeaders,
+        Http2ParseError::InvalidStatusCode("abc".to_string()),
         Http2ParseError::HpackDecodingFailed,
     ];
 
@@ -780,21 +781,29 @@ fn test_mixed_frame_types_sequence() {
     }
 }
 
+/// A broken status is not a missing one.
 #[test]
 fn test_response_with_invalid_status() {
-    let parser = Http2Parser::new();
+    let parse = |fields: &[(&str, &str)]| {
+        Http2Parser::new().parse_response(&headers(1, &literals(NOT_INDEXED, fields)))
+    };
+    for status in ["", "abc", "20", "2000", "+20", "2 0", "99999"] {
+        match parse(&[(":status", status), ("server", "nginx")]) {
+            Err(Http2ParseError::InvalidStatusCode(sent)) => assert_eq!(sent, status),
+            other => panic!("{status:?}: {other:?}"),
+        }
+    }
+    let missing = parse(&[("server", "nginx")]);
+    assert!(matches!(missing, Err(Http2ParseError::MissingRequiredHeaders)), "{missing:?}");
+}
 
-    // Create response frame that would result in missing :status pseudo-header
-    let headers_frame = create_http2_frame(0x01, 1, &[0x00]); // Headers without proper HPACK encoding
-
-    let result = parser.parse_response(&headers_frame);
-
-    // Should handle missing :status gracefully
-    match result {
-        Ok(Parsed::Incomplete) => {} // Expected when :status is missing
-        Err(Http2ParseError::MissingRequiredHeaders) => {} // Also expected
-        Err(Http2ParseError::HpackDecodingFailed) => {} // HPACK might fail first
-        other => panic!("Unexpected result: {other:?}"),
+/// A request has no status: one does not change how it is read.
+#[test]
+fn test_status_of_a_request_is_not_read() {
+    for status in ["100", "abc"] {
+        let request =
+            Http2Parser::new().parse_request(&request_with_fields(&[(":status", status)]));
+        assert!(matches!(request, Ok(Parsed::Complete(_))), "{status}: {request:?}");
     }
 }
 

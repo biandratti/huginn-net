@@ -1,6 +1,7 @@
 //! The body of a request, which is skipped to find where the next request starts. Only used when
 //! every request of a connection is read (`with_all_requests`): no signature needs the body.
 
+use crate::error::HuginnNetHttpError;
 use crate::http::Version;
 use crate::http::observable::ObservableHttpRequest;
 use crate::shared::parsed::Parsed;
@@ -23,11 +24,11 @@ impl Body {
     ///
     /// # Errors
     /// If its size is unknown. A server must answer 400 too.
-    pub(crate) fn of(request: &ObservableHttpRequest) -> Result<Self, String> {
+    pub(crate) fn of(request: &ObservableHttpRequest) -> Result<Self, HuginnNetHttpError> {
         if let Some(malformed) = request.malformed.first() {
             // It may be the header with the size.
             let line = String::from_utf8_lossy(&malformed.content);
-            return Err(format!("malformed header before a body: {line}"));
+            return Err(broken(format!("malformed header before a body: {line}")));
         }
         let values = |name: &'static str| {
             request
@@ -42,7 +43,7 @@ impl Body {
             return if last.eq_ignore_ascii_case("chunked") && request.version == Version::V11 {
                 Ok(Self::ChunkSize)
             } else {
-                Err(format!("Transfer-Encoding without a known end: {last}"))
+                Err(broken(format!("Transfer-Encoding without a known end: {last}")))
             };
         }
         let mut lengths = values("content-length");
@@ -52,30 +53,33 @@ impl Body {
         // The same length can be repeated.
         if !length.bytes().all(|byte| byte.is_ascii_digit()) || lengths.any(|other| other != length)
         {
-            return Err(format!("Content-Length is not one number: {length}"));
+            return Err(broken(format!("Content-Length is not one number: {length}")));
         }
         length
             .parse()
             .map(Self::Bytes)
-            .map_err(|e| format!("Content-Length {length}: {e}"))
+            .map_err(|e| broken(format!("Content-Length {length}: {e}")))
     }
 
     /// Reads this part at the start of `data`. Returns its size, and the part after it.
     ///
     /// # Errors
     /// If the chunks are broken (RFC 9112, 7.1).
-    pub(crate) fn read(self, data: &[u8]) -> Result<Parsed<(usize, Option<Self>)>, String> {
+    pub(crate) fn read(
+        self,
+        data: &[u8],
+    ) -> Result<Parsed<(usize, Option<Self>)>, HuginnNetHttpError> {
         match self {
             Self::Bytes(count) => Ok(Parsed::Complete((count, None))),
             Self::ChunkSize => {
                 // `parse_chunk_size` takes a line without a number as 0.
                 if data.first().is_some_and(|byte| !byte.is_ascii_hexdigit()) {
-                    return Err("chunk without a size".to_string());
+                    return Err(broken("chunk without a size"));
                 }
                 let (line, size) = match httparse::parse_chunk_size(data) {
                     Ok(httparse::Status::Complete(read)) => read,
                     Ok(httparse::Status::Partial) => return Ok(Parsed::Incomplete),
-                    Err(_) => return Err("chunk with a broken size".to_string()),
+                    Err(_) => return Err(broken("chunk with a broken size")),
                 };
                 let next = if size == 0 {
                     Self::Trailers
@@ -86,13 +90,13 @@ impl Body {
                     .ok()
                     .and_then(|size| size.checked_add(line))
                     .map(|count| Parsed::Complete((count, Some(next))))
-                    .ok_or_else(|| format!("chunk of {size} bytes"))
+                    .ok_or_else(|| broken(format!("chunk of {size} bytes")))
             }
             Self::ChunkEnd if data.starts_with(b"\r\n") => {
                 Ok(Parsed::Complete((2, Some(Self::ChunkSize))))
             }
             Self::ChunkEnd if b"\r\n".starts_with(data) => Ok(Parsed::Incomplete),
-            Self::ChunkEnd => Err("chunk longer than its size".to_string()),
+            Self::ChunkEnd => Err(broken("chunk longer than its size")),
             Self::Trailers => {
                 let line = data.split_inclusive(|&byte| byte == b'\n').next();
                 let Some(line) = line.filter(|line| line.ends_with(b"\n")) else {
@@ -103,4 +107,8 @@ impl Body {
             }
         }
     }
+}
+
+fn broken(reason: impl Into<String>) -> HuginnNetHttpError {
+    HuginnNetHttpError::Parse(reason.into())
 }

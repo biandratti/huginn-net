@@ -81,7 +81,8 @@ pub(super) struct Http2Message {
     path: Option<String>,
     authority: Option<String>,
     scheme: Option<String>,
-    status: Option<u16>,
+    /// As sent. Only a response has it.
+    status: Option<String>,
 }
 
 impl Http2Message {
@@ -95,11 +96,23 @@ impl Http2Message {
                 ":path" => message.path = Some(text()),
                 ":authority" => message.authority = Some(text()),
                 ":scheme" => message.scheme = Some(text()),
-                ":status" => message.status = text().parse().ok(),
+                ":status" => message.status = Some(text()),
                 _ => message.headers.push(field),
             }
         }
         message
+    }
+
+    /// The status code of a response: three digits (RFC 9110, 15), as in HTTP/1.
+    fn status_code(&self) -> Result<u16, Http2ParseError> {
+        let Some(status) = &self.status else {
+            return Err(Http2ParseError::MissingRequiredHeaders);
+        };
+        let is_code = status.len() == 3 && status.bytes().all(|byte| byte.is_ascii_digit());
+        match status.parse() {
+            Ok(code) if is_code => Ok(code),
+            _ => Err(Http2ParseError::InvalidStatusCode(status.clone())),
+        }
     }
 }
 
@@ -195,6 +208,8 @@ pub enum Http2ParseError {
     FrameTooLarge(u32),
     /// A pseudo-header that every request or response has is missing.
     MissingRequiredHeaders,
+    /// The `:status` of a response is not three digits: what was sent.
+    InvalidStatusCode(String),
     /// The header block is broken.
     HpackDecodingFailed,
     /// The headers are larger than `max_header_list_size`: that limit.
@@ -207,6 +222,7 @@ impl std::fmt::Display for Http2ParseError {
             Self::InvalidPreface => write!(f, "Invalid HTTP/2 connection preface"),
             Self::FrameTooLarge(size) => write!(f, "Frame too large: {size} bytes"),
             Self::MissingRequiredHeaders => write!(f, "Missing required pseudo-headers"),
+            Self::InvalidStatusCode(code) => write!(f, "Invalid status code: {code}"),
             Self::HpackDecodingFailed => write!(f, "HPACK decoding failed"),
             Self::HeaderListTooLarge(limit) => {
                 write!(f, "Header list larger than {limit} bytes")
@@ -256,7 +272,7 @@ impl Http2Parser {
             return Err(Http2ParseError::InvalidPreface);
         }
         let (mut frames, consumed) = self.parse_frames(data);
-        let Some((message, read)) = self.first_message(&frames)? else {
+        let Some((message, read)) = self.first_message(&frames, |_| Ok(false))? else {
             return self.incomplete(data, consumed);
         };
         let read = read.len();
@@ -311,16 +327,13 @@ impl Http2Parser {
     /// The final response at the start of `data`, after the interim ones (1xx).
     pub fn parse_response(&self, data: &[u8]) -> Result<Parsed<Http2Response>, Http2ParseError> {
         let (frames, consumed) = self.parse_frames(data);
-        let Some((message, frames)) = self.first_message(&frames)? else {
+        let is_skipped = |message: &Http2Message| message.status_code().map(is_interim);
+        let Some((message, frames)) = self.first_message(&frames, is_skipped)? else {
             return self.incomplete(data, consumed);
         };
 
-        let status = message
-            .status
-            .ok_or(Http2ParseError::MissingRequiredHeaders)?;
-
         Ok(Parsed::Complete(Http2Response {
-            status,
+            status: message.status_code()?,
             version: http::Version::V20,
             server: header_value(&message.headers, "server"),
             content_type: header_value(&message.headers, "content-type"),
@@ -400,11 +413,12 @@ impl Http2Parser {
         Ok(())
     }
 
-    /// The first message, on any stream, that is not an interim response, and the frames up to its end.
+    /// The first message, on any stream, that `is_skipped` does not skip, and the frames up to its end.
     /// What comes after it, such as its trailers, is not read. `None` if its header block has not ended.
     fn first_message<'f>(
         &self,
         frames: &'f [Http2Frame],
+        is_skipped: impl Fn(&Http2Message) -> Result<bool, Http2ParseError>,
     ) -> Result<Option<(Http2Message, &'f [Http2Frame])>, Http2ParseError> {
         let mut decoder = Decoder::new();
         for block in header_blocks(frames) {
@@ -415,7 +429,7 @@ impl Http2Parser {
                 continue;
             }
             let message = Http2Message::new(block.stream_id, fields);
-            if !message.status.is_some_and(is_interim) {
+            if !is_skipped(&message)? {
                 let end = frames.len().saturating_sub(block.frames_left);
                 return Ok(Some((message, frames.split_at(end).0)));
             }
