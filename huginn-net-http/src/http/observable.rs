@@ -49,8 +49,8 @@ pub struct ObservableHttpRequest {
     #[cfg_attr(docsrs, doc(cfg(feature = "p0f-request")))]
     pub p0f: P0fHttpRequest,
     /// The Akamai fingerprint of the client: it is of the connection, and is in its first HTTP/2
-    /// request. `None` in HTTP/1, if the client sent no SETTINGS before the request, or if a frame that
-    /// the fingerprint needs is broken: `malformed` has it.
+    /// request. `None` in HTTP/1, if the client sent no SETTINGS before the request, if the name of a
+    /// pseudo-header is not UTF-8, or if a frame that the fingerprint needs is broken: `malformed` has it.
     #[cfg(feature = "akamai")]
     #[cfg_attr(docsrs, doc(cfg(feature = "akamai")))]
     pub akamai: Option<crate::akamai::Akamai>,

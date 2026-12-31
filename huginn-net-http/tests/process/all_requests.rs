@@ -283,6 +283,8 @@ const HEADERS: u8 = 1;
 const SETTINGS: u8 = 4;
 const PRIORITY: u8 = 2;
 const WINDOW_UPDATE: u8 = 8;
+#[cfg(feature = "akamai")]
+const PUSH_PROMISE: u8 = 5;
 const CONTINUATION: u8 = 9;
 const END_HEADERS: u8 = 4;
 
@@ -545,6 +547,32 @@ mod akamai {
         check(&with(&[frame(SETTINGS, 0, 0, b"1"), window_update()]), None);
         check(&with(&[settings(), frame(WINDOW_UPDATE, 0, 0, b"1")]), None);
         check(&with(&[settings(), frame(PRIORITY, 0, 3, b"1")]), None);
+    }
+
+    /// Its header block is decoded once, with the HPACK table of the connection: here the name of
+    /// `:path` comes from a block before it.
+    #[test]
+    fn test_the_header_block_is_decoded_once() {
+        let promise = b"\x00\x00\x00\x02\x44\x02/1";
+        let data = connection(&[
+            settings(),
+            frame(PUSH_PROMISE, END_HEADERS, 1, promise),
+            frame(HEADERS, END_HEADERS, 1, b"\x82\xbe"),
+        ]);
+        let expected = requests(&[Some("3:100;2:0|00|0|m,p")]);
+        assert_eq!(read(Flows::new(), &segments(&data, 1460)), expected);
+    }
+
+    /// A name that is not UTF-8 has no place in the order.
+    #[test]
+    fn test_no_fingerprint_if_a_pseudo_header_is_not_utf8() {
+        let broken = [FIRST, b"\x00\x02:\xff\x01a"].concat();
+        let data = connection(&[
+            settings(),
+            frame(HEADERS, END_HEADERS, 1, &broken),
+            frame(HEADERS, END_HEADERS, 3, REPEATED),
+        ]);
+        check(&data, None);
     }
 
     #[test]

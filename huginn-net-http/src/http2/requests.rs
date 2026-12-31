@@ -1,9 +1,7 @@
 //! Every request of a connection.
 
 use super::frames::{Http2Frame, Http2FrameType, header_blocks};
-use super::parser::{
-    Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, Http2Request, ReadRequest,
-};
+use super::parser::{Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, ReadRequest};
 use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
 use loona_hpack::Decoder;
@@ -133,9 +131,8 @@ impl Http2Requests {
         #[cfg(feature = "akamai")]
         let frames = [std::mem::take(&mut self.opening), frames].concat();
         let message = Http2Message::new(block.stream_id, fields);
-        let request = Http2Parser::request(message, &frames)?;
-        let malformed = std::mem::take(&mut self.malformed);
-        let request = Http2Request { malformed, ..request };
-        Ok(Parsed::Complete((size, Some(ReadRequest { request, frames }))))
+        let mut read = ReadRequest::new(message, frames)?;
+        read.request.malformed = std::mem::take(&mut self.malformed);
+        Ok(Parsed::Complete((size, Some(read))))
     }
 }

@@ -7,7 +7,7 @@ use super::parser::ReadRequest;
 #[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use super::requests::Http2Requests;
 #[cfg(feature = "akamai")]
-use crate::akamai::{Akamai, extractor::extract_akamai_fingerprint};
+use crate::akamai::{Akamai, PseudoHeader, extractor::fingerprint};
 use crate::error::HuginnNetHttpError;
 use crate::http::common as http_common;
 use crate::http::languages as http_languages;
@@ -84,23 +84,33 @@ impl Http2Processor {
 
 const HTTP2_REQUEST: &str = "HTTP/2 request";
 
-/// What is observed of a request and its frames.
-fn observe_request(ReadRequest { request, frames }: ReadRequest) -> ObservableHttpRequest {
-    let observable = convert_http2_request_to_observable(request);
+/// What is observed of a request, with its fingerprints.
+fn observe_request(read: ReadRequest) -> ObservableHttpRequest {
+    let observable = convert_http2_request_to_observable(read.request);
     #[cfg(feature = "akamai")]
-    let observable = ObservableHttpRequest { akamai: akamai(&frames), ..observable };
-    drop(frames);
+    let observable = ObservableHttpRequest {
+        akamai: akamai(&read.frames, read.pseudo_header_order),
+        ..observable
+    };
     observable
 }
 
 /// The Akamai fingerprint of the connection that starts with `frames`.
 #[cfg(feature = "akamai")]
-fn akamai(frames: &[Http2Frame]) -> Option<Akamai> {
-    match extract_akamai_fingerprint(frames) {
-        Ok(Parsed::Complete(parsed)) => Some(parsed.akamai),
-        // What is broken is in `malformed`: the request is still valid.
-        Ok(Parsed::Incomplete) | Err(_) => None,
+fn akamai(frames: &[Http2Frame], pseudo_header_order: Vec<PseudoHeader>) -> Option<Akamai> {
+    // A name that is not UTF-8 was read with this character: there is no order to give.
+    let is_broken = |header: &PseudoHeader| match header {
+        PseudoHeader::Unknown(name) => name.contains(char::REPLACEMENT_CHARACTER),
+        _ => false,
+    };
+    if pseudo_header_order.iter().any(is_broken) {
+        return None;
     }
+    let Ok(akamai) = fingerprint(frames, || Ok(pseudo_header_order)) else {
+        // The frame that is broken is in `malformed`: the request is still valid.
+        return None;
+    };
+    Some(akamai)
 }
 
 /// The usual headers that a request does not have.

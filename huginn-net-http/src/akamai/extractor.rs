@@ -83,14 +83,24 @@ pub fn extract_akamai_fingerprint(
         return Ok(Parsed::Incomplete);
     };
     let frames = frames.split_at(end).0;
-    let settings = extract_settings_parameters(frames)?;
-    let window_update = extract_window_update(frames)?;
-    let priority_frames = extract_priority_frames(frames)?;
-    let pseudo_header_order = extract_pseudo_header_order(frames)?;
     Ok(Parsed::Complete(ParsedAkamai {
-        akamai: Akamai::new(settings, window_update, priority_frames, pseudo_header_order),
+        akamai: fingerprint(frames, || extract_pseudo_header_order(frames))?,
         malformed: malformed_frames(frames),
     }))
+}
+
+/// The fingerprint of the frames up to the end of the first request. `pseudo_header_order` gives the
+/// one of that request: a caller that has decoded its header block does not decode it again.
+pub(crate) fn fingerprint(
+    frames: &[Http2Frame],
+    pseudo_header_order: impl FnOnce() -> Result<Vec<PseudoHeader>, HuginnNetHttpError>,
+) -> Result<Akamai, HuginnNetHttpError> {
+    Ok(Akamai::new(
+        extract_settings_parameters(frames)?,
+        extract_window_update(frames)?,
+        extract_priority_frames(frames)?,
+        pseudo_header_order()?,
+    ))
 }
 
 /// # Errors

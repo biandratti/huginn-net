@@ -2,6 +2,8 @@ use super::frames::{
     HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, malformed_frames,
     settings_pairs,
 };
+#[cfg(feature = "akamai")]
+use crate::akamai::PseudoHeader;
 use crate::http;
 use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
@@ -83,12 +85,21 @@ pub(super) struct Http2Message {
     scheme: Option<String>,
     /// As sent. Only a response has it.
     status: Option<String>,
+    /// The pseudo-headers in the order sent, for the Akamai fingerprint.
+    #[cfg(feature = "akamai")]
+    pseudo_header_order: Vec<PseudoHeader>,
 }
 
 impl Http2Message {
     pub(super) fn new(stream_id: u32, fields: Vec<HttpHeader>) -> Self {
         let mut message = Self { stream_id, ..Self::default() };
         for field in fields {
+            #[cfg(feature = "akamai")]
+            if field.name.starts_with(':') {
+                message
+                    .pseudo_header_order
+                    .push(PseudoHeader::from(field.name.as_str()));
+            }
             // A pseudo-header without a value was sent empty.
             let text = || field.value.clone().unwrap_or_default();
             match field.name.as_str() {
@@ -174,10 +185,35 @@ pub struct Http2Request {
     pub malformed: Vec<Malformed>,
 }
 
-/// A request, with the frames until its end.
+/// A request, with what its Akamai fingerprint needs.
 pub(super) struct ReadRequest {
     pub(super) request: Http2Request,
+    /// The frames until its end.
+    #[cfg(feature = "akamai")]
     pub(super) frames: Vec<Http2Frame>,
+    /// Kept from the only time that its header block is decoded: HPACK is most of the cost.
+    #[cfg(feature = "akamai")]
+    pub(super) pseudo_header_order: Vec<PseudoHeader>,
+}
+
+impl ReadRequest {
+    /// The request of a message that came in `frames`.
+    pub(super) fn new(
+        message: Http2Message,
+        frames: Vec<Http2Frame>,
+    ) -> Result<Self, Http2ParseError> {
+        #[cfg(feature = "akamai")]
+        let mut message = message;
+        #[cfg(feature = "akamai")]
+        let pseudo_header_order = std::mem::take(&mut message.pseudo_header_order);
+        Ok(Self {
+            request: Http2Parser::request(message, &frames)?,
+            #[cfg(feature = "akamai")]
+            frames,
+            #[cfg(feature = "akamai")]
+            pseudo_header_order,
+        })
+    }
 }
 
 /// A response.
@@ -269,7 +305,7 @@ impl Http2Parser {
         Ok(self.read_request(data)?.map(|read| read.request))
     }
 
-    /// As [`Self::parse_request`], with the frames until the end of the request.
+    /// As [`Self::parse_request`], with what the Akamai fingerprint needs.
     pub(super) fn read_request(&self, data: &[u8]) -> Result<Parsed<ReadRequest>, Http2ParseError> {
         if !data.starts_with(HTTP2_CONNECTION_PREFACE) {
             return Err(Http2ParseError::InvalidPreface);
@@ -280,12 +316,11 @@ impl Http2Parser {
         };
         let read = read.len();
         frames.truncate(read);
-        let request = Self::request(message, &frames)?;
-        Ok(Parsed::Complete(ReadRequest { request, frames }))
+        Ok(Parsed::Complete(ReadRequest::new(message, frames)?))
     }
 
     /// The request of a message that came in `frames`.
-    pub(super) fn request(
+    fn request(
         message: Http2Message,
         frames: &[Http2Frame],
     ) -> Result<Http2Request, Http2ParseError> {
