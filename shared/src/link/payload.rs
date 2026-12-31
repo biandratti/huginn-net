@@ -138,8 +138,8 @@ impl IpPayload<'_> {
     }
 }
 
-/// What follows the header, and its size.
+/// What follows the header, and its size. Nothing if the capture ends in the header.
 fn to_the_end(packet: &[u8], header: usize) -> (&[u8], usize) {
-    let data = packet.get(header..).unwrap_or_default();
+    let (_, data) = packet.split_at(header.min(packet.len()));
     (data, data.len())
 }

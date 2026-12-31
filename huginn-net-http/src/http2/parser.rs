@@ -210,7 +210,9 @@ pub enum Http2ParseError {
     MissingRequiredHeaders,
     /// The `:status` of a response is not three digits: what was sent.
     InvalidStatusCode(String),
-    /// The header block is broken.
+    /// The frames of a header block are broken: why.
+    MalformedHeaderBlock(String),
+    /// The header block cannot be decoded.
     HpackDecodingFailed,
     /// The headers are larger than `max_header_list_size`: that limit.
     HeaderListTooLarge(usize),
@@ -223,6 +225,7 @@ impl std::fmt::Display for Http2ParseError {
             Self::FrameTooLarge(size) => write!(f, "Frame too large: {size} bytes"),
             Self::MissingRequiredHeaders => write!(f, "Missing required pseudo-headers"),
             Self::InvalidStatusCode(code) => write!(f, "Invalid status code: {code}"),
+            Self::MalformedHeaderBlock(reason) => write!(f, "Malformed header block: {reason}"),
             Self::HpackDecodingFailed => write!(f, "HPACK decoding failed"),
             Self::HeaderListTooLarge(limit) => {
                 write!(f, "Header list larger than {limit} bytes")
@@ -271,9 +274,9 @@ impl Http2Parser {
         if !data.starts_with(HTTP2_CONNECTION_PREFACE) {
             return Err(Http2ParseError::InvalidPreface);
         }
-        let (mut frames, consumed) = self.parse_frames(data);
+        let (mut frames, rest) = self.split_frames(data);
         let Some((message, read)) = self.first_message(&frames, |_| Ok(false))? else {
-            return self.incomplete(data, consumed);
+            return self.incomplete(rest);
         };
         let read = read.len();
         frames.truncate(read);
@@ -326,10 +329,10 @@ impl Http2Parser {
 
     /// The final response at the start of `data`, after the interim ones (1xx).
     pub fn parse_response(&self, data: &[u8]) -> Result<Parsed<Http2Response>, Http2ParseError> {
-        let (frames, consumed) = self.parse_frames(data);
+        let (frames, rest) = self.split_frames(data);
         let is_skipped = |message: &Http2Message| message.status_code().map(is_interim);
         let Some((message, frames)) = self.first_message(&frames, is_skipped)? else {
-            return self.incomplete(data, consumed);
+            return self.incomplete(rest);
         };
 
         Ok(Parsed::Complete(Http2Response {
@@ -343,9 +346,9 @@ impl Http2Parser {
         }))
     }
 
-    /// `data` has no whole message after `consumed`.
-    fn incomplete<T>(&self, data: &[u8], consumed: usize) -> Result<Parsed<T>, Http2ParseError> {
-        self.check_next(data.get(consumed..).unwrap_or_default())?;
+    /// There is no whole message, and `rest` follows the frames.
+    fn incomplete<T>(&self, rest: &[u8]) -> Result<Parsed<T>, Http2ParseError> {
+        self.check_next(rest)?;
         Ok(Parsed::Incomplete)
     }
 
@@ -357,7 +360,11 @@ impl Http2Parser {
         if HTTP2_CONNECTION_PREFACE.starts_with(data) {
             return Ok(());
         }
-        Http2FrameHeader::read(data).map_or(Ok(()), |header| self.check_size(&header))
+        match Http2FrameHeader::read(data) {
+            Some(header) => self.check_size(&header),
+            // It has not arrived.
+            None => Ok(()),
+        }
     }
 
     /// Parses the complete frames at the start of `data`, after the connection preface if
@@ -378,17 +385,20 @@ impl Http2Parser {
     /// assert_eq!(consumed, 24 + 9); // the trailing byte is the start of the next frame
     /// ```
     pub fn parse_frames(&self, data: &[u8]) -> (Vec<Http2Frame>, usize) {
+        let (frames, rest) = self.split_frames(data);
+        (frames, data.len().saturating_sub(rest.len()))
+    }
+
+    /// As [`Self::parse_frames`], with what follows the frames.
+    pub(crate) fn split_frames<'d>(&self, data: &'d [u8]) -> (Vec<Http2Frame>, &'d [u8]) {
         match data.strip_prefix(HTTP2_CONNECTION_PREFACE) {
-            Some(rest) => {
-                let (frames, consumed) = self.parse_frames_only(rest);
-                (frames, consumed.saturating_add(HTTP2_CONNECTION_PREFACE.len()))
-            }
-            None => self.parse_frames_only(data),
+            Some(frames) => self.split_frames_only(frames),
+            None => self.split_frames_only(data),
         }
     }
 
-    /// As [`Self::parse_frames`], for `data` that is not the start of the connection: it has no preface.
-    pub(crate) fn parse_frames_only(&self, data: &[u8]) -> (Vec<Http2Frame>, usize) {
+    /// As [`Self::split_frames`], for `data` that is not the start of the connection: it has no preface.
+    pub(crate) fn split_frames_only<'d>(&self, data: &'d [u8]) -> (Vec<Http2Frame>, &'d [u8]) {
         let mut frames = Vec::new();
         let mut remaining = data;
         while let Some(header) = Http2FrameHeader::read(remaining) {
@@ -401,7 +411,7 @@ impl Http2Parser {
             frames.push(frame);
             remaining = rest;
         }
-        (frames, data.len().saturating_sub(remaining.len()))
+        (frames, remaining)
     }
 
     /// # Errors
@@ -422,7 +432,7 @@ impl Http2Parser {
     ) -> Result<Option<(Http2Message, &'f [Http2Frame])>, Http2ParseError> {
         let mut decoder = Decoder::new();
         for block in header_blocks(frames) {
-            let block = block.map_err(|_| Http2ParseError::HpackDecodingFailed)?;
+            let block = block?;
             // Also the ones that are skipped: they change the table of the next ones.
             let fields = self.decode_block(&mut decoder, &block.fragment)?;
             if block.is_promise {

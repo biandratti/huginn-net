@@ -182,7 +182,7 @@ pub(super) fn read_client_hello(data: &[u8]) -> Result<Parsed<ClientHello>, Hugi
         if len > u32::from(MAX_PLAINTEXT) {
             return error("ClientHello too large");
         }
-        if let Some(content) = usize::try_from(len).ok().and_then(|len| content.get(..len)) {
+        if let Some(content) = content.get(..len as usize) {
             return parse_client_hello_message(content).map(Parsed::Complete);
         }
     }
@@ -244,13 +244,14 @@ pub fn parse_tls_client_hello_contents(
     let mut malformed = Vec::new();
     let mut supported_versions = None;
 
-    let mut remaining = client_hello.ext.unwrap_or_default();
-    while !remaining.is_empty() {
+    // Old clients send none.
+    let mut remaining = client_hello.ext;
+    while let Some(bytes) = remaining.filter(|bytes| !bytes.is_empty()) {
         // Only the type and the length: `parse_tls_extensions` stops without an error at the first
         // extension whose content it cannot read.
         let (next, (kind, content)) =
-            pair(be_u16, length_data(be_u16))(remaining).map_err(|e| broken("extensions", e))?;
-        remaining = next;
+            pair(be_u16, length_data(be_u16))(bytes).map_err(|e| broken("extensions", e))?;
+        remaining = Some(next);
         if TLS_GREASE_VALUES.contains(&kind) {
             continue;
         }

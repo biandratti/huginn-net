@@ -143,10 +143,12 @@ pub fn parse_http1_response(
     )
 }
 
-/// First line of the data, without its line ending.
+/// First line of the data, without its line ending. It may not have arrived whole.
 fn first_line(data: &[u8]) -> &[u8] {
-    let line = data.split(|&byte| byte == b'\n').next().unwrap_or(data);
-    line.strip_suffix(b"\r").unwrap_or(line)
+    match data.iter().position(|&byte| byte == b'\n') {
+        Some(end) => http1_parser::without_cr(data.split_at(end).0),
+        None => http1_parser::without_cr(data),
+    }
 }
 
 fn is_http1_version(token: &[u8]) -> bool {

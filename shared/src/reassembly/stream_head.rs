@@ -173,9 +173,8 @@ impl StreamHead {
         let skipped = self.skip.min(offset.saturating_add(payload.len()));
         self.skip = self.skip.saturating_sub(skipped);
         self.advance(skipped);
-        let rest = payload
-            .get(skipped.saturating_sub(offset)..)
-            .unwrap_or_default();
+        // `skipped` never goes past the end of the segment.
+        let (_, rest) = payload.split_at(skipped.saturating_sub(offset));
         (offset.saturating_sub(skipped), rest)
     }
 

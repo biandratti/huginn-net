@@ -43,10 +43,10 @@ pub fn extract_akamai_fingerprint_from_bytes(
     data: &[u8],
 ) -> Result<Parsed<ParsedAkamai>, HuginnNetHttpError> {
     let parser = Http2Parser::new();
-    let (frames, consumed) = parser.parse_frames(data);
+    let (frames, rest) = parser.split_frames(data);
     let parsed = extract_akamai_fingerprint(&frames)?;
     if parsed == Parsed::Incomplete {
-        check_next_frame(&parser, data.get(consumed..).unwrap_or_default())?;
+        check_next_frame(&parser, rest)?;
     }
     Ok(parsed)
 }
@@ -133,6 +133,7 @@ fn extract_settings_parameters(
 pub fn parse_settings_payload(payload: &[u8]) -> Option<Vec<SettingParameter>> {
     Some(
         settings_pairs(payload)?
+            .into_iter()
             .map(|(id, value)| SettingParameter { id: SettingId::from(id), value })
             .collect(),
     )
@@ -214,7 +215,7 @@ fn extract_pseudo_header_order(
     let block = header_blocks(frames)
         .find(|block| !block.as_ref().is_ok_and(|block| block.is_promise))
         .ok_or(HuginnNetHttpError::NoRequestHeaders)?
-        .map_err(HuginnNetHttpError::MalformedPseudoHeaders)?;
+        .map_err(|error| HuginnNetHttpError::MalformedPseudoHeaders(error.to_string()))?;
 
     // Only the name counts for the order: the value is not read.
     let mut order = Vec::new();

@@ -1,3 +1,4 @@
+use super::parser::Http2ParseError;
 use crate::shared::malformed::Malformed;
 
 /// What a client sends first (RFC 9113, 3.4).
@@ -118,38 +119,42 @@ pub(crate) mod flag {
     pub(crate) const PRIORITY: u8 = 0x20;
 }
 
+fn broken_block(reason: impl Into<String>) -> Http2ParseError {
+    Http2ParseError::MalformedHeaderBlock(reason.into())
+}
+
 /// `payload` without its padding (RFC 9113, 6.2 and 6.6).
-fn without_padding(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
+fn without_padding(flags: u8, payload: &[u8]) -> Result<&[u8], Http2ParseError> {
     if flags & flag::PADDED == 0 {
         return Ok(payload);
     }
     let Some((&pad_len, rest)) = payload.split_first() else {
-        return Err("PADDED flag set but payload is empty".into());
+        return Err(broken_block("PADDED flag set but payload is empty"));
     };
     let pad = usize::from(pad_len);
     let end = rest.len().checked_sub(pad).ok_or_else(|| {
-        format!("pad length {pad} exceeds remaining payload of {} bytes", rest.len())
+        broken_block(format!("pad length {pad} exceeds remaining payload of {} bytes", rest.len()))
     })?;
     Ok(&rest[..end])
 }
 
 /// Header block fragment of a HEADERS payload, without padding and priority fields
 /// (RFC 9113 section 6.2).
-fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
+fn headers_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], Http2ParseError> {
     let fragment = without_padding(flags, payload)?;
     if flags & flag::PRIORITY == 0 {
         return Ok(fragment);
     }
     fragment.get(5..).ok_or_else(|| {
-        format!("PRIORITY flag set but only {} bytes remain (need 5)", fragment.len())
+        broken_block(format!("PRIORITY flag set but only {} bytes remain (need 5)", fragment.len()))
     })
 }
 
 /// Header block fragment of a PUSH_PROMISE payload, after the promised stream (RFC 9113, 6.6).
-fn promise_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], String> {
+fn promise_fragment(flags: u8, payload: &[u8]) -> Result<&[u8], Http2ParseError> {
     without_padding(flags, payload)?
         .get(4..)
-        .ok_or_else(|| "PUSH_PROMISE without a promised stream".into())
+        .ok_or_else(|| broken_block("PUSH_PROMISE without a promised stream"))
 }
 
 /// A header block: the fragment of a HEADERS or PUSH_PROMISE frame joined with those of the
@@ -167,7 +172,7 @@ pub(crate) struct HeaderBlock {
 /// at a block that waits for END_HEADERS: it could decode as a shorter header list.
 pub(crate) fn header_blocks(
     frames: &[Http2Frame],
-) -> impl Iterator<Item = Result<HeaderBlock, String>> + '_ {
+) -> impl Iterator<Item = Result<HeaderBlock, Http2ParseError>> + '_ {
     let mut frames = frames.iter();
     std::iter::from_fn(move || {
         let start = frames.find(|f| {
@@ -189,7 +194,7 @@ pub(crate) fn header_blocks(
             last = frames.next()?;
             if last.frame_type != Http2FrameType::Continuation || last.stream_id != start.stream_id
             {
-                return Some(Err(format!("{:?} frame inside a header block", last.frame_type)));
+                return Some(Err(broken_block(format!("{:?} frame inside it", last.frame_type))));
             }
             fragment.extend_from_slice(&last.payload);
         }
@@ -243,13 +248,14 @@ pub(crate) fn malformed_frames(frames: &[Http2Frame]) -> Vec<Malformed> {
 
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).
 /// `None` if `payload` is not a whole number of them.
-pub(crate) fn settings_pairs(payload: &[u8]) -> Option<impl Iterator<Item = (u16, u32)> + '_> {
-    let pairs = payload.chunks_exact(6);
-    pairs.remainder().is_empty().then(|| {
-        pairs.filter_map(|pair| {
-            let id = u16::from_be_bytes(pair.get(..2)?.try_into().ok()?);
-            let value = u32::from_be_bytes(pair.get(2..)?.try_into().ok()?);
-            Some((id, value))
+pub(crate) fn settings_pairs(payload: &[u8]) -> Option<Vec<(u16, u32)>> {
+    payload
+        .chunks(6)
+        .map(|pair| match *pair {
+            [i0, i1, v0, v1, v2, v3] => {
+                Some((u16::from_be_bytes([i0, i1]), u32::from_be_bytes([v0, v1, v2, v3])))
+            }
+            _ => None,
         })
-    })
+        .collect()
 }

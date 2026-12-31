@@ -232,21 +232,19 @@ impl Http1Parser {
         response: &httparse::Response<'_, '_>,
     ) -> Result<Http1Response, Http1ParseError> {
         let mut lines = head_lines(head);
-        let (Some(line), Some(minor), Some(status_code)) =
-            (lines.next(), response.version, response.code)
+        // Without a reason phrase, `reason` is an empty one.
+        let (Some(line), Some(minor), Some(status_code), Some(reason)) =
+            (lines.next(), response.version, response.code, response.reason)
         else {
             return Err(wire_error(httparse::Error::Token, head, false));
         };
         let status_line = first_line(line)?;
-        // No reason phrase on the wire is an empty one.
-        let reason_phrase = response.reason.unwrap_or_default().to_string();
-
         let (headers, malformed) = self.read_headers(lines, response.headers)?;
 
         Ok(Http1Response {
             version: version(minor, status_line)?,
             status_code,
-            reason_phrase,
+            reason_phrase: reason.to_string(),
             content_length: header_value(&headers, "content-length"),
             transfer_encoding: header_value(&headers, "transfer-encoding"),
             server: header_value(&headers, "server"),
@@ -311,9 +309,17 @@ pub(crate) fn is_tchar(byte: u8) -> bool {
 /// lines are skipped, as httparse does.
 fn head_lines(head: &[u8]) -> impl Iterator<Item = &[u8]> {
     head.split(|&byte| byte == b'\n')
-        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .map(without_cr)
         .skip_while(|line| line.is_empty())
         .take_while(|line| !line.is_empty())
+}
+
+/// The line without the CR before its LF, if it has one.
+pub(crate) fn without_cr(line: &[u8]) -> &[u8] {
+    match line {
+        [line @ .., b'\r'] => line,
+        line => line,
+    }
 }
 
 /// The first line of a head, as text.
@@ -341,12 +347,14 @@ fn version(minor: u8, first_line: &str) -> Result<http::Version, Http1ParseError
 }
 
 fn wire_error(error: httparse::Error, data: &[u8], is_request: bool) -> Http1ParseError {
-    let first_line = || {
-        head_lines(data)
-            .next()
-            .map(|line| String::from_utf8_lossy(line).into_owned())
-            .unwrap_or_default()
+    let Some(line) = head_lines(data).next() else {
+        return if is_request {
+            Http1ParseError::InvalidRequestLine(error.to_string())
+        } else {
+            Http1ParseError::InvalidStatusLine(error.to_string())
+        };
     };
+    let first_line = || String::from_utf8_lossy(line).into_owned();
     match error {
         httparse::Error::Version => Http1ParseError::InvalidVersion(first_line()),
         httparse::Error::Status => Http1ParseError::InvalidStatusCode(first_line()),

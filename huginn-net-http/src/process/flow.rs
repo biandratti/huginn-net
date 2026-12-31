@@ -510,10 +510,10 @@ pub(super) fn process_segment(
                     read_response(data, processors)
                 });
             is_http = response.is_some() || !flow.server.is_done();
-            observable_http_package.http_response = response.transpose().unwrap_or_else(|e| {
-                error = Some(e);
-                None
-            });
+            match response.transpose() {
+                Ok(response) => observable_http_package.http_response = response,
+                Err(e) => error = Some(e),
+            }
         }
     }
 

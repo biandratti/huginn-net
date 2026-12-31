@@ -74,7 +74,9 @@ pub fn parse_options_raw(buf: &[u8]) -> TcpOptions {
         let kind = option.get_number();
         let layout = match kind {
             EOL => {
-                let padding = remaining.get(1..).unwrap_or_default();
+                let Some((_, padding)) = remaining.split_first() else {
+                    break;
+                };
                 parsed.olayout.push(TcpOption::Eol(padding.len() as u8));
                 if padding.iter().any(|&byte| byte != 0) {
                     parsed.quirks.insert(Quirk::TrailinigNonZero);

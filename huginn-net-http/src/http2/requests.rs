@@ -122,7 +122,7 @@ impl Http2Requests {
         let Some(block) = header_blocks(&self.open).next() else {
             return Ok(Parsed::Complete((size, None)));
         };
-        let block = block.map_err(|_| Http2ParseError::HpackDecodingFailed)?;
+        let block = block?;
         let frames = std::mem::take(&mut self.open);
         let fields = parser.decode_block(&mut self.decoder, &block.fragment)?;
         // The rest are trailers.

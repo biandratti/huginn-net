@@ -217,7 +217,7 @@ Only if you call these directly:
 | `parse_tls_client_hello`, `TlsClientHelloReader::add_bytes` returning the `Signature`, and `signature.generate_ja4()` | they return `ParsedTls`: `parsed.ja4`, `parsed.ja4_original`, `parsed.ja4_stable_v1`, and `parsed.client_hello` for the rest |
 | `parse_tls_client_hello_ja4(data)` returning `Option<String>` | `Result<Parsed<String>, HuginnNetTlsError>` |
 | `Http2ParseError::{IncompleteFrame, InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
-| exhaustive `match` on `Http2ParseError` | add arms for `HeaderListTooLarge(limit)` and `InvalidStatusCode(status)` |
+| exhaustive `match` on `Http2ParseError` | add arms for `HeaderListTooLarge(limit)`, `InvalidStatusCode(status)` and `MalformedHeaderBlock(reason)` |
 | exhaustive `match` on `HuginnNetHttpError` | add arms for `NotHttp`, `NoRequestHeaders` and `MalformedFrame(reason)` |
 | `AkamaiFingerprint` | `Akamai`. The functions keep their names |
 | `AkamaiFingerprint.window_update: u32`, `0` when the client sent no WINDOW_UPDATE | `Option<u32>`, `None` when it sent none. `Akamai::new` takes the `Option` too |

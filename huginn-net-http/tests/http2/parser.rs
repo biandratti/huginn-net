@@ -590,6 +590,7 @@ fn test_error_display_formatting() {
         Http2ParseError::FrameTooLarge(999999),
         Http2ParseError::MissingRequiredHeaders,
         Http2ParseError::InvalidStatusCode("abc".to_string()),
+        Http2ParseError::MalformedHeaderBlock("no end".to_string()),
         Http2ParseError::HpackDecodingFailed,
     ];
 
@@ -960,6 +961,14 @@ fn test_header_block_split_over_continuation_is_decoded_as_one_block() {
     assert_request_decoded(&create_http2_request_with_preface(&[headers, continuation]));
 }
 
+/// The error says what is broken in the frames, and not that HPACK failed.
+fn assert_broken_block<T: std::fmt::Debug>(result: Result<T, Http2ParseError>, reason: &str) {
+    match result {
+        Err(Http2ParseError::MalformedHeaderBlock(why)) if why.contains(reason) => {}
+        other => panic!("expected a broken block with {reason:?}, got {other:?}"),
+    }
+}
+
 #[test]
 fn test_headers_with_pad_length_beyond_payload_fail() {
     let mut payload = vec![200];
@@ -967,10 +976,7 @@ fn test_headers_with_pad_length_beyond_payload_fail() {
     let headers =
         frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PADDED, 1, &payload);
     let data = create_http2_request_with_preface(&[headers]);
-    assert_parser_error(
-        Http2Parser::new().parse_request(&data),
-        Http2ParseError::HpackDecodingFailed,
-    );
+    assert_broken_block(Http2Parser::new().parse_request(&data), "pad length 200");
 }
 
 #[test]
@@ -978,10 +984,7 @@ fn test_headers_with_priority_flag_and_short_payload_fail() {
     let headers =
         frame_with_flags(0x01, FLAG_END_STREAM | FLAG_END_HEADERS | FLAG_PRIORITY, 1, &[0x80, 0]);
     let data = create_http2_request_with_preface(&[headers]);
-    assert_parser_error(
-        Http2Parser::new().parse_request(&data),
-        Http2ParseError::HpackDecodingFailed,
-    );
+    assert_broken_block(Http2Parser::new().parse_request(&data), "PRIORITY flag set");
 }
 
 #[test]
@@ -1166,7 +1169,7 @@ fn test_frame_inside_a_header_block_is_an_error() {
     ] {
         let data = [start.clone(), other, end.clone()].concat();
         let response = Http2Parser::new().parse_response(&data);
-        assert!(response.is_err(), "{response:?}");
+        assert_broken_block(response, "frame inside it");
     }
 }
 

@@ -142,14 +142,15 @@ impl AkamaiReader {
         let is_cut_off = self.pending.len() < HTTP2_CONNECTION_PREFACE.len()
             && HTTP2_CONNECTION_PREFACE.starts_with(&self.pending);
         if !(self.at_start && is_cut_off) {
-            let (frames, consumed) = if self.at_start {
-                self.parser.parse_frames(&self.pending)
+            let (frames, rest) = if self.at_start {
+                self.parser.split_frames(&self.pending)
             } else {
-                self.parser.parse_frames_only(&self.pending)
+                self.parser.split_frames_only(&self.pending)
             };
+            let consumed = self.pending.len().saturating_sub(rest.len());
+            self.pending.drain(..consumed);
             self.at_start = false;
             self.frames.extend(frames);
-            self.pending.drain(..consumed);
         }
 
         let result = self.read();
