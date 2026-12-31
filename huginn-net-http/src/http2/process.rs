@@ -53,6 +53,19 @@ impl Http2Processor {
         })
     }
 
+    /// Whether `data`, without a whole response, has the start of one: a server also sends other frames
+    /// before it.
+    #[cfg(feature = "p0f-response")]
+    pub(crate) fn has_started_response(&self, data: &[u8]) -> bool {
+        let (frames, rest) = self.parser.split_frames(data);
+        self.starts_server_connection(data)
+            && (frames
+                .iter()
+                .any(|frame| frame.frame_type == Http2FrameType::Headers)
+                || Http2FrameHeader::read(rest)
+                    .is_some_and(|header| header.frame_type == Http2FrameType::Headers))
+    }
+
     /// The first request of a connection, from its preface.
     pub fn process_request(
         &self,

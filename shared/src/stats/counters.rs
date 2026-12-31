@@ -56,12 +56,37 @@ pub struct WorkSide {
     pub filtered: Counter,
     /// Processed packets whose processing failed.
     pub errors: Counter,
+    /// Copies of a SYN or SYN+ACK.
+    pub repeated: Counter,
     /// Connections evicted with results pending.
     pub evicted: Counter,
+    /// Messages half read when their connection ended.
+    pub incomplete: Counter,
     /// Packets left unprocessed at the shutdown deadline.
     pub discarded: Counter,
     /// Results sent, one counter per result kind.
     pub results: [Counter; MAX_RESULT_KINDS],
+}
+
+/// What following the connections adds to the metrics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlowCounts {
+    /// Copies of a SYN or SYN+ACK.
+    pub repeated: u64,
+    /// Connections evicted with results pending.
+    pub evicted: u64,
+    /// Messages half read when their connection ended.
+    pub incomplete: u64,
+}
+
+impl WorkSide {
+    /// Adds `counts`.
+    pub fn add_flows(&self, counts: FlowCounts) {
+        let FlowCounts { repeated, evicted, incomplete } = counts;
+        self.repeated.add(repeated);
+        self.evicted.add(evicted);
+        self.incomplete.add(incomplete);
+    }
 }
 
 /// Counters of one worker (or of the whole analyzer in sequential mode).
@@ -144,7 +169,9 @@ impl Counters {
         let processed = total(|w| w.processed);
         let filtered = total(|w| w.filtered);
         let errors = total(|w| w.errors);
+        let repeated = total(|w| w.repeated);
         let evicted = total(|w| w.evicted);
+        let incomplete = total(|w| w.incomplete);
         let dispatched = total(|w| w.dispatched);
         let dropped = total(|w| w.dropped);
         let discarded = total(|w| w.discarded);
@@ -172,7 +199,9 @@ impl Counters {
             processed,
             filtered,
             errors,
+            repeated,
             evicted,
+            incomplete,
             results,
             pool,
         }
@@ -198,7 +227,9 @@ fn read_worker(
         processed,
         filtered: counters.work.filtered.get(),
         errors: counters.work.errors.get(),
+        repeated: counters.work.repeated.get(),
         evicted: counters.work.evicted.get(),
+        incomplete: counters.work.incomplete.get(),
         results: kinds
             .iter()
             .zip(counters.work.results.iter())

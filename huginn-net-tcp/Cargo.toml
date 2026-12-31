@@ -23,12 +23,12 @@ uptime = []
 
 [dependencies]
 crossbeam-channel = { workspace = true }
+linked-hash-map = { workspace = true }
 pcap-file = { workspace = true }
 pnet = { workspace = true }
 serde = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-ttl_cache = { workspace = true }
 
 [dev-dependencies]
 clap = { workspace = true }

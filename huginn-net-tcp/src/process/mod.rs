@@ -22,6 +22,7 @@ use crate::output::UptimeOutput;
 use crate::output::{IpPort, TcpAnalysisResult};
 #[cfg(feature = "mtu")]
 use crate::output::{MTUOutput, MTUQualityMatched, MatchRank};
+use crate::shared::stats::FlowCounts;
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
 use pnet::packet::ipv4::Ipv4Packet;
@@ -41,10 +42,10 @@ impl ConnectionTracker {
         Self { flows: flow_state::FlowTable::new(max_connections) }
     }
 
-    /// Connections evicted with results pending, since the last call.
+    /// What following the connections adds to the metrics, since the last call.
     #[doc(hidden)]
-    pub fn take_evicted(&mut self) -> u64 {
-        self.flows.take_evicted()
+    pub fn take_counts(&mut self) -> FlowCounts {
+        self.flows.take_counts()
     }
 }
 

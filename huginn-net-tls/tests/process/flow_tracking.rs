@@ -600,11 +600,11 @@ fn test_half_read_client_hellos_lost_for_lack_of_room_are_counted() {
     let end = packet(Dir::ToServer, offset(first, 40), PSH_ACK, end);
     from_ports(&mut flows, 1000..1200, &syn);
     from_ports(&mut flows, 1000..1100, &start);
-    assert_eq!(flows.connections.take_evicted(), 0, "there is room for 100");
+    assert_eq!(flows.connections.take_counts().evicted, 0, "there is room for 100");
     from_ports(&mut flows, 1100..1200, &start);
     assert_eq!(from_ports(&mut flows, 1000..1200, &end), 100);
-    assert_eq!(flows.connections.take_evicted(), 100);
-    assert_eq!(flows.connections.take_evicted(), 0, "counted once");
+    assert_eq!(flows.connections.take_counts().evicted, 100);
+    assert_eq!(flows.connections.take_counts().evicted, 0, "counted once");
 }
 
 #[test]
@@ -614,5 +614,71 @@ fn test_connections_forgotten_without_a_loss_are_not_counted() {
     let hello = packet(Dir::ToServer, CLIENT_ISN.wrapping_add(1), PSH_ACK, &client_hello(0));
     from_ports(&mut flows, 1000..1200, &syn);
     assert_eq!(from_ports(&mut flows, 1000..1200, &hello), 200);
-    assert_eq!(flows.connections.take_evicted(), 0);
+    assert_eq!(flows.connections.take_counts().evicted, 0);
+}
+
+/// How many ClientHellos were incomplete in a connection with these packets of the client.
+fn incomplete(packets: &[(u32, u8, &[u8])]) -> u64 {
+    let mut flows = Flows::new();
+    flows.handshake();
+    for (seq, flags, payload) in packets {
+        flows.feed(Dir::ToServer, *seq, *flags, payload);
+    }
+    let ended = flows.connections.take_counts();
+    flows.connections.finish();
+    let open = flows.connections.take_counts();
+    assert_eq!(flows.connections.take_counts().incomplete, 0, "counted once");
+    ended.incomplete.saturating_add(open.incomplete)
+}
+
+#[test]
+fn test_client_hellos_half_read_at_the_end_are_counted() {
+    let hello = client_hello(0);
+    let (start, end) = hello.split_at(40);
+    let first = CLIENT_ISN.wrapping_add(1);
+    let next = offset(first, 40);
+    let last = offset(first, hello.len());
+    let half = (first, PSH_ACK, start);
+
+    assert_eq!(incomplete(&[half]), 1, "end of the capture");
+    assert_eq!(incomplete(&[half, (next, TcpFlags::RST, &[])]), 1, "RST");
+    assert_eq!(incomplete(&[half, (next, TcpFlags::FIN, &[])]), 1, "FIN");
+    assert_eq!(incomplete(&[half, (9000, TcpFlags::SYN, &[])]), 1, "ports used again");
+    let whole = (first, PSH_ACK, hello.as_slice());
+    assert_eq!(incomplete(&[whole, (last, PSH_ACK, start)]), 1, "the second one");
+
+    assert_eq!(incomplete(&[]), 0);
+    assert_eq!(incomplete(&[whole]), 0);
+    assert_eq!(incomplete(&[half, (next, TcpFlags::FIN | PSH_ACK, end)]), 0);
+    assert_eq!(incomplete(&[(first, PSH_ACK, b"GET / HTTP/1.1\r\n")]), 0, "not TLS");
+    assert_eq!(incomplete(&[(next, PSH_ACK, end)]), 0, "it may be another protocol");
+}
+
+/// A part never arrives, and too much follows it.
+#[test]
+fn test_client_hello_with_a_missing_part_is_an_error() {
+    let hello = client_hello(4000);
+    let first = CLIENT_ISN.wrapping_add(1);
+    let errors = |start: &[u8]| {
+        let mut flows = Flows::new();
+        flows.handshake();
+        flows.feed(Dir::ToServer, first, PSH_ACK, start);
+        let mut errors = Vec::new();
+        for at in (1500..20_000).step_by(1400) {
+            let bytes = packet(Dir::ToServer, offset(first, at), PSH_ACK, &[0; 1400]);
+            let ip = Ipv4Packet::new(&bytes).unwrap_or_else(|| panic!("invalid IPv4 packet"));
+            if let Err(e) = process_ipv4_packet(&ip, &mut flows.connections, &[]) {
+                errors.push(e.to_string());
+            }
+        }
+        flows.connections.finish();
+        assert_eq!(flows.connections.take_counts().incomplete, 0, "it is counted as an error");
+        errors
+    };
+    let missing = errors(&hello[..1400]);
+    assert!(
+        matches!(&missing[..], [e] if e.contains("Part of a ClientHello")),
+        "{missing:?}"
+    );
+    assert!(errors(&[]).is_empty(), "it may be another protocol");
 }

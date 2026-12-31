@@ -40,19 +40,19 @@ huginn-net-http = { path = "huginn-net-http", version = "2.2.2" }
 huginn-net-tcp = { path = "huginn-net-tcp", version = "2.2.2" }
 huginn-net-tls = { path = "huginn-net-tls", version = "2.2.2" }
 libfuzzer-sys = "0.4.13"
-loona-hpack = "0.4.3"
 
+linked-hash-map = "0.5.6"
+loona-hpack = "0.4.3"
 nom = "8.0.0"
 pcap-file = "3.0.0"
 pnet = "0.35.0"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 sha2 = "0.11.0"
-thiserror = "2.0.24"
+thiserror = "2.0.28"
 tls-parser = "0.12.2"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
-ttl_cache = "0.5.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

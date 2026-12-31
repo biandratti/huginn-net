@@ -9,6 +9,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
+use crate::shared::stats::FlowCounts;
 use std::sync::Arc;
 
 /// Processes TLS packets: filter, parse, reassemble the ClientHello, compute JA4.
@@ -60,8 +61,12 @@ impl Processor for TlsPacketProcessor {
         Ok(output.map_or(Outcome::Nothing, Outcome::Result))
     }
 
-    fn take_evicted(&mut self) -> u64 {
-        self.flows.take_evicted()
+    fn finish(&mut self) {
+        self.flows.finish();
+    }
+
+    fn take_counts(&mut self) -> FlowCounts {
+        self.flows.take_counts()
     }
 
     fn kinds(_output: &TlsClientOutput, mut kind: impl FnMut(usize)) {

@@ -2,7 +2,7 @@
 
 use super::config::ParallelConfig;
 use crate::shared::link::Frame;
-use crate::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
+use crate::shared::stats::{Counters, FlowCounts, MAX_RESULT_KINDS, WorkSide};
 use std::fmt;
 use std::sync::{Arc, mpsc};
 use tracing::debug;
@@ -40,8 +40,11 @@ pub trait Processor: Send + 'static {
         packet: &Frame,
     ) -> Result<Outcome<Self::Output, Self::Error>, Self::Error>;
 
-    /// Connections evicted with results pending, since the last call.
-    fn take_evicted(&mut self) -> u64;
+    /// Ends the connections still open: there are no more packets.
+    fn finish(&mut self);
+
+    /// What following the connections adds to the metrics, since the last call.
+    fn take_counts(&mut self) -> FlowCounts;
 
     /// Calls `kind` with the [`Self::RESULT_KINDS`] index of each kind in `output`.
     fn kinds(output: &Self::Output, kind: impl FnMut(usize));
@@ -72,7 +75,7 @@ pub fn process_one<P: Processor>(
 ) -> bool {
     counters.processed.incr();
     let outcome = processor.process(packet);
-    counters.evicted.add(processor.take_evicted());
+    counters.add_flows(processor.take_counts());
     let count_error = |error: P::Error| {
         counters.errors.incr();
         debug!("{} packet not processed: {error}", P::PROTOCOL);
@@ -93,6 +96,12 @@ pub fn process_one<P: Processor>(
             true
         }
     }
+}
+
+/// Ends the connections of a processor without more packets, and updates `counters`.
+pub(super) fn finish<P: Processor>(processor: &mut P, counters: &WorkSide) {
+    processor.finish();
+    counters.add_flows(processor.take_counts());
 }
 
 /// Sends a result and counts it. Returns `false` once the result receiver is gone.

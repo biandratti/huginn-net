@@ -348,7 +348,7 @@ impl<'a> HuginnNet<'a> {
         self.clear_flows();
         let drain_delay = self.shutdown_config.drain_delay;
         let source = || capture.next_frame();
-        run_capture(source, cancel_signal.as_deref(), drain_delay, |packet| {
+        let read = run_capture(source, cancel_signal.as_deref(), drain_delay, |packet| {
             if !may_be_tcp(&packet.data, packet.link) {
                 self.counters.ignored();
                 return true;
@@ -365,11 +365,7 @@ impl<'a> HuginnNet<'a> {
                 link: packet.link,
                 received: packet.received,
             });
-            self.counters.evicted(
-                self.connection_tracker.take_evicted(),
-                self.http_flows.take_evicted(),
-                self.tls_flows.take_evicted(),
-            );
+            self.count_flows();
             match fingerprint {
                 Ok((result, errors)) => {
                     self.counters.protocol_errors(&errors);
@@ -390,7 +386,19 @@ impl<'a> HuginnNet<'a> {
                     true
                 }
             }
-        })
+        });
+        self.http_flows.finish(&self.http_processors);
+        self.tls_flows.finish();
+        self.count_flows();
+        read
+    }
+
+    fn count_flows(&mut self) {
+        self.counters.flows(
+            self.connection_tracker.take_counts(),
+            self.http_flows.take_counts(),
+            self.tls_flows.take_counts(),
+        );
     }
 
     /// Captures and analyzes packets on the specified network interface.

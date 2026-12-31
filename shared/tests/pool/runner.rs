@@ -2,13 +2,13 @@
 
 use super::{LONG, assert_accounted, assert_invalid_input, counts, parallel};
 use crate::cases::support::{
-    ERROR, EVICTED, FILTERED, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, RESULT_AND_ERROR,
+    ERROR, FILTERED, FLOWS, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, RESULT_AND_ERROR,
     TestProcessor, packet, source,
 };
 use crate::lib::shared::link::{Frame, Next};
 use crate::lib::shared::pool::run;
 use crate::lib::shared::shutdown::ShutdownConfig;
-use crate::lib::shared::stats::Counters;
+use crate::lib::shared::stats::{Counters, WorkerStats};
 use std::io;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -103,12 +103,12 @@ fn test_parallel_run_processes_every_packet() {
 }
 
 #[test]
-fn test_evicted_connections_are_counted() {
+fn test_what_the_connections_lose_is_counted() {
     for parallel_config in [None, Some(parallel(2, 1000))] {
         let (tx, _rx) = mpsc::channel();
         let counters = Counters::for_processor::<TestProcessor>(parallel_config.as_ref());
         let packets =
-            vec![packet(0, EVICTED), packet(1, EVICTED), packet(1, NOTHING), packet(1, EVICTED)];
+            vec![packet(0, FLOWS), packet(1, FLOWS), packet(1, NOTHING), packet(1, FLOWS)];
         run(
             source(packets),
             None,
@@ -121,10 +121,14 @@ fn test_evicted_connections_are_counted() {
         .unwrap_or_else(|e| panic!("run failed: {e}"));
 
         let stats = counters.snapshot();
-        assert_eq!((stats.processed, stats.errors, stats.evicted), (4, 0, 9));
+        assert_eq!((stats.processed, stats.errors), (4, 0));
+        // At the end, one more incomplete for each processor.
+        let ends = if stats.pool.is_some() { 2 } else { 1 };
+        assert_eq!((stats.repeated, stats.evicted, stats.incomplete), (6, 9, 12 + ends));
         if let Some(pool) = &stats.pool {
-            let evicted: Vec<_> = pool.workers.iter().map(|w| w.evicted).collect();
-            assert_eq!(evicted, [3, 6]);
+            let counts = |w: &WorkerStats| (w.repeated, w.evicted, w.incomplete);
+            let workers: Vec<_> = pool.workers.iter().map(counts).collect();
+            assert_eq!(workers, [(2, 3, 5), (4, 6, 9)]);
         }
     }
 }

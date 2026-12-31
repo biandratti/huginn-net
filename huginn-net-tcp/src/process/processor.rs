@@ -11,6 +11,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
+use crate::shared::stats::FlowCounts;
 
 /// Filters, parses, tracks and matches TCP packets.
 ///
@@ -85,8 +86,11 @@ impl Processor for TcpPacketProcessor {
         })
     }
 
-    fn take_evicted(&mut self) -> u64 {
-        self.tracker.take_evicted()
+    // Everything comes from whole packets, so nothing is half read.
+    fn finish(&mut self) {}
+
+    fn take_counts(&mut self) -> FlowCounts {
+        self.tracker.take_counts()
     }
 
     fn kinds(output: &TcpAnalysisResult, mut kind: impl FnMut(usize)) {

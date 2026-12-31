@@ -208,7 +208,7 @@ one
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 evicted=0 results[client_hello=1]
+// tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[client_hello=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -216,7 +216,10 @@ sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (
 `discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
 `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
-`evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
+- `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
+- `incomplete`: ClientHellos that started to arrive, but whose connection ended before they were
+  complete, or the capture did.
+- `repeated`: always 0 here, only TCP uses it.
 
 ### Stopping
 

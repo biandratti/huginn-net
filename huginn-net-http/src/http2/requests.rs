@@ -63,6 +63,18 @@ impl Http2Requests {
         held.sum()
     }
 
+    /// Whether the headers of a new request have started to arrive. `data` has the next frame.
+    pub(crate) fn has_started_request(&self, data: &[u8]) -> bool {
+        let is_new = |frame_type: &Http2FrameType, stream_id| {
+            *frame_type == Http2FrameType::Headers && stream_id > self.last_stream
+        };
+        match self.open.first() {
+            Some(frame) => is_new(&frame.frame_type, frame.stream_id),
+            None => Http2FrameHeader::read(data)
+                .is_some_and(|header| is_new(&header.frame_type, header.stream_id)),
+        }
+    }
+
     /// Whether a frame outside a header block is in the Akamai fingerprint.
     #[cfg(feature = "akamai")]
     fn is_opening(&self, frame_type: &Http2FrameType) -> bool {

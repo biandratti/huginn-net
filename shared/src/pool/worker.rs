@@ -1,7 +1,7 @@
 //! The worker pool and its threads.
 
 use super::config::ParallelConfig;
-use super::processor::{Processor, process_one};
+use super::processor::{Processor, finish, process_one};
 use crate::shared::link::Frame;
 use crate::shared::stats::{Counters, WorkSide};
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -168,10 +168,16 @@ struct Worker<P: Processor> {
 
 impl<P: Processor> Worker<P> {
     fn run(mut self) {
-        let Some(counters) = self.counters.worker(self.id) else {
+        let counters = Arc::clone(&self.counters);
+        let Some(counters) = counters.worker(self.id) else {
             return;
         };
         let counters = &counters.work;
+        self.process_queue(counters);
+        finish(&mut self.processor, counters);
+    }
+
+    fn process_queue(&mut self, counters: &WorkSide) {
         let _on_panic = DiscardOnPanic { packets: &self.packets, counters };
         // Ends when the queue is closed and empty.
         while let Ok(packet) = self.packets.recv() {

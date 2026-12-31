@@ -10,7 +10,7 @@
 use crate::analyzer::AnalysisConfig;
 use crate::output::FingerprintResult;
 use crate::process::{ProtocolErrors, Stage};
-use huginn_net_tcp::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
+use huginn_net_tcp::shared::stats::{Counters, FlowCounts, MAX_RESULT_KINDS, WorkSide};
 use huginn_net_tcp::{AnalyzerStats, Metric, StatsHandle};
 use std::fmt;
 use std::sync::Arc;
@@ -159,10 +159,28 @@ impl ProtocolCounters {
         }
     }
 
-    pub(crate) fn evicted(&self, tcp: u64, http: u64, tls: u64) {
-        for (counters, evicted) in [(&self.tcp, tcp), (&self.http, http), (&self.tls, tls)] {
-            with_work(counters, |work| work.evicted.add(evicted));
-        }
+    /// Counts what each protocol found following its connections.
+    pub(crate) fn flows(
+        &self,
+        tcp: FlowCounts,
+        http: huginn_net_http::shared::stats::FlowCounts,
+        tls: huginn_net_tls::shared::stats::FlowCounts,
+    ) {
+        with_work(&self.tcp, |work| work.add_flows(tcp));
+        with_work(&self.http, |work| {
+            work.add_flows(FlowCounts {
+                repeated: http.repeated,
+                evicted: http.evicted,
+                incomplete: http.incomplete,
+            });
+        });
+        with_work(&self.tls, |work| {
+            work.add_flows(FlowCounts {
+                repeated: tls.repeated,
+                evicted: tls.evicted,
+                incomplete: tls.incomplete,
+            });
+        });
     }
 
     /// Counts `kinds` under their protocols. Call once the result is sent.

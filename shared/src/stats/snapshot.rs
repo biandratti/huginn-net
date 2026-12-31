@@ -19,8 +19,13 @@ pub struct AnalyzerStats {
     pub filtered: u64,
     /// Processed packets whose processing failed.
     pub errors: u64,
+    /// Copies of a SYN or SYN+ACK, which are not reported again. Only TCP counts them.
+    pub repeated: u64,
     /// Connections evicted with results pending: `max_connections` is too low.
     pub evicted: u64,
+    /// Requests, responses and ClientHellos half read when their connection ended, or the analysis. Only
+    /// HTTP and TLS have them.
+    pub incomplete: u64,
     /// Results sent to the result channel, per result kind.
     pub results: Vec<ResultCount>,
     /// Worker pool metrics, `Some` only in parallel mode.
@@ -72,8 +77,12 @@ pub struct WorkerStats {
     pub filtered: u64,
     /// Packets whose processing failed.
     pub errors: u64,
+    /// Copies of a SYN or SYN+ACK. Only TCP counts them.
+    pub repeated: u64,
     /// Connections evicted with results pending.
     pub evicted: u64,
+    /// Messages half read when their connection ended. Only HTTP and TLS have them.
+    pub incomplete: u64,
     /// Results sent, per result kind.
     pub results: Vec<ResultCount>,
 }
@@ -91,14 +100,17 @@ impl fmt::Display for AnalyzerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: packets={} ignored={} processed={} filtered={} errors={} evicted={}",
+            "{}: packets={} ignored={} processed={} filtered={} errors={} repeated={} \
+             evicted={} incomplete={}",
             self.protocol,
             self.packets,
             self.ignored,
             self.processed,
             self.filtered,
             self.errors,
-            self.evicted
+            self.repeated,
+            self.evicted,
+            self.incomplete
         )?;
         write_results(f, &self.results)?;
         if let Some(pool) = &self.pool {
@@ -127,7 +139,7 @@ impl fmt::Display for WorkerStats {
         write!(
             f,
             "worker {}: queued={} dispatched={} dropped={} discarded={} processed={} filtered={} \
-             errors={} evicted={}",
+             errors={} repeated={} evicted={} incomplete={}",
             self.id,
             self.queued,
             self.dispatched,
@@ -136,7 +148,9 @@ impl fmt::Display for WorkerStats {
             self.processed,
             self.filtered,
             self.errors,
-            self.evicted
+            self.repeated,
+            self.evicted,
+            self.incomplete
         )?;
         write_results(f, &self.results)
     }

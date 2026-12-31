@@ -12,6 +12,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
+use crate::shared::stats::FlowCounts;
 
 /// Processes HTTP packets: raw filter, parsing, flow reassembly and matching.
 ///
@@ -98,8 +99,12 @@ impl Processor for HttpPacketProcessor {
         }
     }
 
-    fn take_evicted(&mut self) -> u64 {
-        self.flows.take_evicted()
+    fn finish(&mut self) {
+        self.flows.finish(&self.processors);
+    }
+
+    fn take_counts(&mut self) -> FlowCounts {
+        self.flows.take_counts()
     }
 
     fn kinds(output: &HttpAnalysisResult, mut kind: impl FnMut(usize)) {

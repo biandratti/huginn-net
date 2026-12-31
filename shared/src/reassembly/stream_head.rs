@@ -85,8 +85,8 @@ impl StreamHead {
         self.done
     }
 
-    /// Adds the segment at `sequence` and runs `read` if the head grew. Returns the parsed value
-    /// once.
+    /// Adds the segment at `sequence` and runs `read` if the head grew, or if more than `limit` bytes are
+    /// held: then with `true`, because nothing else will be read. Returns the parsed value once.
     ///
     /// Done once `read` parses or rejects, or more than `limit` bytes are held. Segments starting
     /// before the start or more than `limit` bytes past it are ignored. Without a SYN, the first segment fed
@@ -96,19 +96,21 @@ impl StreamHead {
         sequence: u32,
         payload: &[u8],
         limit: usize,
-        read: impl FnOnce(&[u8]) -> Head<T>,
+        read: impl FnOnce(&[u8], bool) -> Head<T>,
     ) -> Option<T> {
         let grew = self.push(sequence, payload, limit);
-        match grew.then(|| read(&self.head)) {
-            Some(Head::Parsed(value)) => {
-                self.close();
-                return Some(value);
-            }
-            Some(Head::Rejected) => self.close(),
-            Some(Head::Incomplete) | None if self.held() > limit => self.close(),
-            Some(Head::Incomplete) | None => {}
+        let is_full = self.held() > limit;
+        if !grew && !is_full {
+            return None;
         }
-        None
+        let head = read(&self.head, is_full);
+        if is_full || !matches!(head, Head::Incomplete) {
+            self.close();
+        }
+        match head {
+            Head::Parsed(value) => Some(value),
+            Head::Rejected | Head::Incomplete => None,
+        }
     }
 
     /// Adds the segment at `sequence`. Returns whether the head grew.

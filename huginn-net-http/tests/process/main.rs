@@ -5,6 +5,8 @@ mod connection;
 mod flow;
 #[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
 mod flow_tracking;
+#[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
+mod incomplete;
 mod parallel;
 #[cfg(all(feature = "p0f-request", feature = "p0f-response"))]
 mod processor;

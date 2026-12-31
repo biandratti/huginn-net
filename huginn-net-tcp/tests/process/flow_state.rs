@@ -378,10 +378,10 @@ fn pending(connections: u64) -> u64 {
 fn test_connections_forgotten_before_their_syn_ack_are_counted() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     clients(&mut processor, 1..=100, syn(0));
-    assert_eq!(processor.take_evicted(), 0, "there is room for 100");
+    assert_eq!(processor.take_counts().evicted, 0, "there is room for 100");
     clients(&mut processor, 101..=150, syn(0));
-    assert_eq!(processor.take_evicted(), pending(50));
-    assert_eq!(processor.take_evicted(), 0, "counted once");
+    assert_eq!(processor.take_counts().evicted, pending(50));
+    assert_eq!(processor.take_counts().evicted, 0, "counted once");
 }
 
 /// After the SYN+ACK only the uptimes are left.
@@ -392,7 +392,7 @@ fn test_connections_forgotten_before_their_uptimes_are_counted() {
     clients(&mut processor, 1..=100, syn_ack(10));
     clients(&mut processor, 101..=200, syn(20));
     let expected = if cfg!(feature = "uptime") { 100 } else { 0 };
-    assert_eq!(processor.take_evicted(), expected);
+    assert_eq!(processor.take_counts().evicted, expected);
 }
 
 #[test]
@@ -402,9 +402,9 @@ fn test_connections_forgotten_after_their_uptimes_are_not_counted() {
         clients(&mut processor, 1..=100, step);
     }
     clients(&mut processor, 101..=200, syn(300));
-    assert_eq!(processor.take_evicted(), 0);
+    assert_eq!(processor.take_counts().evicted, 0);
     clients(&mut processor, 201..=201, syn(300));
-    assert_eq!(processor.take_evicted(), pending(1));
+    assert_eq!(processor.take_counts().evicted, pending(1));
 }
 
 /// The age is by capture time.
@@ -413,7 +413,32 @@ fn test_connections_too_old_are_not_counted() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     clients(&mut processor, 1..=100, syn(0));
     clients(&mut processor, 101..=150, syn(30_001));
-    assert_eq!(processor.take_evicted(), 0);
+    assert_eq!(processor.take_counts().evicted, 0);
     clients(&mut processor, 151..=250, syn(30_002));
-    assert_eq!(processor.take_evicted(), pending(50), "the ones that were not too old");
+    assert_eq!(processor.take_counts().evicted, pending(50), "the ones that were not too old");
+}
+
+#[test]
+fn test_copies_of_a_handshake_are_counted() {
+    let copies = |packets: &[Packet]| {
+        let mut processor = TcpPacketProcessor::new(100, None, None);
+        for packet in packets {
+            process(&mut processor, packet);
+        }
+        let counts = processor.take_counts();
+        assert_eq!((counts.evicted, counts.incomplete), (0, 0));
+        assert_eq!(processor.take_counts().repeated, 0, "counted once");
+        counts.repeated
+    };
+    let new_syn = Packet { sequence: 7, ..syn(20) };
+    assert_eq!(copies(&[syn(0), syn_ack(10), ack(Client, 100), ack(Server, 200)]), 0);
+    assert_eq!(copies(&[syn(0), syn(10), syn(20)]), 2);
+    assert_eq!(copies(&[syn(0), syn_ack(10), syn_ack(20)]), 1);
+    assert_eq!(copies(&[syn_ack(10), syn_ack(20)]), 1, "without the SYN");
+    assert_eq!(copies(&[syn(0), new_syn]), 0, "another connection");
+    assert_eq!(
+        copies(&[syn(0), Packet { from: Client, ..syn_ack(10) }]),
+        0,
+        "not of the server"
+    );
 }

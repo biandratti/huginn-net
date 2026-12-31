@@ -127,6 +127,18 @@ impl RequestReader {
         }
     }
 
+    /// Whether a request has started to arrive and is not complete. Not known if it may be another
+    /// protocol, or if its first packet is missing.
+    pub(super) fn is_half_read(&self, processors: &HttpProcessors) -> bool {
+        match &self.next {
+            Next::Request { is_http: true } => self.stream.held() > 0,
+            Next::Request { is_http: false } => processors.is_request(self.stream.head()),
+            // The request before it was read.
+            Next::Body(..) => false,
+            Next::Frame(http2) => http2.has_started_request(self.stream.head()),
+        }
+    }
+
     /// Reads the data that has arrived.
     ///
     /// # Errors

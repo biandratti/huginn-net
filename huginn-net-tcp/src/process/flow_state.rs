@@ -7,6 +7,7 @@
 #[cfg(feature = "uptime")]
 use crate::output::HostRole;
 use crate::shared::connections::Connections;
+use crate::shared::stats::FlowCounts;
 #[cfg(feature = "uptime")]
 use crate::tcp::syn_options::parse_timestamp;
 use crate::tcp::{TcpOptions, parse_options_raw};
@@ -161,24 +162,27 @@ impl Segment<'_> {
 
 pub(crate) struct FlowTable {
     flows: Connections<FlowKey, Flow>,
-    evicted: u64,
+    counts: FlowCounts,
 }
 
 impl FlowTable {
     pub(super) fn new(max_connections: usize) -> Self {
-        Self { flows: Connections::new(max_connections, CONNECTION_MAX_AGE), evicted: 0 }
+        Self {
+            flows: Connections::new(max_connections, CONNECTION_MAX_AGE),
+            counts: FlowCounts::default(),
+        }
     }
 
-    /// Connections evicted with results pending, since the last call.
-    pub(super) fn take_evicted(&mut self) -> u64 {
-        std::mem::take(&mut self.evicted)
+    /// What was counted since the last call.
+    pub(super) fn take_counts(&mut self) -> FlowCounts {
+        std::mem::take(&mut self.counts)
     }
 
     fn insert(&mut self, key: FlowKey, flow: Flow) {
         let now = flow.started;
-        let evicted = self.flows.insert(key, flow);
+        let evicted = self.flows.insert(key, flow, drop);
         if evicted.is_some_and(|flow| !flow.is_done() && !flow.is_old(now)) {
-            self.evicted = self.evicted.saturating_add(1);
+            self.counts.evicted = self.counts.evicted.saturating_add(1);
         }
     }
 
@@ -196,6 +200,7 @@ impl FlowTable {
                     && flow.client_side.next_sequence == Some(segment.sequence.wrapping_add(1)) =>
             {
                 // The same SYN sent again.
+                self.counts.repeated = self.counts.repeated.saturating_add(1);
                 Event::Nothing
             }
             (SYN, _) => {
@@ -212,7 +217,11 @@ impl FlowTable {
                 Event::Syn(options)
             }
             (SYN_ACK, Some(flow)) => {
-                if flow.acked || flow.client == segment.sender {
+                if flow.client == segment.sender {
+                    return Event::Nothing;
+                }
+                if flow.acked {
+                    self.counts.repeated = self.counts.repeated.saturating_add(1);
                     return Event::Nothing;
                 }
                 flow.acked = true;

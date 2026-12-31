@@ -64,3 +64,14 @@ fn renewed_while_the_connection_is_in_use() {
     assert!(cache.lookup(ip(1), 40000).is_some());
     assert!(cache.lookup(ip(1), 40001).is_none());
 }
+
+#[test]
+fn the_oldest_is_forgotten_to_make_room() {
+    let mut cache = ObservedOsCache::new(2);
+    for port in 40000..40003 {
+        cache.remember(ip(1), port, Some("Linux".to_owned()));
+    }
+    assert!(cache.lookup(ip(1), 40000).is_none());
+    assert!(cache.lookup(ip(1), 40001).is_some());
+    assert!(cache.lookup(ip(1), 40002).is_some());
+}
