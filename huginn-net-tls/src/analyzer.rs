@@ -60,7 +60,7 @@ use tracing::debug;
 /// }
 /// ```
 ///
-/// **Parallel, with statistics:**
+/// **Parallel, with metrics:**
 ///
 /// ```no_run
 /// use huginn_net_tls::{HuginnNetTls, ParallelConfig};
@@ -116,7 +116,7 @@ impl HuginnNetTls {
     /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
     /// by connection.
     ///
-    /// Resets the statistics: call [`Self::stats`] after this.
+    /// Resets the metrics: call [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
         self.counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
@@ -142,7 +142,7 @@ impl HuginnNetTls {
         self
     }
 
-    /// Handle on the analyzer's statistics, cumulative over every `analyze_*` call.
+    /// Handle on the analyzer's metrics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }

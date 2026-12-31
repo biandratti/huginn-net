@@ -7,8 +7,8 @@
   [![crates.io](https://img.shields.io/crates/v/huginn-net-tls.svg)](https://crates.io/crates/huginn-net-tls)
   [![Downloads](https://img.shields.io/crates/d/huginn-net-tls.svg)](https://crates.io/crates/huginn-net-tls)
   [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/biandratti/huginn-net#license)
-  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](#ci)
-  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](#security)
+  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml)
+  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml)
   [![Pure Rust](https://img.shields.io/badge/pure-Rust-brightgreen.svg)](https://deps.rs/repo/github/biandratti/huginn-net)
   [![MSRV](https://img.shields.io/crates/msrv/huginn-net-tls.svg)](https://crates.io/crates/huginn-net-tls)
 
@@ -29,7 +29,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Official JA4 (TCP)** - FoxIO spec for TLS ClientHello on TCP
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 86K pps full JA4 analysis, 89M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](../benches/README.md))
+- **High performance** - 86K pps full JA4 analysis, 89M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Parallel processing** - Multi-threaded worker pool for production workloads
 - **Anomalies kept** - A `server_name`, `supported_groups` or `ec_point_formats` extension that cannot be read does not change the JA4, and is reported in `malformed`, as sent and with its place among the extensions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
@@ -96,7 +96,7 @@ When `stable-v1` is enabled (included by the `full` alias), `ObservableTlsClient
 ```
 
 How the list is built and what s1 does (and does not) guarantee:
-[`JA4S1.md`](JA4S1.md).
+[`JA4S1.md`](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/JA4S1.md).
 
 ### Basic Usage
 
@@ -141,14 +141,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-tls.rs`](../examples/cli-tls.rs).
+For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-tls.rs`](https://github.com/biandratti/huginn-net/blob/master/examples/cli-tls.rs).
 
 ### Errors
 
 A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
-[statistics](#statistics), and the next one is read. `analyze_network` and `analyze_file` return an
+[metrics](#metrics), and the next one is read. `analyze_network` and `analyze_file` return an
 error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
-[TECHNICAL.md](../TECHNICAL.md).
+[TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md).
 
 ### Only the parser
 
@@ -200,9 +200,9 @@ production, parallel mode was validated on such traffic and is the recommended m
 capture. ClientHello processing is expensive, so the pool scales well: in the benchmarks, 8 workers processed ~3.0× the packets of sequential mode
 with 1,000 connections and ~3.5× with every packet its own flow, and nothing more with a single
 one
-([benches](../benches/README.md#many-flows)).
+([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#many-flows)).
 
-### Statistics
+### Metrics
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
@@ -253,9 +253,9 @@ JA4_rs1: t13d1514h2_002f,0035,009c,009d,1301,1302,1303,c013,c014,c02b,c02c,c02f,
 
 ## Huginn Net Ecosystem
 
-This crate is part of the Huginn Net ecosystem. For multi-protocol analysis, see **[huginn-net](../huginn-net/README.md)**. For protocol-specific analysis:
-- **[huginn-net-tcp](../huginn-net-tcp/README.md)** - OS fingerprinting, MTU detection, uptime estimation
-- **[huginn-net-http](../huginn-net-http/README.md)** - Browser detection, HTTP/1.x & HTTP/2 fingerprinting
+This crate is part of the Huginn Net ecosystem. For multi-protocol analysis, see **[huginn-net](https://github.com/biandratti/huginn-net/blob/master/huginn-net/README.md)**. For protocol-specific analysis:
+- **[huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md)** - OS fingerprinting, MTU detection, uptime estimation
+- **[huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md)** - Browser detection, HTTP/1.x & HTTP/2 fingerprinting
 
 ## Documentation
 
@@ -265,7 +265,7 @@ For complete documentation, examples, and JA4 specification details, see the mai
 
 This implementation follows the [JA4 specification by FoxIO, LLC](https://github.com/FoxIO-LLC/ja4) for TLS ClientHello on TCP. QUIC and DTLS from that spec are on the roadmap. JA4 methodology and specification are Copyright (c) 2023, FoxIO, LLC.
 
-ntop's [Is JA4 Now Obsolete?](https://www.ntop.org/is-ja4-now-obsolete/) describes the session-split problem (fresh vs resumed ClientHello). Huginn's answer is `JA4_s1` / `JA4_rs1` (`stable-v1`); see [`JA4S1.md`](JA4S1.md).
+ntop's [Is JA4 Now Obsolete?](https://www.ntop.org/is-ja4-now-obsolete/) describes the session-split problem (fresh vs resumed ClientHello). Huginn's answer is `JA4_s1` / `JA4_rs1` (`stable-v1`); see [`JA4S1.md`](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/JA4S1.md).
 
 ## License
 

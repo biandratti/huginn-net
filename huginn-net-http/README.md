@@ -7,8 +7,8 @@
   [![crates.io](https://img.shields.io/crates/v/huginn-net-http.svg)](https://crates.io/crates/huginn-net-http)
   [![Downloads](https://img.shields.io/crates/d/huginn-net-http.svg)](https://crates.io/crates/huginn-net-http)
   [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/biandratti/huginn-net#license)
-  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](#ci)
-  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](#security)
+  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml)
+  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml)
   [![Pure Rust](https://img.shields.io/badge/pure-Rust-brightgreen.svg)](https://deps.rs/repo/github/biandratti/huginn-net)
   [![MSRV](https://img.shields.io/crates/msrv/huginn-net-http.svg)](https://crates.io/crates/huginn-net-http)
 
@@ -24,7 +24,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Comprehensive analysis** - Browser, server, and language detection
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 705K pps for full analysis, 163M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
+- **High performance** - 705K pps for full analysis, 163M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **HTTP/1.x & HTTP/2** - Support for both major protocol versions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed HTTP headers, header ordering, language preferences, and other observable signals for custom fingerprinting and analysis
@@ -37,7 +37,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **Browser Detection** - Identify browsers from HTTP request headers
 - **Web Server Detection** - Identify servers from HTTP response headers
 - **Language Detection** - Extract preferred languages from Accept-Language headers
-- **UA vs observed OS** - HTTP only compares if you plug an `ObservedOsSource` (`with_observed_os`). It does not see TCP. The [umbrella](../huginn-net/README.md) (`db` + `tcp-syn`) feeds this connection's SYN into `HttpRequestOutput.ua_os`.
+- **UA vs observed OS** - HTTP only compares if you plug an `ObservedOsSource` (`with_observed_os`). It does not see TCP. The [umbrella](https://github.com/biandratti/huginn-net/blob/master/huginn-net/README.md) (`db` + `tcp-syn`) feeds this connection's SYN into `HttpRequestOutput.ua_os`.
 - **HTTP/1.x & HTTP/2** - Support for both major HTTP versions
 - **Quality Scoring** - Confidence metrics for all matches
 - **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
@@ -111,7 +111,7 @@ if let Parsed::Complete(parsed) = reader.add_bytes(&http2_data)? {
 
 It is `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `AkamaiReader::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB).
 
-Both give the same fingerprint. For broken frames, see [TECHNICAL.md](../TECHNICAL.md#akamai-http2).
+Both give the same fingerprint. For broken frames, see [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#akamai-http2).
 
 ## Quick Start
 
@@ -178,7 +178,7 @@ Database support is opt-in at the dependency level by adding
 To compare the User-Agent OS against a network-observed OS, plug an
 [`ObservedOsSource`](https://docs.rs/huginn-net-http/latest/huginn_net_http/trait.ObservedOsSource.html)
 via `with_observed_os`. HTTP does not read SYN itself. Use
-[`huginn-net`](../huginn-net/README.md) with `db` + `tcp-syn` if you want
+[`huginn-net`](https://github.com/biandratti/huginn-net/blob/master/huginn-net/README.md) with `db` + `tcp-syn` if you want
 that wiring done for you. Without a source, `ua_os` is `NotChecked`.
 
 ### Basic Usage, with database (browser/server fingerprinting)
@@ -262,14 +262,14 @@ fn main() -> Result<(), HuginnNetHttpError> {
 }
 ```
 
-For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-http.rs`](../examples/cli-http.rs).
+For a complete working example with signal handling, error management, and CLI options, see [`examples/cli-http.rs`](https://github.com/biandratti/huginn-net/blob/master/examples/cli-http.rs).
 
 ### Errors
 
 A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
-[statistics](#statistics), and the next one is read. `analyze_network` and `analyze_file` return an
+[metrics](#metrics), and the next one is read. `analyze_network` and `analyze_file` return an
 error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
-[TECHNICAL.md](../TECHNICAL.md).
+[TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md).
 
 ### Only the parser
 
@@ -319,9 +319,9 @@ rather than slowing capture down.
 production, parallel mode was validated on such traffic and is the recommended mode for live
 capture. In the benchmarks, 8 workers processed ~1.4× the packets of sequential mode with 5,000
 connections, and nothing more with the single connection of the benchmark pcap
-([benches](../benches/README.md#parallel-mode)).
+([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#parallel-mode)).
 
-### Statistics
+### Metrics
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
@@ -374,9 +374,9 @@ let analyzer = HuginnNetHttp::new(1000)?
 
 ## Huginn Net Ecosystem
 
-This crate is part of the Huginn Net ecosystem. For multi-protocol analysis, see **[huginn-net](../huginn-net/README.md)**. For protocol-specific analysis:
-- **[huginn-net-tcp](../huginn-net-tcp/README.md)** - OS fingerprinting, MTU detection, uptime estimation
-- **[huginn-net-tls](../huginn-net-tls/README.md)** - JA4 fingerprinting, TLS version detection
+This crate is part of the Huginn Net ecosystem. For multi-protocol analysis, see **[huginn-net](https://github.com/biandratti/huginn-net/blob/master/huginn-net/README.md)**. For protocol-specific analysis:
+- **[huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md)** - OS fingerprinting, MTU detection, uptime estimation
+- **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** - JA4 fingerprinting, TLS version detection
 
 ## Documentation
 

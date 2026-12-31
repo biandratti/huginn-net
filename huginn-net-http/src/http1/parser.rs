@@ -317,8 +317,8 @@ fn head_lines(head: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// The line without the CR before its LF, if it has one.
 pub(crate) fn without_cr(line: &[u8]) -> &[u8] {
     match line {
-        [line @ .., b'\r'] => line,
-        line => line,
+        [text @ .., b'\r'] => text,
+        _ => line,
     }
 }
 

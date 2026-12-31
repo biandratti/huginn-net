@@ -44,7 +44,7 @@
 //! huginn-net = { version = "2.0.0", features = ["tcp-syn"] }
 //! ```
 //!
-//! ## Statistics
+//! ## Metrics
 //!
 //! [`HuginnNet::stats`] returns a [`HuginnNetStatsHandle`]. A snapshot, [`HuginnNetStats`],
 //! holds one [`AnalyzerStats`] per enabled protocol. [`HuginnNetStats::metrics`] exports them;

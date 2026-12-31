@@ -7,8 +7,8 @@
   [![crates.io](https://img.shields.io/crates/v/huginn-net.svg)](https://crates.io/crates/huginn-net)
   [![Downloads](https://img.shields.io/crates/d/huginn-net.svg)](https://crates.io/crates/huginn-net)
   [![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](https://github.com/biandratti/huginn-net#license)
-  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](#ci)
-  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](#security)
+  [![CI](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/ci.yml)
+  [![Security](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml/badge.svg?branch=master)](https://github.com/biandratti/huginn-net/actions/workflows/audit.yml)
   [![Pure Rust](https://img.shields.io/badge/pure-Rust-brightgreen.svg)](https://deps.rs/repo/github/biandratti/huginn-net)
   [![MSRV](https://img.shields.io/crates/msrv/huginn-net.svg)](https://crates.io/crates/huginn-net)
 
@@ -24,8 +24,8 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](../benches/README.md))
-- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](../TECHNICAL.md#differences-from-p0f))
+- **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
 - **Typed observable data access** - Access to typed TCP signatures, HTTP headers, TLS extensions, and other observable signals for custom fingerprinting and analysis
@@ -124,11 +124,11 @@ When `tls-stable-v1` is enabled (included by the `full` alias), `TlsClient` outp
 
 `JA4_s1` drops the extension types in `S1_SESSION_EXTENSIONS`, so resumption does
 not change the key. See
-[`huginn-net-tls/JA4S1.md`](../huginn-net-tls/JA4S1.md).
+[`huginn-net-tls/JA4S1.md`](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/JA4S1.md).
 
 ### Examples & Tutorials
 
-**[Complete Usage Guide](../examples/README.md)** - Detailed examples with:
+**[Complete Usage Guide](https://github.com/biandratti/huginn-net/blob/master/examples/README.md)** - Detailed examples with:
 - **Three sources**, analyzed in the same way:
   - **Live**: a network interface, through [`pnet`](https://crates.io/crates/pnet)
   - **pcap** files, through [`pcap-file`](https://crates.io/crates/pcap-file)
@@ -213,14 +213,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](../examples/cli.rs).
+For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](https://github.com/biandratti/huginn-net/blob/master/examples/cli.rs).
 
 ### Errors
 
 A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
-[statistics](#statistics), and the next one is read. `analyze_network` and `analyze_file` return an
+[metrics](#metrics), and the next one is read. `analyze_network` and `analyze_file` return an
 error if the capture itself fails, such as an unknown interface or a truncated file. Each case is in
-[TECHNICAL.md](../TECHNICAL.md).
+[TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md).
 
 ### Capture formats
 
@@ -237,7 +237,7 @@ The library supports packet filtering to reduce processing overhead and focus on
 
 All filters support both Allow (allowlist) and Deny (denylist) modes. See the [filter documentation](https://docs.rs/huginn-net/latest/huginn_net/filter/index.html) for complete details.
 
-### Statistics
+### Metrics
 
 ```rust
 let stats = analyzer.stats(); // clone it and read it from any thread
@@ -321,9 +321,9 @@ For production deployments or high-throughput scenarios, use the protocol-specif
 
 | Crate | Purpose | Parallel Support | Best For |
 |-------|---------|------------------|----------|
-| **[huginn-net-tcp](../huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Flow-based hash routing | Live capture, connection tracking |
-| **[huginn-net-http](../huginn-net-http/README.md)** | HTTP browser/server detection | Flow-based hash routing | Live capture, request/response matching |
-| **[huginn-net-tls](../huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
+| **[huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Flow-based hash routing | Live capture, connection tracking |
+| **[huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md)** | HTTP browser/server detection | Flow-based hash routing | Live capture, request/response matching |
+| **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
 
 **Performance Notes:**
 > **When to use `huginn-net`:** Quick prototyping, general analysis, capture file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode.

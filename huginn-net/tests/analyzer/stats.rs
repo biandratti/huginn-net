@@ -1,4 +1,4 @@
-//! Analyzer statistics.
+//! Analyzer metrics.
 
 use huginn_net::output::FingerprintResult;
 use huginn_net::{

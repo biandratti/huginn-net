@@ -47,7 +47,7 @@
 //! huginn-net-tcp = { version = "2.0.0", features = ["syn"] }
 //! ```
 //!
-//! ## Parallel mode and statistics
+//! ## Parallel mode and metrics
 //!
 //! [`HuginnNetTcp::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers by
 //! connection.

@@ -207,7 +207,7 @@ fn read_worker(
     }
 }
 
-/// Read access to an analyzer's statistics, from any thread. Cheap to clone.
+/// Read access to an analyzer's metrics, from any thread. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct StatsHandle(Arc<Counters>);
 

@@ -52,7 +52,7 @@ use tracing::debug;
 ///     .analyze_file("capture.pcap", tx, None)?;
 /// ```
 ///
-/// **Parallel, with statistics:**
+/// **Parallel, with metrics:**
 ///
 /// ```no_run
 /// use huginn_net_http::{HuginnNetHttp, ParallelConfig};
@@ -111,7 +111,7 @@ impl HuginnNetHttp {
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Packets are routed to workers by connection. Resets the statistics, so call
+    /// Packets are routed to workers by connection. Resets the metrics, so call
     /// [`Self::stats`] after this.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
@@ -155,7 +155,7 @@ impl HuginnNetHttp {
         self
     }
 
-    /// Handle on the analyzer's statistics, cumulative over every `analyze_*` call.
+    /// Handle on the analyzer's metrics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }

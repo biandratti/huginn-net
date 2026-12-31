@@ -1,4 +1,4 @@
-//! Analyzer statistics.
+//! Analyzer metrics.
 //!
 //! Plain atomic counters, read on demand with [`StatsHandle::snapshot`]. Exporters read
 //! [`AnalyzerStats::metrics`]; [`CATALOG`] lists every metric up front.

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// Statistics of an analyzer, cumulative over its lifetime.
+/// Metrics of an analyzer, cumulative over its lifetime.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AnalyzerStats {
@@ -23,7 +23,7 @@ pub struct AnalyzerStats {
     pub evicted: u64,
     /// Results sent to the result channel, per result kind.
     pub results: Vec<ResultCount>,
-    /// Worker pool statistics, `Some` only in parallel mode.
+    /// Worker pool metrics, `Some` only in parallel mode.
     pub pool: Option<PoolStats>,
 }
 
@@ -37,7 +37,7 @@ pub struct ResultCount {
     pub count: u64,
 }
 
-/// Worker pool statistics. Totals sum over `workers`; after a run,
+/// Worker pool metrics. Totals sum over `workers`; after a run,
 /// `dispatched == processed + discarded`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -48,11 +48,11 @@ pub struct PoolStats {
     pub dropped: u64,
     /// Packets left unprocessed at the shutdown deadline.
     pub discarded: u64,
-    /// Per-worker statistics.
+    /// Per-worker metrics.
     pub workers: Vec<WorkerStats>,
 }
 
-/// Statistics of one pool worker.
+/// Metrics of one pool worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WorkerStats {

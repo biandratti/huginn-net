@@ -55,7 +55,7 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 ///     .analyze_file("capture.pcap", tx, None)?;
 /// ```
 ///
-/// **Parallel, with statistics:**
+/// **Parallel, with metrics:**
 ///
 /// ```no_run
 /// use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
@@ -121,7 +121,7 @@ impl HuginnNetTcp {
     /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
     /// by connection.
     ///
-    /// Resets the statistics: take [`Self::stats`] after this call.
+    /// Resets the metrics: take [`Self::stats`] after this call.
     pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
         self.parallel = Some(config);
         self.counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
@@ -142,7 +142,7 @@ impl HuginnNetTcp {
         self
     }
 
-    /// Statistics handle, readable from any thread. Cumulative over `analyze_*` calls.
+    /// Metrics handle, readable from any thread. Cumulative over `analyze_*` calls.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
     }

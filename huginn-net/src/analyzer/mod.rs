@@ -132,7 +132,7 @@ impl Default for AnalysisConfig {
 /// # fn main() {}
 /// ```
 ///
-/// **With statistics:**
+/// **With metrics:**
 ///
 /// ```no_run
 /// use huginn_net::{AnalysisConfig, HuginnNet};
@@ -317,7 +317,7 @@ impl<'a> HuginnNet<'a> {
         self
     }
 
-    /// Statistics handle, one block per enabled protocol. Counters are cumulative across runs.
+    /// Metrics handle, one block per enabled protocol. Counters are cumulative across runs.
     /// See [`crate::stats`].
     pub fn stats(&self) -> HuginnNetStatsHandle {
         self.counters.handle()
@@ -454,7 +454,7 @@ impl<'a> HuginnNet<'a> {
     }
 
     /// Analyzes one packet. The errors, of one protocol or of the whole packet, are for the
-    /// statistics.
+    /// metrics.
     fn fingerprint(
         &mut self,
         packet: CapturedPacket<'_>,

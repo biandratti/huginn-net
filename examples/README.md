@@ -166,12 +166,12 @@ Ctrl-C stops the capture. Two flags, set before the subcommand, control how:
 sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --drain-delay 10 --shutdown-timeout 30 live parallel -i <INTERFACE> -w 4
 ```
 
-#### Statistics
+#### Metrics
 
-Every CLI reports the analyzer statistics while it runs, and once more, final, when it stops. They do not depend on results, so a quiet or filtered live capture still reports queue depth and drops.
+Every CLI reports the analyzer metrics while it runs, and once more, final, when it stops. They do not depend on results, so a quiet or filtered live capture still reports queue depth and drops.
 
-- **On a terminal**, the statistics stay in a table at the bottom, below the results, redrawn every second. Every `--stats-interval <SECS>` seconds (default 10; 0: only at the end) they are also written to the `-l` file.
-- **When stdout is not a terminal** (piped or redirected), nothing is drawn: the statistics are logged to stderr and the `-l` file every `--stats-interval` seconds.
+- **On a terminal**, the metrics stay in a table at the bottom, below the results, redrawn every second. Every `--stats-interval <SECS>` seconds (default 10; 0: only at the end) they are also written to the `-l` file.
+- **When stdout is not a terminal** (piped or redirected), nothing is drawn: the metrics are logged to stderr and the `-l` file every `--stats-interval` seconds.
 
 The table, built from `stats().snapshot().metrics()` (the same values a Prometheus or OpenTelemetry bridge would export), has one row per protocol and, in parallel mode, one row per worker:
 
@@ -201,7 +201,7 @@ tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 evicted=0 results[syn
 In parallel mode the line goes on with the pool (`dispatched`, `dropped`, `discarded`) and one line per worker (`queued`, ...).
 
 ```
-# Statistics below the results, and in tcp-capture.log every 5 s, during a parallel live capture
+# Metrics below the results, and in tcp-capture.log every 5 s, during a parallel live capture
 sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --stats-interval 5 live parallel -i <INTERFACE> -w 4
 ```
 

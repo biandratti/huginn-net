@@ -1,4 +1,4 @@
-//! Live statistics: a table pinned below the results on a terminal, log lines otherwise.
+//! Live metrics: a table pinned below the results on a terminal, log lines otherwise.
 
 use std::collections::HashMap;
 use std::io::{self, IsTerminal, Write};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::{Kind, paint};
 
-/// Log target of the periodic statistics while the table is shown. Sent to the log file only.
+/// Log target of the periodic metrics while the table is shown. Sent to the log file only.
 pub(crate) const STATS_TARGET: &str = concat!(module_path!(), "::stats");
 
 /// How often the table is redrawn.
@@ -92,13 +92,13 @@ pub struct Sample {
     pub value: u64,
 }
 
-/// Statistics as text for the logs and as metrics for the table.
+/// The metrics as text for the logs and as values for the table.
 pub struct Snapshot {
     pub text: String,
     pub samples: Vec<Sample>,
 }
 
-/// Shows statistics from its own thread while the analyzer runs, and logs the final ones on
+/// Shows metrics from its own thread while the analyzer runs, and logs the final ones on
 /// [`StatsMonitor::finish`].
 ///
 /// On a terminal: a table redrawn every second, logs every `interval` to the log file only.
@@ -131,7 +131,7 @@ impl StatsMonitor {
         Self { stop, thread }
     }
 
-    /// Stops and logs the final statistics. Call after the analyzer returns.
+    /// Stops and logs the final metrics. Call after the analyzer returns.
     pub fn finish(self) {
         drop(self.stop);
         if self.thread.join().is_err() {

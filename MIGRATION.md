@@ -58,7 +58,7 @@ analyzer.analyze_file(path, sender, None)?;
 
 Same in `HuginnNetHttp` and `HuginnNetTls`.
 
-### Statistics
+### Metrics
 
 ```rust
 // before: parallel mode only
@@ -67,7 +67,7 @@ let stats: Option<PoolStats> = analyzer.stats();
 // after: both modes; take the handle before the run, read it from any thread
 let stats = analyzer.stats();
 analyzer.analyze_file(path, sender, None)?;
-let snapshot: AnalyzerStats = stats.snapshot(); // pool statistics in snapshot.pool
+let snapshot: AnalyzerStats = stats.snapshot(); // pool metrics in snapshot.pool
 ```
 
 | Before | After |

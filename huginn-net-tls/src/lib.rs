@@ -25,7 +25,7 @@
 //! huginn-net-tls = "2.0.0"
 //! ```
 //!
-//! ## Parallel mode and statistics
+//! ## Parallel mode and metrics
 //!
 //! - [`HuginnNetTls::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers
 //!   by connection.

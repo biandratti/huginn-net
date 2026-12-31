@@ -24,7 +24,7 @@ use pnet::packet::{ipv4::Ipv4Packet, ipv6::Ipv6Packet};
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-/// Why no protocol could process a packet, for the statistics.
+/// Why no protocol could process a packet, for the metrics.
 ///
 /// - `NotTcp`: not IP or not TCP. Not an error.
 /// - `Packet`: unreadable IP or TCP header. An error for every protocol.
@@ -125,7 +125,7 @@ impl ObservablePackage {
         .map_err(|(_, error)| error)
     }
 
-    /// [`Self::extract`], with the reason for the statistics.
+    /// [`Self::extract`], with the reason for the metrics.
     pub(crate) fn extract_staged(
         packet: CapturedPacket<'_>,
         connection_tracker: &mut ConnectionTracker,

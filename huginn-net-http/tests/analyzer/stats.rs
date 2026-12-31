@@ -1,4 +1,4 @@
-//! Analyzer statistics.
+//! Analyzer metrics.
 
 use huginn_net_http::{
     AnalyzerStats, HttpAnalysisResult, HuginnNetHttp, HuginnNetHttpError, InvalidConfig,

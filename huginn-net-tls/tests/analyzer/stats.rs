@@ -1,4 +1,4 @@
-//! Analyzer statistics in sequential and parallel mode.
+//! Analyzer metrics in sequential and parallel mode.
 
 use huginn_net_tls::{
     AnalyzerStats, HuginnNetTls, HuginnNetTlsError, InvalidConfig, ParallelConfig, TlsClientOutput,

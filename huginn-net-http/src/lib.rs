@@ -53,7 +53,7 @@
 //! huginn-net-http = { version = "2.0.0", features = ["akamai"] }
 //! ```
 //!
-//! ## Options and statistics
+//! ## Options and metrics
 //!
 //! - [`HuginnNetHttp::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers
 //!   by connection.
