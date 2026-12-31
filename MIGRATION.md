@@ -88,13 +88,14 @@ The four error types have the same variants for the same problems:
 |---|---|
 | `Parse(reason)` | the packet, or what it carries, cannot be read |
 | `UnsupportedProtocol(name)` | the packet is not TCP |
-| `InvalidConfig(reason)` | the analyzer cannot be built like this |
+| `InvalidConfig(reason)` | the analyzer or its filters cannot be built like this |
 | `Io(error)` | the interface, the capture file or a thread |
 
 | Before | After |
 |---|---|
 | `Misconfiguration` of the TCP, HTTP and TLS errors | `InvalidConfig` or `Io` |
 | `Parse` for an interface or a file that cannot be read | `Io` |
+| `String` from `allow` and `allow_list` of `IpFilter` and `SubnetFilter` | `InvalidConfig::IpAddress(text)`, `InvalidConfig::Subnet(text)` |
 | `HuginnNetTcpError::UnexpectedPackage` | `Parse` |
 | `HuginnNetTlsError::Unknown` | removed, never returned |
 | `HuginnNetError::MissConfiguration` | `InvalidConfig`, `Io`, `Database`, `NoProtocol` or `NoDatabase` |

@@ -1,5 +1,6 @@
 //! Filter by IP address.
 
+use crate::shared::pool::InvalidConfig;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// IP address filter configuration
@@ -46,7 +47,7 @@ impl IpFilter {
     ///
     /// # Errors
     ///
-    /// Returns an error if the IP address string is invalid
+    /// [`InvalidConfig::IpAddress`] if the text is not an IP address
     ///
     /// # Examples
     ///
@@ -55,11 +56,11 @@ impl IpFilter {
     ///     .allow("192.168.1.1")?
     ///     .allow("2001:db8::1")?;
     /// ```
-    pub fn allow(mut self, ip: &str) -> Result<Self, String> {
-        let addr: IpAddr = ip.parse().map_err(|e| format!("Invalid IP: {e}"))?;
-        match addr {
-            IpAddr::V4(v4) => self.ipv4_addresses.push(v4),
-            IpAddr::V6(v6) => self.ipv6_addresses.push(v6),
+    pub fn allow(mut self, ip: &str) -> Result<Self, InvalidConfig> {
+        match ip.parse() {
+            Ok(IpAddr::V4(v4)) => self.ipv4_addresses.push(v4),
+            Ok(IpAddr::V6(v6)) => self.ipv6_addresses.push(v6),
+            Err(_) => return Err(InvalidConfig::IpAddress(ip.to_string())),
         }
         Ok(self)
     }
@@ -68,7 +69,7 @@ impl IpFilter {
     ///
     /// # Errors
     ///
-    /// Returns an error if any IP address string is invalid
+    /// [`InvalidConfig::IpAddress`] with the first text that is not an IP address
     ///
     /// # Examples
     ///
@@ -76,7 +77,7 @@ impl IpFilter {
     /// let filter = IpFilter::new()
     ///     .allow_list(vec!["8.8.8.8", "1.1.1.1", "2001:4860:4860::8888"])?;
     /// ```
-    pub fn allow_list(mut self, ips: Vec<&str>) -> Result<Self, String> {
+    pub fn allow_list(mut self, ips: Vec<&str>) -> Result<Self, InvalidConfig> {
         for ip in ips {
             self = self.allow(ip)?;
         }

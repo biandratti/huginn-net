@@ -60,7 +60,7 @@ fn build_filter(filter_options: &FilterOptions) -> Option<FilterConfig> {
                 info!("Filter: IP address {}", ip_str);
             }
             Err(e) => {
-                error!("Invalid IP address '{}': {}", ip_str, e);
+                error!("Invalid filter: {e}");
                 std::process::exit(1);
             }
         }
