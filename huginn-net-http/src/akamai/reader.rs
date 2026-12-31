@@ -181,18 +181,18 @@ impl AkamaiReader {
         self.frames = Vec::new();
     }
 
-    /// What was read, if the fingerprint has been extracted
+    /// What was read, if the fingerprint is complete
     #[must_use]
     pub fn parsed(&self) -> Option<&ParsedAkamai> {
         self.parsed.as_ref()
     }
 
-    /// Check if fingerprint has been extracted
+    /// Whether the fingerprint has been read
     ///
     /// # Returns
-    /// `true` if fingerprint is available, `false` otherwise
+    /// `true` if it has, `false` otherwise
     #[must_use]
-    pub fn fingerprint_extracted(&self) -> bool {
+    pub fn is_complete(&self) -> bool {
         self.parsed.is_some()
     }
 

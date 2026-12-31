@@ -228,6 +228,7 @@ Only if you call these directly:
 | `extract_akamai_fingerprint`, `extract_akamai_fingerprint_from_bytes`, `Http2FingerprintExtractor::add_bytes` returning the fingerprint | they return `ParsedAkamai`: the fingerprint is `parsed.akamai` |
 | `Http2FingerprintExtractor`, `http2_fingerprint_extractor` | `AkamaiReader`, `akamai_reader` |
 | `Http2FingerprintExtractor::get_fingerprint()` | `parsed()`: `reader.parsed().map(\|parsed\| &parsed.akamai)` |
+| `Http2FingerprintExtractor::fingerprint_extracted()` | `is_complete()` |
 | `Http2FingerprintExtractor::add_bytes` returning the fingerprint on the call that brings SETTINGS | on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame`, and `NoRequestHeaders` if there is no request within its limit of bytes, are errors |
 | `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `p0f` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |

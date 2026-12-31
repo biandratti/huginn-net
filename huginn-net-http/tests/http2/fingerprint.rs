@@ -79,7 +79,7 @@ fn feed(reader: &mut AkamaiReader, pieces: &[&[u8]]) -> Option<String> {
 #[test]
 fn test_new_and_default_have_no_fingerprint() {
     for reader in [AkamaiReader::new(), AkamaiReader::default()] {
-        assert!(!reader.fingerprint_extracted());
+        assert!(!reader.is_complete());
         assert!(reader.parsed().is_none());
     }
 }
@@ -99,7 +99,7 @@ fn test_no_fingerprint_without_enough_data() {
     for (what, data) in cases {
         let mut reader = AkamaiReader::new();
         assert_eq!(feed(&mut reader, &[&data]), None, "{what}");
-        assert!(!reader.fingerprint_extracted(), "{what}");
+        assert!(!reader.is_complete(), "{what}");
     }
 }
 
@@ -109,10 +109,10 @@ fn test_settings_alone_are_not_a_fingerprint() {
     let mut reader = AkamaiReader::new();
     let start = [HTTP2_CONNECTION_PREFACE, &settings_frame(&[(1, 65536)])].concat();
     assert_eq!(feed(&mut reader, &[&start, &window_update_frame(1000)]), None);
-    assert!(!reader.fingerprint_extracted());
+    assert!(!reader.is_complete());
 
     assert_eq!(feed(&mut reader, &[&headers_frame()]).as_deref(), Some("1:65536|1000|0|m,s,p"));
-    assert!(reader.fingerprint_extracted());
+    assert!(reader.is_complete());
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn test_request_without_settings_is_an_error() {
     let mut reader = AkamaiReader::new();
     let result = reader.add_bytes(&headers_frame());
     assert!(matches!(result, Err(HuginnNetHttpError::NoSettingsFrame)), "{result:?}");
-    assert!(!reader.fingerprint_extracted());
+    assert!(!reader.is_complete());
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn test_corrupt_header_block_is_an_error() {
         matches!(result, Err(HuginnNetHttpError::MalformedPseudoHeaders(_))),
         "{result:?}"
     );
-    assert!(!reader.fingerprint_extracted());
+    assert!(!reader.is_complete());
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn test_reset_starts_a_new_connection() {
     assert!(feed(&mut reader, &[&connection_start()]).is_some());
 
     reader.reset();
-    assert!(!reader.fingerprint_extracted());
+    assert!(!reader.is_complete());
     assert!(reader.parsed().is_none());
 
     // Reset in the middle of a connection drops what was read.
