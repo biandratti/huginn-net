@@ -31,8 +31,12 @@ enum Progress {
 
 /// Reads the first request, or every one.
 pub(super) struct RequestReader {
+    /// What has arrived and is not read yet. A request can come in several segments, out of order.
     stream: StreamHead,
+    /// What the first byte of `stream` belongs to. In HTTP/2 it holds the HPACK table and the frames of
+    /// the next request.
     next: Next,
+    /// Whether to read every request.
     all: bool,
     /// Why the reading ended, until it is reported.
     error: Option<HuginnNetHttpError>,
@@ -48,14 +52,16 @@ impl RequestReader {
         self.stream.is_done() && self.error.is_none()
     }
 
+    /// Reads nothing else, and frees what it held.
     pub(super) fn close(&mut self) {
         self.stream.close();
+        self.next = Next::Request { is_http: false };
     }
 
     /// Reads again from `sequence`, once done.
     pub(super) fn restart(&mut self, sequence: u32) {
-        if self.is_done() && self.stream.restart(sequence) {
-            self.next = Next::Request { is_http: false };
+        if self.is_done() {
+            self.stream.restart(sequence);
         }
     }
 

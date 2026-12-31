@@ -35,7 +35,8 @@ pub struct AkamaiReader {
     parser: Http2Parser,
     /// The start of the connection is still to be read. Only there can the preface be.
     at_start: bool,
-    /// Bytes received and not yet parsed: the start of a frame, or of the preface.
+    /// Bytes received and not yet parsed: the start of a frame, or of the preface. Its end can come in
+    /// another read. Empty, without memory, once the reading ends, and so is `frames`.
     pending: Vec<u8>,
     /// Most bytes to read while it waits for the first request.
     max_captured_bytes: usize,
@@ -43,6 +44,7 @@ pub struct AkamaiReader {
     received: usize,
     /// Frames parsed so far: the fingerprint needs all of them, not only the last batch.
     frames: Vec<Http2Frame>,
+    /// What was read. `None` until the first request is complete, and after an error.
     parsed: Option<ParsedAkamai>,
     /// The fingerprint was returned or an error ended the capture: later bytes are ignored.
     finished: bool,
