@@ -80,6 +80,12 @@ fn test_parse_window_update_payload_firefox() {
     }
 }
 
+/// The first bit is reserved and is not part of the increment (RFC 9113, 6.9).
+#[test]
+fn test_parse_window_update_payload_reserved_bit() {
+    assert_eq!(parse_window_update_payload(&[0x80, 0xBF, 0x00, 0x01]), Some(12517377));
+}
+
 #[test]
 fn test_parse_window_update_payload_too_short() {
     let payload = vec![0x00, 0xEE, 0xFC];

@@ -1,9 +1,8 @@
 #[cfg(feature = "akamai")]
 use super::frames::Http2Frame;
-#[cfg(feature = "p0f-response")]
 use super::frames::Http2FrameType;
 use super::parser as http2_parser;
-use super::parser::ReadRequest;
+use super::parser::{Http2FrameHeader, ReadRequest};
 #[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use super::requests::Http2Requests;
 #[cfg(feature = "akamai")]
@@ -198,10 +197,8 @@ fn parse_http2_response(
 /// frame type, the ten of RFC 9113 plus ALTSVC (10, RFC 7838). Responses carry no preface, so
 /// this is the only cheap test.
 pub fn looks_like_http2_response(data: &[u8]) -> bool {
-    match data {
-        [l0, l1, l2, frame_type, _, _, _, _, _, ..] => {
-            u32::from_be_bytes([0, *l0, *l1, *l2]) <= 16384 && *frame_type <= 10
-        }
-        _ => false,
-    }
+    let Some(header) = Http2FrameHeader::read(data) else {
+        return false;
+    };
+    header.length <= 16384 && !matches!(header.frame_type, Http2FrameType::Unknown(11..))
 }

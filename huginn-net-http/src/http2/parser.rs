@@ -1,6 +1,6 @@
 use super::frames::{
     HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, malformed_frames,
-    settings_pairs,
+    read_u31, settings_pairs,
 };
 #[cfg(feature = "akamai")]
 use crate::akamai::PseudoHeader;
@@ -32,7 +32,7 @@ pub struct Http2Settings {
 
 /// The 9 bytes before the payload of a frame.
 pub(super) struct Http2FrameHeader {
-    length: u32,
+    pub(super) length: u32,
     pub(super) frame_type: Http2FrameType,
     flags: u8,
     pub(super) stream_id: u32,
@@ -43,15 +43,15 @@ impl Http2FrameHeader {
 
     /// The one at the start of `data` (RFC 9113, 4.1). `None` if it has not arrived.
     pub(super) fn read(data: &[u8]) -> Option<Self> {
-        // Length (24), type, flags, R + stream id (31).
-        let [l0, l1, l2, frame_type, flags, s0, s1, s2, s3, ..] = data else {
+        // Length (24 bits), type (8), flags (8), a reserved bit and the stream id (31).
+        let [l0, l1, l2, frame_type, flags, s0, s1, s2, s3, ..] = *data else {
             return None;
         };
         Some(Self {
-            length: u32::from_be_bytes([0, *l0, *l1, *l2]),
-            frame_type: Http2FrameType::from(*frame_type),
-            flags: *flags,
-            stream_id: u32::from_be_bytes([*s0, *s1, *s2, *s3]) & 0x7FFF_FFFF,
+            length: u32::from_be_bytes([0, l0, l1, l2]),
+            frame_type: Http2FrameType::from(frame_type),
+            flags,
+            stream_id: read_u31([s0, s1, s2, s3]),
         })
     }
 

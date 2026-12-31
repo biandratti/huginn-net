@@ -246,6 +246,12 @@ pub(crate) fn malformed_frames(frames: &[Http2Frame]) -> Vec<Malformed> {
         .collect()
 }
 
+/// A number of 31 bits, such as a stream id. The first bit of its 4 bytes is not part of it:
+/// reserved, and ignored as RFC 9113, 4.1 asks, or the exclusive flag of a priority.
+pub(crate) fn read_u31(bytes: [u8; 4]) -> u32 {
+    u32::from_be_bytes(bytes) & 0x7FFF_FFFF
+}
+
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).
 /// `None` if `payload` is not a whole number of them.
 pub(crate) fn settings_pairs(payload: &[u8]) -> Option<Vec<(u16, u32)>> {

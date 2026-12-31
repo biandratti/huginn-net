@@ -1,5 +1,3 @@
-//! The Akamai fingerprint of real clients in the results of the analyzer, with and without p0f.
-
 use huginn_net_http::{HttpRequestOutput, HuginnNetHttp, http};
 use std::sync::mpsc::channel;
 

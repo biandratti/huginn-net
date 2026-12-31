@@ -1,7 +1,7 @@
 use super::{Akamai, Http2Priority, ParsedAkamai, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
 use crate::http2::frames::{
-    Http2Frame, Http2FrameType, first_request_end, flag, header_blocks, malformed_frames,
+    Http2Frame, Http2FrameType, first_request_end, flag, header_blocks, malformed_frames, read_u31,
     settings_pairs,
 };
 use crate::http2::parser::Http2Parser;
@@ -172,7 +172,7 @@ pub fn parse_window_update_payload(payload: &[u8]) -> Option<u32> {
     let [b0, b1, b2, b3] = *payload else {
         return None;
     };
-    Some(u32::from_be_bytes([b0 & 0x7F, b1, b2, b3]))
+    Some(read_u31([b0, b1, b2, b3]))
 }
 
 /// Extract PRIORITY frames
@@ -205,7 +205,7 @@ pub fn parse_priority_payload(stream_id: u32, payload: &[u8]) -> Option<Http2Pri
     Some(Http2Priority {
         stream_id,
         exclusive: b0 & 0x80 != 0,
-        depends_on: u32::from_be_bytes([b0 & 0x7F, b1, b2, b3]),
+        depends_on: read_u31([b0, b1, b2, b3]),
         weight,
     })
 }
