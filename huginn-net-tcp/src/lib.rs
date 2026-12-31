@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! TCP fingerprinting primitives.
@@ -58,16 +59,23 @@
 //!
 //! [`HuginnNetTcp::with_shutdown`] takes a [`ShutdownConfig`].
 
+/// The analyzer: [`HuginnNetTcp`].
 pub mod analyzer;
+/// The error: [`HuginnNetTcpError`].
 pub mod error;
 pub mod matcher_api;
+/// The MTU of the link of a host, from the MSS it announces.
 #[cfg(feature = "mtu")]
 pub mod mtu;
+/// The results.
 pub mod output;
+/// From a raw frame to its IP packet.
 pub mod parser;
+/// From an IP packet to its results.
 pub mod process;
 #[doc(hidden)]
 pub mod shared;
+/// The parts of a TCP fingerprint.
 pub mod tcp;
 #[cfg(feature = "uptime")]
 pub mod uptime;
@@ -97,14 +105,17 @@ pub use uptime::{ObservableUptime, TcpTimestamp};
 // Convenience paths that expose domain sub-modules at well-known names.
 // ---------------------------------------------------------------------------
 
+/// Same as [`tcp::observable`].
 pub mod display {
     pub use crate::tcp::observable::*;
 }
 
+/// Same as [`tcp::ip_options`].
 pub mod ip_options {
     pub use crate::tcp::ip_options::*;
 }
 
+/// What is observed of a host: its fingerprint, MTU and uptime.
 pub mod observable {
     #[cfg(feature = "mtu")]
     pub use crate::mtu::ObservableMtu;
@@ -113,10 +124,12 @@ pub mod observable {
     pub use crate::uptime::ObservableUptime;
 }
 
+/// Same as [`parser::hash`].
 pub mod packet_hash {
     pub use crate::parser::hash::*;
 }
 
+/// Same as [`parser::packet`].
 pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
@@ -124,28 +137,33 @@ pub mod packet_parser {
 /// Every metric [`AnalyzerStats::metrics`] can report, for backends that register them up front.
 pub mod metrics {
     pub use crate::shared::stats::{
-        CATALOG, CONNECTIONS_EVICTED, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED,
-        PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED,
-        QUEUE_DEPTH, RESULTS,
+        CATALOG, CONNECTIONS_EVICTED, Descriptor, MESSAGES_INCOMPLETE, Metric, PACKETS_DISCARDED,
+        PACKETS_DISPATCHED, PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED,
+        PACKETS_PROCESSED, PACKETS_REPEATED, QUEUE_DEPTH, RESULTS,
     };
 }
 
+/// The filter applied to a raw frame, before it is parsed.
 pub mod raw_filter {
     pub use crate::filter::raw::*;
 }
 
+/// Same as [`tcp::syn_options`].
 pub mod syn_options {
     pub use crate::tcp::syn_options::*;
 }
 
+/// Same as [`process::flow`].
 pub mod tcp_process {
     pub use crate::process::flow::*;
 }
 
+/// Same as [`tcp::ttl`].
 pub mod ttl {
     pub use crate::tcp::ttl::*;
 }
 
+/// Same as [`tcp::window_size`].
 pub mod window_size {
     pub use crate::tcp::window_size::*;
 }

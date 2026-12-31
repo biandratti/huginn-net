@@ -1,3 +1,4 @@
+/// The connections and what each of their packets shows.
 pub mod flow;
 mod flow_state;
 pub mod processor;

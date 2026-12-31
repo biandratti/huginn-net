@@ -152,8 +152,12 @@ impl Default for AnalysisConfig {
 /// # fn main() {}
 /// ```
 pub struct HuginnNet<'a> {
+    /// Matches TCP with the database. `None` if [`AnalysisConfig::matcher_enabled`] or
+    /// [`AnalysisConfig::tcp_enabled`] is off.
     #[cfg(feature = "db")]
     pub tcp_matcher: Option<huginn_net_db::TcpSignatureMatcher<'a>>,
+    /// Matches HTTP with the database. `None` if [`AnalysisConfig::matcher_enabled`] or
+    /// [`AnalysisConfig::http_enabled`] is off.
     #[cfg(feature = "db")]
     pub http_matcher: Option<huginn_net_db::HttpSignatureMatcher<'a>>,
     connection_tracker: ConnectionTracker,
@@ -190,7 +194,7 @@ impl<'a> HuginnNet<'a> {
     /// # Errors
     /// `InvalidConfig` if `max_connections` is zero, `NoProtocol` if no protocol is enabled, `NoDatabase` if `matcher_enabled` is true but no database is provided.
     ///
-    /// Available only with the `db` feature (enabled by default). Without
+    /// Available only with the `db` feature. Without
     /// `db`, use `HuginnNet::new_observable` for an observation-only
     /// analyzer (no p0f matching).
     #[cfg(feature = "db")]

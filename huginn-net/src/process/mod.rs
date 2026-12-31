@@ -58,31 +58,46 @@ impl ProtocolErrors {
     }
 }
 
+/// One side of a connection.
 #[derive(Clone)]
 pub struct IpPort {
+    /// Its address.
     pub ip: IpAddr,
+    /// Its TCP port.
     pub port: u16,
 }
 
+/// What one packet shows in each protocol, before it is matched.
 pub struct ObservablePackage {
+    /// The host that sent the packet.
     pub source: IpPort,
+    /// The host that receives it.
     pub destination: IpPort,
+    /// The fingerprint of the client, from its SYN.
     #[cfg(feature = "tcp-syn")]
     pub tcp_request: Option<ObservableTcp>,
+    /// The fingerprint of the server, from its SYN+ACK.
     #[cfg(feature = "tcp-syn-ack")]
     pub tcp_response: Option<ObservableTcp>,
+    /// The MTU of the client, from its SYN.
     #[cfg(feature = "tcp-mtu")]
     pub client_mtu: Option<ObservableMtu>,
+    /// The MTU of the server, from its SYN+ACK.
     #[cfg(feature = "tcp-mtu")]
     pub server_mtu: Option<ObservableMtu>,
+    /// The uptime of the client.
     #[cfg(feature = "tcp-uptime")]
     pub client_uptime: Option<ObservableUptime>,
+    /// The uptime of the server.
     #[cfg(feature = "tcp-uptime")]
     pub server_uptime: Option<ObservableUptime>,
+    /// The HTTP requests that end in the packet.
     #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     pub http_requests: Vec<ObservableHttpRequest>,
+    /// The HTTP response whose headers end in the packet.
     #[cfg(feature = "http-p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
+    /// The TLS client, if the packet completes its ClientHello.
     pub tls_client: Option<ObservableTlsClient>,
     /// Protocols that failed on this packet. Their results are empty, except the HTTP requests that are
     /// valid.

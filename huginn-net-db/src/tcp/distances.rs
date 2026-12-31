@@ -35,6 +35,7 @@ fn signature_initial_ttl(signature: &Ttl) -> u8 {
 /// Hop-distance vs the signature's initial TTL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TtlFit {
+    /// The initial TTL of the signature minus the observed one. 0 if the observed one is larger.
     pub hop_distance: u32,
     /// True when hops exceed [`MAX_TTL_DISTANCE`] (fuzzy, not a reject).
     pub out_of_range: bool,

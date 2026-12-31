@@ -6,11 +6,13 @@ use huginn_net_tcp::observable::P0fTcp;
 use huginn_net_tcp::output::{FuzzyReason, MatchRank as TcpMatchRank, OperativeSystem, OsKind};
 use std::sync::Arc;
 
+/// A [`TcpMatcher`] that borrows its database.
 pub struct TcpSignatureMatcher<'a> {
     database: &'a TcpDatabase,
 }
 
 impl<'a> TcpSignatureMatcher<'a> {
+    /// A matcher with the signatures of `database`.
     pub fn new(database: &'a TcpDatabase) -> Self {
         Self { database }
     }
@@ -105,11 +107,13 @@ impl<'a> TcpMatcher for TcpSignatureMatcher<'a> {
 // Shared, owned matcher (implements TcpMatcher)
 // ---------------------------------------------------------------------------
 
+/// A [`TcpMatcher`] that owns its database, so the analyzer can share it between threads.
 pub struct SharedTcpSignatureMatcher {
     database: Arc<TcpDatabase>,
 }
 
 impl SharedTcpSignatureMatcher {
+    /// A matcher with the signatures of `database`.
     pub fn new(database: Arc<TcpDatabase>) -> Self {
         Self { database }
     }
@@ -121,6 +125,7 @@ impl SharedTcpSignatureMatcher {
         Self { database: Arc::new(database.tcp.clone()) }
     }
 
+    /// Its database.
     pub fn database(&self) -> &TcpDatabase {
         &self.database
     }

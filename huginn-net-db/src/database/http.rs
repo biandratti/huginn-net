@@ -16,9 +16,14 @@ use huginn_net_http::observable::{P0fHttpRequest, P0fHttpResponse};
 #[cfg(feature = "http")]
 #[derive(Debug, Clone)]
 pub struct HttpDatabase {
+    /// The classes a label can have, such as `win` or `unix` (`classes` in the file).
     pub classes: Vec<String>,
+    /// The systems to look for in a `User-Agent` (`ua_os` in the file): the name, and the text that
+    /// means it if it is not the name.
     pub ua_os: Vec<(String, Option<String>)>,
+    /// The signatures of `[http:request]`: browsers and other clients.
     pub http_request: FingerprintCollection<P0fHttpRequest, http::Signature, HttpIndexKey>,
+    /// The signatures of `[http:response]`: servers.
     pub http_response: FingerprintCollection<P0fHttpResponse, http::Signature, HttpIndexKey>,
 }
 

@@ -9,6 +9,7 @@
 
 pub mod calculator;
 pub(crate) mod clock;
+/// What is observed: [`ObservableUptime`].
 pub mod observable;
 
 pub(crate) use clock::Clock;

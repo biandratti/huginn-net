@@ -9,6 +9,7 @@ use std::fmt::Display;
 use std::marker::PhantomData;
 use tracing::debug;
 
+/// The signatures of one section of the database, with an index to find the ones that can match.
 #[derive(Debug, Clone)]
 pub struct FingerprintCollection<OF, DS, K>
 where

@@ -4,14 +4,18 @@ use crate::tcp::ttl::{MAX_DIST, guess_distance, observed_ttl};
 use std::fmt;
 use std::fmt::Formatter;
 
+/// One side of a connection.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct IpPort {
+    /// Its address.
     pub ip: std::net::IpAddr,
+    /// Its TCP port.
     pub port: u16,
 }
 
 impl IpPort {
+    /// The side with this address and port.
     pub fn new(ip: std::net::IpAddr, port: u16) -> Self {
         Self { ip, port }
     }
@@ -54,7 +58,9 @@ impl fmt::Display for HostRole {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub enum OsKind {
+    /// The signature is of a concrete system (`s`).
     Specified,
+    /// The signature is of a family of systems (`g`).
     Generic,
 }
 
@@ -221,9 +227,13 @@ impl serde::Serialize for MatchQuality {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct OperativeSystem {
+    /// Its name.
     pub name: String,
+    /// Its family, the class of the signature. `None` for a tool, which has no system.
     pub family: Option<String>,
+    /// Its version or variant, if the signature has one.
     pub variant: Option<String>,
+    /// Whether the signature is of a concrete system.
     pub kind: OsKind,
 }
 
@@ -231,7 +241,9 @@ pub struct OperativeSystem {
 #[derive(Debug)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct OSQualityMatched {
+    /// The system. `None` if no signature matches, or there is no matcher.
     pub os: Option<OperativeSystem>,
+    /// How good the match is.
     pub quality: MatchQuality,
     /// Hop distance for the `Dist:` line (post-match or `guess_dist`).
     pub dist: u8,

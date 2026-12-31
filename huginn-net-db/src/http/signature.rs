@@ -3,6 +3,7 @@ use huginn_net_http::display::HttpDisplayFormat;
 use huginn_net_http::http::{Header, Version};
 use std::fmt::Formatter;
 
+/// An HTTP signature of the database. `to_string()` gives it as the file has it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Signature {
     /// HTTP version

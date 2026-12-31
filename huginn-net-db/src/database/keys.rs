@@ -14,8 +14,11 @@ use huginn_net_http::http::Version as HttpVersion;
 #[cfg(feature = "tcp")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TcpIndexKey {
+    /// The IP version.
     pub ip_version_key: IpVersion,
+    /// The hash of the layout of the TCP options.
     pub olayout_hash: u32,
+    /// Whether the packet has data.
     pub pclass_key: PayloadSize,
 }
 
@@ -26,6 +29,7 @@ impl IndexKey for TcpIndexKey {}
 #[cfg(feature = "http")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HttpIndexKey {
+    /// The HTTP version.
     pub http_version_key: HttpVersion,
 }
 

@@ -1,10 +1,15 @@
+/// What the results share: hosts, systems and the quality of a match.
 pub mod common;
+/// The MTU of a host.
 #[cfg(feature = "mtu")]
 pub mod mtu;
+/// The fingerprint of a client.
 #[cfg(feature = "syn")]
 pub mod syn;
+/// The fingerprint of a server.
 #[cfg(feature = "syn-ack")]
 pub mod syn_ack;
+/// The uptime of a host.
 #[cfg(feature = "uptime")]
 pub mod uptime;
 

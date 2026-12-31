@@ -4,6 +4,7 @@ use pnet::packet::ipv4::Ipv4Packet;
 pub struct IpOptions;
 
 impl IpOptions {
+    /// Their length in bytes, as the header says it.
     #[inline]
     pub fn calculate_ipv4_length(packet: &Ipv4Packet<'_>) -> u8 {
         // IHL (Internet Header Length) is in 32-bit words

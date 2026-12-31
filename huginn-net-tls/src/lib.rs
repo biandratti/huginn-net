@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! TLS fingerprinting and JA4 analysis.
@@ -34,44 +35,57 @@
 //! - [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] are for telemetry exporters.
 //! - [`HuginnNetTls::with_shutdown`] takes a [`ShutdownConfig`].
 
+/// The analyzer: [`HuginnNetTls`].
 pub mod analyzer;
+/// The error: [`HuginnNetTlsError`].
 pub mod error;
+/// The ClientHello and its JA4.
 pub mod fingerprint;
+/// The results.
 pub mod output;
+/// From a raw frame to its IP packet, and the reader of a ClientHello that comes in parts.
 pub mod parser;
+/// From an IP packet to its results.
 pub mod process;
 #[doc(hidden)]
 pub mod shared;
 
 // Backward-compat module shims: re-export so old paths still compile
 // (types are the same objects, no mismatch)
+/// Same as [`fingerprint`].
 pub mod tls {
     pub use crate::fingerprint::*;
 }
+/// What is observed of a TLS client.
 pub mod observable {
     pub use crate::fingerprint::{ObservableTlsClient, ObservableTlsPackage};
 }
+/// Same as [`process::tls`].
 pub mod tls_process {
     pub use crate::process::tls::*;
 }
+/// Same as [`parser::client_hello_reader`].
 pub mod tls_client_hello_reader {
     pub use crate::parser::client_hello_reader::*;
 }
+/// Same as [`parser::hash`].
 pub mod packet_hash {
     pub use crate::parser::hash::*;
 }
+/// Same as [`parser::packet`].
 pub mod packet_parser {
     pub use crate::parser::packet::*;
 }
+/// The filter applied to a raw frame, before it is parsed.
 pub mod raw_filter {
     pub use crate::filter::raw::*;
 }
 /// Every metric [`AnalyzerStats::metrics`] can report.
 pub mod metrics {
     pub use crate::shared::stats::{
-        CATALOG, CONNECTIONS_EVICTED, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED,
-        PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED,
-        QUEUE_DEPTH, RESULTS,
+        CATALOG, CONNECTIONS_EVICTED, Descriptor, MESSAGES_INCOMPLETE, Metric, PACKETS_DISCARDED,
+        PACKETS_DISPATCHED, PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED,
+        PACKETS_PROCESSED, PACKETS_REPEATED, QUEUE_DEPTH, RESULTS,
     };
 }
 

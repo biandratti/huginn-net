@@ -1,5 +1,6 @@
 pub mod flow;
 pub mod processor;
+/// Parses TLS data: records, the ClientHello and its extensions.
 pub mod tls;
 
 pub use flow::TlsFlows;
@@ -21,13 +22,24 @@ use std::net::IpAddr;
 /// Flow key: (Source IP, Destination IP, Source Port, Destination Port)
 pub type FlowKey = (IpAddr, IpAddr, u16, u16);
 
+/// What one packet shows, with the hosts it goes between.
 #[derive(Clone)]
 pub struct ObservablePackage {
+    /// The host that sent the packet.
     pub source: IpPort,
+    /// The host that receives it.
     pub destination: IpPort,
+    /// The client, if the packet completes its ClientHello.
     pub tls_client: Option<ObservableTlsClient>,
 }
 
+/// Reads the TLS data of an IPv4 packet. It gives a result when the packet completes a ClientHello.
+///
+/// `s1_excluded_extensions` are more extensions to leave out of `JA4_s1`. Without `stable-v1` they
+/// are not used.
+///
+/// # Errors
+/// If the packet has no whole TCP header, or its ClientHello cannot be read.
 #[inline]
 pub fn process_ipv4_packet(
     ipv4: &pnet::packet::ipv4::Ipv4Packet<'_>,
@@ -56,6 +68,7 @@ pub fn process_ipv4_packet(
     )
 }
 
+/// [`process_ipv4_packet`], for IPv6.
 #[inline]
 pub fn process_ipv6_packet(
     ipv6: &pnet::packet::ipv6::Ipv6Packet<'_>,

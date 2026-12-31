@@ -29,23 +29,30 @@ const ECN: u8 = 0b11;
 /// The reserved flag, which must be zero (RFC 791, section 3.1). `Ipv4Flags` does not have it.
 const IP4_MBZ: u8 = 0b100;
 
-// Internal representation of a TCP package
+/// What one packet shows of the host that sent it.
 pub struct ObservableTCPPackage {
+    /// The fingerprint of the client, from its SYN.
     #[cfg(feature = "syn")]
     pub tcp_request: Option<ObservableTcp>,
+    /// The fingerprint of the server, from its SYN+ACK.
     #[cfg(feature = "syn-ack")]
     pub tcp_response: Option<ObservableTcp>,
+    /// The MTU of the client, from its SYN.
     #[cfg(feature = "mtu")]
     pub client_mtu: Option<ObservableMtu>,
+    /// The MTU of the server, from its SYN+ACK.
     #[cfg(feature = "mtu")]
     pub server_mtu: Option<ObservableMtu>,
+    /// The uptime of the client.
     #[cfg(feature = "uptime")]
     pub client_uptime: Option<ObservableUptime>,
+    /// The uptime of the server.
     #[cfg(feature = "uptime")]
     pub server_uptime: Option<ObservableUptime>,
 }
 
 impl ObservableTCPPackage {
+    /// Nothing.
     #[inline]
     pub fn empty() -> Self {
         Self {
@@ -85,16 +92,22 @@ pub struct IpHeader {
     pub destination: IpAddr,
 }
 
+/// Whether it is a SYN without ACK, which opens a connection.
 pub fn from_client(tcp_flags: u8) -> bool {
     use TcpFlags::{ACK, SYN};
     tcp_flags & SYN != 0 && tcp_flags & ACK == 0
 }
 
+/// Whether it is a SYN+ACK, which answers a SYN.
 pub fn from_server(tcp_flags: u8) -> bool {
     use TcpFlags::{ACK, SYN};
     tcp_flags & SYN != 0 && tcp_flags & ACK != 0
 }
 
+/// Whether these flags can be in one packet. `tcp_type` is `tcp_flags` with only SYN, ACK, FIN and
+/// RST.
+///
+/// A packet needs one of those four, and SYN, FIN and RST exclude each other.
 pub fn is_valid(tcp_flags: u8, tcp_type: u8) -> bool {
     use TcpFlags::{FIN, RST, SYN};
 

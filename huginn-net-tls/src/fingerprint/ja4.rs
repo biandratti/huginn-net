@@ -3,7 +3,9 @@ use std::fmt;
 /// JA4 Fingerprint - sorted/unsorted (original)
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ja4Fingerprint {
+    /// JA4: ciphers and extensions sorted
     Sorted(String),
+    /// JA4_o: ciphers and extensions in the order sent
     Unsorted(String),
     /// JA4_s1: session / resumption extension types dropped
     StableV1(String),
@@ -20,6 +22,7 @@ impl fmt::Display for Ja4Fingerprint {
 }
 
 impl Ja4Fingerprint {
+    /// The name of the variant: `ja4`, `ja4_o` or `ja4_s1`
     pub fn variant_name(&self) -> &'static str {
         match self {
             Ja4Fingerprint::Sorted(_) => "ja4",
@@ -28,6 +31,7 @@ impl Ja4Fingerprint {
         }
     }
 
+    /// The text of the fingerprint
     pub fn value(&self) -> &str {
         match self {
             Ja4Fingerprint::Sorted(s) => s,
@@ -40,7 +44,9 @@ impl Ja4Fingerprint {
 /// JA4 Raw Fingerprint (full version) - sorted/unsorted (original)
 #[derive(Debug, Clone, PartialEq)]
 pub enum Ja4RawFingerprint {
+    /// JA4_r: ciphers and extensions sorted
     Sorted(String),
+    /// JA4_ro: ciphers and extensions in the order sent
     Unsorted(String),
     /// JA4_rs1: session / resumption extension types dropped
     StableV1(String),
@@ -57,6 +63,7 @@ impl fmt::Display for Ja4RawFingerprint {
 }
 
 impl Ja4RawFingerprint {
+    /// The name of the variant: `ja4_r`, `ja4_ro` or `ja4_rs1`
     pub fn variant_name(&self) -> &'static str {
         match self {
             Ja4RawFingerprint::Sorted(_) => "ja4_r",
@@ -65,6 +72,7 @@ impl Ja4RawFingerprint {
         }
     }
 
+    /// The text of the fingerprint
     pub fn value(&self) -> &str {
         match self {
             Ja4RawFingerprint::Sorted(s) => s,

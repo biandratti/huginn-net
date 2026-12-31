@@ -21,7 +21,9 @@ use crate::database::tcp::TcpDatabase;
 #[cfg(all(feature = "tcp", feature = "http"))]
 #[derive(Debug, Clone)]
 pub struct Database {
+    /// The TCP signatures and the MTUs.
     pub tcp: TcpDatabase,
+    /// The HTTP signatures.
     pub http: HttpDatabase,
 }
 

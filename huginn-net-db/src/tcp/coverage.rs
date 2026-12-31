@@ -16,8 +16,11 @@ type TcpCollection = FingerprintCollection<P0fTcp, Signature, TcpIndexKey>;
 /// p0f's first-match-wins rule (earlier in the `.fp` / index).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AmbiguousExactPair {
+    /// The section of both, such as `tcp:request`.
     pub section_hint: &'static str,
+    /// The label and signature that win.
     pub winner: String,
+    /// The label and signature that lose.
     pub shadowed: String,
 }
 
@@ -135,6 +138,7 @@ pub fn ambiguous_exact_pairs(
     pairs
 }
 
+/// Logs the pairs of [`ambiguous_exact_pairs`]: how many in one `info!`, each one in a `debug!`.
 pub fn warn_ambiguous_coverage(section_hint: &'static str, collection: &TcpCollection) {
     let pairs = ambiguous_exact_pairs(section_hint, collection);
     if pairs.is_empty() {

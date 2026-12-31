@@ -53,6 +53,7 @@ impl P0fTcp {
     }
 }
 
+/// What is observed of a SYN or SYN+ACK.
 #[derive(Debug, Clone)]
 pub struct ObservableTcp {
     /// The p0f fingerprint, which is compared with the signatures.

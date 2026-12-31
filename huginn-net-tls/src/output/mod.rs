@@ -6,14 +6,18 @@ use crate::shared::parse::Malformed;
 use std::fmt;
 use std::fmt::Formatter;
 
+/// One side of a connection.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct IpPort {
+    /// Its address.
     pub ip: std::net::IpAddr,
+    /// Its TCP port.
     pub port: u16,
 }
 
 impl IpPort {
+    /// The side with this address and port.
     pub fn new(ip: std::net::IpAddr, port: u16) -> Self {
         Self { ip, port }
     }

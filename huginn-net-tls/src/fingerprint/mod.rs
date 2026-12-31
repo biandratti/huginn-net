@@ -1,9 +1,16 @@
+/// What a ClientHello says: [`ClientHello`].
 pub mod client_hello;
+/// The numbers of some TLS extensions.
 pub mod extensions;
+/// The GREASE values (RFC 8701), which are not in a fingerprint.
 pub mod grease;
+/// The JA4: [`Ja4`].
 pub mod ja4;
+/// What the analyzer observes: [`ObservableTlsClient`].
 pub mod observable;
+/// What the parser gives: [`ParsedTls`].
 pub mod parsed;
+/// The TLS version: [`TlsVersion`].
 pub mod version;
 
 pub use client_hello::{ClientHello, hash12};
