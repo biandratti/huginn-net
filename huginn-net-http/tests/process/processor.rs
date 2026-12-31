@@ -20,14 +20,13 @@ fn pcap_packets() -> Vec<Frame> {
     packets
 }
 
+/// The kinds of `result`, each one as many times as it has it.
 fn kinds(result: &HttpAnalysisResult) -> Vec<&'static str> {
-    let mut kinds = Vec::new();
-    HttpPacketProcessor::kinds(result, |index| {
-        if let Some(kind) = HttpPacketProcessor::RESULT_KINDS.get(index) {
-            kinds.push(*kind);
-        }
-    });
-    kinds
+    HttpPacketProcessor::RESULT_KINDS
+        .names()
+        .zip(HttpPacketProcessor::RESULT_KINDS.count(result))
+        .flat_map(|(kind, count)| (0..count).map(move |_| kind))
+        .collect()
 }
 
 fn processor() -> HttpPacketProcessor {
@@ -37,7 +36,11 @@ fn processor() -> HttpPacketProcessor {
 #[test]
 fn test_result_kinds_with_every_feature() {
     assert_eq!(HttpPacketProcessor::PROTOCOL, "http");
-    assert_eq!(HttpPacketProcessor::RESULT_KINDS, &["request", "response"]);
+    assert!(
+        HttpPacketProcessor::RESULT_KINDS
+            .names()
+            .eq(["request", "response"])
+    );
 }
 
 #[test]

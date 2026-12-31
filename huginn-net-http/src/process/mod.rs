@@ -179,8 +179,10 @@ fn match_request(
     )
 }
 
+/// The result of a response.
 #[cfg(feature = "p0f-response")]
-fn response_output(
+#[doc(hidden)]
+pub fn response_output(
     http_response: ObservableHttpResponse,
     source: IpPort,
     destination: IpPort,

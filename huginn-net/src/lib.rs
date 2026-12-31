@@ -58,8 +58,6 @@
 pub mod analyzer;
 /// The error: [`HuginnNetError`].
 pub mod error;
-/// Macros to match only when the matcher is enabled.
-pub mod matcher;
 /// The results.
 pub mod output;
 /// From a raw frame to its IP packet.

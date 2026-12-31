@@ -12,6 +12,7 @@ mod captures;
 #[cfg(feature = "http-akamai")]
 mod http_akamai;
 mod link_type;
+mod matching_off;
 mod observed_os;
 mod pcap_golden;
 mod runs;

@@ -11,7 +11,8 @@ use std::time::UNIX_EPOCH;
 /// One connection, with one result of each kind.
 const SOURCE_PCAP: &str = "../pcap/macos_tcp_flags.pcap";
 /// Whether a feature that reports something is enabled.
-const REPORTS: bool = !TcpPacketProcessor::RESULT_KINDS.is_empty();
+const REPORTS: bool =
+    cfg!(any(feature = "syn", feature = "syn-ack", feature = "mtu", feature = "uptime"));
 
 fn pcap_packets() -> Vec<Frame> {
     let mut capture = Capture::file(SOURCE_PCAP).unwrap_or_else(|e| panic!("open failed: {e}"));
@@ -34,14 +35,13 @@ fn syn_packet() -> Frame {
     }
 }
 
+/// The kinds of `result`, each one as many times as it has it.
 fn kinds(result: &TcpAnalysisResult) -> Vec<&'static str> {
-    let mut kinds = Vec::new();
-    TcpPacketProcessor::kinds(result, |index| {
-        if let Some(kind) = TcpPacketProcessor::RESULT_KINDS.get(index) {
-            kinds.push(*kind);
-        }
-    });
-    kinds
+    TcpPacketProcessor::RESULT_KINDS
+        .names()
+        .zip(TcpPacketProcessor::RESULT_KINDS.count(result))
+        .flat_map(|(kind, count)| (0..count).map(move |_| kind))
+        .collect()
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn test_result_kinds_are_the_ones_of_the_features() {
     .into_iter()
     .filter_map(|(kind, enabled)| enabled.then_some(kind))
     .collect();
-    assert_eq!(TcpPacketProcessor::RESULT_KINDS, expected);
+    assert!(TcpPacketProcessor::RESULT_KINDS.names().eq(expected));
 }
 
 #[test]
@@ -71,7 +71,11 @@ fn test_syn_is_a_result_with_its_kinds() {
         Err(e) => panic!("SYN failed: {e}"),
     };
     let mut expected = vec!["syn", "client_mtu"];
-    expected.retain(|kind| TcpPacketProcessor::RESULT_KINDS.contains(kind));
+    expected.retain(|kind| {
+        TcpPacketProcessor::RESULT_KINDS
+            .names()
+            .any(|name| name == *kind)
+    });
     assert_eq!(found, expected);
 }
 

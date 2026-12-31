@@ -3,7 +3,7 @@
 use super::config::ParallelConfig;
 use super::processor::{Processor, finish, process_one};
 use crate::shared::link::Frame;
-use crate::shared::stats::{Counters, WorkSide};
+use crate::shared::stats::{Counters, WorkSide, WorkerCounters};
 use crossbeam_channel::{Receiver, Sender, bounded};
 use std::io;
 use std::marker::PhantomData;
@@ -19,12 +19,19 @@ use tracing::debug;
 /// `dispatch` takes `&mut self` so the dispatch counters have a single writer. Dropping the pool
 /// without [`WorkerPool::finish`] closes the queues; workers drain them and exit.
 pub struct WorkerPool<P: Processor> {
-    senders: Vec<Sender<Frame>>,
+    /// One per worker.
+    lanes: Vec<Lane>,
     handles: Vec<JoinHandle<()>>,
     counters: Arc<Counters>,
     stop: Arc<Stop>,
     workers: NonZeroUsize,
     processor: PhantomData<fn() -> P>,
+}
+
+/// The way to one worker.
+struct Lane {
+    packets: Sender<Frame>,
+    counters: Arc<WorkerCounters>,
 }
 
 /// Stop state shared by a pool and its workers.
@@ -50,16 +57,16 @@ impl<P: Processor> WorkerPool<P> {
         results: &mpsc::Sender<P::Output>,
         counters: &Arc<Counters>,
     ) -> io::Result<Self> {
-        if !counters.is_parallel() || counters.worker_count() != config.workers() {
+        if !counters.is_parallel() || counters.workers().count() != config.workers() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "the counters were not built for this parallel config",
             ));
         }
         let stop = Arc::new(Stop::default());
-        let mut senders = Vec::with_capacity(config.workers());
+        let mut lanes = Vec::with_capacity(config.workers());
         let mut handles = Vec::with_capacity(config.workers());
-        for id in 0..config.workers() {
+        for (id, counters) in counters.workers().enumerate() {
             let (sender, receiver) = bounded(config.queue_size());
             let worker = Worker {
                 id,
@@ -72,11 +79,11 @@ impl<P: Processor> WorkerPool<P> {
             let handle = thread::Builder::new()
                 .name(format!("{}-worker-{id}", P::PROTOCOL))
                 .spawn(move || worker.run())?;
-            senders.push(sender);
+            lanes.push(Lane { packets: sender, counters: Arc::clone(counters) });
             handles.push(handle);
         }
         Ok(Self {
-            senders,
+            lanes,
             handles,
             counters: Arc::clone(counters),
             stop,
@@ -94,12 +101,8 @@ impl<P: Processor> WorkerPool<P> {
             self.counters.ignored().incr();
             return !receiver_gone;
         };
-        let id = route % self.workers;
-        let (Some(sender), Some(counters)) = (self.senders.get(id), self.counters.worker(id))
-        else {
-            return true;
-        };
-        if !receiver_gone && sender.try_send(packet).is_ok() {
+        let Lane { packets, counters } = &self.lanes[route % self.workers];
+        if !receiver_gone && packets.try_send(packet).is_ok() {
             counters.dispatch.dispatched.incr();
         } else {
             counters.dispatch.dropped.incr();
@@ -121,11 +124,11 @@ impl<P: Processor> WorkerPool<P> {
     /// waiting for the workers.
     #[doc(hidden)]
     pub fn close(self, timeout: Duration) -> ClosedPool<P> {
-        let Self { senders, handles, stop, .. } = self;
+        let Self { lanes, handles, stop, .. } = self;
         if let Some(at) = Instant::now().checked_add(timeout) {
             let _ = stop.deadline.set(at);
         }
-        drop(senders);
+        drop(lanes);
         ClosedPool { handles, processor: PhantomData }
     }
 }
@@ -162,16 +165,13 @@ struct Worker<P: Processor> {
     processor: P,
     packets: Receiver<Frame>,
     results: mpsc::Sender<P::Output>,
-    counters: Arc<Counters>,
+    counters: Arc<WorkerCounters>,
     stop: Arc<Stop>,
 }
 
 impl<P: Processor> Worker<P> {
     fn run(mut self) {
         let counters = Arc::clone(&self.counters);
-        let Some(counters) = counters.worker(self.id) else {
-            return;
-        };
         let counters = &counters.work;
         self.process_queue(counters);
         finish(&mut self.processor, counters);

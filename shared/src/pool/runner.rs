@@ -36,16 +36,14 @@ pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
             read
         }
         None => {
-            let work = match counters.worker(0) {
-                Some(block) if !counters.is_parallel() => &block.work,
-                _ => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "the counters were built for parallel mode",
-                    )
-                    .into());
-                }
-            };
+            if counters.is_parallel() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the counters were built for parallel mode",
+                )
+                .into());
+            }
+            let work = &counters.first().work;
             let mut processor = make();
             let read = run_capture(source, cancel, shutdown.drain_delay, |packet| {
                 if !P::accepts(&packet) {

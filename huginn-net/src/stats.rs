@@ -10,7 +10,7 @@
 use crate::analyzer::AnalysisConfig;
 use crate::output::FingerprintResult;
 use crate::process::{ProtocolErrors, Stage};
-use huginn_net_tcp::shared::stats::{Counters, FlowCounts, MAX_RESULT_KINDS, WorkSide};
+use huginn_net_tcp::shared::stats::{Counters, FlowCounts, KindCounts, ResultKinds, WorkSide};
 use huginn_net_tcp::{AnalyzerStats, Metric, StatsHandle};
 use std::fmt;
 use std::sync::Arc;
@@ -75,23 +75,29 @@ impl HuginnNetStatsHandle {
     }
 }
 
-// Labels and result kinds taken from the protocol crates.
-use huginn_net_http::shared::pool::Processor as _;
-use huginn_net_tcp::shared::pool::Processor as _;
-use huginn_net_tls::shared::pool::Processor as _;
-
-const TCP: (&str, &[&str]) = (
-    huginn_net_tcp::TcpPacketProcessor::PROTOCOL,
-    huginn_net_tcp::TcpPacketProcessor::RESULT_KINDS,
-);
-const HTTP: (&str, &[&str]) = (
-    huginn_net_http::HttpPacketProcessor::PROTOCOL,
-    huginn_net_http::HttpPacketProcessor::RESULT_KINDS,
-);
-const TLS: (&str, &[&str]) = (
-    huginn_net_tls::TlsPacketProcessor::PROTOCOL,
-    huginn_net_tls::TlsPacketProcessor::RESULT_KINDS,
-);
+// The same names as the protocol crates, which read them from their own results.
+const TCP: ResultKinds<FingerprintResult> = ResultKinds::new(&[
+    #[cfg(feature = "tcp-syn")]
+    ("syn", |result| result.tcp_syn.is_some().into()),
+    #[cfg(feature = "tcp-syn-ack")]
+    ("syn_ack", |result| result.tcp_syn_ack.is_some().into()),
+    #[cfg(feature = "tcp-mtu")]
+    ("client_mtu", |result| result.tcp_client_mtu.is_some().into()),
+    #[cfg(feature = "tcp-mtu")]
+    ("server_mtu", |result| result.tcp_server_mtu.is_some().into()),
+    #[cfg(feature = "tcp-uptime")]
+    ("client_uptime", |result| result.tcp_client_uptime.is_some().into()),
+    #[cfg(feature = "tcp-uptime")]
+    ("server_uptime", |result| result.tcp_server_uptime.is_some().into()),
+]);
+const HTTP: ResultKinds<FingerprintResult> = ResultKinds::new(&[
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+    ("request", |result| result.http_requests.len() as u64),
+    #[cfg(feature = "http-p0f-response")]
+    ("response", |result| result.http_response.is_some().into()),
+]);
+const TLS: ResultKinds<FingerprintResult> =
+    ResultKinds::new(&[("client_hello", |result| result.tls_client.is_some().into())]);
 
 /// Written only by the thread running `analyze_*`.
 #[derive(Debug)]
@@ -104,13 +110,11 @@ pub(crate) struct ProtocolCounters {
 impl ProtocolCounters {
     pub(crate) fn new(config: &AnalysisConfig) -> Self {
         let counters =
-            |enabled: bool, (protocol, kinds): (&'static str, &'static [&'static str])| {
-                enabled.then(|| Counters::new(protocol, kinds, None))
-            };
+            |enabled: bool, protocol, kinds| enabled.then(|| Counters::new(protocol, kinds, None));
         Self {
-            tcp: counters(config.tcp_enabled, TCP),
-            http: counters(config.http_enabled, HTTP),
-            tls: counters(config.tls_enabled, TLS),
+            tcp: counters(config.tcp_enabled, "tcp", &TCP),
+            http: counters(config.http_enabled, "http", &HTTP),
+            tls: counters(config.tls_enabled, "tls", &TLS),
         }
     }
 
@@ -183,11 +187,11 @@ impl ProtocolCounters {
         });
     }
 
-    /// Counts `kinds` under their protocols. Call once the result is sent.
-    pub(crate) fn results(&self, kinds: &ResultKinds) {
-        add_results(&self.tcp, &kinds.tcp);
-        add_results(&self.http, &kinds.http);
-        add_results(&self.tls, &kinds.tls);
+    /// Counts the results under their protocols. Call once they are sent.
+    pub(crate) fn results(&self, counts: &ResultCounts) {
+        with_work(&self.tcp, |work| work.add_results(&counts.tcp));
+        with_work(&self.http, |work| work.add_results(&counts.http));
+        with_work(&self.tls, |work| work.add_results(&counts.tls));
     }
 
     fn each(&self, f: impl Fn(&WorkSide)) {
@@ -197,80 +201,22 @@ impl ProtocolCounters {
     }
 }
 
-/// Calls `f` on the single sequential block, if the protocol is enabled.
+/// Calls `f` on the counters of a protocol, if it is enabled.
 fn with_work(counters: &Option<Arc<Counters>>, f: impl Fn(&WorkSide)) {
-    if let Some(worker) = counters.as_deref().and_then(|c| c.worker(0)) {
-        f(&worker.work);
+    if let Some(counters) = counters {
+        f(&counters.first().work);
     }
 }
 
-/// The kinds one result carries, per protocol, indexed like that protocol's `results`.
-#[derive(Default)]
-pub(crate) struct ResultKinds {
-    tcp: [u64; MAX_RESULT_KINDS],
-    http: [u64; MAX_RESULT_KINDS],
-    tls: [u64; MAX_RESULT_KINDS],
+/// How many results of each kind there are, per protocol.
+pub(crate) struct ResultCounts {
+    tcp: KindCounts,
+    http: KindCounts,
+    tls: KindCounts,
 }
 
-impl ResultKinds {
+impl ResultCounts {
     pub(crate) fn of(result: &FingerprintResult) -> Self {
-        let mut kinds = Self::default();
-        #[cfg(feature = "tcp-syn")]
-        if result.tcp_syn.is_some() {
-            note(&mut kinds.tcp, TCP, "syn");
-        }
-        #[cfg(feature = "tcp-syn-ack")]
-        if result.tcp_syn_ack.is_some() {
-            note(&mut kinds.tcp, TCP, "syn_ack");
-        }
-        #[cfg(feature = "tcp-mtu")]
-        if result.tcp_client_mtu.is_some() {
-            note(&mut kinds.tcp, TCP, "client_mtu");
-        }
-        #[cfg(feature = "tcp-mtu")]
-        if result.tcp_server_mtu.is_some() {
-            note(&mut kinds.tcp, TCP, "server_mtu");
-        }
-        #[cfg(feature = "tcp-uptime")]
-        if result.tcp_client_uptime.is_some() {
-            note(&mut kinds.tcp, TCP, "client_uptime");
-        }
-        #[cfg(feature = "tcp-uptime")]
-        if result.tcp_server_uptime.is_some() {
-            note(&mut kinds.tcp, TCP, "server_uptime");
-        }
-        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
-        for _ in &result.http_requests {
-            note(&mut kinds.http, HTTP, "request");
-        }
-        #[cfg(feature = "http-p0f-response")]
-        if result.http_response.is_some() {
-            note(&mut kinds.http, HTTP, "response");
-        }
-        if result.tls_client.is_some() {
-            note(&mut kinds.tls, TLS, "client_hello");
-        }
-        kinds
+        Self { tcp: TCP.count(result), http: HTTP.count(result), tls: TLS.count(result) }
     }
-}
-
-fn note(counts: &mut [u64; MAX_RESULT_KINDS], protocol: (&str, &[&str]), kind: &str) {
-    let (_, kinds) = protocol;
-    if let Some(n) = kinds
-        .iter()
-        .position(|k| *k == kind)
-        .and_then(|i| counts.get_mut(i))
-    {
-        *n = n.saturating_add(1);
-    }
-}
-
-fn add_results(counters: &Option<Arc<Counters>>, counts: &[u64; MAX_RESULT_KINDS]) {
-    with_work(counters, |work| {
-        for (count, &n) in work.results.iter().zip(counts) {
-            if n > 0 {
-                count.add(n);
-            }
-        }
-    });
 }

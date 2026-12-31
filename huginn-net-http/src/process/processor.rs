@@ -12,7 +12,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::FlowCounts;
+use crate::shared::stats::{FlowCounts, ResultKinds};
 
 /// Processes HTTP packets: raw filter, parsing, flow reassembly and matching.
 ///
@@ -55,13 +55,12 @@ impl Processor for HttpPacketProcessor {
     type Output = HttpAnalysisResult;
     type Error = HuginnNetHttpError;
     const PROTOCOL: &'static str = "http";
-    // Same order as in `kinds`.
-    const RESULT_KINDS: &'static [&'static str] = &[
+    const RESULT_KINDS: ResultKinds<HttpAnalysisResult> = ResultKinds::new(&[
         #[cfg(any(feature = "p0f-request", feature = "akamai"))]
-        "request",
+        ("request", |result| result.http_requests.len() as u64),
         #[cfg(feature = "p0f-response")]
-        "response",
-    ];
+        ("response", |result| result.http_response.is_some().into()),
+    ]);
 
     fn process(
         &mut self,
@@ -105,21 +104,6 @@ impl Processor for HttpPacketProcessor {
 
     fn take_counts(&mut self) -> FlowCounts {
         self.flows.take_counts()
-    }
-
-    fn kinds(output: &HttpAnalysisResult, mut kind: impl FnMut(usize)) {
-        #[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
-        let _ = output;
-        // The number of results of each `RESULT_KINDS` entry, in the same order.
-        let counts = [
-            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
-            output.http_requests.len(),
-            #[cfg(feature = "p0f-response")]
-            usize::from(output.http_response.is_some()),
-        ];
-        for (index, count) in counts.into_iter().enumerate() {
-            (0..count).for_each(|_| kind(index));
-        }
     }
 
     fn accepts(packet: &Frame) -> bool {

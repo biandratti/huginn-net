@@ -1,7 +1,8 @@
 //! Snapshot values and text output tests.
 
 use super::parallel_counters;
-use crate::lib::shared::stats::{Counters, FlowCounts, MAX_RESULT_KINDS, ResultCount};
+use crate::cases::support::RESULT_KINDS;
+use crate::lib::shared::stats::{Counters, FlowCounts, ResultCount};
 
 fn results(stats: &[ResultCount]) -> Vec<(&'static str, u64)> {
     stats.iter().map(|r| (r.kind, r.count)).collect()
@@ -9,10 +10,8 @@ fn results(stats: &[ResultCount]) -> Vec<(&'static str, u64)> {
 
 #[test]
 fn test_sequential_snapshot() {
-    let counters = Counters::new("test", &["a", "b"], None);
-    let Some(block) = counters.worker(0) else {
-        panic!("block 0 missing")
-    };
+    let counters = Counters::new("test", &RESULT_KINDS, None);
+    let block = counters.first();
     counters.ignored().add(4);
     block.work.processed.add(5);
     block.work.filtered.add(1);
@@ -60,22 +59,14 @@ fn test_parallel_snapshot() {
 }
 
 #[test]
-fn test_result_kinds_past_the_limit_are_not_counted() {
-    const KINDS: &[&str] = &["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8"];
-    let counters = Counters::new("test", KINDS, None);
-    assert_eq!(counters.snapshot().results.len(), MAX_RESULT_KINDS);
-}
-
-#[test]
 fn test_sequential_display() {
-    let counters = Counters::new("test", &["a", "b"], None);
-    if let Some(block) = counters.worker(0) {
-        block.work.processed.add(5);
-        block.work.filtered.add(1);
-        block.work.errors.add(1);
-        block.work.results[0].add(2);
-        block.work.results[1].add(1);
-    }
+    let counters = Counters::new("test", &RESULT_KINDS, None);
+    let work = &counters.first().work;
+    work.processed.add(5);
+    work.filtered.add(1);
+    work.errors.add(1);
+    work.results[0].add(2);
+    work.results[1].add(1);
     assert_eq!(
         counters.snapshot().to_string(),
         "test: packets=5 ignored=0 processed=5 filtered=1 errors=1 repeated=0 evicted=0 \

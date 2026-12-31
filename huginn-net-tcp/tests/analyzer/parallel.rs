@@ -90,12 +90,14 @@ fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
 }
 
 /// How many results there are of each kind.
-fn count(results: &[TcpAnalysisResult]) -> Vec<usize> {
-    let mut counts = vec![0usize; TcpPacketProcessor::RESULT_KINDS.len()];
-    for result in results {
-        TcpPacketProcessor::kinds(result, |kind| counts[kind] = counts[kind].saturating_add(1));
-    }
-    counts
+fn count(results: &[TcpAnalysisResult]) -> Vec<u64> {
+    let counts: Vec<_> = results
+        .iter()
+        .map(|result| TcpPacketProcessor::RESULT_KINDS.count(result))
+        .collect();
+    (0..TcpPacketProcessor::RESULT_KINDS.names().count())
+        .map(|kind| counts.iter().map(|counts| counts[kind]).sum())
+        .collect()
 }
 
 fn analyze_sequential(path: &Path) -> Vec<TcpAnalysisResult> {
@@ -155,7 +157,7 @@ fn assert_same_as_sequential(name: &str, workers: usize) {
     let (results, stats) = analyze_parallel(&path, workers, ShutdownConfig::default());
     let _ = std::fs::remove_file(&path);
 
-    let expected = vec![usize::from(CONNECTIONS); TcpPacketProcessor::RESULT_KINDS.len()];
+    let expected = vec![u64::from(CONNECTIONS); TcpPacketProcessor::RESULT_KINDS.names().count()];
     let discarded = stats.pool.map_or(0, |p| p.discarded);
     assert_eq!(sequential, expected, "sequential, by kind");
     assert_eq!(discarded, 0, "parallel with {workers} workers discarded packets");
@@ -182,10 +184,6 @@ fn test_parallel_zero_shutdown_timeout_counts_the_results_sent() {
     let _ = std::fs::remove_file(&path);
 
     assert_eq!(stats.packets, u64::from(CONNECTIONS).saturating_mul(SOURCE_PACKETS));
-    let counted: Vec<usize> = stats
-        .results
-        .iter()
-        .map(|r| usize::try_from(r.count).unwrap_or_else(|e| panic!("{e}")))
-        .collect();
+    let counted: Vec<u64> = stats.results.iter().map(|r| r.count).collect();
     assert_eq!(counted, count(&results));
 }

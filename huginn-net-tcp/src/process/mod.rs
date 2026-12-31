@@ -24,6 +24,8 @@ use crate::output::{IpPort, TcpAnalysisResult};
 #[cfg(feature = "mtu")]
 use crate::output::{MTUOutput, MTUQualityMatched, MatchRank};
 use crate::shared::stats::FlowCounts;
+#[cfg(any(feature = "syn", feature = "syn-ack"))]
+use crate::tcp::observable::ObservableTcp;
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
 use pnet::packet::ipv4::Ipv4Packet;
@@ -108,19 +110,13 @@ fn analysis_result(
 
     TcpAnalysisResult {
         #[cfg(feature = "syn")]
-        syn: package.tcp_request.map(|sig| SynTCPOutput {
-            source: source.clone(),
-            destination: destination.clone(),
-            os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_request(&sig.p0f)),
-            sig,
-        }),
+        syn: package
+            .tcp_request
+            .map(|sig| syn_output(sig, source, destination, matcher)),
         #[cfg(feature = "syn-ack")]
-        syn_ack: package.tcp_response.map(|sig| SynAckTCPOutput {
-            source: source.clone(),
-            destination: destination.clone(),
-            os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_response(&sig.p0f)),
-            sig,
-        }),
+        syn_ack: package
+            .tcp_response
+            .map(|sig| syn_ack_output(sig, source, destination, matcher)),
         #[cfg(feature = "mtu")]
         client_mtu: package
             .client_mtu
@@ -140,8 +136,44 @@ fn analysis_result(
     }
 }
 
+/// The result of a SYN.
+#[cfg(feature = "syn")]
+#[doc(hidden)]
+pub fn syn_output(
+    sig: ObservableTcp,
+    source: &IpPort,
+    destination: &IpPort,
+    matcher: Option<&dyn TcpMatcher>,
+) -> SynTCPOutput {
+    SynTCPOutput {
+        source: source.clone(),
+        destination: destination.clone(),
+        os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_request(&sig.p0f)),
+        sig,
+    }
+}
+
+/// The result of a SYN+ACK.
+#[cfg(feature = "syn-ack")]
+#[doc(hidden)]
+pub fn syn_ack_output(
+    sig: ObservableTcp,
+    source: &IpPort,
+    destination: &IpPort,
+    matcher: Option<&dyn TcpMatcher>,
+) -> SynAckTCPOutput {
+    SynAckTCPOutput {
+        source: source.clone(),
+        destination: destination.clone(),
+        os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_response(&sig.p0f)),
+        sig,
+    }
+}
+
+/// The result of the MTU of the host with `role`.
 #[cfg(feature = "mtu")]
-fn mtu_output(
+#[doc(hidden)]
+pub fn mtu_output(
     mtu: ObservableMtu,
     role: HostRole,
     source: &IpPort,
@@ -157,8 +189,10 @@ fn mtu_output(
     }
 }
 
+/// The result of the uptime of the host with `role`.
 #[cfg(feature = "uptime")]
-fn uptime_output(
+#[doc(hidden)]
+pub fn uptime_output(
     uptime: ObservableUptime,
     role: HostRole,
     source: &IpPort,

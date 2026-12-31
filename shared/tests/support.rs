@@ -5,7 +5,7 @@
 
 use crate::lib::shared::link::{Capture, Frame, LinkType, Next};
 use crate::lib::shared::pool::{Outcome, Processor};
-use crate::lib::shared::stats::FlowCounts;
+use crate::lib::shared::stats::{FlowCounts, ResultKinds};
 use std::io;
 use std::sync::mpsc;
 use std::thread;
@@ -34,6 +34,14 @@ pub(crate) const FLOWS: u8 = 7;
 /// A result of kind `a`, and an error.
 pub(crate) const RESULT_AND_ERROR: u8 = 8;
 
+/// A result is a list of kinds: 0 is `a` and 1 is `b`.
+pub(crate) const RESULT_KINDS: ResultKinds<Vec<usize>> =
+    ResultKinds::new(&[("a", |result| count(result, 0)), ("b", |result| count(result, 1))]);
+
+fn count(result: &[usize], kind: usize) -> u64 {
+    result.iter().filter(|&&index| index == kind).count() as u64
+}
+
 pub(crate) struct TestProcessor {
     gate: Option<mpsc::Receiver<()>>,
     counts: FlowCounts,
@@ -57,7 +65,7 @@ impl Processor for TestProcessor {
     type Output = Vec<usize>;
     type Error = String;
     const PROTOCOL: &'static str = "test";
-    const RESULT_KINDS: &'static [&'static str] = &["a", "b"];
+    const RESULT_KINDS: ResultKinds<Vec<usize>> = RESULT_KINDS;
 
     fn process(&mut self, packet: &Frame) -> Result<Outcome<Vec<usize>, String>, String> {
         self.is_used = true;
@@ -93,10 +101,6 @@ impl Processor for TestProcessor {
 
     fn take_counts(&mut self) -> FlowCounts {
         std::mem::take(&mut self.counts)
-    }
-
-    fn kinds(output: &Vec<usize>, mut kind: impl FnMut(usize)) {
-        output.iter().for_each(|&index| kind(index));
     }
 
     fn accepts(packet: &Frame) -> bool {

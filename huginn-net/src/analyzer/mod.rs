@@ -1,36 +1,37 @@
-mod matchers;
 #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
 #[doc(hidden)]
 pub mod observed_os;
-#[cfg(feature = "http-p0f-response")]
-use matchers::HttpResponseMatchResult;
 
 use crate::error::HuginnNetError;
 use crate::output::FingerprintResult;
-use crate::process::{CapturedPacket, ObservablePackage, ProtocolErrors, StageError};
-use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultKinds};
+use crate::process::{self, CapturedPacket, ObservablePackage, ProtocolErrors, StageError};
+use crate::stats::{HuginnNetStatsHandle, ProtocolCounters, ResultCounts};
+#[cfg(any(
+    feature = "http-p0f-request",
+    feature = "http-p0f-response",
+    feature = "http-akamai"
+))]
+use huginn_net_http::HttpMatcher;
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+use huginn_net_http::ObservedOsInput;
 use huginn_net_http::http_process::{HttpFlows, HttpProcessors};
 #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
-use huginn_net_http::output::HttpRequestOutput;
-#[cfg(feature = "http-p0f-response")]
-use huginn_net_http::output::HttpResponseOutput;
-#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
 use huginn_net_http::process::request_output;
-#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
-use huginn_net_http::{HttpMatcher, ObservedOsInput};
+#[cfg(feature = "http-p0f-response")]
+use huginn_net_http::process::response_output;
 use huginn_net_tcp::ConnectionTracker;
-#[cfg(feature = "tcp-mtu")]
-use huginn_net_tcp::observable::ObservableMtu;
+#[cfg(any(feature = "tcp-syn", feature = "tcp-syn-ack", feature = "tcp-mtu"))]
+use huginn_net_tcp::matcher_api::TcpMatcher;
 #[cfg(any(feature = "tcp-mtu", feature = "tcp-uptime"))]
 use huginn_net_tcp::output::HostRole;
 #[cfg(feature = "tcp-mtu")]
-use huginn_net_tcp::output::MTUOutput;
+use huginn_net_tcp::process::mtu_output;
 #[cfg(feature = "tcp-syn-ack")]
-use huginn_net_tcp::output::SynAckTCPOutput;
+use huginn_net_tcp::process::syn_ack_output;
 #[cfg(feature = "tcp-syn")]
-use huginn_net_tcp::output::SynTCPOutput;
+use huginn_net_tcp::process::syn_output;
 #[cfg(feature = "tcp-uptime")]
-use huginn_net_tcp::output::UptimeOutput;
+use huginn_net_tcp::process::uptime_output;
 use huginn_net_tls::output::TlsClientOutput;
 use std::io;
 use std::num::NonZeroUsize;
@@ -153,11 +154,11 @@ impl Default for AnalysisConfig {
 /// ```
 pub struct HuginnNet<'a> {
     /// Matches TCP with the database. `None` if [`AnalysisConfig::matcher_enabled`] or
-    /// [`AnalysisConfig::tcp_enabled`] is off.
+    /// [`AnalysisConfig::tcp_enabled`] is off: the results say that matching is disabled.
     #[cfg(feature = "db")]
     pub tcp_matcher: Option<huginn_net_db::TcpSignatureMatcher<'a>>,
     /// Matches HTTP with the database. `None` if [`AnalysisConfig::matcher_enabled`] or
-    /// [`AnalysisConfig::http_enabled`] is off.
+    /// [`AnalysisConfig::http_enabled`] is off: the results say that matching is disabled.
     #[cfg(feature = "db")]
     pub http_matcher: Option<huginn_net_db::HttpSignatureMatcher<'a>>,
     connection_tracker: ConnectionTracker,
@@ -255,8 +256,8 @@ impl<'a> HuginnNet<'a> {
     /// Use this when you want to bring your own matcher implementation, or when
     /// only TLS / observation-level data is needed.
     ///
-    /// Available only without the `db` feature. With `db`, use
-    /// [`HuginnNet::new`] and pass `None` as the database to disable matching.
+    /// Available only without the `db` feature. With `db`, use `HuginnNet::new` without a database
+    /// and with [`AnalysisConfig::matcher_enabled`] off.
     ///
     /// # Errors
     /// `InvalidConfig` if `max_connections` is zero, `NoProtocol` if no protocol is enabled.
@@ -377,7 +378,7 @@ impl<'a> HuginnNet<'a> {
                         return true;
                     }
                     // Counted once sent: `send` takes the result.
-                    let kinds = ResultKinds::of(&result);
+                    let kinds = ResultCounts::of(&result);
                     let sent = sender.send(result).is_ok();
                     if sent {
                         self.counters.results(&kinds);
@@ -489,135 +490,72 @@ impl<'a> HuginnNet<'a> {
             self.observed_os.renew(source.ip, source.port);
         }
 
-        #[cfg(feature = "tcp-mtu")]
-        let mtu_output = |observable_mtu: ObservableMtu, role: HostRole| {
+        #[cfg(any(feature = "tcp-syn", feature = "tcp-syn-ack", feature = "tcp-mtu"))]
+        let tcp_matcher: Option<&dyn TcpMatcher> = {
             #[cfg(feature = "db")]
-            let link_quality = self.match_mtu(&observable_mtu.value);
-            #[cfg(not(feature = "db"))]
-            let link_quality = Self::match_mtu(&observable_mtu.value);
-
-            MTUOutput {
-                source: huginn_net_tcp::output::IpPort::new(
-                    observable_package.source.ip,
-                    observable_package.source.port,
-                ),
-                destination: huginn_net_tcp::output::IpPort::new(
-                    observable_package.destination.ip,
-                    observable_package.destination.port,
-                ),
-                role,
-                link: link_quality,
-                mtu: observable_mtu.value,
+            {
+                self.tcp_matcher.as_ref().map(|m| m as &dyn TcpMatcher)
             }
+            #[cfg(not(feature = "db"))]
+            None
         };
-        #[cfg(feature = "tcp-mtu")]
-        let client_mtu: Option<MTUOutput> = observable_package
-            .client_mtu
-            .map(|mtu| mtu_output(mtu, HostRole::Client));
-        #[cfg(feature = "tcp-mtu")]
-        let server_mtu: Option<MTUOutput> = observable_package
-            .server_mtu
-            .map(|mtu| mtu_output(mtu, HostRole::Server));
+        #[cfg(any(
+            feature = "http-p0f-request",
+            feature = "http-p0f-response",
+            feature = "http-akamai"
+        ))]
+        let http_matcher: Option<&dyn HttpMatcher> = {
+            #[cfg(feature = "db")]
+            {
+                self.http_matcher.as_ref().map(|m| m as &dyn HttpMatcher)
+            }
+            #[cfg(not(feature = "db"))]
+            None
+        };
+
+        let process::IpPort { ip: source_ip, port: source_port } = observable_package.source;
+        let process::IpPort { ip: destination_ip, port: destination_port } =
+            observable_package.destination;
+        #[cfg(any(
+            feature = "tcp-syn",
+            feature = "tcp-syn-ack",
+            feature = "tcp-mtu",
+            feature = "tcp-uptime"
+        ))]
+        let (tcp_source, tcp_destination) = (
+            huginn_net_tcp::output::IpPort::new(source_ip, source_port),
+            huginn_net_tcp::output::IpPort::new(destination_ip, destination_port),
+        );
+        #[cfg(any(
+            feature = "http-p0f-request",
+            feature = "http-p0f-response",
+            feature = "http-akamai"
+        ))]
+        let (http_source, http_destination) = (
+            huginn_net_http::output::IpPort::new(source_ip, source_port),
+            huginn_net_http::output::IpPort::new(destination_ip, destination_port),
+        );
 
         #[cfg(feature = "tcp-syn")]
-        let syn: Option<SynTCPOutput> = observable_package.tcp_request.map(|observable_tcp| {
-            #[cfg(feature = "db")]
-            let os_quality = self.match_tcp_request(&observable_tcp);
-            #[cfg(not(feature = "db"))]
-            let os_quality = Self::match_tcp_request(&observable_tcp);
-            #[cfg(all(feature = "db", feature = "http-p0f-request"))]
-            self.observed_os.remember(
-                observable_package.source.ip,
-                observable_package.source.port,
-                os_quality.os.as_ref().map(|os| os.name.clone()),
-            );
-
-            SynTCPOutput {
-                source: huginn_net_tcp::output::IpPort::new(
-                    observable_package.source.ip,
-                    observable_package.source.port,
-                ),
-                destination: huginn_net_tcp::output::IpPort::new(
-                    observable_package.destination.ip,
-                    observable_package.destination.port,
-                ),
-                os_matched: os_quality,
-                sig: observable_tcp,
-            }
-        });
-
-        #[cfg(feature = "tcp-syn-ack")]
-        let syn_ack: Option<SynAckTCPOutput> =
-            observable_package.tcp_response.map(|observable_tcp| {
-                #[cfg(feature = "db")]
-                let os_quality = self.match_tcp_response(&observable_tcp);
-                #[cfg(not(feature = "db"))]
-                let os_quality = Self::match_tcp_response(&observable_tcp);
-
-                SynAckTCPOutput {
-                    source: huginn_net_tcp::output::IpPort::new(
-                        observable_package.source.ip,
-                        observable_package.source.port,
-                    ),
-                    destination: huginn_net_tcp::output::IpPort::new(
-                        observable_package.destination.ip,
-                        observable_package.destination.port,
-                    ),
-                    os_matched: os_quality,
-                    sig: observable_tcp,
-                }
-            });
-
-        #[cfg(feature = "tcp-uptime")]
-        let client_uptime: Option<UptimeOutput> =
-            observable_package.client_uptime.map(|update| UptimeOutput {
-                source: huginn_net_tcp::output::IpPort::new(
-                    observable_package.source.ip,
-                    observable_package.source.port,
-                ),
-                destination: huginn_net_tcp::output::IpPort::new(
-                    observable_package.destination.ip,
-                    observable_package.destination.port,
-                ),
-                role: HostRole::Client,
-                days: update.days,
-                hours: update.hours,
-                min: update.min,
-                up_mod_days: update.up_mod_days,
-                freq: update.freq,
-            });
-
-        #[cfg(feature = "tcp-uptime")]
-        let server_uptime: Option<UptimeOutput> =
-            observable_package.server_uptime.map(|update| UptimeOutput {
-                source: huginn_net_tcp::output::IpPort::new(
-                    observable_package.source.ip,
-                    observable_package.source.port,
-                ),
-                destination: huginn_net_tcp::output::IpPort::new(
-                    observable_package.destination.ip,
-                    observable_package.destination.port,
-                ),
-                role: HostRole::Server,
-                days: update.days,
-                hours: update.hours,
-                min: update.min,
-                up_mod_days: update.up_mod_days,
-                freq: update.freq,
-            });
+        let tcp_syn = observable_package
+            .tcp_request
+            .map(|sig| syn_output(sig, &tcp_source, &tcp_destination, tcp_matcher));
+        #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
+        if let Some(syn) = &tcp_syn {
+            let os = syn.os_matched.os.as_ref().map(|os| os.name.clone());
+            self.observed_os.remember(source_ip, source_port, os);
+        }
 
         #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
-        let http_requests: Vec<HttpRequestOutput> = observable_package
+        let http_requests = observable_package
             .http_requests
             .into_iter()
             .map(|request| {
-                let (source, destination) =
-                    (&observable_package.source, &observable_package.destination);
                 #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
                 let os = self
                     .config
                     .tcp_enabled
-                    .then(|| self.observed_os.lookup(source.ip, source.port));
+                    .then(|| self.observed_os.lookup(source_ip, source_port));
                 #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
                 let observed = match &os {
                     None => ObservedOsInput::NoSource,
@@ -631,81 +569,44 @@ impl<'a> HuginnNet<'a> {
                 )))]
                 let observed = ObservedOsInput::NoSource;
 
-                #[cfg(feature = "db")]
-                let matcher = self.http_matcher.as_ref().map(|m| m as &dyn HttpMatcher);
-                #[cfg(not(feature = "db"))]
-                let matcher: Option<&dyn HttpMatcher> = None;
-
-                request_output(
-                    request,
-                    huginn_net_http::output::IpPort::new(source.ip, source.port),
-                    huginn_net_http::output::IpPort::new(destination.ip, destination.port),
-                    matcher,
-                    observed,
-                )
+                request_output(request, http_source, http_destination, http_matcher, observed)
             })
             .collect();
 
-        #[cfg(feature = "http-p0f-response")]
-        let http_response: Option<HttpResponseOutput> =
-            observable_package
-                .http_response
-                .map(|observable_http_response| {
-                    #[cfg(feature = "db")]
-                    let HttpResponseMatchResult { web_server_quality, params } =
-                        self.match_http_response(&observable_http_response);
-                    #[cfg(not(feature = "db"))]
-                    let HttpResponseMatchResult { web_server_quality, params } =
-                        Self::match_http_response(&observable_http_response);
-
-                    HttpResponseOutput {
-                        source: huginn_net_http::output::IpPort::new(
-                            observable_package.source.ip,
-                            observable_package.source.port,
-                        ),
-                        destination: huginn_net_http::output::IpPort::new(
-                            observable_package.destination.ip,
-                            observable_package.destination.port,
-                        ),
-                        web_server_matched: web_server_quality,
-                        params,
-                        sig: observable_http_response,
-                    }
-                });
-
-        let tls_client: Option<TlsClientOutput> =
-            observable_package
-                .tls_client
-                .map(|observable_tls| TlsClientOutput {
-                    source: huginn_net_tls::output::IpPort::new(
-                        observable_package.source.ip,
-                        observable_package.source.port,
-                    ),
-                    destination: huginn_net_tls::output::IpPort::new(
-                        observable_package.destination.ip,
-                        observable_package.destination.port,
-                    ),
-                    sig: observable_tls,
-                });
-
         let result = FingerprintResult {
             #[cfg(feature = "tcp-syn")]
-            tcp_syn: syn,
+            tcp_syn,
             #[cfg(feature = "tcp-syn-ack")]
-            tcp_syn_ack: syn_ack,
+            tcp_syn_ack: observable_package
+                .tcp_response
+                .map(|sig| syn_ack_output(sig, &tcp_source, &tcp_destination, tcp_matcher)),
             #[cfg(feature = "tcp-mtu")]
-            tcp_client_mtu: client_mtu,
+            tcp_client_mtu: observable_package.client_mtu.map(|mtu| {
+                mtu_output(mtu, HostRole::Client, &tcp_source, &tcp_destination, tcp_matcher)
+            }),
             #[cfg(feature = "tcp-mtu")]
-            tcp_server_mtu: server_mtu,
+            tcp_server_mtu: observable_package.server_mtu.map(|mtu| {
+                mtu_output(mtu, HostRole::Server, &tcp_source, &tcp_destination, tcp_matcher)
+            }),
             #[cfg(feature = "tcp-uptime")]
-            tcp_client_uptime: client_uptime,
+            tcp_client_uptime: observable_package.client_uptime.map(|uptime| {
+                uptime_output(uptime, HostRole::Client, &tcp_source, &tcp_destination)
+            }),
             #[cfg(feature = "tcp-uptime")]
-            tcp_server_uptime: server_uptime,
+            tcp_server_uptime: observable_package.server_uptime.map(|uptime| {
+                uptime_output(uptime, HostRole::Server, &tcp_source, &tcp_destination)
+            }),
             #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
             http_requests,
             #[cfg(feature = "http-p0f-response")]
-            http_response,
-            tls_client,
+            http_response: observable_package.http_response.map(|response| {
+                response_output(response, http_source, http_destination, http_matcher)
+            }),
+            tls_client: observable_package.tls_client.map(|sig| TlsClientOutput {
+                source: huginn_net_tls::output::IpPort::new(source_ip, source_port),
+                destination: huginn_net_tls::output::IpPort::new(destination_ip, destination_port),
+                sig,
+            }),
         };
         Ok((result, observable_package.errors))
     }

@@ -1,6 +1,7 @@
 //! Metric catalog and `AnalyzerStats::metrics` tests.
 
 use super::parallel_counters;
+use crate::cases::support::RESULT_KINDS;
 use crate::lib::shared::stats::{CATALOG, Counters, PACKETS_IGNORED, QUEUE_DEPTH, RESULTS};
 use std::collections::HashSet;
 
@@ -19,11 +20,10 @@ fn test_catalog_names_are_unique_and_prefixed() {
 
 #[test]
 fn test_sequential_metrics() {
-    let counters = Counters::new("test", &["a", "b"], None);
-    if let Some(block) = counters.worker(0) {
-        block.work.processed.add(5);
-        block.work.results[1].add(2);
-    }
+    let counters = Counters::new("test", &RESULT_KINDS, None);
+    let work = &counters.first().work;
+    work.processed.add(5);
+    work.results[1].add(2);
     let metrics: Vec<_> = counters.snapshot().metrics().collect();
     // ignored, processed, filtered, errors, repeated, evicted, incomplete and one results value per
     // kind.

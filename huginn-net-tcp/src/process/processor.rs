@@ -11,7 +11,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::FlowCounts;
+use crate::shared::stats::{FlowCounts, ResultKinds};
 
 /// Filters, parses, tracks and matches TCP packets.
 ///
@@ -37,21 +37,20 @@ impl Processor for TcpPacketProcessor {
     type Output = TcpAnalysisResult;
     type Error = HuginnNetTcpError;
     const PROTOCOL: &'static str = "tcp";
-    // Same order as the checks in `kinds`.
-    const RESULT_KINDS: &'static [&'static str] = &[
+    const RESULT_KINDS: ResultKinds<TcpAnalysisResult> = ResultKinds::new(&[
         #[cfg(feature = "syn")]
-        "syn",
+        ("syn", |result| result.syn.is_some().into()),
         #[cfg(feature = "syn-ack")]
-        "syn_ack",
+        ("syn_ack", |result| result.syn_ack.is_some().into()),
         #[cfg(feature = "mtu")]
-        "client_mtu",
+        ("client_mtu", |result| result.client_mtu.is_some().into()),
         #[cfg(feature = "mtu")]
-        "server_mtu",
+        ("server_mtu", |result| result.server_mtu.is_some().into()),
         #[cfg(feature = "uptime")]
-        "client_uptime",
+        ("client_uptime", |result| result.client_uptime.is_some().into()),
         #[cfg(feature = "uptime")]
-        "server_uptime",
-    ];
+        ("server_uptime", |result| result.server_uptime.is_some().into()),
+    ]);
 
     fn process(
         &mut self,
@@ -77,9 +76,7 @@ impl Processor for TcpPacketProcessor {
             }
             IpPacket::None => return Ok(Outcome::Nothing),
         };
-        let mut empty = true;
-        Self::kinds(&result, |_| empty = false);
-        Ok(if empty {
+        Ok(if result.is_empty() {
             Outcome::Nothing
         } else {
             Outcome::Result(result)
@@ -91,36 +88,6 @@ impl Processor for TcpPacketProcessor {
 
     fn take_counts(&mut self) -> FlowCounts {
         self.tracker.take_counts()
-    }
-
-    fn kinds(output: &TcpAnalysisResult, mut kind: impl FnMut(usize)) {
-        #[cfg(not(any(
-            feature = "syn",
-            feature = "syn-ack",
-            feature = "mtu",
-            feature = "uptime"
-        )))]
-        let _ = output;
-        // One per `RESULT_KINDS` entry, in the same order.
-        let present = [
-            #[cfg(feature = "syn")]
-            output.syn.is_some(),
-            #[cfg(feature = "syn-ack")]
-            output.syn_ack.is_some(),
-            #[cfg(feature = "mtu")]
-            output.client_mtu.is_some(),
-            #[cfg(feature = "mtu")]
-            output.server_mtu.is_some(),
-            #[cfg(feature = "uptime")]
-            output.client_uptime.is_some(),
-            #[cfg(feature = "uptime")]
-            output.server_uptime.is_some(),
-        ];
-        for (index, present) in present.into_iter().enumerate() {
-            if present {
-                kind(index);
-            }
-        }
     }
 
     fn accepts(packet: &Frame) -> bool {
