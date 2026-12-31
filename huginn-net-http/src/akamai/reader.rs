@@ -14,17 +14,21 @@ use crate::shared::parsed::Parsed;
 ///
 /// # Example
 /// ```no_run
+/// use huginn_net_http::HuginnNetHttpError;
 /// use huginn_net_http::akamai_reader::AkamaiReader;
 ///
-/// let mut reader = AkamaiReader::new();
+/// fn main() -> Result<(), HuginnNetHttpError> {
+///     let mut reader = AkamaiReader::new();
 ///
-/// // Add data as it arrives: preface, SETTINGS, ..., the first HEADERS
-/// reader.add_bytes(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
-/// reader.add_bytes(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00");
+///     // Add data as it arrives: preface, SETTINGS, ..., the first HEADERS
+///     reader.add_bytes(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")?;
+///     reader.add_bytes(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00")?;
 ///
-/// // Ready once the first request header block has arrived
-/// if let Some(parsed) = reader.parsed() {
-///     println!("Akamai: {}", parsed.akamai);
+///     // Ready once the first request header block has arrived
+///     if let Some(parsed) = reader.parsed() {
+///         println!("Akamai: {}", parsed.akamai);
+///     }
+///     Ok(())
 /// }
 /// ```
 pub struct AkamaiReader {

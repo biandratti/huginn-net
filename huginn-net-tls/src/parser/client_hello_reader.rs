@@ -10,20 +10,32 @@ use crate::shared::parsed::Parsed;
 ///
 /// # Example
 /// ```no_run
-/// use huginn_net_tls::TlsClientHelloReader;
+/// use huginn_net_tls::{HuginnNetTlsError, Parsed, TlsClientHelloReader};
+/// use std::io::Read;
+/// use std::net::TcpListener;
 ///
-/// let mut reader = TlsClientHelloReader::new();
-///
-/// // Add bytes incrementally
-/// reader.add_bytes(&[0x16, 0x03, 0x01, 0x00, 0x4a]);
-/// reader.add_bytes(&[/* more bytes */]);
-///
-/// if let Some(parsed) = reader.parsed() {
-///     println!("{}", parsed.ja4);
+/// fn main() -> Result<(), HuginnNetTlsError> {
+///     let (mut connection, _) = TcpListener::bind("127.0.0.1:8443")?.accept()?;
+///     let mut reader = TlsClientHelloReader::new();
+///     let mut data = [0; 4096];
+///     loop {
+///         let size = connection.read(&mut data)?;
+///         if size == 0 {
+///             println!("The connection ended before the ClientHello");
+///             return Ok(());
+///         }
+///         if let Parsed::Complete(parsed) = reader.add_bytes(&data[..size])? {
+///             println!("{}", parsed.ja4);
+///             return Ok(());
+///         }
+///     }
 /// }
 /// ```
 pub struct TlsClientHelloReader {
+    /// What has arrived of the ClientHello. It can come in several reads, and the parser needs all of it
+    /// from the start each time. Empty, without memory, once the reading ends.
     buffer: Vec<u8>,
+    /// What was read. `None` until the ClientHello is complete, and after an error.
     parsed: Option<ParsedTls>,
     /// The ClientHello was read, or an error ended the reading: later bytes are ignored.
     finished: bool,
@@ -36,7 +48,7 @@ impl TlsClientHelloReader {
     /// A new `TlsClientHelloReader` instance ready to process TLS ClientHello data
     #[must_use]
     pub fn new() -> Self {
-        Self { buffer: Vec::with_capacity(8192), parsed: None, finished: false }
+        Self { buffer: Vec::new(), parsed: None, finished: false }
     }
 
     /// Add bytes to the buffer and attempt to parse ClientHello
@@ -71,7 +83,7 @@ impl TlsClientHelloReader {
             Err(_) => {}
         }
         self.finished = true;
-        self.buffer.clear();
+        self.buffer = Vec::new();
         result
     }
 
@@ -101,11 +113,9 @@ impl TlsClientHelloReader {
 
     /// Reset the reader to process a new ClientHello
     ///
-    /// Clears the buffer and resets parsing state, allowing the reader to be reused.
+    /// Forgets what has arrived and what was read.
     pub fn reset(&mut self) {
-        self.buffer.clear();
-        self.parsed = None;
-        self.finished = false;
+        *self = Self::new();
     }
 
     /// Get the current buffer size
