@@ -20,7 +20,7 @@ pub enum HuginnNetHttpError {
     NoSettingsFrame,
 
     /// No complete first request (HEADERS and its CONTINUATION frames) in all the bytes that
-    /// `Http2FingerprintExtractor` reads: the Akamai fingerprint needs its pseudo-header order.
+    /// `AkamaiReader` reads: the Akamai fingerprint needs its pseudo-header order.
     #[error("No complete request HEADERS found in captured frames")]
     NoRequestHeaders,
 

@@ -7,7 +7,7 @@ mod http;
 use http::check_http;
 use huginn_net_http::akamai_extractor::extract_akamai_fingerprint;
 use huginn_net_http::{
-    Http2FingerprintExtractor, Http2Frame, Http2FrameType, Http2Parser, Http2Processor, Parsed,
+    AkamaiReader, Http2Frame, Http2FrameType, Http2Parser, Http2Processor, Parsed, ParsedAkamai,
 };
 use libfuzzer_sys::fuzz_target;
 
@@ -18,21 +18,21 @@ const END_HEADERS: u8 = 0x04;
 const PADDED: u8 = 0x08;
 const PRIORITY: u8 = 0x20;
 
-/// The Akamai fingerprint of `data`, received in pieces of `size` bytes.
-fn received(data: &[u8], size: usize) -> Option<String> {
-    let mut extractor = Http2FingerprintExtractor::new();
-    let mut akamai = None;
+/// What the reader gives for `data`, received in pieces of `size` bytes.
+fn received(data: &[u8], size: usize) -> Option<ParsedAkamai> {
+    let mut reader = AkamaiReader::new();
+    let mut found = None;
     for piece in data.chunks(size) {
-        if let Parsed::Complete(fingerprint) = extractor.add_bytes(piece).ok()? {
-            akamai = Some(fingerprint.to_string());
+        if let Parsed::Complete(parsed) = reader.add_bytes(piece).ok()? {
+            found = Some(parsed);
         }
     }
-    akamai
+    found
 }
 
-fn fingerprint(frames: &[Http2Frame]) -> Option<String> {
+fn fingerprint(frames: &[Http2Frame]) -> Option<ParsedAkamai> {
     match extract_akamai_fingerprint(frames) {
-        Ok(Parsed::Complete(akamai)) => Some(akamai.to_string()),
+        Ok(Parsed::Complete(parsed)) => Some(parsed),
         Ok(Parsed::Incomplete) | Err(_) => None,
     }
 }
@@ -62,12 +62,15 @@ fuzz_target!(|data: &[u8]| {
     let _ = http2.process_response(data);
 
     let (frames, _) = Http2Parser::new().parse_frames(data);
-    let akamai = fingerprint(&frames);
-    assert_eq!(received(data, data.len().max(1)), akamai);
+    let parsed = fingerprint(&frames);
+    assert_eq!(received(data, data.len().max(1)), parsed);
     if let Ok(Parsed::Complete(request)) = request {
-        assert_eq!(request.akamai.map(|akamai| akamai.to_string()), akamai);
+        assert_eq!(request.akamai.as_ref(), parsed.as_ref().map(|parsed| &parsed.akamai));
+        if let Some(parsed) = &parsed {
+            assert_eq!(request.malformed, parsed.malformed);
+        }
     }
-    assert_eq!(fingerprint(&with_continuations(&frames)), akamai);
-    assert_eq!(received(data, 7), akamai);
+    assert_eq!(fingerprint(&with_continuations(&frames)), parsed);
+    assert_eq!(received(data, 7), parsed);
     check_http(data);
 });

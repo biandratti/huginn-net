@@ -1,7 +1,8 @@
-use super::{Akamai, Http2Priority, PseudoHeader, SettingId, SettingParameter};
+use super::{Akamai, Http2Priority, ParsedAkamai, PseudoHeader, SettingId, SettingParameter};
 use crate::error::HuginnNetHttpError;
 use crate::http2::frames::{
-    Http2Frame, Http2FrameType, first_request_end, flag, header_blocks, settings_pairs,
+    Http2Frame, Http2FrameType, first_request_end, flag, header_blocks, malformed_frames,
+    settings_pairs,
 };
 use crate::http2::parser::Http2Parser;
 use crate::shared::parsed::Parsed;
@@ -17,12 +18,12 @@ use loona_hpack::Decoder;
 /// - `data`: Raw HTTP/2 frame data (may include connection preface)
 ///
 /// # Returns
-/// - `Ok(Parsed::Complete(Akamai))` if the data holds a SETTINGS frame and a complete first
+/// - `Ok(Parsed::Complete(ParsedAkamai))` if the data holds a SETTINGS frame and a complete first
 ///   request
 /// - `Ok(Parsed::Incomplete)` if the first request has not fully arrived: call again with more data
 /// - `Err(NoSettingsFrame)` if there is no SETTINGS frame before the first request
-/// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size, or a
-///   frame is too large
+/// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame that the fingerprint uses
+///   has an invalid size, or a frame is too large
 /// - `Err(MalformedPseudoHeaders)` if a HEADERS frame was present but its payload is corrupt, or
 ///   the request has no pseudo-header
 ///
@@ -33,21 +34,21 @@ use loona_hpack::Decoder;
 ///
 /// let data = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x06\x04\x00\x00\x00\x00\x00";
 /// match extract_akamai_fingerprint_from_bytes(data) {
-///     Ok(Parsed::Complete(akamai_http)) => println!("Akamai: {akamai_http}"),
+///     Ok(Parsed::Complete(parsed)) => println!("Akamai: {}", parsed.akamai),
 ///     Ok(Parsed::Incomplete) => println!("Read more and call again"),
 ///     Err(e) => eprintln!("Extraction failed: {e}"),
 /// }
 /// ```
 pub fn extract_akamai_fingerprint_from_bytes(
     data: &[u8],
-) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
+) -> Result<Parsed<ParsedAkamai>, HuginnNetHttpError> {
     let parser = Http2Parser::new();
     let (frames, consumed) = parser.parse_frames(data);
-    let fingerprint = extract_akamai_fingerprint(&frames)?;
-    if fingerprint == Parsed::Incomplete {
+    let parsed = extract_akamai_fingerprint(&frames)?;
+    if parsed == Parsed::Incomplete {
         check_next_frame(&parser, data.get(consumed..).unwrap_or_default())?;
     }
-    Ok(fingerprint)
+    Ok(parsed)
 }
 
 /// Builds the [`Akamai`] fingerprint of an HTTP/2 client from the frames it sent, starting at the
@@ -55,11 +56,12 @@ pub fn extract_akamai_fingerprint_from_bytes(
 ///
 /// Only the frames up to the end of the first request count, so reading more of the connection
 /// does not change the result: until then it is `Parsed::Incomplete`. To feed bytes as they arrive, use
-/// [`Http2FingerprintExtractor`](crate::http2_fingerprint_extractor::Http2FingerprintExtractor).
+/// [`AkamaiReader`](crate::akamai_reader::AkamaiReader).
 ///
 /// # Errors
 /// - `NoSettingsFrame`: there is no SETTINGS frame before the first request
-/// - `MalformedFrame`: a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size
+/// - `MalformedFrame`: a SETTINGS, WINDOW_UPDATE or PRIORITY frame that the fingerprint uses has an
+///   invalid size. Any other one is in `malformed`
 /// - `MalformedPseudoHeaders`: the request headers cannot be decoded or have no pseudo-header
 ///
 /// # Example
@@ -69,14 +71,14 @@ pub fn extract_akamai_fingerprint_from_bytes(
 /// # use huginn_net_http::http2_parser::Http2Frame;
 /// # let frames: Vec<Http2Frame> = vec![];
 /// match extract_akamai_fingerprint(&frames) {
-///     Ok(Parsed::Complete(akamai_http)) => println!("Akamai: {akamai_http}"),
+///     Ok(Parsed::Complete(parsed)) => println!("Akamai: {}", parsed.akamai),
 ///     Ok(Parsed::Incomplete) => println!("Read more and call again"),
 ///     Err(e) => eprintln!("Extraction failed: {e}"),
 /// }
 /// ```
 pub fn extract_akamai_fingerprint(
     frames: &[Http2Frame],
-) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
+) -> Result<Parsed<ParsedAkamai>, HuginnNetHttpError> {
     let Some(end) = first_request_end(frames) else {
         return Ok(Parsed::Incomplete);
     };
@@ -85,12 +87,10 @@ pub fn extract_akamai_fingerprint(
     let window_update = extract_window_update(frames)?;
     let priority_frames = extract_priority_frames(frames)?;
     let pseudo_header_order = extract_pseudo_header_order(frames)?;
-    Ok(Parsed::Complete(Akamai::new(
-        settings,
-        window_update,
-        priority_frames,
-        pseudo_header_order,
-    )))
+    Ok(Parsed::Complete(ParsedAkamai {
+        akamai: Akamai::new(settings, window_update, priority_frames, pseudo_header_order),
+        malformed: malformed_frames(frames),
+    }))
 }
 
 /// # Errors

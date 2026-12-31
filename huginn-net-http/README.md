@@ -85,7 +85,7 @@ match HttpProcessors::new().parse_request(&data) {
 | Traffic | TCP (p0f) | HTTP (p0f) | Akamai HTTP/2 | TLS (JA4) |
 |---------|-----------|------------|---------------|-----------|
 | Plain HTTP | yes | yes | yes, with HTTP/2 | - |
-| HTTPS | yes | no | standalone extractor, inside a proxy that terminates TLS | yes |
+| HTTPS | yes | no | `AkamaiReader`, inside a proxy that terminates TLS | yes |
 
 p0f HTTP signatures are for plain HTTP/1: p0f is older than HTTP/2 and never read encrypted
 traffic. HTTP/2 requests are parsed and get a signature, but they come back `NotMatched`: the
@@ -112,21 +112,21 @@ The analyzer only reads HTTP/2 without TLS. For HTTPS, use the bytes that a prox
 
 ```rust
 use huginn_net_http::Parsed;
-use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
+use huginn_net_http::akamai_reader::AkamaiReader;
 
-let mut extractor = Http2FingerprintExtractor::new();
+let mut reader = AkamaiReader::new();
 
 // Add the client bytes as they arrive, from the start of the connection (the preface is
 // skipped). The fingerprint is ready once the first request HEADERS has arrived, however
 // the bytes were split.
-if let Parsed::Complete(akamai_http) = extractor.add_bytes(&http2_data)? {
-    println!("Akamai fingerprint: {akamai_http}");
+if let Parsed::Complete(parsed) = reader.add_bytes(&http2_data)? {
+    println!("Akamai fingerprint: {}", parsed.akamai);
 }
 ```
 
-The answers are the ones of [the parsers](#only-the-parser): `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `Http2FingerprintExtractor::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB); then it is `Err(NoRequestHeaders)`.
+The answers are the ones of [the parsers](#only-the-parser): `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `AkamaiReader::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB); then it is `Err(NoRequestHeaders)`.
 
-Both give the same fingerprint. If a frame that it needs is broken, the extractor returns an error; a request has no `akamai`, and the frame is in `malformed`.
+Both give the same fingerprint, and the broken frames that it does not need in `malformed`. If it needs one of them, the reader returns an error; a request has no `akamai`, and the frame is in `malformed`.
 
 ## Quick Start
 
@@ -159,7 +159,7 @@ consume, or use `full` to opt into everything this version offers:
 | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades. |
 | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in `ObservableHttpRequest`, and `browser_matched`, `params` and `ua_os` in `HttpRequestOutput`. |
 | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates `HttpResponseOutput`. |
-| `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in `ObservableHttpRequest::akamai`, without `ObservableHttpRequest::p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: `Http2FingerprintExtractor` and `extract_akamai_fingerprint*`. |
+| `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in `ObservableHttpRequest::akamai`, without `ObservableHttpRequest::p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: `AkamaiReader` and `extract_akamai_fingerprint*`. |
 | `json`          | No      | Derives `serde::Serialize` on all output types (`HttpAnalysisResult`, `HttpRequestOutput`, `HttpResponseOutput`). Opt in explicitly: `features = ["full", "json"]`. |
 
 Common opt-in patterns:

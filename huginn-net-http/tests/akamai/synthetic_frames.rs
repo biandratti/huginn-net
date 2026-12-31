@@ -96,7 +96,8 @@ fn test_synthetic_snapshots() {
         let fingerprint = extract_akamai_fingerprint(&frames);
 
         match (&fingerprint, &test_case.expected_fingerprint) {
-            (Ok(Parsed::Complete(actual_fp)), Some(expected)) => {
+            (Ok(Parsed::Complete(parsed)), Some(expected)) => {
+                let actual_fp = &parsed.akamai;
                 let actual = ActualFingerprint {
                     signature: &actual_fp.to_string(),
                     settings_count: actual_fp.settings.len(),

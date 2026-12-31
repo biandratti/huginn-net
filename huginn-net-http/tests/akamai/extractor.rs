@@ -3,7 +3,9 @@ use huginn_net_http::akamai_extractor::{
     extract_akamai_fingerprint, parse_priority_payload, parse_settings_payload,
     parse_window_update_payload,
 };
-use huginn_net_http::{Http2Frame, HuginnNetHttpError, SettingId, SettingParameter};
+use huginn_net_http::{
+    Http2Frame, HuginnNetHttpError, Malformed, Parsed, SettingId, SettingParameter,
+};
 
 #[test]
 fn test_parse_settings_payload() {
@@ -288,6 +290,28 @@ fn test_frames_with_an_invalid_size_are_errors() {
             matches!(result, Err(HuginnNetHttpError::MalformedFrame(_))),
             "expected MalformedFrame, got: {result:?}"
         );
+    }
+}
+
+/// A broken frame that the fingerprint does not use is in `malformed`, as in the request.
+#[test]
+fn test_frames_that_the_fingerprint_does_not_use_can_be_broken() {
+    let settings = Http2Frame::new(0x4, 0, 0, SETTINGS_ONE.to_vec());
+    let second_settings = Http2Frame::new(0x4, 0, 0, vec![0x00, 0x03]);
+    let stream_window = Http2Frame::new(0x8, 0, 1, vec![0x00]);
+    let after_the_request = Http2Frame::new(0x2, 0, 3, vec![0x00]);
+    let frames = [settings, second_settings, stream_window, request(), after_the_request];
+
+    let expected = vec![
+        Malformed { position: 1, content: vec![0x00, 0x03] },
+        Malformed { position: 2, content: vec![0x00] },
+    ];
+    match extract_akamai_fingerprint(&frames) {
+        Ok(Parsed::Complete(parsed)) => {
+            assert_eq!(parsed.akamai.to_string(), "3:100|00|0|m,s,p");
+            assert_eq!(parsed.malformed, expected);
+        }
+        other => panic!("expected a fingerprint, got: {other:?}"),
     }
 }
 

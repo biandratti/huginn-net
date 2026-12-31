@@ -26,7 +26,7 @@
 //! | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades.                |
 //! | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in [`ObservableHttpRequest`], and `browser_matched`, `params` and `ua_os` in [`HttpRequestOutput`]. |
 //! | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates [`HttpResponseOutput`].                           |
-//! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in [`ObservableHttpRequest::akamai`], without the field `p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: [`Http2FingerprintExtractor`] and `extract_akamai_fingerprint*`. |
+//! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in [`ObservableHttpRequest::akamai`], without the field `p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: [`AkamaiReader`] and `extract_akamai_fingerprint*`. |
 //! | `json`         | No      | Enables [`serde::Serialize`] on [`HttpAnalysisResult`] and HTTP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
 //! When a build disables every feature that would consume a packet's side
@@ -95,14 +95,14 @@ pub mod shared;
 #[cfg(feature = "akamai")]
 pub use akamai::extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
 #[cfg(feature = "akamai")]
-pub use akamai::{Akamai, Http2Priority, PseudoHeader, SettingId, SettingParameter};
+pub use akamai::{
+    Akamai, AkamaiReader, Http2Priority, ParsedAkamai, PseudoHeader, SettingId, SettingParameter,
+};
 pub use analyzer::HuginnNetHttp;
 pub use error::*;
 pub use filter::*;
 pub use http::observable::*;
 pub use http1::process::{Http1Processor, parse_http1_request};
-#[cfg(feature = "akamai")]
-pub use http2::Http2FingerprintExtractor;
 pub use http2::process::{Http2Processor, parse_http2_request};
 pub use http2::{HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, Http2Parser};
 pub use matcher_api::{HttpMatcher, HttpRequestMatch, HttpResponseMatch, UaOsMatch};
@@ -133,6 +133,12 @@ pub use ua_os::{
 #[cfg(feature = "akamai")]
 pub mod akamai_extractor {
     pub use crate::akamai::extractor::*;
+}
+
+/// Same as [`akamai::reader`].
+#[cfg(feature = "akamai")]
+pub mod akamai_reader {
+    pub use crate::akamai::reader::*;
 }
 
 /// Same as [`http::observable`].
@@ -184,12 +190,6 @@ pub mod http2_parser {
 /// Same as [`http2::process`].
 pub mod http2_process {
     pub use crate::http2::process::*;
-}
-
-/// Same as [`http2::fingerprint`].
-#[cfg(feature = "akamai")]
-pub mod http2_fingerprint_extractor {
-    pub use crate::http2::fingerprint::*;
 }
 
 /// Same as [`parser::hash`].

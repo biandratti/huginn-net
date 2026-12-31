@@ -184,7 +184,7 @@ Only if you call these directly:
 | `packet_parser::detect_datalink_format(packet)`, `DatalinkFormat` | removed: the bytes of a packet do not tell its link type. Use `LinkType` |
 | `huginn_net::packet_parser::IpPacket::Ipv4(&[u8])` / `Ipv6(&[u8])` | `Ipv4(Ipv4Packet)` / `Ipv6(Ipv6Packet)`, as in the protocol crates; the bytes are `.packet()` |
 | `huginn_net_tls::Signature` | `ClientHello`, with the same JA4 methods |
-| `TlsClientHelloReader::get_signature()`, `signature_parsed()` | `client_hello()`, `is_complete()` |
+| `TlsClientHelloReader::get_signature()`, `signature_parsed()` | `parsed()`, `is_complete()` |
 | `extract_tls_signature_from_client_hello(contents)` | `parse_tls_client_hello_contents(contents)` |
 | `huginn_net_tls::Signature.alpn: Option<String>` | `Option<Vec<u8>>`, the bytes as sent |
 | `version`, `sni`, `alpn`, `cipher_suites`, `extensions`, `signature_algorithms`, `elliptic_curves` of `ObservableTlsClient` | in its `client_hello`: `tls.sig.sni` is `tls.sig.client_hello.sni`. `alpn` is the bytes as sent: for text, `alpn.as_deref().map(String::from_utf8_lossy)`. The JSON is the same |
@@ -213,7 +213,8 @@ Only if you call these directly:
 | `Http2Parser::parse_request` / `parse_response` returning `Ok(None)` for a frame over `max_frame_size` | they return `Err(FrameTooLarge(size))` |
 | `add_bytes` of those two, called again after the fingerprint or an error: `Ok(None)` | the same fingerprint, or an error until `reset()` |
 | `TlsClientHelloReader::add_bytes` returning `Ok(None)` for data that is not a ClientHello | `Err(NotClientHello)` |
-| `parse_tls_client_hello(data)` returning `Ok(signature)`, and `Err(Parse)` if more data is needed | `Ok(Parsed::Complete(signature))`, `Ok(Parsed::Incomplete)` |
+| `parse_tls_client_hello(data)` returning `Ok(signature)`, and `Err(Parse)` if more data is needed | `Ok(Parsed::Complete(parsed))`, `Ok(Parsed::Incomplete)` |
+| `parse_tls_client_hello`, `TlsClientHelloReader::add_bytes` returning the `Signature`, and `signature.generate_ja4()` | they return `ParsedTls`: `parsed.ja4`, `parsed.ja4_original`, `parsed.ja4_stable_v1`, and `parsed.client_hello` for the rest |
 | `parse_tls_client_hello_ja4(data)` returning `Option<String>` | `Result<Parsed<String>, HuginnNetTlsError>` |
 | `Http2ParseError::{IncompleteFrame, InvalidFrameHeader, InvalidFrameLength, InvalidStreamId, InvalidPseudoHeader, InvalidUtf8, UnsupportedFeature}` | removed, never returned: drop those match arms |
 | exhaustive `match` on `Http2ParseError` | add an arm for `HeaderListTooLarge(limit)` |
@@ -223,7 +224,10 @@ Only if you call these directly:
 | `AkamaiFingerprint.fingerprint`, `AkamaiFingerprint::generate_fingerprint_string(..)` | `akamai_http.to_string()`, which printed a report of several lines |
 | `AkamaiFingerprint.hash`, `AkamaiFingerprint::hash_fingerprint(s)` | removed, and the `akamai` feature no longer pulls in `sha2`. If you need a short key, hash `akamai_http.to_string()` yourself: it was the first 16 bytes of its SHA-256, in hex |
 | struct literals of `AkamaiFingerprint` | remove the `hash` and `fingerprint` fields, or build it with `Akamai::new(..)` |
-| `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok(fingerprint)`, with an empty pseudo-header order when the first request had not arrived | `Ok(Parsed::Complete(fingerprint))`, `Ok(Parsed::Incomplete)` |
+| `extract_akamai_fingerprint(&frames)` / `extract_akamai_fingerprint_from_bytes(data)` returning `Ok(fingerprint)`, with an empty pseudo-header order when the first request had not arrived | `Ok(Parsed::Complete(parsed))`, `Ok(Parsed::Incomplete)` |
+| `extract_akamai_fingerprint`, `extract_akamai_fingerprint_from_bytes`, `Http2FingerprintExtractor::add_bytes` returning the fingerprint | they return `ParsedAkamai`: the fingerprint is `parsed.akamai` |
+| `Http2FingerprintExtractor`, `http2_fingerprint_extractor` | `AkamaiReader`, `akamai_reader` |
+| `Http2FingerprintExtractor::get_fingerprint()` | `parsed()`: `reader.parsed().map(\|parsed\| &parsed.akamai)` |
 | `Http2FingerprintExtractor::add_bytes` returning the fingerprint on the call that brings SETTINGS | on the call that completes the first request HEADERS: keep feeding bytes until then. `NoSettingsFrame`, and `NoRequestHeaders` if there is no request within its limit of bytes, are errors |
 | `convert_headers_to_http_format`, `build_absent_headers_from_new_parser` | removed: `parse_http1_request` returns `horder` and `habsent` in `p0f` |
 | `HttpParser` and `HttpProcessor` traits (`use huginn_net_http::HttpProcessor`) | removed: `Http1Processor` / `Http2Processor` have the same methods without the trait import; `name()` and `supported_version()` are gone |

@@ -1,5 +1,5 @@
 use super::frames::{
-    HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, is_valid_size,
+    HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, header_blocks, malformed_frames,
     settings_pairs,
 };
 use crate::http;
@@ -60,7 +60,7 @@ impl Http2FrameHeader {
     /// Whether its type allows its size.
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub(super) fn has_valid_size(&self) -> bool {
-        is_valid_size(&self.frame_type, self.length as usize)
+        super::frames::is_valid_size(&self.frame_type, self.length as usize)
     }
 
     /// The frame, which starts `data`, and what follows it. `None` if its payload has not arrived.
@@ -304,7 +304,7 @@ impl Http2Parser {
             stream_id: message.stream_id,
             frame_sequence: frames.iter().map(|f| f.frame_type.clone()).collect(),
             settings: Self::extract_settings(frames),
-            malformed: Self::malformed_frames(frames),
+            malformed: malformed_frames(frames),
         })
     }
 
@@ -452,15 +452,6 @@ impl Http2Parser {
             return Err(Http2ParseError::HeaderListTooLarge(self.config.max_header_list_size));
         }
         Ok(headers)
-    }
-
-    fn malformed_frames(frames: &[Http2Frame]) -> Vec<Malformed> {
-        frames
-            .iter()
-            .enumerate()
-            .filter(|(_, frame)| !is_valid_size(&frame.frame_type, frame.payload.len()))
-            .map(|(position, frame)| Malformed { position, content: frame.payload.clone() })
-            .collect()
     }
 
     fn extract_settings(frames: &[Http2Frame]) -> Http2Settings {

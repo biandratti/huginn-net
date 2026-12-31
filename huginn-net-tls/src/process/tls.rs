@@ -1,5 +1,7 @@
 use crate::error::HuginnNetTlsError;
-use crate::fingerprint::{ClientHello, ObservableTlsPackage, TLS_GREASE_VALUES, TlsVersion};
+use crate::fingerprint::{
+    ClientHello, ObservableTlsPackage, ParsedTls, TLS_GREASE_VALUES, TlsVersion,
+};
 use crate::parser::packet::IpPayload;
 use crate::shared::malformed::Malformed;
 use crate::shared::parsed::Parsed;
@@ -88,7 +90,7 @@ pub fn process_tls_tcp(tcp: &TcpPacket<'_>) -> Result<ObservableTlsPackage, Hugi
     if !is_tls_traffic(payload) {
         return Ok(ObservableTlsPackage { tls_client: None });
     }
-    match parse_tls_client_hello(payload) {
+    match read_client_hello(payload) {
         Ok(Parsed::Complete(client_hello)) => {
             Ok(ObservableTlsPackage { tls_client: Some(super::observe(client_hello, &[])) })
         }
@@ -124,11 +126,17 @@ pub(super) fn has_tls_version(header: &TlsRecordHeader) -> bool {
 /// Parse TLS ClientHello from raw bytes, in one TLS record or split over several
 ///
 /// # Returns
-/// - `Ok(Parsed::Complete(ClientHello))` if ClientHello was found and parsed successfully
+/// - `Ok(Parsed::Complete(ParsedTls))` if ClientHello was found and parsed successfully:
+///   what it says, with its JA4
 /// - `Ok(Parsed::Incomplete)` if its end has not arrived
 /// - `Err(HuginnNetTlsError::NotClientHello)` if the data is not a ClientHello
 /// - `Err(HuginnNetTlsError)` if something that the fingerprint needs cannot be read
-pub fn parse_tls_client_hello(data: &[u8]) -> Result<Parsed<ClientHello>, HuginnNetTlsError> {
+pub fn parse_tls_client_hello(data: &[u8]) -> Result<Parsed<ParsedTls>, HuginnNetTlsError> {
+    Ok(read_client_hello(data)?.map(ParsedTls::from))
+}
+
+/// As [`parse_tls_client_hello`], without the JA4.
+pub(super) fn read_client_hello(data: &[u8]) -> Result<Parsed<ClientHello>, HuginnNetTlsError> {
     // Usually it is one record, but it can be split over several, with no other record in between
     // (RFC 9846, 5.1).
     let error = |reason: &str| Err(HuginnNetTlsError::Parse(reason.to_string()));
@@ -213,7 +221,7 @@ fn broken(what: &str, error: nom::Err<nom::error::Error<&[u8]>>) -> HuginnNetTls
 /// }
 /// ```
 pub fn parse_tls_client_hello_ja4(data: &[u8]) -> Result<Parsed<String>, HuginnNetTlsError> {
-    let client_hello = parse_tls_client_hello(data)?;
+    let client_hello = read_client_hello(data)?;
     Ok(client_hello.map(|client_hello| client_hello.generate_ja4().full.value().to_string()))
 }
 

@@ -1,7 +1,11 @@
 /// From the frames or bytes of a connection to the fingerprint.
 pub mod extractor;
 pub use extractor::{extract_akamai_fingerprint, extract_akamai_fingerprint_from_bytes};
+/// The fingerprint, as the bytes of a client arrive.
+pub mod reader;
+pub use reader::AkamaiReader;
 
+use crate::shared::malformed::Malformed;
 use std::fmt;
 
 /// HTTP/2 SETTINGS parameter id: ids 1-6 from RFC 9113 section 6.5.2, 9 from RFC 9218 (its
@@ -236,4 +240,18 @@ impl fmt::Display for Akamai {
 
 fn join<T>(items: &[T], separator: &str, text: impl Fn(&T) -> String) -> String {
     items.iter().map(text).collect::<Vec<_>>().join(separator)
+}
+
+/// What the parser gives for the bytes of an HTTP/2 client: its Akamai fingerprint, with the broken
+/// frames that it does not use.
+///
+/// From a file or an interface, the analyzer gives `ObservableHttpRequest`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedAkamai {
+    /// The Akamai fingerprint.
+    pub akamai: Akamai,
+    /// The payloads of the SETTINGS, WINDOW_UPDATE and PRIORITY frames of a size that their type does
+    /// not allow, and that the fingerprint does not use. The position is the number of the frame in the
+    /// connection, from 0.
+    pub malformed: Vec<Malformed>,
 }

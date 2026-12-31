@@ -97,7 +97,7 @@ fn observe_request(ReadRequest { request, frames }: ReadRequest) -> ObservableHt
 #[cfg(feature = "akamai")]
 fn akamai(frames: &[Http2Frame]) -> Option<Akamai> {
     match extract_akamai_fingerprint(frames) {
-        Ok(Parsed::Complete(akamai)) => Some(akamai),
+        Ok(Parsed::Complete(parsed)) => Some(parsed.akamai),
         // What is broken is in `malformed`: the request is still valid.
         Ok(Parsed::Incomplete) | Err(_) => None,
     }

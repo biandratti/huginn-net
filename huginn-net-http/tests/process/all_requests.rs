@@ -493,7 +493,7 @@ mod akamai {
             other => panic!("not read: {other:?}"),
         }
         let alone = match extract_akamai_fingerprint_from_bytes(data) {
-            Ok(Parsed::Complete(alone)) => Some(alone.to_string()),
+            Ok(Parsed::Complete(alone)) => Some(alone.akamai.to_string()),
             Ok(Parsed::Incomplete) => panic!("incomplete"),
             Err(_) => None,
         };

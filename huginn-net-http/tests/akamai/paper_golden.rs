@@ -138,7 +138,7 @@ fn test_paper_fingerprints() {
         let context = format!("{} ({user_agent}; {})", case.name, case.source);
         let frames = connection_start(&case);
         let fingerprint = match extract_akamai_fingerprint(&frames) {
-            Ok(Parsed::Complete(fingerprint)) => fingerprint.to_string(),
+            Ok(Parsed::Complete(parsed)) => parsed.akamai.to_string(),
             other => panic!("{context}: {other:?}"),
         };
         let Some((three_parts, order)) = fingerprint.rsplit_once('|') else {

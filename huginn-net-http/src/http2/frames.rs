@@ -1,3 +1,5 @@
+use crate::shared::malformed::Malformed;
+
 /// What a client sends first (RFC 9113, 3.4).
 pub const HTTP2_CONNECTION_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 
@@ -227,6 +229,16 @@ pub(crate) fn is_valid_size(frame_type: &Http2FrameType, size: usize) -> bool {
         Http2FrameType::Priority => size == 5,
         _ => true,
     }
+}
+
+/// The payloads of the frames of a wrong size, with their position in `frames`.
+pub(crate) fn malformed_frames(frames: &[Http2Frame]) -> Vec<Malformed> {
+    frames
+        .iter()
+        .enumerate()
+        .filter(|(_, frame)| !is_valid_size(&frame.frame_type, frame.payload.len()))
+        .map(|(position, frame)| Malformed { position, content: frame.payload.clone() })
+        .collect()
 }
 
 /// SETTINGS parameters as `(id, value)` pairs, in wire order (RFC 9113 section 6.5.1).

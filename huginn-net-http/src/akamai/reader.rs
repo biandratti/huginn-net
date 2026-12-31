@@ -1,11 +1,11 @@
-use super::frames::{HTTP2_CONNECTION_PREFACE, Http2Frame};
-use super::parser::Http2Parser;
-use crate::akamai::Akamai;
-use crate::akamai::extractor::{check_next_frame, extract_akamai_fingerprint};
+use super::ParsedAkamai;
+use super::extractor::{check_next_frame, extract_akamai_fingerprint};
 use crate::error::HuginnNetHttpError;
+use crate::http2::frames::{HTTP2_CONNECTION_PREFACE, Http2Frame};
+use crate::http2::parser::Http2Parser;
 use crate::shared::parsed::Parsed;
 
-/// HTTP/2 fingerprint extractor with incremental parsing support
+/// Akamai fingerprint reader with incremental parsing support
 ///
 /// Takes the client bytes of an HTTP/2 connection as they arrive, from its start, and gives the
 /// Akamai fingerprint once the first request has arrived: the fingerprint ends with the
@@ -14,39 +14,38 @@ use crate::shared::parsed::Parsed;
 ///
 /// # Example
 /// ```no_run
-/// use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
+/// use huginn_net_http::akamai_reader::AkamaiReader;
 ///
-/// let mut extractor = Http2FingerprintExtractor::new();
+/// let mut reader = AkamaiReader::new();
 ///
 /// // Add data as it arrives: preface, SETTINGS, ..., the first HEADERS
-/// extractor.add_bytes(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
-/// extractor.add_bytes(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00");
+/// reader.add_bytes(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+/// reader.add_bytes(b"\x00\x00\x06\x04\x00\x00\x00\x00\x00");
 ///
 /// // Ready once the first request header block has arrived
-/// if let Some(akamai_http) = extractor.get_fingerprint() {
-///     println!("Akamai: {akamai_http}");
+/// if let Some(parsed) = reader.parsed() {
+///     println!("Akamai: {}", parsed.akamai);
 /// }
 /// ```
-pub struct Http2FingerprintExtractor {
+pub struct AkamaiReader {
     parser: Http2Parser,
     /// The start of the connection is still to be read. Only there can the preface be.
     at_start: bool,
     /// Bytes received and not yet parsed: the start of a frame, or of the preface.
     pending: Vec<u8>,
-    /// Bytes the extractor reads while it waits for the first request.
+    /// Most bytes to read while it waits for the first request.
     max_captured_bytes: usize,
     /// Bytes taken since the start of the connection, at most `max_captured_bytes`.
     received: usize,
     /// Frames parsed so far: the fingerprint needs all of them, not only the last batch.
     frames: Vec<Http2Frame>,
-    fingerprint: Option<Akamai>,
+    parsed: Option<ParsedAkamai>,
     /// The fingerprint was returned or an error ended the capture: later bytes are ignored.
     finished: bool,
 }
 
-impl Http2FingerprintExtractor {
-    /// Default for the bytes of the connection the extractor reads while it waits for the first
-    /// request. A client that has not sent its first request by then gets [`NoRequestHeaders`].
+impl AkamaiReader {
+    /// Default for the bytes of the connection to read while it waits for the first request. A client that has not sent its first request by then gets [`NoRequestHeaders`].
     ///
     /// Real clients send it within the first few kilobytes; the limit leaves room for a request
     /// with very large cookies. The number is our choice: HTTP has no limit for a header section
@@ -56,17 +55,16 @@ impl Http2FingerprintExtractor {
     /// [`NoRequestHeaders`]: HuginnNetHttpError::NoRequestHeaders
     pub const DEFAULT_MAX_CAPTURED_BYTES: usize = 64 * 1024;
 
-    /// Create a new HTTP/2 fingerprint extractor that reads at most
-    /// [`Self::DEFAULT_MAX_CAPTURED_BYTES`]
+    /// Create an Akamai fingerprint reader that reads at most [`Self::DEFAULT_MAX_CAPTURED_BYTES`]
     ///
     /// # Returns
-    /// A new `Http2FingerprintExtractor` instance ready to process HTTP/2 data
+    /// A new `AkamaiReader` instance ready to process HTTP/2 data
     #[must_use]
     pub fn new() -> Self {
         Self::with_max_captured_bytes(Self::DEFAULT_MAX_CAPTURED_BYTES)
     }
 
-    /// Create a new HTTP/2 fingerprint extractor that reads at most `max_captured_bytes` of the
+    /// Create an Akamai fingerprint reader that reads at most `max_captured_bytes` of the
     /// connection while it waits for the first request
     ///
     /// The limit bounds the memory one connection can hold. [`Self::reset`] keeps it.
@@ -79,7 +77,7 @@ impl Http2FingerprintExtractor {
             max_captured_bytes,
             received: 0,
             frames: Vec::new(),
-            fingerprint: None,
+            parsed: None,
             finished: false,
         }
     }
@@ -93,12 +91,12 @@ impl Http2FingerprintExtractor {
     /// - `data`: New bytes of the connection, in order
     ///
     /// # Returns
-    /// - `Ok(Parsed::Complete(Akamai))` from the call that completes the first request header
-    ///   block (HEADERS and its CONTINUATION frames). Later calls give the same
+    /// - `Ok(Parsed::Complete(ParsedAkamai))` from the call that completes the first request
+    ///   header block (HEADERS and its CONTINUATION frames). Later calls give the same
     /// - `Ok(Parsed::Incomplete)` if more data is needed
     /// - `Err(NoSettingsFrame)` if the first request arrived with no SETTINGS frame before it
-    /// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame has an invalid size, or a
-    ///   frame is too large
+    /// - `Err(MalformedFrame)` if a SETTINGS, WINDOW_UPDATE or PRIORITY frame that the fingerprint uses
+    ///   has an invalid size, or a frame is too large
     /// - `Err(MalformedPseudoHeaders)` if the HEADERS frame is present but its payload is
     ///   corrupt, or the request has no pseudo-header
     /// - `Err(NoRequestHeaders)` if the first request did not arrive within the limit of
@@ -109,14 +107,14 @@ impl Http2FingerprintExtractor {
     /// # Example
     /// ```no_run
     /// use huginn_net_http::Parsed;
-    /// use huginn_net_http::http2_fingerprint_extractor::Http2FingerprintExtractor;
+    /// use huginn_net_http::akamai_reader::AkamaiReader;
     ///
     /// # fn read() -> Vec<u8> { Vec::new() }
-    /// let mut extractor = Http2FingerprintExtractor::new();
+    /// let mut reader = AkamaiReader::new();
     /// loop {
-    ///     match extractor.add_bytes(&read()) {
-    ///         Ok(Parsed::Complete(akamai_http)) => {
-    ///             println!("Got fingerprint: {akamai_http}");
+    ///     match reader.add_bytes(&read()) {
+    ///         Ok(Parsed::Complete(parsed)) => {
+    ///             println!("Got fingerprint: {}", parsed.akamai);
     ///             break;
     ///         }
     ///         Ok(Parsed::Incomplete) => continue, // need more data
@@ -127,15 +125,11 @@ impl Http2FingerprintExtractor {
     ///     }
     /// }
     /// ```
-    pub fn add_bytes(&mut self, data: &[u8]) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
+    pub fn add_bytes(&mut self, data: &[u8]) -> Result<Parsed<ParsedAkamai>, HuginnNetHttpError> {
         if self.finished {
-            return self
-                .fingerprint
-                .clone()
-                .map(Parsed::Complete)
-                .ok_or_else(|| {
-                    HuginnNetHttpError::Parse("the extractor failed before: reset it".to_string())
-                });
+            return self.parsed.clone().map(Parsed::Complete).ok_or_else(|| {
+                HuginnNetHttpError::Parse("the reader failed before: reset it".to_string())
+            });
         }
 
         // Only the bytes that still fit under the limit are taken.
@@ -161,7 +155,7 @@ impl Http2FingerprintExtractor {
         let result = self.read();
         match &result {
             Ok(Parsed::Incomplete) => return result,
-            Ok(Parsed::Complete(fingerprint)) => self.fingerprint = Some(fingerprint.clone()),
+            Ok(Parsed::Complete(parsed)) => self.parsed = Some(parsed.clone()),
             Err(_) => {}
         }
         self.finish();
@@ -169,15 +163,15 @@ impl Http2FingerprintExtractor {
     }
 
     /// The fingerprint of what has arrived.
-    fn read(&self) -> Result<Parsed<Akamai>, HuginnNetHttpError> {
-        let fingerprint = extract_akamai_fingerprint(&self.frames)?;
-        if fingerprint == Parsed::Incomplete {
+    fn read(&self) -> Result<Parsed<ParsedAkamai>, HuginnNetHttpError> {
+        let parsed = extract_akamai_fingerprint(&self.frames)?;
+        if parsed == Parsed::Incomplete {
             check_next_frame(&self.parser, &self.pending)?;
             if self.received >= self.max_captured_bytes {
                 return Err(HuginnNetHttpError::NoRequestHeaders);
             }
         }
-        Ok(fingerprint)
+        Ok(parsed)
     }
 
     /// Stops the capture and frees what it held.
@@ -187,14 +181,10 @@ impl Http2FingerprintExtractor {
         self.frames = Vec::new();
     }
 
-    /// Get the extracted fingerprint if available
-    ///
-    /// # Returns
-    /// - `Some(Akamai)` if fingerprint has been extracted
-    /// - `None` if fingerprint not yet available
+    /// What was read, if the fingerprint has been extracted
     #[must_use]
-    pub fn get_fingerprint(&self) -> Option<&Akamai> {
-        self.fingerprint.as_ref()
+    pub fn parsed(&self) -> Option<&ParsedAkamai> {
+        self.parsed.as_ref()
     }
 
     /// Check if fingerprint has been extracted
@@ -203,18 +193,18 @@ impl Http2FingerprintExtractor {
     /// `true` if fingerprint is available, `false` otherwise
     #[must_use]
     pub fn fingerprint_extracted(&self) -> bool {
-        self.fingerprint.is_some()
+        self.parsed.is_some()
     }
 
-    /// Reset the extractor to process a new connection
+    /// Reset the reader to process a new connection
     ///
-    /// Clears the parsing state, allowing the extractor to be reused with the same limit.
+    /// Clears the parsing state, allowing the reader to be reused with the same limit.
     pub fn reset(&mut self) {
         *self = Self::with_max_captured_bytes(self.max_captured_bytes);
     }
 }
 
-impl Default for Http2FingerprintExtractor {
+impl Default for AkamaiReader {
     fn default() -> Self {
         Self::new()
     }

@@ -151,7 +151,7 @@ If you have the bytes of the connection yourself, for example in a proxy, pass t
 use huginn_net_tls::{HuginnNetTlsError, Parsed, parse_tls_client_hello};
 
 match parse_tls_client_hello(&data) {
-    Ok(Parsed::Complete(client_hello)) => println!("{}", client_hello.generate_ja4()),
+    Ok(Parsed::Complete(parsed)) => println!("{} {:?}", parsed.ja4, parsed.client_hello.sni),
     Ok(Parsed::Incomplete) => println!("read more and call again"),
     Err(HuginnNetTlsError::NotClientHello) => println!("not a ClientHello"),
     Err(e) => println!("broken: {e}"),

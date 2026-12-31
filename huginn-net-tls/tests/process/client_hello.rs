@@ -127,7 +127,7 @@ fn with_extension(third: Vec<u8>) -> Vec<u8> {
 
 fn whole(record: &[u8]) -> ClientHello {
     match parse_tls_client_hello(record) {
-        Ok(Parsed::Complete(signature)) => signature,
+        Ok(Parsed::Complete(parsed)) => parsed.client_hello,
         other => panic!("ClientHello not read: {other:?}"),
     }
 }
@@ -635,8 +635,8 @@ fn test_client_hello_split_over_two_records_at_any_byte_is_read() {
         let mut reader = TlsClientHelloReader::new();
         assert!(matches!(reader.add_bytes(&records[0]), Ok(Parsed::Incomplete)), "cut at {cut}");
         match reader.add_bytes(&records[1]) {
-            Ok(Parsed::Complete(signature)) => {
-                assert_eq!(signature.generate_ja4().full.value(), expected);
+            Ok(Parsed::Complete(parsed)) => {
+                assert_eq!(parsed.ja4.full.value(), expected);
             }
             other => panic!("cut at {cut}: {other:?}"),
         }

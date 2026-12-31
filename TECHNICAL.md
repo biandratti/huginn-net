@@ -36,8 +36,8 @@ A TCP header arrives whole, in one packet, so `Parsed` is not used there.
 | **HTTP** response | HTTP/1 and HTTP/2 | `ObservableHttpResponse` | `P0fHttpResponse` | `p0f` | p0f v3 |
 | **TLS** | ClientHello | `ObservableTlsClient` | `Ja4` | `ja4`, `ja4_original`, `ja4_stable_v1` | FoxIO JA4 |
 
-Each protocol has two types. The parser gives the first one: what the data says, never a fingerprint.
-The analyzer gives the second one, which adds the fingerprints:
+Each protocol has two types. The first one is what the data says, never a fingerprint. The second one, which the
+analyzer gives, adds the fingerprints:
 
 | | What was read, with `malformed` | What you get | Adds |
 |---|---|---|---|
@@ -50,7 +50,16 @@ The analyzer gives the second one, which adds the fingerprints:
 - `malformed` is in what you get too. In TLS it is in `client_hello`. HTTP/2 only has it in requests.
 - The fingerprint has the name of its method, and so does its field. `to_string()` gives its text.
 - Only p0f has a database, so only `p0f` is [compared with one](#matching-with-the-p0f-database).
-- An analyzer only reads HTTP/2 without TLS. For the Akamai fingerprint of HTTPS, give the decrypted bytes to `extract_akamai_fingerprint_from_bytes` or `Http2FingerprintExtractor`, for example in a proxy.
+- An analyzer only reads HTTP/2 without TLS. For the Akamai fingerprint of HTTPS, give the decrypted bytes to `extract_akamai_fingerprint_from_bytes` or `AkamaiReader`.
+
+### Only the parser
+
+If you have the bytes yourself, without an analyzer:
+
+| | Function | What you get |
+|---|---|---|
+| **Akamai** | `AkamaiReader`, `extract_akamai_fingerprint_from_bytes` | `ParsedAkamai` |
+| **TLS** | `TlsClientHelloReader`, `parse_tls_client_hello` | `ParsedTls` |
 
 ## Matching with the p0f database
 
@@ -137,15 +146,20 @@ The SETTINGS of the server are not read, so `malformed` of an HTTP/2 response is
 - **Based on:** the Akamai paper of Black Hat EU 2017
 - **RFCs:** 9113 (HTTP/2), 7541 (HPACK), 9218 (priorities)
 
-Every part is in the fingerprint, so what is broken is an error of the extractor. In `ObservableHttpRequest` the
-request is still valid: `akamai` is `None`, and a broken frame is in `malformed`.
+The fingerprint uses the first SETTINGS, the first WINDOW_UPDATE of the connection, every PRIORITY and the
+pseudo-headers of the first request. If one of them is broken, the parser gives an error. Other broken frames, such as
+a second SETTINGS or the WINDOW_UPDATE of a stream, do not change the fingerprint: they are in `malformed`.
 
-| What is wrong | Result of the extractor |
+In `ObservableHttpRequest` every broken frame is in `malformed`, and the request is still valid. `akamai` is `None` if the
+fingerprint needed the frame.
+
+| What is wrong | Result of the parser |
 |---|---|
 | No SETTINGS before the first request | `Err(NoSettingsFrame)` |
-| A SETTINGS, WINDOW_UPDATE or PRIORITY frame of a wrong size, or any frame larger than 16 KB | `Err(MalformedFrame)` |
+| A SETTINGS, WINDOW_UPDATE or PRIORITY that the fingerprint uses has a wrong size, or any frame is larger than 16 KB | `Err(MalformedFrame)` |
 | The headers cannot be decoded, or have no pseudo-header | `Err(MalformedPseudoHeaders)` |
-| The first request does not end in 64 KB (`Http2FingerprintExtractor`) | `Err(NoRequestHeaders)` |
+| The first request does not end in 64 KB (`AkamaiReader`) | `Err(NoRequestHeaders)` |
+| One of those frames that the fingerprint does not use has a wrong size | `malformed`. Position: the number of the frame, from 0 |
 | No WINDOW_UPDATE, or no PRIORITY | valid: `00` and `0` |
 
 If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), only the frames are read, not the header

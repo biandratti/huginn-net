@@ -120,15 +120,15 @@ fn test_parse_client_hello_success() {
     record.extend_from_slice(&handshake);
 
     let result = parse_tls_client_hello(&record);
-    let Ok(Parsed::Complete(sig)) = result else {
+    let Ok(Parsed::Complete(parsed)) = result else {
         panic!("Expected a complete ClientHello, got: {result:?}");
     };
+    let sig = parsed.client_hello;
     assert_eq!(sig.cipher_suites, cipher_suites);
     assert!(sig.sni.is_none());
     assert!(sig.alpn.is_none());
     assert!(sig.extensions.is_empty());
-    let ja4 = sig.generate_ja4();
-    assert!(ja4.ja4_a.starts_with("t12i")); // TLS 1.2, no SNI
+    assert!(parsed.ja4.ja4_a.starts_with("t12i")); // TLS 1.2, no SNI
 }
 
 #[test]

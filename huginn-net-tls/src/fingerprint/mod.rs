@@ -3,6 +3,7 @@ pub mod extensions;
 pub mod grease;
 pub mod ja4;
 pub mod observable;
+pub mod parsed;
 pub mod version;
 
 pub use client_hello::{ClientHello, hash12};
@@ -15,4 +16,5 @@ pub use extensions::{
 pub use grease::TLS_GREASE_VALUES;
 pub use ja4::{Ja4, Ja4Fingerprint, Ja4RawFingerprint};
 pub use observable::{ObservableTlsClient, ObservableTlsPackage};
+pub use parsed::ParsedTls;
 pub use version::TlsVersion;

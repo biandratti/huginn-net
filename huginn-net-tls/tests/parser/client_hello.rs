@@ -89,14 +89,14 @@ fn create_client_hello_handshake(
 fn test_new() {
     let reader = TlsClientHelloReader::new();
     assert!(!reader.is_complete());
-    assert!(reader.client_hello().is_none());
+    assert!(reader.parsed().is_none());
 }
 
 #[test]
 fn test_default() {
     let reader = TlsClientHelloReader::default();
     assert!(!reader.is_complete());
-    assert!(reader.client_hello().is_none());
+    assert!(reader.parsed().is_none());
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn test_add_bytes_complete_record() {
     let result = reader.add_bytes(&record);
     assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
     assert!(reader.is_complete());
-    assert!(reader.client_hello().is_some());
+    assert!(reader.parsed().is_some());
 }
 
 #[test]
@@ -171,7 +171,9 @@ fn test_add_bytes_after_is_complete() {
     let more_data = vec![0x16, 0x03, 0x03, 0x00, 0x10];
     let result = reader.add_bytes(&more_data);
     // The new data is not read: the answer stays the same.
-    assert!(matches!(&result, Ok(Parsed::Complete(s)) if s.cipher_suites == cipher_suites));
+    assert!(
+        matches!(&result, Ok(Parsed::Complete(s)) if s.client_hello.cipher_suites == cipher_suites)
+    );
     // Signature should still be available
     assert!(reader.is_complete());
 }
@@ -212,7 +214,7 @@ fn test_add_bytes_incomplete_record() {
 #[test]
 fn test_client_hello_before_parsing() {
     let reader = TlsClientHelloReader::new();
-    assert!(reader.client_hello().is_none());
+    assert!(reader.parsed().is_none());
 }
 
 #[test]
@@ -225,12 +227,12 @@ fn test_client_hello_after_parsing() {
 
     let _ = reader.add_bytes(&record);
 
-    let signature = reader.client_hello();
+    let signature = reader.parsed();
     assert!(signature.is_some());
     if let Some(sig) = signature {
-        assert_eq!(sig.cipher_suites.len(), 2);
-        assert!(sig.cipher_suites.contains(&0x1301));
-        assert!(sig.cipher_suites.contains(&0x1302));
+        assert_eq!(sig.client_hello.cipher_suites.len(), 2);
+        assert!(sig.client_hello.cipher_suites.contains(&0x1301));
+        assert!(sig.client_hello.cipher_suites.contains(&0x1302));
     }
 }
 
@@ -263,7 +265,7 @@ fn test_reset() {
 
     // Should be back to initial state
     assert!(!reader.is_complete());
-    assert!(reader.client_hello().is_none());
+    assert!(reader.parsed().is_none());
 
     // Should be able to parse again
     let _ = reader.add_bytes(&record);
@@ -326,7 +328,7 @@ fn test_tls_1_2_version() {
     let result = reader.add_bytes(&record);
     assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
     if let Ok(Parsed::Complete(signature)) = result {
-        assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_2);
+        assert_eq!(signature.client_hello.version, huginn_net_tls::tls::TlsVersion::V1_2);
     }
 }
 
@@ -351,7 +353,7 @@ fn test_tls_1_3_version() {
 
     match reader.add_bytes(&record) {
         Ok(Parsed::Complete(signature)) => {
-            assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_3);
+            assert_eq!(signature.client_hello.version, huginn_net_tls::tls::TlsVersion::V1_3);
         }
         other => panic!("not read: {other:?}"),
     }
@@ -382,10 +384,10 @@ fn test_grease_filtering() {
     assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
     if let Ok(Parsed::Complete(sig)) = result {
         // GREASE should be filtered out
-        assert_eq!(sig.cipher_suites.len(), 2);
-        assert!(sig.cipher_suites.contains(&0x1301));
-        assert!(sig.cipher_suites.contains(&0x1302));
-        assert!(!sig.cipher_suites.contains(&0x0a0a));
+        assert_eq!(sig.client_hello.cipher_suites.len(), 2);
+        assert!(sig.client_hello.cipher_suites.contains(&0x1301));
+        assert!(sig.client_hello.cipher_suites.contains(&0x1302));
+        assert!(!sig.client_hello.cipher_suites.contains(&0x0a0a));
     }
 }
 
@@ -426,8 +428,8 @@ fn test_client_hello_with_extensions() {
     assert!(matches!(result, Ok(Parsed::Complete(_))), "{result:?}");
     if let Ok(Parsed::Complete(sig)) = result {
         // Verify basic signature fields are present
-        assert_eq!(sig.cipher_suites.len(), 1);
-        assert!(sig.cipher_suites.contains(&0x1301));
+        assert_eq!(sig.client_hello.cipher_suites.len(), 1);
+        assert!(sig.client_hello.cipher_suites.contains(&0x1301));
     }
 }
 
@@ -564,9 +566,12 @@ fn test_tcp_segmentation_realistic() {
         if let Ok(Parsed::Complete(signature)) = result {
             // Should parse successfully on the last segment
             assert_eq!(i, segments.len() - 1, "Should only parse on the last segment");
-            assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_2);
+            assert_eq!(signature.client_hello.version, huginn_net_tls::tls::TlsVersion::V1_2);
             // Verify we got cipher suites (may be filtered, so just check not empty)
-            assert!(!signature.cipher_suites.is_empty(), "Should have at least some cipher suites");
+            assert!(
+                !signature.client_hello.cipher_suites.is_empty(),
+                "Should have at least some cipher suites"
+            );
             // SNI and ALPN may or may not parse correctly with large extensions, so we don't assert them
             parsed = true;
         } else if let Ok(Parsed::Incomplete) = result {
@@ -577,7 +582,7 @@ fn test_tcp_segmentation_realistic() {
 
     assert!(parsed, "Should have parsed the signature after all segments");
     assert!(reader.is_complete(), "Reader should report signature as parsed");
-    assert!(reader.client_hello().is_some(), "Should be able to retrieve signature");
+    assert!(reader.parsed().is_some(), "Should be able to retrieve signature");
 }
 
 #[test]
@@ -641,9 +646,9 @@ fn test_tcp_segmentation_three_segments_reassembly() {
         assert!(matches!(result3, Ok(Parsed::Complete(_))), "{result3:?}");
         assert!(reader.is_complete());
 
-        if let Some(signature) = reader.client_hello() {
-            assert_eq!(signature.version, huginn_net_tls::tls::TlsVersion::V1_2);
-            assert!(!signature.cipher_suites.is_empty());
+        if let Some(signature) = reader.parsed() {
+            assert_eq!(signature.client_hello.version, huginn_net_tls::tls::TlsVersion::V1_2);
+            assert!(!signature.client_hello.cipher_suites.is_empty());
         }
     }
 }
@@ -720,9 +725,9 @@ fn test_mixed_packet_types_after_client_hello() {
     let result1 = reader.add_bytes(&client_hello_record);
     assert!(matches!(result1, Ok(Parsed::Complete(_))), "{result1:?}");
     if let Ok(Parsed::Complete(signature)) = result1 {
-        assert_eq!(signature.cipher_suites.len(), 2);
-        assert!(signature.cipher_suites.contains(&0x1301));
-        assert!(signature.cipher_suites.contains(&0x1302));
+        assert_eq!(signature.client_hello.cipher_suites.len(), 2);
+        assert!(signature.client_hello.cipher_suites.contains(&0x1301));
+        assert!(signature.client_hello.cipher_suites.contains(&0x1302));
     } else {
         panic!("Expected ClientHello to parse successfully");
     }
@@ -752,7 +757,7 @@ fn test_mixed_packet_types_after_client_hello() {
     let result4 = reader.add_bytes(&client_hello_record);
     assert!(matches!(result4, Ok(Parsed::Complete(_))), "{result4:?}");
     if let Ok(Parsed::Complete(signature)) = result4 {
-        assert_eq!(signature.cipher_suites.len(), 2);
+        assert_eq!(signature.client_hello.cipher_suites.len(), 2);
     } else {
         panic!("Expected second ClientHello to parse successfully");
     }

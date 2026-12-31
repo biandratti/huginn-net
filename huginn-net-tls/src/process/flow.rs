@@ -2,7 +2,7 @@
 
 use super::FlowKey;
 use super::tls::{
-    MAX_CLIENT_HELLO, MAX_PLAINTEXT, has_tls_version, is_handshake_record, parse_tls_client_hello,
+    MAX_CLIENT_HELLO, MAX_PLAINTEXT, has_tls_version, is_handshake_record, read_client_hello,
 };
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::ClientHello;
@@ -205,7 +205,7 @@ fn read_head(data: &[u8]) -> Head<Result<ClientHello, HuginnNetTlsError>> {
     if is_other {
         return Head::Rejected;
     }
-    match parse_tls_client_hello(hello) {
+    match read_client_hello(hello) {
         Ok(Parsed::Complete(client_hello)) => Head::Parsed(Ok(client_hello)),
         Ok(Parsed::Incomplete) if data.len() > MAX_CLIENT_HELLO => {
             Head::Parsed(Err(HuginnNetTlsError::Parse("ClientHello too large".to_string())))

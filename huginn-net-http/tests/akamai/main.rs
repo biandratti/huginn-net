@@ -9,7 +9,7 @@ use huginn_net_http::{Akamai, Http2Frame, Parsed, extract_akamai_fingerprint};
 
 fn complete(frames: &[Http2Frame]) -> Akamai {
     match extract_akamai_fingerprint(frames) {
-        Ok(Parsed::Complete(fingerprint)) => fingerprint,
+        Ok(Parsed::Complete(parsed)) => parsed.akamai,
         other => panic!("expected a fingerprint, got: {other:?}"),
     }
 }
