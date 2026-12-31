@@ -1,4 +1,5 @@
-//! What follows the head of a request: its body.
+//! The body of a request, which is skipped to find where the next request starts. Only used when
+//! every request of a connection is read (`with_all_requests`): no signature needs the body.
 
 use crate::http::Version;
 use crate::http::observable::ObservableHttpRequest;

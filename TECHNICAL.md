@@ -162,8 +162,8 @@ fingerprint needed the frame.
 | One of those frames that the fingerprint does not use has a wrong size | `malformed`. Position: the number of the frame, from 0 |
 | No WINDOW_UPDATE, or no PRIORITY | valid: `00` and `0` |
 
-If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), only the frames are read, not the header
-`HTTP2-Settings`.
+If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part is only read with
+`with_all_requests()`, and only its frames, not the header `HTTP2-Settings`.
 
 ## TLS (JA4)
 
