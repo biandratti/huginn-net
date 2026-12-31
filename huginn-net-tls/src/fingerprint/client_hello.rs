@@ -4,7 +4,7 @@ use super::grease::filter_grease_values;
 use super::grease::filter_s1_extensions;
 use super::ja4::{Ja4, Ja4Mode};
 use super::version::TlsVersion;
-use crate::shared::malformed::Malformed;
+use crate::shared::parse::Malformed;
 use sha2::{Digest, Sha256};
 #[cfg(feature = "stable-v1")]
 use std::borrow::Cow;

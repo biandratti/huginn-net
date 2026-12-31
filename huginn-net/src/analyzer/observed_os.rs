@@ -8,21 +8,42 @@ use std::net::IpAddr;
 use std::time::Duration;
 use ttl_cache::TtlCache;
 
-/// Same window as HTTP flow reassembly: a SYN that is useful for this
-/// request is still in the HTTP cache.
+/// As long as an HTTP connection is followed: a SYN that is useful for this request is still in the
+/// HTTP cache.
 const OBSERVED_OS_TTL: Duration = Duration::from_secs(60);
 
 pub struct ObservedOsCache {
     by_connection: TtlCache<(IpAddr, u16), String>,
+    max_age: Duration,
 }
 
 impl ObservedOsCache {
     pub fn new(capacity: usize) -> Self {
-        Self { by_connection: TtlCache::new(capacity) }
+        Self::with_max_age(capacity, OBSERVED_OS_TTL)
     }
 
-    pub fn remember(&mut self, ip: IpAddr, port: u16, name: String) {
-        self.by_connection.insert((ip, port), name, OBSERVED_OS_TTL);
+    /// Each OS is kept for `max_age`.
+    pub fn with_max_age(capacity: usize, max_age: Duration) -> Self {
+        Self { by_connection: TtlCache::new(capacity), max_age }
+    }
+
+    /// The OS of a SYN. `None` forgets the one of an earlier connection from the same port.
+    pub fn remember(&mut self, ip: IpAddr, port: u16, name: Option<String>) {
+        match name {
+            Some(name) => {
+                self.by_connection.insert((ip, port), name, self.max_age);
+            }
+            None => {
+                self.by_connection.remove(&(ip, port));
+            }
+        }
+    }
+
+    /// Counts the age from now: the connection is still in use.
+    pub fn renew(&mut self, ip: IpAddr, port: u16) {
+        if let Some(name) = self.by_connection.remove(&(ip, port)) {
+            self.by_connection.insert((ip, port), name, self.max_age);
+        }
     }
 
     pub fn lookup(&mut self, ip: IpAddr, port: u16) -> Option<ObservedOs> {

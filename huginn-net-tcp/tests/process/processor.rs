@@ -72,6 +72,7 @@ fn test_syn_is_a_result_with_its_kinds() {
         }
         Ok(Outcome::Nothing) => panic!("SYN reported nothing"),
         Ok(Outcome::Filtered) => panic!("SYN filtered without a filter"),
+        Ok(Outcome::ResultAndError(_, e)) => panic!("packet failed: {e}"),
         Err(e) => panic!("SYN failed: {e}"),
     }
 }
@@ -123,6 +124,7 @@ fn test_only_fingerprints_are_results() {
             }
             Ok(Outcome::Nothing) => {}
             Ok(Outcome::Filtered) => panic!("filtered without a filter"),
+            Ok(Outcome::ResultAndError(_, e)) => panic!("packet failed: {e}"),
             Err(e) => panic!("packet failed: {e}"),
         }
     }

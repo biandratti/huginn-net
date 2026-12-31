@@ -12,7 +12,7 @@ use crate::http::common as http_common;
 use crate::http::languages as http_languages;
 use crate::http::names;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 
 pub use crate::http::common::extract_traffic_classification;
 
@@ -61,15 +61,20 @@ impl Http2Processor {
         parse_http2_request(data, &self.parser)
     }
 
-    /// Reads the next frame of a connection. Returns its size, and the request if it ends one.
+    /// Reads the next frame of a connection. Returns its size, and the request if it ends one, or why
+    /// it is not valid.
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub(crate) fn read_request(
         &self,
         requests: &mut Http2Requests,
         data: &[u8],
-    ) -> Result<Parsed<(usize, Option<ObservableHttpRequest>)>, HuginnNetHttpError> {
-        http_common::observe(requests.read(&self.parser, data), HTTP2_REQUEST, |(size, request)| {
-            (size, request.map(observe_request))
+    ) -> Result<Parsed<ObservedFrame>, HuginnNetHttpError> {
+        http_common::observe(requests.read(&self.parser, data), HTTP2_REQUEST, |(size, read)| {
+            let observe = |read: Result<ReadRequest, _>| {
+                read.map(observe_request)
+                    .map_err(|error| http_common::parse_error(error, HTTP2_REQUEST))
+            };
+            (size, read.map(observe))
         })
     }
 
@@ -81,6 +86,10 @@ impl Http2Processor {
         parse_http2_response(data, &self.parser)
     }
 }
+
+/// The size of a frame, and the request that it ends.
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
+type ObservedFrame = (usize, Option<Result<ObservableHttpRequest, HuginnNetHttpError>>);
 
 const HTTP2_REQUEST: &str = "HTTP/2 request";
 
@@ -151,7 +160,7 @@ pub fn convert_http2_request_to_observable(
         cookies: req.cookies,
         referer: req.referer,
         method: Some(req.method),
-        uri: Some(req.path),
+        uri: req.path,
         authority: req.authority,
     }
 }

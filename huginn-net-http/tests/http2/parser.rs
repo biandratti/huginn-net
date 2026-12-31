@@ -914,7 +914,7 @@ fn assert_request_decoded(data: &[u8]) {
         other => panic!("request must decode, got {other:?}"),
     };
     assert_eq!(request.method, "GET");
-    assert_eq!(request.path, "/");
+    assert_eq!(request.path.as_deref(), Some("/"));
     assert_eq!(request.authority.as_deref(), Some("localhost"));
     let ua = request.headers.iter().find(|h| h.name == "user-agent");
     assert_eq!(ua.and_then(|h| h.value.as_deref()), Some("test"));

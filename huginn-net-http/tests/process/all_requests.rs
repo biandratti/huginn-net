@@ -34,12 +34,12 @@ fn size(data: &[u8]) -> u32 {
 /// The URIs read from the client, and the errors.
 fn read(flows: &mut Flows, segments: &[(u32, &[u8])]) -> (Vec<String>, Vec<String>) {
     let (mut requests, mut errors) = (Vec::new(), Vec::new());
-    let ack = (u32::MAX / 2, &[][..]);
-    for (sequence, data) in segments.iter().chain([&ack]) {
-        match flows.try_packet(&packet(Dir::ToServer, *sequence, PSH_ACK, data)) {
-            Ok(read) => requests.extend(uris(read)),
-            Err(error) => errors.push(error.to_string()),
-        }
+    for (sequence, data) in segments {
+        let read = flows
+            .try_packet(&packet(Dir::ToServer, *sequence, PSH_ACK, data))
+            .unwrap_or_else(|e| panic!("processing failed: {e}"));
+        errors.extend(read.error.iter().map(ToString::to_string));
+        requests.extend(uris(read));
     }
     (requests, errors)
 }
@@ -218,6 +218,61 @@ fn test_reading_goes_on_after_a_lost_request() {
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("missing"), "{errors:?}");
     assert_eq!(requests.len(), 1 + 9, "{requests:?}");
+}
+
+/// Its error comes in the same packet, so it does not hide what follows.
+#[test]
+fn test_the_request_after_a_broken_one_is_read() {
+    let broken = b"GET /1 HTTP/1.1\r\nHost : a\r\n\r\n".to_vec();
+    let requests = [broken.clone(), get("/2"), broken, get("/4")];
+    let mut sequence = START;
+    let mut packets = Vec::new();
+    for request in &requests {
+        packets.push((sequence, request.as_slice()));
+        sequence = sequence.wrapping_add(size(request));
+    }
+    let (requests, errors) = read(&mut open(), &packets);
+    assert_eq!(requests, ["/1", "/2", "/1", "/4"]);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+}
+
+/// A part of a body and the next request wait for the head of the body, with a gap between them.
+#[test]
+fn test_a_request_held_after_a_body_is_read() {
+    let first = post("/1", "Content-Length: 300\r\n", &[b'a'; 300]);
+    let data = [first.clone(), get("/2"), get("/3")].concat();
+    let head = first.len() - 300;
+    let next = first.len();
+    let third = next + get("/2").len();
+    let at = |range: std::ops::Range<usize>| (START + size(&data[..range.start]), &data[range]);
+    let packets = [at(head + 100..head + 200), at(next..third), at(0..head), at(third..data.len())];
+    let expected = vec!["/1".to_string(), "/2".into(), "/3".into()];
+    assert_eq!(read(&mut open(), &packets), (expected, vec![]));
+}
+
+/// Only the first response is read, also when the reading of the client ended and starts again.
+#[test]
+fn test_a_later_response_is_not_the_first() {
+    let mut flows = open();
+    let broken = b"GET /1 HTTP/1.1\r\nHost : a\r\n\r\n";
+    read(&mut flows, &[(START, broken)]);
+    let response = flows.feed(Dir::ToClient, 5001, PSH_ACK, RESPONSE);
+    assert!(response.http_response.is_some());
+    let sequence = 5001u32.wrapping_add(size(RESPONSE));
+    let mut request = packet(Dir::ToServer, START.wrapping_add(size(broken)), PSH_ACK, &get("/2"));
+    request[28..32].copy_from_slice(&sequence.to_be_bytes());
+    assert_eq!(uris(flows.feed_packet(&request)), ["/2"]);
+    let response = flows.feed(Dir::ToClient, sequence, PSH_ACK, RESPONSE);
+    assert!(response.http_response.is_none());
+}
+
+/// A connection of another protocol takes no room.
+#[test]
+fn test_connections_without_http_are_not_kept() {
+    let mut flows = open();
+    flows.feed(Dir::ToServer, START, PSH_ACK, b"\x16\x03\x01\x00\x40");
+    flows.feed(Dir::ToClient, 5001, PSH_ACK, b"\x16\x03\x03\x00\x40\x02\x00\x00\x3c\x03");
+    assert_eq!(flows.tracked(), 0);
 }
 
 #[test]
@@ -421,11 +476,10 @@ fn test_http2_large_data_frames_are_skipped() {
 fn test_http2_errors() {
     let first = frame(HEADERS, END_HEADERS, 1, FIRST);
     let after = frame(HEADERS, END_HEADERS, 5, REPEATED);
-    // A table entry that does not exist, a block without `:path`, a table of more than 64 KB, and a
-    // frame inside a header block.
+    // A table entry that does not exist, a table of more than 64 KB, and a frame inside a header
+    // block.
     for broken in [
         frame(HEADERS, END_HEADERS, 3, b"\xfe"),
-        frame(HEADERS, END_HEADERS, 3, b"\x82"),
         frame(HEADERS, END_HEADERS, 3, b"\x3f\xe2\xff\x03\x82\xbf\xbe"),
         [frame(HEADERS, 0, 3, b"\x82"), frame(DATA, 0, 3, b"")].concat(),
     ] {
@@ -437,6 +491,52 @@ fn test_http2_errors() {
     let (requests, errors) = read(&mut open(), &segments(&http2(&endless), 1460));
     assert_eq!(requests, ["/1"]);
     assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+/// `:method: CONNECT` and `:authority: a:1`, without `:path` (RFC 9113, 8.5).
+const CONNECT: &[u8] = b"\x02\x07CONNECT\x01\x03a:1";
+
+#[test]
+fn test_http2_connect_is_read() {
+    let connect = frame(HEADERS, END_HEADERS, 3, CONNECT);
+    let first = frame(HEADERS, END_HEADERS, 1, FIRST);
+    let last = frame(HEADERS, END_HEADERS, 5, REPEATED);
+    let mut flows = open();
+    let read = flows.feed(Dir::ToServer, START, PSH_ACK, &http2(&[first, connect.clone(), last]));
+    let read: Vec<_> = read
+        .http_requests
+        .into_iter()
+        .map(|request| (request.method, request.uri, request.authority))
+        .collect();
+    let get = (Some("GET".to_string()), Some("/1".to_string()), None);
+    let connected = (Some("CONNECT".to_string()), None, Some("a:1".to_string()));
+    assert_eq!(read, [get.clone(), connected.clone(), get]);
+
+    // The first one, in each way to read it.
+    let data = http2(&[connect]);
+    let mut flows = Flows::new();
+    flows.handshake();
+    let request = flows
+        .feed(Dir::ToServer, START, PSH_ACK, &data)
+        .http_requests;
+    assert_eq!(request.len(), 1);
+    match Http2Processor::new().process_request(&data) {
+        Ok(Parsed::Complete(request)) => {
+            assert_eq!((request.method, request.uri, request.authority), connected);
+        }
+        other => panic!("not read: {other:?}"),
+    }
+}
+
+/// Its header block was decoded: the ones after it can be too.
+#[test]
+fn test_http2_requests_after_one_without_path_are_read() {
+    let data = http2(&[
+        frame(HEADERS, END_HEADERS, 1, FIRST),
+        frame(HEADERS, END_HEADERS, 3, b"\x82"),
+        frame(HEADERS, END_HEADERS, 5, REPEATED),
+    ]);
+    check(&data, &["/1", "/1"], Some("Missing required"));
 }
 
 /// The connection goes on as HTTP/2 (RFC 7540, 3.2).

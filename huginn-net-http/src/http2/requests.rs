@@ -2,13 +2,15 @@
 
 use super::frames::{Http2Frame, Http2FrameType, header_blocks};
 use super::parser::{Http2FrameHeader, Http2Message, Http2ParseError, Http2Parser, ReadRequest};
-use crate::shared::malformed::Malformed;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::{Malformed, Parsed};
 use loona_hpack::Decoder;
 
 /// Largest HPACK table of a connection. The number is our choice, to bound its memory: a client uses
 /// 4096 bytes unless its server allows more (`SETTINGS_HEADER_TABLE_SIZE`, RFC 9113, 6.5.2).
 const MAX_HPACK_TABLE_BYTES: usize = 64 * 1024;
+
+/// The size of a frame, and the request that it ends.
+type ReadFrame = (usize, Option<Result<ReadRequest, Http2ParseError>>);
 
 /// Reads the requests that follow the connection preface, on any stream.
 ///
@@ -72,13 +74,16 @@ impl Http2Requests {
     }
 
     /// Reads the frame at the start of `data`. Returns its size, and the request with its frames if
-    /// it ends one. Only the frames with headers, the broken ones and those of the Akamai fingerprint
-    /// are needed whole.
+    /// it ends one, or why that request is not valid. Only the frames with headers, the broken ones
+    /// and those of the Akamai fingerprint are needed whole.
+    ///
+    /// # Errors
+    /// If the ones after it cannot be read.
     pub(super) fn read(
         &mut self,
         parser: &Http2Parser,
         data: &[u8],
-    ) -> Result<Parsed<(usize, Option<ReadRequest>)>, Http2ParseError> {
+    ) -> Result<Parsed<ReadFrame>, Http2ParseError> {
         let Some(header) = Http2FrameHeader::read(data) else {
             return Ok(Parsed::Incomplete);
         };
@@ -131,8 +136,11 @@ impl Http2Requests {
         #[cfg(feature = "akamai")]
         let frames = [std::mem::take(&mut self.opening), frames].concat();
         let message = Http2Message::new(block.stream_id, fields);
-        let mut read = ReadRequest::new(message, frames)?;
-        read.request.malformed = std::mem::take(&mut self.malformed);
+        let malformed = std::mem::take(&mut self.malformed);
+        let read = ReadRequest::new(message, frames).map(|mut read| {
+            read.request.malformed = malformed;
+            read
+        });
         Ok(Parsed::Complete((size, Some(read))))
     }
 }

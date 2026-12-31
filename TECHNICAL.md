@@ -34,7 +34,7 @@ A TCP header arrives whole, in one packet, so `Parsed` is not used there.
 | **HTTP** request | HTTP/1 and HTTP/2 | `ObservableHttpRequest` | `P0fHttpRequest` | `p0f` | p0f v3 |
 | **HTTP** request | HTTP/2, the first of a connection | `ObservableHttpRequest` | `Akamai` | `akamai` | Akamai, Black Hat EU 2017 |
 | **HTTP** response | HTTP/1 and HTTP/2 | `ObservableHttpResponse` | `P0fHttpResponse` | `p0f` | p0f v3 |
-| **TLS** | ClientHello | `ObservableTlsClient` | `Ja4` | `ja4`, `ja4_original`, `ja4_stable_v1` | FoxIO JA4 |
+| **TLS** | ClientHello | `ObservableTlsClient` | `Ja4` | `ja4`, `ja4_original`, `ja4_stable_v1` | FoxIO JA4, and a variant of it (`ja4_stable_v1`) |
 
 Each protocol has two types. The first one is what the data says, never a fingerprint. The second one, which the
 analyzer gives, adds the fingerprints:
@@ -162,7 +162,7 @@ it can match the database: look at `malformed` too, because a real browser does 
 |---|---|
 | A SETTINGS, WINDOW_UPDATE or PRIORITY frame of the client has a size that its type does not allow | `malformed`. Position: the number of the frame, from 0 |
 | The headers cannot be decoded (HPACK) | `Err(Parse)` |
-| No `:method` or `:path` in a request, or no `:status` of three digits in a response | `Err(Parse)` |
+| No `:method` or `:path` in a request, or no `:status` of three digits in a response | `Err(Parse)`, only for that one. A `CONNECT` has no `:path`, and is valid |
 | A frame is larger than 16 KB, or the decoded headers than 64 KB | `Err(Parse)` |
 | The headers, with the frames kept for them, are larger than 32 KB as sent (analyzer) | `Err(Parse)` |
 
@@ -196,7 +196,8 @@ If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part 
 ## TLS (JA4)
 
 - **Fingerprint:** JA4, in four forms: `ja4`, `ja4_r`, `ja4_o`, `ja4_ro`. With the feature `stable-v1`, also `ja4_s1` and `ja4_rs1`
-- **Based on:** FoxIO JA4. `ja4_s1` is our own: see [JA4S1.md](huginn-net-tls/JA4S1.md)
+- **Based on:** FoxIO JA4
+- **Stable variant:** `ja4_s1` and `ja4_rs1` are not part of FoxIO JA4. They are JA4 without the extensions that change when a session is resumed: see [JA4S1.md](huginn-net-tls/JA4S1.md)
 - **RFCs:** 9846 (TLS 1.3), 5246 (TLS 1.2), 8701 (GREASE), 6066 (SNI), 7301 (ALPN), 8422 (point formats)
 
 | What is wrong | Result |

@@ -4,7 +4,7 @@
 //! Pair it with [`crate::ttl::calculate_ttl`] and [`crate::window_size::detect_win_multi`]
 //! to assemble a complete [`crate::observable::P0fTcp`].
 
-use crate::shared::malformed::Malformed;
+use crate::shared::parse::Malformed;
 use crate::tcp::{Quirk, QuirkSet, TcpOption};
 use pnet::packet::tcp::{
     TcpOptionNumbers::{EOL, MSS, NOP, SACK, SACK_PERMITTED, TIMESTAMPS, WSCALE},

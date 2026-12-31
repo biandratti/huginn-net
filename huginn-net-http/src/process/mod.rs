@@ -40,10 +40,11 @@ pub type SharedHttpMatcher = Arc<dyn HttpMatcher + Send + Sync>;
 /// Thread-safe observed-OS source.
 pub type SharedObservedOsSource = Arc<dyn ObservedOsSource + Send + Sync>;
 
-/// Reads the HTTP data of an IPv4 packet and matches it.
+/// Reads the HTTP data of an IPv4 packet and matches it. The error is of the HTTP data: see
+/// [`ObservableHttpPackage::error`].
 ///
 /// # Errors
-/// If the packet has no whole TCP header, or ends a broken request or response.
+/// If the packet has no whole TCP header.
 #[inline]
 pub fn process_ipv4_packet(
     ipv4: &Ipv4Packet<'_>,
@@ -51,14 +52,15 @@ pub fn process_ipv4_packet(
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
-) -> Result<HttpAnalysisResult, HuginnNetHttpError> {
+) -> Result<(HttpAnalysisResult, Option<HuginnNetHttpError>), HuginnNetHttpError> {
     process(&Segment::ipv4(ipv4)?, http_flows, http_processors, matcher, os_source)
 }
 
-/// Reads the HTTP data of an IPv6 packet and matches it.
+/// Reads the HTTP data of an IPv6 packet and matches it. The error is of the HTTP data: see
+/// [`ObservableHttpPackage::error`].
 ///
 /// # Errors
-/// If the packet has no whole TCP header, or ends a broken request or response.
+/// If the packet has no whole TCP header.
 #[inline]
 pub fn process_ipv6_packet(
     ipv6: &Ipv6Packet<'_>,
@@ -66,7 +68,7 @@ pub fn process_ipv6_packet(
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
-) -> Result<HttpAnalysisResult, HuginnNetHttpError> {
+) -> Result<(HttpAnalysisResult, Option<HuginnNetHttpError>), HuginnNetHttpError> {
     process(&Segment::ipv6(ipv6)?, http_flows, http_processors, matcher, os_source)
 }
 
@@ -76,11 +78,12 @@ fn process(
     http_processors: &HttpProcessors,
     matcher: Option<&dyn HttpMatcher>,
     os_source: Option<&dyn ObservedOsSource>,
-) -> Result<HttpAnalysisResult, HuginnNetHttpError> {
-    let http_package = process_segment(segment, http_flows, http_processors)?;
+) -> Result<(HttpAnalysisResult, Option<HuginnNetHttpError>), HuginnNetHttpError> {
+    let mut http_package = process_segment(segment, http_flows, http_processors)?;
+    let error = http_package.error.take();
     let port = |(ip, port)| IpPort { ip, port };
     let (source, destination) = (port(segment.source), port(segment.destination));
-    Ok(build_http_result(http_package, source, destination, matcher, os_source))
+    Ok((build_http_result(http_package, source, destination, matcher, os_source), error))
 }
 
 fn build_http_result(

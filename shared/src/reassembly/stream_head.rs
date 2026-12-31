@@ -203,12 +203,14 @@ impl StreamHead {
         self.skip = count.saturating_sub(read);
 
         self.pending_bytes = 0;
+        // The offsets are from here, and a segment with consumed bytes moves the start.
+        let Some(start) = self.start else {
+            return;
+        };
         for held in std::mem::take(&mut self.pending) {
             // Pushed again: it may have consumed bytes, or follow the head now.
             let offset = held.offset.saturating_sub(read);
-            if let Some(start) = self.start {
-                self.push(start.wrapping_add(offset as u32), &held.data, usize::MAX);
-            }
+            self.push(start.wrapping_add(offset as u32), &held.data, usize::MAX);
         }
     }
 

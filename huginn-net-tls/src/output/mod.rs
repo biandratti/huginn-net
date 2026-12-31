@@ -2,7 +2,7 @@ use crate::fingerprint::ObservableTlsClient;
 use crate::fingerprint::extensions::TLS_EXT_SERVER_NAME;
 #[cfg(feature = "json")]
 use crate::process::tls::readable;
-use crate::shared::malformed::Malformed;
+use crate::shared::parse::Malformed;
 use std::fmt;
 use std::fmt::Formatter;
 

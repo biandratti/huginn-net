@@ -1,5 +1,5 @@
 use super::parser::Http2ParseError;
-use crate::shared::malformed::Malformed;
+use crate::shared::parse::Malformed;
 
 /// What a client sends first (RFC 9113, 3.4).
 pub const HTTP2_CONNECTION_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";

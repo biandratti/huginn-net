@@ -1,5 +1,3 @@
-//! The feature `http-akamai`.
-
 use huginn_net::{AnalysisConfig, HuginnNet};
 use std::sync::mpsc::channel;
 

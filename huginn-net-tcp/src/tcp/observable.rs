@@ -1,6 +1,6 @@
 use super::window_size::{WindowMultiplier, detect_win_multi};
 use super::{IpVersion, PayloadSize, QuirkSet, TcpOption, Ttl};
-use crate::shared::malformed::Malformed;
+use crate::shared::parse::Malformed;
 use core::fmt;
 use std::fmt::Formatter;
 

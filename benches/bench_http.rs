@@ -353,10 +353,14 @@ fn process_http_packet(
 ) -> Option<huginn_net_http::HttpAnalysisResult> {
     match huginn_net_http::packet_parser::parse_packet(&packet.data, packet.link) {
         huginn_net_http::packet_parser::IpPacket::Ipv4(ipv4) => {
-            process_ipv4_packet(&ipv4, http_flows, http_processors, matcher, None).ok()
+            process_ipv4_packet(&ipv4, http_flows, http_processors, matcher, None)
+                .ok()
+                .map(|(result, _)| result)
         }
         huginn_net_http::packet_parser::IpPacket::Ipv6(ipv6) => {
-            process_ipv6_packet(&ipv6, http_flows, http_processors, matcher, None).ok()
+            process_ipv6_packet(&ipv6, http_flows, http_processors, matcher, None)
+                .ok()
+                .map(|(result, _)| result)
         }
         huginn_net_http::packet_parser::IpPacket::CutOff
         | huginn_net_http::packet_parser::IpPacket::None => None,

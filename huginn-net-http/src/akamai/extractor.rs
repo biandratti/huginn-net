@@ -5,7 +5,7 @@ use crate::http2::frames::{
     settings_pairs,
 };
 use crate::http2::parser::Http2Parser;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 use loona_hpack::Decoder;
 
 /// Extract Akamai HTTP/2 fingerprint directly from raw bytes

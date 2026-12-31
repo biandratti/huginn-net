@@ -30,7 +30,9 @@ macro_rules! results {
             while let Ok(Next::Packet(frame)) = file.next_frame() {
                 assert_eq!(P::accepts(&frame), P::route(&frame).is_some());
                 results.push(match processor.process(&frame) {
-                    Ok(Outcome::Result(result)) => Some(result),
+                    Ok(Outcome::Result(result) | Outcome::ResultAndError(result, _)) => {
+                        Some(result)
+                    }
                     _ => None,
                 });
             }

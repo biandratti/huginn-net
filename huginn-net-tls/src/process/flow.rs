@@ -7,7 +7,7 @@ use super::tls::{
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::ClientHello;
 use crate::shared::connections::Connections;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 use crate::shared::reassembly::{Head, StreamHead};
 use std::time::Duration;
 use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};

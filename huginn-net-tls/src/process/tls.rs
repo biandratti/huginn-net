@@ -3,8 +3,7 @@ use crate::fingerprint::{
     ClientHello, ObservableTlsPackage, ParsedTls, TLS_GREASE_VALUES, TlsVersion,
 };
 use crate::parser::packet::IpPayload;
-use crate::shared::malformed::Malformed;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::{Malformed, Parsed};
 use pnet::packet::Packet;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;

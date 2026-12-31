@@ -33,7 +33,7 @@ fn p0f_parser_reads_real_browser_requests() {
             other => panic!("{}: {other:?}", client.pcap),
         };
         assert_eq!(request.method, "GET", "{}", client.pcap);
-        assert_eq!(request.path, "/", "{}", client.pcap);
+        assert_eq!(request.path.as_deref(), Some("/"), "{}", client.pcap);
         assert_eq!(request.authority.as_deref(), Some("localhost:8443"), "{}", client.pcap);
         let ua = request
             .headers

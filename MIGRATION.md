@@ -193,6 +193,9 @@ Only if you call these directly:
 | `huginn_net_tls::first_last_alpn(alpn)` | removed: they are the last two characters of `signature.generate_ja4().ja4_a` |
 | `process_tls_ipv4`, `process_tls_ipv6`, `process_tls_tcp` returning `Ok` without a `tls_client` when the ClientHello or the TCP header is broken, or the ClientHello does not end in the packet | they return `Err`. `Ok` without a `tls_client` only if the packet has no ClientHello |
 | `process_http_ipv4`, `process_http_ipv6` returning `Ok` without results when the TCP header is cut off | they return `Err` |
+| `process_http_ipv4`, `process_http_ipv6`, and `process_ipv4_packet`, `process_ipv6_packet` of `huginn_net_http`, returning `Err` when a request or response is broken | the first two: `Ok`, with the error in `ObservableHttpPackage::error`. The other two: `Ok((result, error))`, where `error` is an `Option`. `Err` only if the packet has no whole TCP header |
+| `Http2Request.path: String` | `Option<String>`: a `CONNECT` has none |
+| struct literals of `ObservableHttpPackage` | add the `error` field: `None` if there is none |
 | `huginn_net_tcp::tcp::WindowSize::Mss(u8)`, `Mtu(u8)` | `Mss(u16)`, `Mtu(u16)` |
 | `http_request: Option<_>` in `HttpAnalysisResult`, `FingerprintResult` and `ObservableHttpPackage` (also in JSON) | `http_requests: Vec<_>`: `for request in result.http_requests`. At most one, unless you turn on `with_all_requests()` |
 | `packet_parser::IpPacket::None` for an IP packet whose header is cut off | `IpPacket::CutOff` |

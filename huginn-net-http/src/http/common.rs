@@ -156,12 +156,20 @@ pub fn extract_traffic_classification(value: Option<&str>) -> String {
 
 /// Turns a parser result into an observation, logging and wrapping parse errors.
 pub(crate) fn observe<T, O, E: std::fmt::Display>(
-    parsed: Result<crate::shared::parsed::Parsed<T>, E>,
+    parsed: Result<crate::shared::parse::Parsed<T>, E>,
     what: &str,
     convert: impl FnOnce(T) -> O,
-) -> Result<crate::shared::parsed::Parsed<O>, crate::error::HuginnNetHttpError> {
-    parsed.map(|message| message.map(convert)).map_err(|e| {
-        tracing::debug!("Failed to parse {what}: {e}");
-        crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {e}"))
-    })
+) -> Result<crate::shared::parse::Parsed<O>, crate::error::HuginnNetHttpError> {
+    parsed
+        .map(|message| message.map(convert))
+        .map_err(|error| parse_error(error, what))
+}
+
+/// Logs and wraps the error of a parser.
+pub(crate) fn parse_error(
+    error: impl std::fmt::Display,
+    what: &str,
+) -> crate::error::HuginnNetHttpError {
+    tracing::debug!("Failed to parse {what}: {error}");
+    crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {error}"))
 }

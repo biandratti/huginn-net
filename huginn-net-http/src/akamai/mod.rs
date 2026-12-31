@@ -6,7 +6,7 @@ pub mod reader;
 pub use reader::AkamaiReader;
 
 use crate::http::names::pseudo;
-use crate::shared::malformed::Malformed;
+use crate::shared::parse::Malformed;
 use std::fmt;
 
 /// HTTP/2 SETTINGS parameter id: ids 1-6 from RFC 9113 section 6.5.2, 9 from RFC 9218 (its

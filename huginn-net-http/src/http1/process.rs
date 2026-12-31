@@ -3,7 +3,7 @@ use crate::error::HuginnNetHttpError;
 use crate::http::common as http_common;
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 
 /// Detects HTTP/1.0 and HTTP/1.1 requests and responses and turns them into observations.
 pub struct Http1Processor {

@@ -470,6 +470,12 @@ impl<'a> HuginnNet<'a> {
         for error in observable_package.errors.iter() {
             debug!("Protocol failed on a packet: {error}");
         }
+        // As the HTTP connection, which is followed while its client sends packets.
+        #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
+        if self.all_http_requests {
+            let source = &observable_package.source;
+            self.observed_os.renew(source.ip, source.port);
+        }
 
         #[cfg(feature = "tcp-mtu")]
         let mtu_output = |observable_mtu: ObservableMtu, role: HostRole| {
@@ -508,13 +514,11 @@ impl<'a> HuginnNet<'a> {
             #[cfg(not(feature = "db"))]
             let os_quality = Self::match_tcp_request(&observable_tcp);
             #[cfg(all(feature = "db", feature = "http-p0f-request"))]
-            if let Some(os) = os_quality.os.as_ref() {
-                self.observed_os.remember(
-                    observable_package.source.ip,
-                    observable_package.source.port,
-                    os.name.clone(),
-                );
-            }
+            self.observed_os.remember(
+                observable_package.source.ip,
+                observable_package.source.port,
+                os_quality.os.as_ref().map(|os| os.name.clone()),
+            );
 
             SynTCPOutput {
                 source: huginn_net_tcp::output::IpPort::new(

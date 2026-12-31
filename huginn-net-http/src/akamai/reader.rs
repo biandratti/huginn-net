@@ -3,7 +3,7 @@ use super::extractor::{check_next_frame, extract_akamai_fingerprint};
 use crate::error::HuginnNetHttpError;
 use crate::http2::frames::{HTTP2_CONNECTION_PREFACE, Http2Frame};
 use crate::http2::parser::Http2Parser;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 
 /// Akamai fingerprint reader with incremental parsing support
 ///

@@ -4,7 +4,7 @@
 use crate::error::HuginnNetHttpError;
 use crate::http::observable::ObservableHttpRequest;
 use crate::http::{Version, names};
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 
 /// The part of a body that comes next. Its bytes are not read, only counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -52,7 +52,10 @@ impl Processor for TcpPacketProcessor {
         "server_uptime",
     ];
 
-    fn process(&mut self, packet: &Frame) -> Result<Outcome<TcpAnalysisResult>, HuginnNetTcpError> {
+    fn process(
+        &mut self,
+        packet: &Frame,
+    ) -> Result<Outcome<TcpAnalysisResult, HuginnNetTcpError>, HuginnNetTcpError> {
         if let Some(filter) = &self.filter {
             if !raw_filter::apply(&packet.data, packet.link, filter) {
                 return Ok(Outcome::Filtered);

@@ -31,8 +31,9 @@ fn read(mut http: HttpPacketProcessor, packets: Vec<Vec<u8>>) -> Vec<String> {
     for packet in packets {
         let frame =
             Frame { link: LinkType::RawIp, received: SystemTime::UNIX_EPOCH, data: packet.into() };
-        let Ok(Outcome::Result(result)) = http.process(&frame) else {
-            continue;
+        let result = match http.process(&frame) {
+            Ok(Outcome::Result(result) | Outcome::ResultAndError(result, _)) => result,
+            _ => continue,
         };
         let requests = result.http_requests.iter();
         results.extend(requests.map(|request| format!("{request}\n{request:?}")));

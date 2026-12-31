@@ -65,7 +65,7 @@ impl Processor for HttpPacketProcessor {
     fn process(
         &mut self,
         packet: &Frame,
-    ) -> Result<Outcome<HttpAnalysisResult>, HuginnNetHttpError> {
+    ) -> Result<Outcome<HttpAnalysisResult, HuginnNetHttpError>, HuginnNetHttpError> {
         if let Some(filter) = &self.filter {
             if !raw_filter::apply(&packet.data, packet.link, filter) {
                 return Ok(Outcome::Filtered);
@@ -76,7 +76,7 @@ impl Processor for HttpPacketProcessor {
             .os_source
             .as_deref()
             .map(|s| s as &dyn ObservedOsSource);
-        let result = match parse_packet(&packet.data, packet.link) {
+        let (result, error) = match parse_packet(&packet.data, packet.link) {
             IpPacket::CutOff => {
                 return Err(HuginnNetHttpError::Parse("IP header cut off".to_string()));
             }
@@ -90,11 +90,12 @@ impl Processor for HttpPacketProcessor {
             }
             IpPacket::None => return Ok(Outcome::Nothing),
         };
-        Ok(if result.is_empty() {
-            Outcome::Nothing
-        } else {
-            Outcome::Result(result)
-        })
+        match (result.is_empty(), error) {
+            (true, None) => Ok(Outcome::Nothing),
+            (true, Some(error)) => Err(error),
+            (false, None) => Ok(Outcome::Result(result)),
+            (false, Some(error)) => Ok(Outcome::ResultAndError(result, error)),
+        }
     }
 
     fn take_evicted(&mut self) -> u64 {

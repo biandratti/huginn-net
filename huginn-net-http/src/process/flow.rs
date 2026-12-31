@@ -8,7 +8,7 @@ use crate::parser::packet::IpPayload;
 use crate::process::requests::RequestReader;
 use crate::shared::connections::Connections;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 #[cfg(feature = "p0f-response")]
 use crate::shared::reassembly::Head;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
@@ -138,6 +138,8 @@ pub struct ObservableHttpPackage {
     /// The first response of its connection.
     #[cfg(feature = "p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
+    /// Why a request or response of the packet cannot be read. The first, if there are several.
+    pub error: Option<HuginnNetHttpError>,
 }
 
 impl ObservableHttpPackage {
@@ -149,6 +151,7 @@ impl ObservableHttpPackage {
             http_requests: Vec::new(),
             #[cfg(feature = "p0f-response")]
             http_response: None,
+            error: None,
         }
     }
 }
@@ -315,7 +318,7 @@ impl HttpFlows {
         }
     }
 
-    /// Every connection kept has a request or response pending.
+    /// Every connection kept has a request or response pending, or may send more requests.
     fn count_evicted(&mut self, evicted: Option<TcpFlow>) {
         if evicted.is_some() {
             self.evicted = self.evicted.saturating_add(1);
@@ -377,7 +380,8 @@ impl<'a> Segment<'a> {
 /// Reads the HTTP data of an IPv4 packet.
 ///
 /// # Errors
-/// If the packet has no whole TCP header, or ends a broken request or response.
+/// If the packet has no whole TCP header. An error of the HTTP data is in
+/// [`ObservableHttpPackage::error`].
 #[inline]
 pub fn process_http_ipv4(
     packet: &Ipv4Packet<'_>,
@@ -390,7 +394,8 @@ pub fn process_http_ipv4(
 /// Reads the HTTP data of an IPv6 packet.
 ///
 /// # Errors
-/// If the packet has no whole TCP header, or ends a broken request or response.
+/// If the packet has no whole TCP header. An error of the HTTP data is in
+/// [`ObservableHttpPackage::error`].
 #[inline]
 pub fn process_http_ipv6(
     packet: &Ipv6Packet<'_>,
@@ -485,23 +490,19 @@ pub(super) fn process_segment(
 
     // Whether this packet's data is, or may still become, a request or response.
     let mut is_http = false;
-    let mut error = None;
     // SYN consumes one sequence number (TCP Fast Open data starts after it).
     let sequence = tcp.get_sequence().wrapping_add(u32::from(syn));
-    if from_client {
-        // Also without data: it may have an error to report.
+    if payload.is_empty() {
+        // Nothing to read.
+    } else if from_client {
         #[cfg(any(feature = "p0f-request", feature = "akamai"))]
         {
-            match flow.client.feed(sequence, payload, processors) {
-                Ok(requests) => observable_http_package.http_requests = requests,
-                Err(e) => error = Some(e),
-            }
-            is_http = !payload.is_empty()
-                && (error.is_some()
-                    || !observable_http_package.http_requests.is_empty()
-                    || !flow.client.is_done());
+            let read = flow.client.feed(sequence, payload, processors);
+            is_http = read.error.is_some() || !read.requests.is_empty() || !flow.client.is_done();
+            observable_http_package.http_requests = read.requests;
+            observable_http_package.error = read.error;
         }
-    } else if !payload.is_empty() {
+    } else {
         #[cfg(feature = "p0f-response")]
         {
             let response = flow
@@ -512,15 +513,24 @@ pub(super) fn process_segment(
             is_http = response.is_some() || !flow.server.is_done();
             match response.transpose() {
                 Ok(response) => observable_http_package.http_response = response,
-                Err(e) => error = Some(e),
+                Err(error) => observable_http_package.error = Some(error),
             }
         }
     }
 
-    if flags & TcpFlags::FIN != 0 {
+    let is_fin = flags & TcpFlags::FIN != 0;
+    if is_fin {
         flow.close(from_client);
     }
-    if flow.is_done() || flags & TcpFlags::RST != 0 {
+    let is_done = flow.is_done();
+    // With every request, the client may send more, and their responses are not the first one.
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+    let is_followed = http_flows.all_requests
+        && !is_fin
+        && (is_http || http_flows.reading.get_mut(&key).is_some());
+    #[cfg(not(any(feature = "p0f-request", feature = "akamai")))]
+    let is_followed = false;
+    if flags & TcpFlags::RST != 0 || (is_done && !is_followed) {
         http_flows.remove(&key);
     } else if is_http {
         http_flows.read(key);
@@ -530,6 +540,5 @@ pub(super) fn process_segment(
         http_flows.reading.renew(&key);
     }
 
-    // Only now: the FIN or RST of the packet counts too.
-    error.map_or(Ok(observable_http_package), Err)
+    Ok(observable_http_package)
 }

@@ -84,7 +84,8 @@ pub struct ObservablePackage {
     #[cfg(feature = "http-p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
     pub tls_client: Option<ObservableTlsClient>,
-    /// Protocols that failed on this packet. Their results are empty.
+    /// Protocols that failed on this packet. Their results are empty, except the HTTP requests that are
+    /// valid.
     pub errors: ProtocolErrors,
 }
 
@@ -288,12 +289,16 @@ fn process_ip<P: IpPacketProcessor>(
     let mut errors = ProtocolErrors::default();
 
     let http_package = if config.http_enabled {
-        packet
-            .process_http(http_flows, http_processors)
-            .unwrap_or_else(|e| {
-                errors.http = Some(e);
+        match packet.process_http(http_flows, http_processors) {
+            Ok(mut package) => {
+                errors.http = package.error.take();
+                package
+            }
+            Err(error) => {
+                errors.http = Some(error);
                 ObservableHttpPackage::empty()
-            })
+            }
+        }
     } else {
         ObservableHttpPackage::empty()
     };

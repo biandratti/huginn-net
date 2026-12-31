@@ -12,7 +12,7 @@ fn test_http2_request_conversion() {
     // Create a mock HTTP/2 request
     let req = http2_parser::Http2Request {
         method: "GET".to_string(),
-        path: "/test".to_string(),
+        path: Some("/test".to_string()),
         authority: Some("example.com".to_string()),
         scheme: Some("https".to_string()),
         version: http::Version::V20,
@@ -239,7 +239,7 @@ fn test_conversion_functions_with_complex_data() {
     // Test request conversion with all fields
     let req = http2_parser::Http2Request {
         method: "POST".to_string(),
-        path: "/api/test".to_string(),
+        path: Some("/api/test".to_string()),
         authority: Some("api.example.com:443".to_string()),
         scheme: Some("https".to_string()),
         version: http::Version::V20,
@@ -370,7 +370,7 @@ fn request_signature(authority: Option<&str>, headers: &[(&str, &str)]) -> Strin
         .collect();
     convert_http2_request_to_observable(http2_parser::Http2Request {
         method: "GET".to_string(),
-        path: "/".to_string(),
+        path: Some("/".to_string()),
         authority: authority.map(str::to_string),
         scheme: Some("https".to_string()),
         version: http::Version::V20,

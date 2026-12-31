@@ -79,8 +79,13 @@ impl Flows {
     }
 
     pub(crate) fn feed_packet(&mut self, bytes: &[u8]) -> ObservableHttpPackage {
-        self.try_packet(bytes)
-            .unwrap_or_else(|e| panic!("processing failed: {e}"))
+        let read = self
+            .try_packet(bytes)
+            .unwrap_or_else(|e| panic!("processing failed: {e}"));
+        if let Some(error) = &read.error {
+            panic!("broken HTTP: {error}");
+        }
+        read
     }
 
     pub(crate) fn try_packet(
@@ -99,12 +104,14 @@ impl Flows {
         };
         let (mut heads, mut errors) = (0usize, 0usize);
         for segment in data.chunks(size) {
-            match self.try_packet(&packet(dir, seq, PSH_ACK, segment)) {
-                Ok(read) if !read.http_requests.is_empty() || read.http_response.is_some() => {
-                    heads = heads.saturating_add(1);
-                }
-                Ok(_) => {}
-                Err(_) => errors = errors.saturating_add(1),
+            let read = self
+                .try_packet(&packet(dir, seq, PSH_ACK, segment))
+                .unwrap_or_else(|e| panic!("processing failed: {e}"));
+            if !read.http_requests.is_empty() || read.http_response.is_some() {
+                heads = heads.saturating_add(1);
+            }
+            if read.error.is_some() {
+                errors = errors.saturating_add(1);
             }
             seq = seq.wrapping_add(u32::try_from(segment.len()).unwrap_or(0));
         }

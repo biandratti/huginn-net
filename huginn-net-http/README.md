@@ -60,7 +60,8 @@ Bodies are skipped, not stored. Of the responses, only the first is read.
 
 If the capture misses a packet or the start of a connection, or the connection is idle for more
 than 60 s, HTTP/1 is read again from a later request. HTTP/2 is not: its headers depend on the
-ones before.
+ones before. A packet counts as missing when more than 32 KB arrive after its place, also if it
+comes later.
 
 This applies to `HuginnNetHttp` and to HTTP in `huginn-net` (`with_all_http_requests`).
 

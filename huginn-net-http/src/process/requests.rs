@@ -7,7 +7,7 @@ use crate::http::observable::ObservableHttpRequest;
 use crate::http1::body::Body;
 use crate::http2::HTTP2_CONNECTION_PREFACE;
 use crate::http2::requests::Http2Requests;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 use crate::shared::reassembly::StreamHead;
 
 /// What comes next in the data of the client.
@@ -30,6 +30,22 @@ enum Progress {
     End,
 }
 
+/// The requests that end in a segment.
+#[derive(Default)]
+pub(super) struct ReadRequests {
+    pub(super) requests: Vec<ObservableHttpRequest>,
+    /// Why one cannot be read. The first, if there are several.
+    pub(super) error: Option<HuginnNetHttpError>,
+}
+
+impl ReadRequests {
+    fn fail(&mut self, error: HuginnNetHttpError) {
+        if self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
+}
+
 /// Reads the first request, or every one.
 pub(super) struct RequestReader {
     /// What has arrived and is not read yet. A request can come in several segments, out of order.
@@ -39,18 +55,16 @@ pub(super) struct RequestReader {
     next: Next,
     /// Whether to read every request.
     all: bool,
-    /// Why the reading ended, until it is reported.
-    error: Option<HuginnNetHttpError>,
 }
 
 impl RequestReader {
     pub(super) fn new(stream: StreamHead, all: bool) -> Self {
-        Self { stream, next: Next::Request { is_http: false }, all, error: None }
+        Self { stream, next: Next::Request { is_http: false }, all }
     }
 
-    /// Whether there is nothing else to read or report.
+    /// Whether there is nothing else to read.
     pub(super) fn is_done(&self) -> bool {
-        self.stream.is_done() && self.error.is_none()
+        self.stream.is_done()
     }
 
     /// Reads nothing else, and frees what it held.
@@ -61,49 +75,40 @@ impl RequestReader {
 
     /// Reads again from `sequence`, once done.
     pub(super) fn restart(&mut self, sequence: u32) {
-        if self.is_done() {
-            self.stream.restart(sequence);
-        }
+        self.stream.restart(sequence);
     }
 
     /// The requests that end in this segment.
-    ///
-    /// # Errors
-    /// If a request is broken. After requests that are not, the next call has the error.
     pub(super) fn feed(
         &mut self,
         sequence: u32,
         payload: &[u8],
         processors: &HttpProcessors,
-    ) -> Result<Vec<ObservableHttpRequest>, HuginnNetHttpError> {
-        let mut requests = Vec::new();
+    ) -> ReadRequests {
+        let mut read = ReadRequests::default();
         // The first request can still be complete without this segment.
         let is_lost =
             self.all && !payload.is_empty() && self.stream.is_too_far(sequence, MAX_BUFFERED_BYTES);
         if self.stream.push(sequence, payload, MAX_BUFFERED_BYTES) {
-            if let Err(error) = self.read(processors, &mut requests) {
-                self.error = Some(error);
+            if let Err(error) = self.read(processors, &mut read) {
+                read.fail(error);
                 self.close();
             }
         }
-        let read = self.stream.head().len().saturating_add(self.held_frames());
-        let is_full = read > MAX_BUFFERED_BYTES || self.stream.held() > MAX_BUFFERED_BYTES;
+        let arrived = self.stream.head().len().saturating_add(self.held_frames());
+        let is_full = arrived > MAX_BUFFERED_BYTES || self.stream.held() > MAX_BUFFERED_BYTES;
         if !self.stream.is_done() && (is_lost || is_full) {
             if self.is_http(processors) {
-                let error = if read > MAX_BUFFERED_BYTES {
+                let error = if arrived > MAX_BUFFERED_BYTES {
                     "HTTP head too large"
                 } else {
                     "Part of an HTTP request is missing"
                 };
-                self.error = Some(HuginnNetHttpError::Parse(error.to_string()));
+                read.fail(HuginnNetHttpError::Parse(error.to_string()));
             }
             self.close();
         }
-        if requests.is_empty() {
-            self.error.take().map_or(Ok(requests), Err)
-        } else {
-            Ok(requests)
-        }
+        read
     }
 
     /// Bytes held of an HTTP/2 request that has not ended.
@@ -123,15 +128,18 @@ impl RequestReader {
     }
 
     /// Reads the data that has arrived.
+    ///
+    /// # Errors
+    /// If nothing else can be read.
     fn read(
         &mut self,
         processors: &HttpProcessors,
-        requests: &mut Vec<ObservableHttpRequest>,
+        read: &mut ReadRequests,
     ) -> Result<(), HuginnNetHttpError> {
         loop {
             let arrived = self.stream.head().len();
             let mut done = 0;
-            let progress = self.read_parts(&mut done, processors, requests);
+            let progress = self.read_parts(&mut done, processors, read);
             self.stream.consume(done);
             if matches!(progress?, Progress::End) {
                 self.close();
@@ -148,7 +156,7 @@ impl RequestReader {
         &mut self,
         done: &mut usize,
         processors: &HttpProcessors,
-        requests: &mut Vec<ObservableHttpRequest>,
+        read: &mut ReadRequests,
     ) -> Result<Progress, HuginnNetHttpError> {
         loop {
             // A body may end past what has arrived.
@@ -158,7 +166,7 @@ impl RequestReader {
             let progress = match &mut self.next {
                 &mut Next::Request { is_http } => {
                     let (progress, next) =
-                        read_start(data, is_http, self.all, processors, requests)?;
+                        read_start(data, is_http, self.all, processors, &mut read.requests)?;
                     if let Some(next) = next {
                         self.next = next;
                     }
@@ -175,13 +183,17 @@ impl RequestReader {
                     Parsed::Incomplete => Progress::Wait,
                 },
                 Next::Frame(http2) => match processors.http2.read_request(http2, data)? {
-                    Parsed::Complete((_, Some(request))) if !self.all => {
-                        requests.push(request);
-                        Progress::End
-                    }
-                    Parsed::Complete((size, request)) => {
-                        requests.extend(request);
-                        Progress::Read(size)
+                    Parsed::Complete((size, None)) => Progress::Read(size),
+                    Parsed::Complete((size, Some(request))) => {
+                        match request {
+                            Ok(request) => read.requests.push(request),
+                            Err(error) => read.fail(error),
+                        }
+                        if self.all {
+                            Progress::Read(size)
+                        } else {
+                            Progress::End
+                        }
                     }
                     Parsed::Incomplete => Progress::Wait,
                 },

@@ -9,8 +9,7 @@ use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
 use crate::http::names::{self, pseudo};
-use crate::shared::malformed::Malformed;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::{Malformed, Parsed};
 use loona_hpack::Decoder;
 
 /// The parameters of SETTINGS (RFC 9113, 6.5.2). `None` for one that was not sent.
@@ -161,8 +160,8 @@ impl Default for Http2Config {
 pub struct Http2Request {
     /// `:method`.
     pub method: String,
-    /// `:path`.
-    pub path: String,
+    /// `:path`. `None` in a `CONNECT`, which only has `:authority` (RFC 9113, 8.5).
+    pub path: Option<String>,
     /// `:authority`.
     pub authority: Option<String>,
     /// `:scheme`.
@@ -328,9 +327,9 @@ impl Http2Parser {
         let method = message
             .method
             .ok_or(Http2ParseError::MissingRequiredHeaders)?;
-        let path = message
-            .path
-            .ok_or(Http2ParseError::MissingRequiredHeaders)?;
+        if message.path.is_none() && method != names::CONNECT {
+            return Err(Http2ParseError::MissingRequiredHeaders);
+        }
 
         let is = |header: &HttpHeader, name: &str| header.name.eq_ignore_ascii_case(name);
         let cookies = parse_cookie_values(
@@ -349,7 +348,7 @@ impl Http2Parser {
 
         Ok(Http2Request {
             method,
-            path,
+            path: message.path,
             authority: message.authority,
             scheme: message.scheme,
             version: http::Version::V20,

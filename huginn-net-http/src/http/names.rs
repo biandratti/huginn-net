@@ -31,7 +31,6 @@ pub(crate) const USER_AGENT: &str = "user-agent";
 pub(crate) const CHUNKED: &str = "chunked";
 
 /// The method that opens a tunnel (RFC 9110, 9.3.6). Methods are compared with case.
-#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 pub(crate) const CONNECT: &str = "CONNECT";
 
 /// The pseudo-headers of HTTP/2 (RFC 9113, 8.3), always lowercase.

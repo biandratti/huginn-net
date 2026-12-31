@@ -1,6 +1,6 @@
 use super::common::{HttpCookie, HttpHeader};
 use super::{Header, Version};
-use crate::shared::malformed::Malformed;
+use crate::shared::parse::Malformed;
 use core::fmt;
 use std::fmt::Formatter;
 
@@ -76,7 +76,8 @@ pub struct ObservableHttpRequest {
     pub referer: Option<String>,
     /// The method, such as `GET`.
     pub method: Option<String>,
-    /// The target of the request, as sent: its path and query in most cases.
+    /// The target of the request, as sent: its path and query in most cases. `None` in a `CONNECT` of
+    /// HTTP/2, which has it in `authority`.
     pub uri: Option<String>,
     /// Value of `:authority`, the host of an HTTP/2 request (RFC 9113, 8.3.1). `None` in HTTP/1,
     /// where the host is the `Host` header in `headers`.

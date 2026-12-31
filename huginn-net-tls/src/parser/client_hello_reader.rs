@@ -1,7 +1,7 @@
 use crate::error::HuginnNetTlsError;
 use crate::fingerprint::ParsedTls;
 use crate::process::tls::{MAX_CLIENT_HELLO, parse_tls_client_hello};
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::Parsed;
 
 /// TLS ClientHello reader with incremental parsing support
 ///

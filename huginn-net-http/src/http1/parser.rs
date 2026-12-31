@@ -3,8 +3,7 @@ use crate::http::common::{
     HeaderSource, HttpCookie, HttpHeader, header_value, is_interim, parse_cookie_values,
 };
 use crate::http::names;
-use crate::shared::malformed::Malformed;
-use crate::shared::parsed::Parsed;
+use crate::shared::parse::{Malformed, Parsed};
 
 /// Options of the HTTP/1 parser.
 ///

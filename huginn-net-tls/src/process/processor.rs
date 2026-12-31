@@ -37,7 +37,10 @@ impl Processor for TlsPacketProcessor {
     const PROTOCOL: &'static str = "tls";
     const RESULT_KINDS: &'static [&'static str] = &["client_hello"];
 
-    fn process(&mut self, packet: &Frame) -> Result<Outcome<TlsClientOutput>, HuginnNetTlsError> {
+    fn process(
+        &mut self,
+        packet: &Frame,
+    ) -> Result<Outcome<TlsClientOutput, HuginnNetTlsError>, HuginnNetTlsError> {
         if let Some(filter) = &self.filter {
             if !raw_filter::apply(&packet.data, packet.link, filter) {
                 return Ok(Outcome::Filtered);

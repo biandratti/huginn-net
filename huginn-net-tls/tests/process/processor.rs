@@ -45,6 +45,7 @@ fn test_only_the_client_hello_is_a_result() {
             }
             Ok(Outcome::Nothing) => {}
             Ok(Outcome::Filtered) => panic!("filtered without a filter"),
+            Ok(Outcome::ResultAndError(_, e)) => panic!("packet failed: {e}"),
             Err(e) => panic!("packet failed: {e}"),
         }
     }
