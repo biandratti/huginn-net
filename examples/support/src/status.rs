@@ -198,6 +198,7 @@ const COLUMNS: &[Column] = &[
     column("REPEATED", 10, Cell::Count("huginn_net.packets.repeated", Style::Quiet)),
     column("EVICTED", 9, Cell::Count("huginn_net.connections.evicted", Style::Alarm)),
     column("INCOMPLETE", 12, Cell::Count("huginn_net.messages.incomplete", Style::Quiet)),
+    column("NO KEYS", 9, Cell::Count("huginn_net.connections.undecrypted", Style::Quiet)),
     column("DROPPED", 9, Cell::Parallel("huginn_net.packets.dropped", Style::Alarm)),
     column("DISCARDED", 11, Cell::Parallel("huginn_net.packets.discarded", Style::Alarm)),
     column("QUEUED", 8, Cell::Parallel("huginn_net.queue.depth", Style::Waiting)),

@@ -176,6 +176,7 @@ impl ProtocolCounters {
                 repeated: http.repeated,
                 evicted: http.evicted,
                 incomplete: http.incomplete,
+                undecrypted: http.undecrypted,
             });
         });
         with_work(&self.tls, |work| {
@@ -183,6 +184,7 @@ impl ProtocolCounters {
                 repeated: tls.repeated,
                 evicted: tls.evicted,
                 incomplete: tls.incomplete,
+                undecrypted: tls.undecrypted,
             });
         });
     }

@@ -9,7 +9,7 @@ use huginn_net_http::{
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 
 #[derive(Deserialize)]
 struct Expected {
@@ -59,7 +59,7 @@ fn analyzer() -> HuginnNetHttp {
 fn read(name: &str, keylog: KeyLog) -> (Vec<HttpRequestOutput>, Vec<HuginnNetHttpError>) {
     let mut processor = HttpPacketProcessor::new(100, None, None, None)
         .with_all_requests()
-        .with_keylog(Arc::new(keylog));
+        .with_keylog(keylog);
     let mut source = Capture::file(&capture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let (mut requests, mut errors) = (Vec::new(), Vec::new());
     while let Next::Packet(frame) = source
@@ -117,8 +117,17 @@ fn assert_request(name: &str, read: &HttpRequestOutput, expected: &Expected) {
 fn every_request_is_as_the_server_read_it() {
     let parallel = ParallelConfig::new(2).unwrap_or_else(|e| panic!("{e}"));
     for (name, expected) in expected() {
-        for analyzer in [analyzer(), analyzer().with_parallel(parallel)] {
-            let analyzer = analyzer.with_all_requests().with_keylog(key_log(&name));
+        let followed = || {
+            let keylog = KeyLog::follow(format!("../pcap/keylog/{name}.keys"));
+            keylog.unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        for (analyzer, keylog) in [
+            (analyzer(), key_log(&name)),
+            (analyzer().with_parallel(parallel), key_log(&name)),
+            (analyzer(), followed()),
+            (analyzer().with_parallel(parallel), followed()),
+        ] {
+            let analyzer = analyzer.with_all_requests().with_keylog(keylog);
             let requests = analyze(analyzer, &name);
             assert_eq!(requests.len(), expected.len(), "{name}");
             for (read, expected) in requests.iter().zip(&expected) {
@@ -135,6 +144,12 @@ fn every_request_is_as_the_server_read_it() {
 fn there_is_nothing_without_the_secrets() {
     for name in expected().keys() {
         assert!(analyze(analyzer(), name).is_empty(), "{name}");
+        let other_keys = analyzer().with_keylog(KeyLog::parse(b""));
+        let stats = other_keys.stats();
+        assert!(analyze(other_keys, name).is_empty(), "{name}");
+        let stats = stats.snapshot();
+        assert!(stats.undecrypted > 0, "{name}: {stats}");
+        assert_eq!((stats.errors, stats.evicted, stats.incomplete), (0, 0, 0), "{name}: {stats}");
         // The secrets of other connections.
         let other = if name == "tls13-chrome" {
             "tls12-chrome"

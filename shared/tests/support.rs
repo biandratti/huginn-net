@@ -28,7 +28,7 @@ pub(crate) const GATE: u8 = 5;
 /// The processor panics, as a bug in a parser would.
 pub(crate) const PANIC: u8 = 6;
 
-/// Two copies, three connections evicted and four messages incomplete.
+/// Two copies, three connections evicted, four messages incomplete and five connections undecrypted.
 pub(crate) const FLOWS: u8 = 7;
 
 /// A result of kind `a`, and an error.
@@ -84,7 +84,7 @@ impl Processor for TestProcessor {
                 Ok(Outcome::Nothing)
             }
             Some(FLOWS) => {
-                self.counts = FlowCounts { repeated: 2, evicted: 3, incomplete: 4 };
+                self.counts = FlowCounts { repeated: 2, evicted: 3, incomplete: 4, undecrypted: 5 };
                 Ok(Outcome::Nothing)
             }
             Some(PANIC) => panic!("test processor panic"),

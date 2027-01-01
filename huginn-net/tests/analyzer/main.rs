@@ -11,6 +11,8 @@
 mod captures;
 #[cfg(feature = "http-akamai")]
 mod http_akamai;
+#[cfg(feature = "http-keylog")]
+mod keylog;
 mod link_type;
 mod matching_off;
 mod observed_os;

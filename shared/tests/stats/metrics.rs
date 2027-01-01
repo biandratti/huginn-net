@@ -25,9 +25,9 @@ fn test_sequential_metrics() {
     work.processed.add(5);
     work.results[1].add(2);
     let metrics: Vec<_> = counters.snapshot().metrics().collect();
-    // ignored, processed, filtered, errors, repeated, evicted, incomplete and one results value per
-    // kind.
-    assert_eq!(metrics.len(), 9);
+    // ignored, processed, filtered, errors, repeated, evicted, incomplete, undecrypted and one
+    // results value per kind.
+    assert_eq!(metrics.len(), 10);
     for metric in &metrics {
         assert_eq!(metric.protocol, "test");
         assert_eq!(metric.worker, None);
@@ -46,9 +46,9 @@ fn test_sequential_metrics() {
 #[test]
 fn test_parallel_metrics() {
     let metrics: Vec<_> = parallel_counters().snapshot().metrics().collect();
-    // The ignored packets. Per worker: eight packet and queue values, evicted, incomplete and one
-    // results value per kind.
-    assert_eq!(metrics.len(), 23);
+    // The ignored packets. Per worker: eight packet and queue values, evicted, incomplete, undecrypted
+    // and one results value per kind.
+    assert_eq!(metrics.len(), 25);
     let values = |name: &str| -> Vec<_> {
         let named = metrics.iter().filter(|m| m.name == name);
         named.map(|m| (m.worker, m.value)).collect()
@@ -56,6 +56,7 @@ fn test_parallel_metrics() {
     assert_eq!(values("huginn_net.packets.repeated"), [(Some(0), 9), (Some(1), 1)]);
     assert_eq!(values("huginn_net.connections.evicted"), [(Some(0), 5), (Some(1), 3)]);
     assert_eq!(values("huginn_net.messages.incomplete"), [(Some(0), 2), (Some(1), 4)]);
+    assert_eq!(values("huginn_net.connections.undecrypted"), [(Some(0), 3), (Some(1), 8)]);
     for metric in &metrics {
         let total = metric.name == PACKETS_IGNORED.name;
         assert_eq!(metric.worker.is_none(), total, "{}: {:?}", metric.name, metric.worker);

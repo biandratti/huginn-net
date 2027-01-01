@@ -56,6 +56,12 @@ pub const MESSAGES_INCOMPLETE: Descriptor = counter(
     "Requests, responses and ClientHellos half read when their connection ended",
     "{message}",
 );
+/// `huginn_net.connections.undecrypted`
+pub const CONNECTIONS_UNDECRYPTED: Descriptor = counter(
+    "huginn_net.connections.undecrypted",
+    "TLS connections whose secrets are not in the key log (HTTP with a key log only)",
+    "{connection}",
+);
 /// `huginn_net.packets.dispatched`
 pub const PACKETS_DISPATCHED: Descriptor =
     counter("huginn_net.packets.dispatched", "Packets queued to a worker", "{packet}");
@@ -91,6 +97,7 @@ pub const CATALOG: &[Descriptor] = &[
     PACKETS_REPEATED,
     CONNECTIONS_EVICTED,
     MESSAGES_INCOMPLETE,
+    CONNECTIONS_UNDECRYPTED,
     PACKETS_DISPATCHED,
     PACKETS_DROPPED,
     PACKETS_DISCARDED,
@@ -150,6 +157,7 @@ impl AnalyzerStats {
                     push(&PACKETS_REPEATED, worker, None, w.repeated);
                     push(&CONNECTIONS_EVICTED, worker, None, w.evicted);
                     push(&MESSAGES_INCOMPLETE, worker, None, w.incomplete);
+                    push(&CONNECTIONS_UNDECRYPTED, worker, None, w.undecrypted);
                     push(&PACKETS_DISPATCHED, worker, None, w.dispatched);
                     push(&PACKETS_DROPPED, worker, None, w.dropped);
                     push(&PACKETS_DISCARDED, worker, None, w.discarded);
@@ -166,6 +174,7 @@ impl AnalyzerStats {
                 push(&PACKETS_REPEATED, None, None, self.repeated);
                 push(&CONNECTIONS_EVICTED, None, None, self.evicted);
                 push(&MESSAGES_INCOMPLETE, None, None, self.incomplete);
+                push(&CONNECTIONS_UNDECRYPTED, None, None, self.undecrypted);
                 for r in &self.results {
                     push(&RESULTS, None, Some(r.kind), r.count);
                 }

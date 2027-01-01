@@ -20,7 +20,7 @@ Before a release, or locally after touching examples:
 Each event is one line: the observed signature, then the matcher result.
 
 An HTTP/2 client gives two lines: `REQUEST`, with its p0f signature, and `AKAMAI`, with its Akamai fingerprint. The second one
-is of the connection, so it comes once, with its first HTTP/2 request. HTTP/2 over TLS is only read with a key log (`cli-http --keylog`).
+is of the connection, so it comes once, with its first HTTP/2 request. HTTP/2 over TLS is only read with a key log (`--keylog`, in `cli` and `cli-http`).
 
 Analysis events go to **stdout**. Operational messages (`Starting capture...`, stats) go to **stderr** and, with `-l`, to that file. The multi-line block (`[TCP SYN]`, `OS:`, `Sig:`) remains the `Display` of the library types.
 
@@ -143,10 +143,14 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 # pcap or pcapng file
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log file -f <CAPTURE_FILE>
 
-# HTTPS in a file, with the secrets of its client (SSLKEYLOGFILE). Only for test data: the results have the
-# URLs of HTTPS requests. Needs the feature `keylog`
+# HTTPS, with the secrets that its client writes (SSLKEYLOGFILE). Only for test data: the results have the
+# URLs of HTTPS requests. Needs the feature `keylog`. The same for `cli`, with the feature `http-keylog`
 cargo build --release --example cli-http -p huginn-net-http --features full,keylog
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log --keylog <KEY_LOG_FILE> file -f <CAPTURE_FILE>
+
+# Live: the file is followed, and may not exist yet. Then start the client, for example
+# SSLKEYLOGFILE=/tmp/keys.log google-chrome --user-data-dir=/tmp/chrome-test
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log --keylog /tmp/keys.log live single -i <INTERFACE>
 
 # Filtering examples
 # Filter by port, in both directions (HTTP on port 80)
@@ -200,12 +204,13 @@ TCP        48,000  16.0K/s      9,000         0       3         9        0      
 - `INCOMPLETE` counts the requests, responses and ClientHellos that started to arrive, but whose connection ended before they were complete. Always 0 in TCP.
 - `ERRORS`, `EVICTED`, `DROPPED` and `DISCARDED` turn bold red above zero; `QUEUED` (packets waiting in the worker queues) turns yellow.
 - Each result kind has the color of its rows above.
+- `NO KEYS`: TLS connections whose secrets are not in the key log. Always zero without `--keylog`.
 - `DROPPED`, `DISCARDED`, `QUEUED` and the worker rows appear in parallel mode only. In sequential mode there is no queue: each packet is processed as it is read, so those counters are always zero. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
 
 The log lines keep the text form:
 
 ```
-tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
+tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 In parallel mode the line goes on with the pool (`dispatched`, `dropped`, `discarded`) and one line per worker (`queued`, ...).

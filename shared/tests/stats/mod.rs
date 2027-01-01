@@ -25,12 +25,12 @@ fn parallel_counters() -> Arc<Counters> {
     w0.work.discarded.add(1);
     w0.work.filtered.add(1);
     w0.work
-        .add_flows(FlowCounts { repeated: 9, evicted: 5, incomplete: 2 });
+        .add_flows(FlowCounts { repeated: 9, evicted: 5, incomplete: 2, undecrypted: 3 });
     w0.work.results[0].add(4);
     w1.dispatch.dispatched.add(3);
     w1.work.processed.add(5);
     w1.work
-        .add_flows(FlowCounts { repeated: 1, evicted: 3, incomplete: 4 });
+        .add_flows(FlowCounts { repeated: 1, evicted: 3, incomplete: 4, undecrypted: 8 });
     drop(workers);
     counters
 }

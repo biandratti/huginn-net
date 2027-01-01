@@ -8,14 +8,13 @@ use crate::keylog::record::Record;
 use crate::keylog::{ClientHello, DecryptError, HelloReader, KeyLog, ServerHello};
 use crate::shared::parse::Parsed;
 use crate::shared::reassembly::StreamHead;
-use std::sync::Arc;
 
 /// Reads a connection that may be TLS.
 ///
-/// It is given up, without an error, if it is not TLS or the key log does not have its secrets: that is
-/// known once the ClientHello arrives.
+/// It is given up, without an error, if it is not TLS or the key log does not have its secrets. If the key
+/// log can grow, what the client sends waits for them.
 pub(super) struct TlsReader {
-    keylog: Arc<KeyLog>,
+    secrets: SecretsState,
     /// What the client sent and is not read yet.
     client: StreamHead,
     client_hello: Hello<ClientHello>,
@@ -33,10 +32,21 @@ pub(super) struct TlsReader {
     all: bool,
 }
 
+/// Whether the key log has the secrets of a connection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SecretsState {
+    /// There is no ClientHello yet: it may not be TLS.
+    Unknown,
+    Missing,
+    Found,
+}
+
 /// The first message of one side.
 enum Hello<T> {
     Arriving(HelloReader),
     Read(T),
+    /// Why it cannot be read. It is an error once the key log has the secrets.
+    Broken(DecryptError),
 }
 
 impl<T> Hello<T> {
@@ -71,9 +81,9 @@ impl<T> Hello<T> {
 
 impl TlsReader {
     /// For the connection whose SYN carried `syn_sequence`.
-    pub(super) fn new(keylog: Arc<KeyLog>, syn_sequence: u32, all: bool) -> Self {
+    pub(super) fn new(syn_sequence: u32, all: bool) -> Self {
         Self {
-            keylog,
+            secrets: SecretsState::Unknown,
             client: StreamHead::from_syn(syn_sequence),
             client_hello: Hello::Arriving(HelloReader::default()),
             server: StreamHead::new(),
@@ -89,6 +99,16 @@ impl TlsReader {
     /// Whether there is nothing else to read.
     pub(super) fn is_done(&self) -> bool {
         self.client.is_done()
+    }
+
+    /// Whether it is TLS with secrets, and there is more to read.
+    pub(super) fn is_reading(&self) -> bool {
+        self.secrets == SecretsState::Found && !self.is_done()
+    }
+
+    /// Whether it is, or was, TLS whose secrets are not in the key log.
+    pub(super) fn is_undecrypted(&self) -> bool {
+        self.secrets == SecretsState::Missing
     }
 
     /// Reads nothing else, and frees what it held.
@@ -119,8 +139,12 @@ impl TlsReader {
 
     /// Reads a segment of the server. What the client sent before is read with its next packet: it has to
     /// acknowledge this one.
-    pub(super) fn feed_server(&mut self, sequence: u32, payload: &[u8]) -> Option<DecryptError> {
-        if self.is_done() || matches!(self.server_hello, Hello::Read(_)) {
+    pub(super) fn feed_server(
+        &mut self,
+        sequence: u32,
+        payload: &[u8],
+    ) -> Option<HuginnNetHttpError> {
+        if self.is_done() || !matches!(self.server_hello, Hello::Arriving(_)) {
             return None;
         }
         let is_lost = self.server.is_too_far(sequence, MAX_BUFFERED_BYTES);
@@ -128,17 +152,23 @@ impl TlsReader {
         let read = self
             .server_hello
             .read(&mut self.server, HelloReader::server_hello);
-        match (read, &self.server_hello) {
-            (Err(error), _) => self.fail(error),
-            (Ok(()), Hello::Read(_)) => {
-                self.server.close();
-                None
-            }
+        let error = match (read, &self.server_hello) {
+            (Err(error), _) => error,
             (Ok(()), Hello::Arriving(_)) if is_lost || self.server.held() > MAX_BUFFERED_BYTES => {
-                self.fail(DecryptError::Missing)
+                DecryptError::Missing
             }
-            (Ok(()), Hello::Arriving(_)) => None,
+            (Ok(()), Hello::Arriving(_)) => return None,
+            (Ok(()), Hello::Read(_) | Hello::Broken(_)) => {
+                self.server.close();
+                return None;
+            }
+        };
+        if self.secrets == SecretsState::Found {
+            return self.fail(error.into());
         }
+        self.server.close();
+        self.server_hello = Hello::Broken(error);
+        None
     }
 
     /// The requests that end in this segment of the client, which may be empty.
@@ -147,6 +177,7 @@ impl TlsReader {
         sequence: u32,
         payload: &[u8],
         processors: &HttpProcessors,
+        keylog: &mut KeyLog,
     ) -> ReadRequests {
         let mut read = ReadRequests::default();
         if self.is_done() {
@@ -154,26 +185,65 @@ impl TlsReader {
         }
         let is_lost = !payload.is_empty() && self.client.is_too_far(sequence, MAX_BUFFERED_BYTES);
         self.client.push(sequence, payload, MAX_BUFFERED_BYTES);
-        let error = match self.read_client(processors, &mut read) {
+        let error = match self.read_client(processors, keylog, &mut read) {
             Err(error) => self.fail(error),
             Ok(()) if self.is_done() => None,
             // A record was not captured, or the ServerHello.
             Ok(()) if is_lost || self.client.held() > MAX_BUFFERED_BYTES => {
-                self.fail(DecryptError::Missing)
+                self.fail(DecryptError::Missing.into())
             }
             Ok(()) => None,
         };
         if let Some(error) = error {
-            read.fail(HuginnNetHttpError::Decrypt(error));
+            read.fail(error);
         }
         read
     }
 
-    /// Gives the connection up. The error is only of interest if the key log has its secrets.
-    fn fail(&mut self, error: DecryptError) -> Option<DecryptError> {
-        let is_known = matches!(self.client_hello, Hello::Read(_));
+    /// Gives the connection up. An error of its TLS is only of interest if the key log has its secrets.
+    fn fail(&mut self, error: HuginnNetHttpError) -> Option<HuginnNetHttpError> {
         self.close();
-        is_known.then_some(error)
+        match error {
+            HuginnNetHttpError::Decrypt(_) if self.secrets != SecretsState::Found => None,
+            error => Some(error),
+        }
+    }
+
+    /// Starts to decrypt, once both hellos and the secrets are there. Gives the connection up if the
+    /// secrets cannot come.
+    ///
+    /// # Errors
+    /// If it cannot be decrypted, or the key log cannot be read.
+    fn start(&mut self, keylog: &mut KeyLog) -> Result<(), HuginnNetHttpError> {
+        let Hello::Read(client) = &self.client_hello else {
+            return Ok(());
+        };
+        loop {
+            self.secrets = SecretsState::Missing;
+            if let Some(secrets) = keylog.secrets(&client.random) {
+                self.secrets = SecretsState::Found;
+                match &self.server_hello {
+                    Hello::Arriving(_) => return Ok(()),
+                    Hello::Broken(error) => return Err((*error).into()),
+                    Hello::Read(server) => {
+                        self.records = ClientRecords::new(secrets, client, server)?;
+                    }
+                }
+                if self.records.is_some() {
+                    return Ok(());
+                }
+                // Not the ones of this version of TLS, or not all of them.
+                self.secrets = SecretsState::Missing;
+            }
+            if !keylog.can_grow() {
+                self.close();
+                return Ok(());
+            }
+            // The client writes them after the ServerHello.
+            if matches!(self.server_hello, Hello::Arriving(_)) || !keylog.read_new()? {
+                return Ok(());
+            }
+        }
     }
 
     /// Reads the data of the client that has arrived.
@@ -183,32 +253,15 @@ impl TlsReader {
     fn read_client(
         &mut self,
         processors: &HttpProcessors,
+        keylog: &mut KeyLog,
         read: &mut ReadRequests,
-    ) -> Result<(), DecryptError> {
-        if matches!(self.client_hello, Hello::Arriving(_)) {
-            self.client_hello
-                .read(&mut self.client, HelloReader::client_hello)?;
-            if let Hello::Read(hello) = &self.client_hello {
-                if self.keylog.secrets(&hello.random).is_none() {
-                    self.close();
-                    return Ok(());
-                }
-            }
-        }
+    ) -> Result<(), HuginnNetHttpError> {
+        self.client_hello
+            .read(&mut self.client, HelloReader::client_hello)?;
         if self.records.is_none() {
-            let (Hello::Read(client), Hello::Read(server)) =
-                (&self.client_hello, &self.server_hello)
-            else {
-                return Ok(());
-            };
-            self.records = match self.keylog.secrets(&client.random) {
-                Some(secrets) => ClientRecords::new(secrets, client, server)?,
-                None => None,
-            };
+            self.start(keylog)?;
         }
         let Some(records) = &mut self.records else {
-            // The secrets of the key log are not the ones of this version of TLS.
-            self.close();
             return Ok(());
         };
 

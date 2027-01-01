@@ -13,20 +13,20 @@ use huginn_net_http::shared::link::Frame;
 use huginn_net_http::shared::pool::{Outcome, Processor};
 use huginn_net_http::{HttpPacketProcessor, KeyLog, LinkType, TlsVersion};
 use libfuzzer_sys::fuzz_target;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::SystemTime;
 
 const HANDSHAKE: [u8; 32] = [0x22; 32];
 const APPLICATION: [u8; 32] = [0x33; 32];
 /// Of the random 0x11, repeated.
-static KEY_LOG: LazyLock<Arc<KeyLog>> = LazyLock::new(|| {
+static KEY_LOG: LazyLock<KeyLog> = LazyLock::new(|| {
     let line = |label, secret| format!("{label} {} {}\n", "11".repeat(32), "22".repeat(secret));
     let text = [
         line("CLIENT_HANDSHAKE_TRAFFIC_SECRET", 32),
         line("CLIENT_TRAFFIC_SECRET_0", 32).replace("22", "33"),
         line("CLIENT_RANDOM", 48),
     ];
-    Arc::new(KeyLog::parse(text.concat().as_bytes()))
+    KeyLog::parse(text.concat().as_bytes())
 });
 
 /// The records of both hellos: TLS 1.3, with 0x1301.
@@ -95,7 +95,7 @@ fn sealed(mut data: &[u8]) -> Option<Vec<u8>> {
 /// for after the SYN+ACK.
 fn read(mut packets: Vec<Vec<u8>>, hello: Vec<u8>, all: bool) -> String {
     packets.insert(2, hello);
-    let mut http = HttpPacketProcessor::new(1, None, None, None).with_keylog(Arc::clone(&KEY_LOG));
+    let mut http = HttpPacketProcessor::new(1, None, None, None).with_keylog(KEY_LOG.clone());
     if all {
         http = http.with_all_requests();
     }

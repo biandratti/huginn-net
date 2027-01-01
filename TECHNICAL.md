@@ -196,13 +196,15 @@ If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part 
 ## HTTPS with a key log
 
 - **What it gives:** the requests, as if they were sent without TLS: the same types, fingerprints and errors. `transport` in `HttpRequestOutput` has the TLS version and the cipher suite. Responses are not read
-- **Read:** TLS 1.3 and 1.2, with AES-GCM or ChaCha20-Poly1305. The feature is `keylog`, of `huginn-net-http`
+- **Read:** TLS 1.3 and 1.2, with AES-GCM or ChaCha20-Poly1305. The feature is `keylog` in `huginn-net-http`, and `http-keylog` in `huginn-net`
 - **RFCs:** 9850 (key log), 9846 (TLS 1.3), 5246 (TLS 1.2), 5288 and 5289 (AES-GCM), 7905 (ChaCha20-Poly1305)
 
 | What is wrong | Result |
 |---|---|
 | A line of the key log is not valid, such as the last one of a file that is being written | not read, and counted in `KeyLog::invalid_lines()`. Other labels are not an error |
-| The key log does not have the secrets of the connection | nothing, and no error |
+| The key log does not have the secrets of the connection | nothing, and no error. The metric `undecrypted` counts it |
+| The file is followed (`KeyLog::follow`), and the secrets come later | up to 32 KB of the connection wait for them, for up to 60 s since its SYN. They are read with the next packet of the client |
+| The file cannot be read | `Err(Io)`. With `KeyLog::follow`, a file that does not exist yet is not an error |
 | The capture does not have the SYN | nothing, and no error |
 | Another TLS version, or another cipher (CBC, CCM) | `Err(Decrypt(UnsupportedVersion))` or `Err(Decrypt(UnsupportedCipherSuite))` |
 | A record does not open with the secret | `Err(Decrypt(WrongSecret))` |

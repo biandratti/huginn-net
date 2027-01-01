@@ -38,7 +38,8 @@ struct Args {
     #[arg(long = "all-requests")]
     all_requests: bool,
 
-    /// TLS secrets of the client (`SSLKEYLOGFILE`), to read its HTTPS requests. Read once, when starting
+    /// TLS secrets of the client (`SSLKEYLOGFILE`), to read its HTTPS requests. In live capture the file is
+    /// followed, and may not exist yet
     #[cfg(feature = "keylog")]
     #[arg(long = "keylog", value_name = "FILE")]
     keylog: Option<String>,
@@ -142,7 +143,11 @@ fn main() {
     }
     #[cfg(feature = "keylog")]
     if let Some(path) = &args.keylog {
-        let keylog = match huginn_net_http::KeyLog::from_file(path) {
+        let keylog = match &args.command {
+            Commands::Live { .. } => huginn_net_http::KeyLog::follow(path),
+            Commands::File { .. } => huginn_net_http::KeyLog::from_file(path),
+        };
+        let keylog = match keylog {
             Ok(keylog) => keylog,
             Err(e) => {
                 error!("Failed to read the key log {path}: {e}");

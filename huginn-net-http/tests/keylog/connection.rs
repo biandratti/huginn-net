@@ -11,7 +11,6 @@ use huginn_net_http::shared::stats::FlowCounts;
 use huginn_net_http::{
     HttpPacketProcessor, HttpRequestOutput, HuginnNetHttpError, KeyLog, LinkType, TlsVersion,
 };
-use std::sync::Arc;
 use std::time::SystemTime;
 
 pub(crate) const CHANGE_CIPHER_SPEC: u8 = 20;
@@ -207,7 +206,10 @@ impl Connection {
     }
 
     pub(crate) fn with_key_log(text: &str) -> Self {
-        let keylog = Arc::new(KeyLog::parse(text.as_bytes()));
+        Self::with(KeyLog::parse(text.as_bytes()))
+    }
+
+    pub(crate) fn with(keylog: KeyLog) -> Self {
         let processor = HttpPacketProcessor::new(10, None, None, None)
             .with_all_requests()
             .with_keylog(keylog);
@@ -259,6 +261,11 @@ impl Connection {
     pub(crate) fn finish(&mut self, side: Side) {
         let sequence = self.advance(side, 1);
         self.send_packet(&packet(side, sequence, FIN | ACK, &[]));
+    }
+
+    /// There are no more packets.
+    pub(crate) fn end_capture(&mut self) {
+        self.processor.finish();
     }
 
     pub(crate) fn uris(&self) -> Vec<&str> {

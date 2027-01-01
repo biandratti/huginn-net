@@ -61,5 +61,7 @@
     { "crate": "huginn-net",      "features": "db,tcp-syn,tcp-syn-ack,tcp-mtu,tcp-uptime,http-p0f-request,http-p0f-response" },
     { "crate": "huginn-net",      "features": "tls-stable-v1" },
     { "crate": "huginn-net",      "features": "full" },
+    { "crate": "huginn-net",      "features": "http-keylog" },
+    { "crate": "huginn-net",      "features": "full,http-keylog" },
     { "crate": "huginn-net",      "features": "json" }
 ]

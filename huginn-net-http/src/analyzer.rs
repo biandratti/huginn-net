@@ -78,7 +78,7 @@ pub struct HuginnNetHttp {
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
     #[cfg(feature = "keylog")]
-    keylog: Option<Arc<KeyLog>>,
+    keylog: Option<KeyLog>,
     shutdown_config: ShutdownConfig,
     counters: Arc<Counters>,
 }
@@ -164,12 +164,12 @@ impl HuginnNetHttp {
     /// Decrypts the TLS connections whose secrets are in `keylog`, and reads their requests (builder
     /// pattern). Not their responses.
     ///
-    /// The capture needs the start of the connection, from its SYN. What is decrypted is in the results as
+    /// For live capture, use [`KeyLog::follow`]. The capture needs the start of the connection, from its SYN. What is decrypted is in the results as
     /// any other request, with its cookies and URLs: see [`KeyLog`].
     #[cfg(feature = "keylog")]
     #[cfg_attr(docsrs, doc(cfg(feature = "keylog")))]
     pub fn with_keylog(mut self, keylog: KeyLog) -> Self {
-        self.keylog = Some(Arc::new(keylog));
+        self.keylog = Some(keylog);
         self
     }
 
@@ -200,7 +200,7 @@ impl HuginnNetHttp {
             };
             #[cfg(feature = "keylog")]
             if let Some(keylog) = &self.keylog {
-                return processor.with_keylog(Arc::clone(keylog));
+                return processor.with_keylog(keylog.clone());
             }
             processor
         };

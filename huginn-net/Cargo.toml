@@ -32,6 +32,7 @@ full = [
 ]
 db = ["dep:huginn-net-db", "huginn-net-db/tcp", "huginn-net-db/http"]
 http-akamai = ["huginn-net-http/akamai"]
+http-keylog = ["http-akamai", "huginn-net-http/keylog"]
 http-p0f-request = ["huginn-net-http/p0f-request"]
 http-p0f-response = ["huginn-net-http/p0f-response"]
 json = [

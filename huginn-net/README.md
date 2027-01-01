@@ -59,7 +59,7 @@ consume, or use `full` to opt into everything this version offers:
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `full` | No | Convenience alias for "everything this version offers" (currently `db` + every `tcp-*` + every `http-*` + `tls-stable-v1`). Stable across version upgrades; additions land here automatically. |
+| `full` | No | Convenience alias for "everything this version offers" (currently `db` + every `tcp-*` + every `http-*` except `http-keylog` + `tls-stable-v1`). Stable across version upgrades; additions land here automatically. |
 | `db` | No | Pulls in `huginn-net-db` and enables p0f signature matching for TCP and HTTP. Combine with any `tcp-*` / `http-*` for labelled output; omit for an observation-only build (raw signatures + JA4, no database). |
 | `tcp-syn` | No | Pass-through for `huginn-net-tcp/syn`: TCP SYN fingerprinting (`FingerprintResult::tcp_syn`). |
 | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
@@ -68,6 +68,7 @@ consume, or use `full` to opt into everything this version offers:
 | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
 | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, `HttpResponseOutput`, `WebServer`, `WebServerQualityMatched`). |
 | `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. It is in `ObservableHttpRequest::akamai`, in `FingerprintResult::http_requests`. Works without `http-p0f-request`. |
+| `http-keylog` | No | Pass-through for `huginn-net-http/keylog`: the HTTP requests of TLS connections, with the secrets of a [key log](#https-with-a-key-log). Turns `http-akamai` on. Only for test data, so it is not in `full`: `features = ["full", "http-keylog"]`. |
 | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1`: official JA4 minus the session / resumption extension types. |
 | `json` | No | Derives `serde::Serialize` on all output types (`FingerprintResult` and its fields). Enables JSON serialization via `serde_json`. Independent of `full` — opt in explicitly: `features = ["full", "json"]`. |
 
@@ -215,6 +216,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](https://github.com/biandratti/huginn-net/blob/master/examples/cli.rs).
 
+### HTTPS with a key log
+
+With the secrets that a client writes to its `SSLKEYLOGFILE`, the HTTP requests of its TLS connections are in the
+results too, next to the TCP and TLS fingerprints. It needs the feature `http-keylog`:
+
+```rust
+use huginn_net::{AnalysisConfig, FingerprintResult, HuginnNet, KeyLog};
+use std::sync::mpsc;
+use std::thread;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // For a capture file: KeyLog::from_file
+    let keylog = KeyLog::follow("/tmp/firefox.keys")?;
+    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
+    let mut analyzer = HuginnNet::new(None, 1000, Some(config))?.with_keylog(keylog);
+
+    let (sender, receiver) = mpsc::channel::<FingerprintResult>();
+    thread::spawn(move || {
+        for result in receiver {
+            for request in result.http_requests {
+                println!("{request}");
+            }
+        }
+    });
+    analyzer.analyze_network("eth0", sender, None)?;
+    Ok(())
+}
+```
+
+**Only for test data**: the results then have what HTTPS hides, such as cookies and URLs. What is read, and the
+limits, are in the README of [huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md#https-with-a-key-log).
+
 ### Errors
 
 A packet or message that cannot be read does not stop the analyzer: it counts in `errors` of the
@@ -243,9 +276,9 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
-// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[request=1 response=1]
-// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[client_hello=0]
+// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[request=1 response=1]
+// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[client_hello=0]
 ```
 
 One block per enabled protocol, with the same counters as that protocol's crate. To export them,
@@ -254,6 +287,8 @@ use `snapshot().metrics()`; `huginn_net::metrics::CATALOG` lists every metric.
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `incomplete`: requests, responses and ClientHellos that started to arrive, but whose connection ended
   before they were complete, or the capture did. Always 0 in TCP.
+- `undecrypted`: TLS connections whose secrets are not in the [key log](#https-with-a-key-log). Only HTTP
+  counts them, and only if there is one.
 - `repeated`: copies of a SYN or SYN+ACK, which are not reported again. Only TCP counts them.
 
 ### Stopping

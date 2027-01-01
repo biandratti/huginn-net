@@ -99,6 +99,8 @@ pub struct WorkSide {
     pub evicted: Counter,
     /// Messages half read when their connection ended.
     pub incomplete: Counter,
+    /// TLS connections without secrets.
+    pub undecrypted: Counter,
     /// Packets left unprocessed at the shutdown deadline.
     pub discarded: Counter,
     /// Results sent of each kind.
@@ -114,15 +116,18 @@ pub struct FlowCounts {
     pub evicted: u64,
     /// Messages half read when their connection ended.
     pub incomplete: u64,
+    /// TLS connections whose secrets are not in the key log.
+    pub undecrypted: u64,
 }
 
 impl WorkSide {
     /// Adds `counts`.
     pub fn add_flows(&self, counts: FlowCounts) {
-        let FlowCounts { repeated, evicted, incomplete } = counts;
+        let FlowCounts { repeated, evicted, incomplete, undecrypted } = counts;
         self.repeated.add(repeated);
         self.evicted.add(evicted);
         self.incomplete.add(incomplete);
+        self.undecrypted.add(undecrypted);
     }
 
     /// Adds the results that were sent.
@@ -219,6 +224,7 @@ impl Counters {
         let repeated = total(|w| w.repeated);
         let evicted = total(|w| w.evicted);
         let incomplete = total(|w| w.incomplete);
+        let undecrypted = total(|w| w.undecrypted);
         let dispatched = total(|w| w.dispatched);
         let dropped = total(|w| w.dropped);
         let discarded = total(|w| w.discarded);
@@ -245,6 +251,7 @@ impl Counters {
             repeated,
             evicted,
             incomplete,
+            undecrypted,
             results,
             pool,
         }
@@ -269,6 +276,7 @@ fn read_worker(id: usize, counters: &WorkerCounters, kinds: &[&'static str]) -> 
         repeated: counters.work.repeated.get(),
         evicted: counters.work.evicted.get(),
         incomplete: counters.work.incomplete.get(),
+        undecrypted: counters.work.undecrypted.get(),
         results: name_results(kinds, counters.work.results.each_ref().map(Counter::get)),
     }
 }

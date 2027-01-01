@@ -401,6 +401,8 @@ fn without_all_the_secrets_of_its_version_there_is_nothing() {
         connection.client(&Sealer::tls13(&IN_HANDSHAKE).seal(HANDSHAKE, &finished()));
         connection.client(&Sealer::tls13(&APPLICATION).seal(DATA, REQUEST));
         assert_read(&connection, &[]);
+        connection.end_capture();
+        assert_eq!(connection.counts().undecrypted, 1, "{missing}");
     }
 }
 

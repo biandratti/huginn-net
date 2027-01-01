@@ -26,6 +26,8 @@ pub struct AnalyzerStats {
     /// Requests, responses and ClientHellos half read when their connection ended, or the analysis. Only
     /// HTTP and TLS have them.
     pub incomplete: u64,
+    /// TLS connections whose secrets are not in the key log. Only HTTP with a key log counts them.
+    pub undecrypted: u64,
     /// Results sent to the result channel, per result kind.
     pub results: Vec<ResultCount>,
     /// Worker pool metrics, `Some` only in parallel mode.
@@ -83,6 +85,8 @@ pub struct WorkerStats {
     pub evicted: u64,
     /// Messages half read when their connection ended. Only HTTP and TLS have them.
     pub incomplete: u64,
+    /// TLS connections whose secrets are not in the key log. Only HTTP with a key log counts them.
+    pub undecrypted: u64,
     /// Results sent, per result kind.
     pub results: Vec<ResultCount>,
 }
@@ -101,7 +105,7 @@ impl fmt::Display for AnalyzerStats {
         write!(
             f,
             "{}: packets={} ignored={} processed={} filtered={} errors={} repeated={} \
-             evicted={} incomplete={}",
+             evicted={} incomplete={} undecrypted={}",
             self.protocol,
             self.packets,
             self.ignored,
@@ -110,7 +114,8 @@ impl fmt::Display for AnalyzerStats {
             self.errors,
             self.repeated,
             self.evicted,
-            self.incomplete
+            self.incomplete,
+            self.undecrypted
         )?;
         write_results(f, &self.results)?;
         if let Some(pool) = &self.pool {
@@ -139,7 +144,7 @@ impl fmt::Display for WorkerStats {
         write!(
             f,
             "worker {}: queued={} dispatched={} dropped={} discarded={} processed={} filtered={} \
-             errors={} repeated={} evicted={} incomplete={}",
+             errors={} repeated={} evicted={} incomplete={} undecrypted={}",
             self.id,
             self.queued,
             self.dispatched,
@@ -150,7 +155,8 @@ impl fmt::Display for WorkerStats {
             self.errors,
             self.repeated,
             self.evicted,
-            self.incomplete
+            self.incomplete,
+            self.undecrypted
         )?;
         write_results(f, &self.results)
     }

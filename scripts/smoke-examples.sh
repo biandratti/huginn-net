@@ -148,6 +148,7 @@ smoke_pcap cli-http-keylog huginn-net-http cli-http "full,keylog" pcap/keylog/tl
 smoke_pcap cli-tls  huginn-net-tls  cli-tls  "full" pcap/tls12.pcap                       '^TLS +(JA4|S1) .+ (1\.[0-3]|ssl[23]|00)$'
 smoke_pcap cli      huginn-net      cli      "full" pcap/http-simple-get.pcap             '^(TCP +SYN |HTTP +REQUEST |TLS +(JA4|S1) )'
 smoke_pcap cli-akamai huginn-net     cli      "full" pcap/http2-firefox-159.pcap '^HTTP +AKAMAI .+ 1:65536;2:0;4:131072;5:16384\|12517377\|0\|m,p,a,s '
+smoke_pcap cli-keylog huginn-net     cli      "full,http-keylog" pcap/keylog/tls12-chrome.pcap '^HTTP +AKAMAI .+ 1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p ' --keylog pcap/keylog/tls12-chrome.keys
 
 if [[ -n "$INTERFACE" ]]; then
     echo

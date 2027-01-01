@@ -124,11 +124,14 @@ fn test_what_the_connections_lose_is_counted() {
         assert_eq!((stats.processed, stats.errors), (4, 0));
         // At the end, one more incomplete for each processor.
         let ends = if stats.pool.is_some() { 2 } else { 1 };
-        assert_eq!((stats.repeated, stats.evicted, stats.incomplete), (6, 9, 12 + ends));
+        assert_eq!(
+            (stats.repeated, stats.evicted, stats.incomplete, stats.undecrypted),
+            (6, 9, 12 + ends, 15)
+        );
         if let Some(pool) = &stats.pool {
-            let counts = |w: &WorkerStats| (w.repeated, w.evicted, w.incomplete);
+            let counts = |w: &WorkerStats| (w.repeated, w.evicted, w.incomplete, w.undecrypted);
             let workers: Vec<_> = pool.workers.iter().map(counts).collect();
-            assert_eq!(workers, [(2, 3, 5), (4, 6, 9)]);
+            assert_eq!(workers, [(2, 3, 5, 5), (4, 6, 9, 10)]);
         }
     }
 }

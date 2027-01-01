@@ -33,6 +33,12 @@ struct Args {
     #[arg(long = "all-requests")]
     all_requests: bool,
 
+    /// TLS secrets of the client (`SSLKEYLOGFILE`), to read its HTTPS requests. In live capture the file is
+    /// followed, and may not exist yet
+    #[cfg(feature = "http-keylog")]
+    #[arg(long = "keylog", value_name = "FILE")]
+    keylog: Option<String>,
+
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
@@ -139,6 +145,24 @@ fn main() {
     #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     if args.all_requests {
         analyzer = analyzer.with_all_http_requests();
+    }
+
+    #[cfg(feature = "http-keylog")]
+    if let Some(path) = &args.keylog {
+        let keylog = match &args.command {
+            Commands::Live { .. } => huginn_net::KeyLog::follow(path),
+            Commands::File { .. } => huginn_net::KeyLog::from_file(path),
+        };
+        let keylog = match keylog {
+            Ok(keylog) => keylog,
+            Err(e) => {
+                error!("Failed to read the key log {path}: {e}");
+                return;
+            }
+        };
+        let (connections, invalid) = (keylog.len(), keylog.invalid_lines());
+        info!("Key log: {connections} connections, {invalid} invalid lines");
+        analyzer = analyzer.with_keylog(keylog);
     }
 
     // Sequential: only the drain delay applies.

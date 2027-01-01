@@ -26,8 +26,6 @@ use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
-#[cfg(feature = "keylog")]
-use std::sync::Arc;
 use std::time::Duration;
 
 /// Address and port of one side of a connection.
@@ -231,6 +229,12 @@ struct TcpFlow {
 
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 impl TcpFlow {
+    /// Whether it is TLS, and the key log does not have its secrets.
+    #[cfg(feature = "keylog")]
+    fn is_undecrypted(&self) -> bool {
+        self.tls.as_ref().is_some_and(|tls| tls.is_undecrypted())
+    }
+
     fn is_done(&self) -> bool {
         #[cfg(feature = "keylog")]
         if self.tls.as_ref().is_some_and(|tls| !tls.is_done()) {
@@ -313,7 +317,7 @@ pub struct HttpFlows {
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
     #[cfg(feature = "keylog")]
-    keylog: Option<Arc<KeyLog>>,
+    keylog: Option<KeyLog>,
 }
 
 impl HttpFlows {
@@ -335,7 +339,7 @@ impl HttpFlows {
     #[cfg(feature = "keylog")]
     #[cfg_attr(docsrs, doc(cfg(feature = "keylog")))]
     #[must_use]
-    pub fn with_keylog(mut self, keylog: Arc<KeyLog>) -> Self {
+    pub fn with_keylog(mut self, keylog: KeyLog) -> Self {
         self.keylog = Some(keylog);
         self
     }
@@ -359,8 +363,8 @@ impl HttpFlows {
     #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
     #[doc(hidden)]
     pub fn finish(&mut self, processors: &HttpProcessors) {
-        for flow in self.reading.drain() {
-            count_incomplete(&mut self.counts, &flow, processors);
+        for flow in self.reading.drain().chain(self.waiting.drain()) {
+            count_ended(&mut self.counts, &flow, processors);
         }
     }
 
@@ -388,49 +392,74 @@ impl HttpFlows {
             return;
         }
         self.remove(&key, processors);
-        // Nothing is half read in `waiting`: data that may be HTTP moves its connection to `reading`.
-        let evicted = self.waiting.insert(key, flow, drop);
+        let evicted = self.waiting.insert(key, flow, |flow| {
+            count_ended(&mut self.counts, &flow, processors);
+        });
         self.count_evicted(evicted);
     }
 
     fn get_mut(&mut self, key: &ConnectionKey) -> Option<&mut TcpFlow> {
-        match self.reading.get_mut(key) {
-            Some(flow) => Some(flow),
-            None => self.waiting.get_mut(key),
-        }
+        find(&mut self.reading, &mut self.waiting, key)
     }
 
     /// Marks a connection as carrying HTTP.
     fn read(&mut self, key: ConnectionKey, processors: &HttpProcessors) {
         if let Some(flow) = self.waiting.remove(&key) {
             let evicted = self.reading.insert(key, flow, |flow| {
-                count_incomplete(&mut self.counts, &flow, processors);
+                count_ended(&mut self.counts, &flow, processors);
             });
             self.count_evicted(evicted);
         }
     }
 
-    /// Every connection kept has a request or response pending, or may send more requests.
+    /// Every connection kept has a request or response pending, or may send more requests. Except the
+    /// ones without secrets, which would not give a result.
     fn count_evicted(&mut self, evicted: Option<TcpFlow>) {
-        if evicted.is_some() {
-            self.counts.evicted = self.counts.evicted.saturating_add(1);
+        match evicted {
+            #[cfg(feature = "keylog")]
+            Some(flow) if flow.is_undecrypted() => {
+                self.counts.undecrypted = self.counts.undecrypted.saturating_add(1);
+            }
+            Some(_) => self.counts.evicted = self.counts.evicted.saturating_add(1),
+            None => {}
         }
     }
 
     fn remove(&mut self, key: &ConnectionKey, processors: &HttpProcessors) {
-        match self.reading.remove(key) {
-            Some(flow) => count_incomplete(&mut self.counts, &flow, processors),
-            None => {
-                self.waiting.remove(key);
-            }
+        // It is in one of them.
+        for flow in [self.reading.remove(key), self.waiting.remove(key)]
+            .into_iter()
+            .flatten()
+        {
+            count_ended(&mut self.counts, &flow, processors);
         }
     }
 }
 
-/// Counts what is half read in a connection that ended.
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
-fn count_incomplete(counts: &mut FlowCounts, flow: &TcpFlow, processors: &HttpProcessors) {
+type Flows = Connections<ConnectionKey, TcpFlow>;
+
+/// The connection, which is in one of the two.
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
+fn find<'a>(
+    reading: &'a mut Flows,
+    waiting: &'a mut Flows,
+    key: &ConnectionKey,
+) -> Option<&'a mut TcpFlow> {
+    match reading.get_mut(key) {
+        Some(flow) => Some(flow),
+        None => waiting.get_mut(key),
+    }
+}
+
+/// Counts what was not read of a connection that ended.
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
+fn count_ended(counts: &mut FlowCounts, flow: &TcpFlow, processors: &HttpProcessors) {
     counts.incomplete = counts.incomplete.saturating_add(flow.half_read(processors));
+    #[cfg(feature = "keylog")]
+    if flow.is_undecrypted() {
+        counts.undecrypted = counts.undecrypted.saturating_add(1);
+    }
 }
 
 /// A TCP packet with the addresses of its IP packet.
@@ -553,10 +582,10 @@ pub(super) fn process_segment(
                 http_flows.all_requests,
             ),
             #[cfg(feature = "keylog")]
-            tls: http_flows.keylog.as_ref().map(|keylog| {
-                let keylog = Arc::clone(keylog);
-                Box::new(TlsReader::new(keylog, tcp.get_sequence(), http_flows.all_requests))
-            }),
+            tls: http_flows
+                .keylog
+                .is_some()
+                .then(|| Box::new(TlsReader::new(tcp.get_sequence(), http_flows.all_requests))),
             #[cfg(feature = "p0f-response")]
             server: StreamHead::new(),
         };
@@ -586,7 +615,7 @@ pub(super) fn process_segment(
         }
     }
 
-    let Some(flow) = http_flows.get_mut(&key) else {
+    let Some(flow) = find(&mut http_flows.reading, &mut http_flows.waiting, &key) else {
         return Ok(observable_http_package);
     };
     let from_client = flow.opener == *source;
@@ -631,12 +660,11 @@ pub(super) fn process_segment(
     }
 
     #[cfg(feature = "keylog")]
-    if let Some(tls) = &mut flow.tls {
+    if let (Some(tls), Some(keylog)) = (&mut flow.tls, &mut http_flows.keylog) {
         if from_client {
-            let read = tls.feed_client(sequence, payload, processors);
-            is_http |= read.error.is_some()
-                || !read.requests.is_empty()
-                || (!payload.is_empty() && !tls.is_done());
+            let read = tls.feed_client(sequence, payload, processors, keylog);
+            // Without secrets it stays with the connections that may not be HTTP.
+            is_http |= read.error.is_some() || !read.requests.is_empty() || tls.is_reading();
             if let Some(transport) = read.decrypted {
                 observable_http_package.transport = transport;
                 observable_http_package.http_requests = read.requests;
@@ -646,7 +674,7 @@ pub(super) fn process_segment(
             }
         } else if let Some(error) = tls.feed_server(sequence, payload) {
             is_http = true;
-            observable_http_package.error = Some(error.into());
+            observable_http_package.error = Some(error);
         }
     }
 

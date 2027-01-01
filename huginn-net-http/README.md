@@ -140,10 +140,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 > [RFC 9850](https://www.rfc-editor.org/rfc/rfc9850#section-1.1) forbids its use in production. The results then
 > have what HTTPS hides, such as cookies and URLs: take care of where you write them.
 
-- The file is read once, by `KeyLog::from_file`. Secrets that the client writes later are not read, so it is for captures that have ended.
+- `KeyLog::from_file` reads the file once, for a capture file. For live capture, `KeyLog::follow` also reads what is added later, and the file may not exist yet:
+
+  ```rust
+  let keylog = KeyLog::follow("/tmp/firefox.keys")?;
+  HuginnNetHttp::new(1000)?.with_keylog(keylog).analyze_network("eth0", sender, None)?;
+  ```
+
+- A client can write its secrets a bit after its packets. Meanwhile up to 32 KB of the connection are held, and they are read with a later packet of the client, such as the one that acknowledges the response.
+- Give the client an absolute path in `SSLKEYLOGFILE`: Chrome 159 wrote nothing with a relative one.
 - The capture needs the SYN of the connection. Responses are not read.
 - Only AES-GCM and ChaCha20-Poly1305, which are the ciphers of today's browsers.
-- A connection without secrets gives nothing, and no error. What happens with broken data is in [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#https-with-a-key-log).
+- A connection without secrets gives nothing, and no error. The [metric](#metrics) `undecrypted` counts them. What happens with broken data is in [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#https-with-a-key-log).
 
 ## Quick Start
 
@@ -360,7 +368,7 @@ connections, and nothing more with the single connection of the benchmark pcap
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[request=1 response=1]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[request=1 response=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -371,6 +379,8 @@ sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `incomplete`: requests and responses that started to arrive, but whose connection ended before they
   were complete, or the capture did.
+- `undecrypted`: TLS connections whose secrets are not in the [key log](#https-with-a-key-log), if there
+  is one.
 - `repeated`: always 0 here, only TCP uses it.
 
 ### Stopping
