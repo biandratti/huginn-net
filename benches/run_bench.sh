@@ -5,7 +5,10 @@ set -euo pipefail
 # run_bench.sh — Run a huginn-net benchmark 5 times and save output to .txt
 #
 # Usage:
-#   ./benches/run_bench.sh <tls|http|tcp>
+#   ./benches/run_bench.sh <tls|http|tcp|live>
+#
+#   live: capture from an interface, with the three protocols (Linux, about 3 minutes each run)
+#   RUNS=1 ./benches/run_bench.sh live   # only one run
 #
 # Output:
 #   benches/reports/bench_<type>_<branch>_<commit>_<timestamp>.txt
@@ -14,7 +17,7 @@ set -euo pipefail
 BENCH_TYPE="${1:-}"
 
 if [[ -z "$BENCH_TYPE" ]]; then
-    echo "Usage: $0 <tls|http|tcp>"
+    echo "Usage: $0 <tls|http|tcp|live>"
     exit 1
 fi
 
@@ -32,13 +35,17 @@ case "$BENCH_TYPE" in
         PACKAGE="huginn-net-tls"
         FEATURES=""
         ;;
+    live)
+        PACKAGE="huginn-net"
+        FEATURES="full"
+        ;;
     *)
-        echo "Error: unknown bench type '$BENCH_TYPE'. Must be one of: tls, http, tcp"
+        echo "Error: unknown bench type '$BENCH_TYPE'. Must be one of: tls, http, tcp, live"
         exit 1
         ;;
 esac
 
-RUNS=5
+RUNS="${RUNS:-5}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPORTS_DIR="${SCRIPT_DIR}/reports"
 mkdir -p "$REPORTS_DIR"
@@ -57,6 +64,9 @@ CARGO_BENCH=(cargo bench -p "$PACKAGE")
 if [[ -n "$FEATURES" ]]; then
     CARGO_BENCH+=(--features "$FEATURES")
 fi
+if [[ "$BENCH_TYPE" == live ]]; then
+    CARGO_BENCH=("${SCRIPT_DIR}/run_live.sh")
+fi
 
 # ---------------------------------------------------------------------------
 # Header
@@ -72,6 +82,7 @@ fi
     echo "  Commit    : ${GIT_COMMIT}"
     echo "  Date      : $(date '+%Y-%m-%d %H:%M:%S')"
     echo "  Runs      : ${RUNS}"
+    echo "  CPU       : $(powerprofilesctl get 2>/dev/null || echo "unknown") profile"
     echo "==============================================================================="
     echo ""
 } | tee "$OUTPUT_FILE"
@@ -79,7 +90,7 @@ fi
 # ---------------------------------------------------------------------------
 # Runs
 # ---------------------------------------------------------------------------
-for i in $(seq 1 $RUNS); do
+for i in $(seq 1 "$RUNS"); do
     {
         echo "-------------------------------------------------------------------------------"
         echo "  RUN ${i} / ${RUNS}  —  $(date '+%H:%M:%S')"

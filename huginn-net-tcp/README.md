@@ -24,7 +24,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
-- **Exceptional performance** - 2.68M pps for full analysis, 55M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - live capture on Linux without loss: 189K packets per second with one thread and 615K with 8 workers, on a laptop in power-saver mode. 1 Gbps is about 81K (see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Anomalies kept** - TCP options that are cut off or declare a wrong length give the p0f quirk `bad`, and are reported in `malformed`, as sent and with their place in the layout
@@ -240,10 +240,8 @@ directions of a connection can go to different workers.
 **Files, and live capture on other systems:** one thread reads the packets and queues them to the
 workers. If a worker is late, the reader waits for it: no packet is lost between them.
 
-**When it helps:** in live capture on Linux with many connections, where it is the recommended mode. In
-the benchmarks, it read from 1.3 to 1.8x the packets of sequential mode with 2 workers, and from 1.9 to 2.8x
-with 4, which was almost all that was sent. With a file, sequential mode is faster: to hand a packet to
-another thread costs more than to process it
+**When it helps:** in live capture on Linux with many connections, where it is the recommended mode. In the
+benchmarks, 4 workers read 3.1x the packets of one thread. With a file, use sequential mode: it is faster
 ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#live-capture)).
 
 ### Metrics

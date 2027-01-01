@@ -24,7 +24,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Comprehensive analysis** - Browser, server, and language detection
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 1.20M pps for full HTTP/1 analysis, 60M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - live capture of HTTP/1 on Linux without loss: 147K packets per second with one thread and 621K with 8 workers, on a laptop in power-saver mode. 1 Gbps is about 81K (see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **HTTP/1.x & HTTP/2** - Support for both major protocol versions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed HTTP headers, header ordering, language preferences, and other observable signals for custom fingerprinting and analysis
@@ -360,10 +360,8 @@ directions of a connection can go to different workers.
 **Files, and live capture on other systems:** one thread reads the packets and queues them to the
 workers. If a worker is late, the reader waits for it: no packet is lost between them.
 
-**When it helps:** in live capture on Linux with many connections, where it is the recommended mode. In
-the benchmarks with HTTP/1, it read from 1.2 to 1.6x the packets of sequential mode with 2 workers, and from
-2 to 2.7x with 4. With a file it gains nothing: to hand a packet to another thread costs about as much as
-to process it
+**When it helps:** in live capture on Linux with many connections, where it is the recommended mode. In the
+benchmarks, 4 workers read 2.8x the packets of one thread, with HTTP/1. With a file it gains nothing
 ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#live-capture)).
 
 ### Metrics

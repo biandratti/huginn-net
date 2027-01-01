@@ -4,6 +4,8 @@
 //! captures on the other end with `analyze_network`. Run it with `benches/run_live.sh`, which makes
 //! the cable in a network of its own: no root, and nothing is sent to the network of the machine.
 //!
+//! It also looks for the highest rate at which no packet is dropped.
+//!
 //! It fails if a packet is not accounted for: every one that is sent must be processed, or counted as
 //! dropped. Also if parallel mode does not give the results of sequential mode.
 
@@ -39,6 +41,11 @@ const ROUNDS: usize = 3;
 /// What an analyzer needs to open the interface.
 const START: Duration = Duration::from_millis(200);
 const MEASURED: Duration = Duration::from_secs(1);
+/// Rates tried to find the highest one without loss. Each one halves the error: with 6, it is 3% of what
+/// is read when the packets come without a pause.
+const RATES: usize = 6;
+/// Packets that a sender sends together when it has a rate.
+const TOGETHER: usize = 8;
 
 /// The metrics that matter here. Each crate has its own type of them.
 #[derive(Debug)]
@@ -262,6 +269,12 @@ fn measure(start: &Start, send: &str, packets: &[Frame]) -> Result<()> {
             None => "sequential".to_string(),
             Some(workers) => format!("{workers} workers"),
         };
+        let lossless = match without_loss(start, send, packets, workers, *processed)? {
+            Lossless::UpTo(rate) => format!("{:.0}K pps", rate / 1e3),
+            Lossless::AllSent(rate) => format!("{:.0}K pps or more", rate / 1e3),
+            Lossless::None => "not at any rate tried".to_string(),
+        };
+        println!("  {mode:10} without loss: {lossless}");
         println!(
             "  {mode:10} {:6.0}K pps  {:.2}x   {:5.0}K results/s   {:4.1}% dropped   \
              all the {sent} packets sent are accounted for",
@@ -321,4 +334,111 @@ fn round(start: &Start, send: &str, packets: &[Frame], workers: Option<usize>) -
         lost: end.dropped as f64 / sent as f64,
         sent,
     })
+}
+
+/// The highest rate at which every packet is processed.
+enum Lossless {
+    UpTo(f64),
+    /// The senders cannot send more.
+    AllSent(f64),
+    /// Some packet was dropped at every rate.
+    None,
+}
+
+/// Looks for the highest rate without a dropped packet, between 0 and twice `read`, which is what the
+/// mode reads when the packets come without a pause.
+fn without_loss(
+    start: &Start,
+    send: &str,
+    packets: &[Frame],
+    workers: Option<usize>,
+    read: f64,
+) -> Result<Lossless> {
+    let running = start(Mode { workers, keeps_results: false })?;
+    let mut senders = Vec::with_capacity(SENDERS);
+    for _ in 0..SENDERS {
+        senders.push(open_sender(send)?);
+    }
+    let mut sent = 0u64;
+    // Sends at a rate. Gives the real one, and the packets dropped.
+    let mut lost_at = |rate: f64| -> Result<(f64, u64)> {
+        let before = (running.counts)()?.dropped;
+        let from = Instant::now();
+        let now = send_at(rate, &mut senders, packets);
+        let real = now as f64 / from.elapsed().as_secs_f64();
+        sent = sent.saturating_add(now);
+        // What the system dropped is known when there is nothing more to read.
+        let sent_at = Instant::now();
+        loop {
+            let counts = (running.counts)()?;
+            if counts.processed.checked_add(counts.dropped) == Some(sent) {
+                return Ok((real, counts.dropped.saturating_sub(before)));
+            }
+            if sent_at.elapsed() > MEASURED {
+                return Err(
+                    format!("{workers:?} workers: {sent} packets sent, but {counts:?}").into()
+                );
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    // Its threads are new, and the CPU is idle.
+    lost_at(read / 2.0)?;
+    let (mut low, mut high) = (0.0, read * 2.0);
+    let mut found = Lossless::None;
+    for _ in 0..RATES {
+        let rate = (low + high) / 2.0;
+        let (real, lost) = lost_at(rate)?;
+        if lost > 0 {
+            high = rate;
+        } else if real < rate * 0.95 {
+            found = Lossless::AllSent(real);
+            break;
+        } else {
+            found = Lossless::UpTo(real);
+            low = rate;
+        }
+    }
+    running.stop()?;
+    Ok(found)
+}
+
+/// Sends `rate` packets each second, in all, for a while. Gives how many it sent: fewer, if the senders
+/// are late, as they do not hurry after that.
+fn send_at(rate: f64, senders: &mut [Box<dyn DataLinkSender>], packets: &[Frame]) -> u64 {
+    let pause = Duration::from_secs_f64((TOGETHER * SENDERS) as f64 / rate);
+    let of_each = packets.len().div_ceil(SENDERS);
+    let sent = AtomicU64::new(0);
+    thread::scope(|scope| {
+        for (sender, packets) in senders.iter_mut().zip(packets.chunks(of_each)) {
+            let sent = &sent;
+            scope.spawn(move || {
+                let from = Instant::now();
+                let mut next = from;
+                for some in packets.chunks(TOGETHER).cycle() {
+                    while Instant::now() < next {
+                        std::hint::spin_loop();
+                    }
+                    let now = Instant::now();
+                    if now.duration_since(from) > MEASURED {
+                        return;
+                    }
+                    // A short delay is made up for, a long one would end in a burst.
+                    if now.duration_since(next) > pause {
+                        next = now;
+                    }
+                    let Some(after) = next.checked_add(pause) else {
+                        return;
+                    };
+                    next = after;
+                    let ok = some
+                        .iter()
+                        .filter(|packet| matches!(sender.send_to(&packet.data, None), Some(Ok(()))))
+                        .count();
+                    sent.fetch_add(ok as u64, Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    sent.into_inner()
 }

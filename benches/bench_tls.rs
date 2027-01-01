@@ -250,7 +250,8 @@ fn generate_final_report(_c: &mut Criterion) {
 
         if parallel_2.is_some() || parallel_4.is_some() || parallel_8.is_some() {
             println!();
-            println!("Parallel Mode Performance:");
+            println!("Parallel mode with queues (files, macOS and Windows):");
+            println!("In live capture on Linux it is faster: run ./benches/run_live.sh");
             println!();
 
             let available_cpus = std::thread::available_parallelism()

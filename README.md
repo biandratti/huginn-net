@@ -88,11 +88,11 @@ For detailed usage examples, installation guides, and complete code samples:
 
 ## Performance
 
-Huginn-net is production-ready. It handles millions of packets per second per core, spreads concurrent flows across parallel workers, and adds no overhead from parsers or matchers you do not enable.
+Huginn-net is production-ready. On a laptop in power-saver mode, one thread reads 1 Gbps of TCP or HTTP/1 on Linux without losing a packet. It spreads connections across parallel workers, and adds no overhead from parsers or matchers you do not enable.
 
 Unlike p0f and similar tools, single-threaded, monolithic binaries; huginn-net is a **modular Rust library** with built-in parallel processing. Cargo feature flags eliminate unused parsers at compile time, so you only pay for what you actually use, and a worker pool scales throughput across cores without any extra infrastructure.
 
-See [benches/README.md](benches/README.md) for detailed throughput numbers, 10 Gbps capacity planning, and methodology.
+See [benches/README.md](benches/README.md) for the numbers, and how they were measured.
 
 ## What It Recognizes
 

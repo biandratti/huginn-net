@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Live capture bench (Linux): sends connections through a virtual cable (veth) and captures them
-# with the analyzers, sequential and parallel. Takes about a minute.
+# with the analyzers, sequential and parallel. Takes about 3 minutes.
 #
 # The cable is in a network namespace of its own, which ends with the script: no root, and the
 # network of the machine is not touched. If the system does not let users make namespaces, run it
