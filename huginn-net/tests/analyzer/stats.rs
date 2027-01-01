@@ -326,6 +326,42 @@ fn test_connections_forgotten_for_lack_of_room_are_counted() {
     assert!(stats.protocols().all(|block| block.errors == 0));
 }
 
+/// The capture ends in the middle of a request, after a copy of the SYN.
+#[test]
+fn test_what_the_end_of_the_capture_cuts_is_counted() {
+    let packets = read_pcap(PCAP);
+    // Ethernet 14 + IPv4 20: TCP flags at 47.
+    let is_syn = |data: &[u8]| data[47] == 0x02;
+    let is_request = |data: &[u8]| data.windows(4).any(|bytes| bytes == b"GET ");
+    let find = |find: &dyn Fn(&[u8]) -> bool| {
+        packets
+            .iter()
+            .find(|(_, data)| find(data))
+            .cloned()
+            .unwrap_or_else(|| panic!("packet not found in {PCAP}"))
+    };
+    let (syn, (timestamp, mut request)) = (find(&is_syn), find(&is_request));
+    // Without its last byte, also in the length of the IP packet.
+    request.pop();
+    let length = u16::from_be_bytes([request[16], request[17]]).saturating_sub(1);
+    request[16..18].copy_from_slice(&length.to_be_bytes());
+    let path = write_pcap("incomplete", &[syn.clone(), syn, (timestamp, request)]);
+
+    let mut analyzer = analyzer(AnalysisConfig::default());
+    let results = run(&mut analyzer, &path.to_string_lossy());
+    let stats = analyzer.stats().snapshot();
+    let _ = std::fs::remove_file(&path);
+
+    assert_eq!(sent(&results, |r| !r.http_requests.is_empty()), 0);
+    let counts = |stats: &Option<AnalyzerStats>, name| {
+        let stats = block(stats, name);
+        (stats.repeated, stats.evicted, stats.incomplete, stats.errors)
+    };
+    assert_eq!(counts(&stats.tcp, "tcp"), (1, 0, 0, 0));
+    assert_eq!(counts(&stats.http, "http"), (0, 0, 1, 0));
+    assert_eq!(counts(&stats.tls, "tls"), (0, 0, 0, 0));
+}
+
 #[test]
 fn test_no_connections_is_refused() {
     let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };

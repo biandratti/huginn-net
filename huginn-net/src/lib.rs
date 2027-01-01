@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! Multi-protocol passive fingerprinting library: TCP/HTTP (p0f-style) + TLS (JA4) analysis.
@@ -53,11 +54,15 @@
 // ---------------------------------------------------------------------------
 // Domain modules (canonical locations)
 // ---------------------------------------------------------------------------
+/// The analyzer: [`HuginnNet`].
 pub mod analyzer;
+/// The error: [`HuginnNetError`].
 pub mod error;
-pub mod matcher;
+/// The results.
 pub mod output;
+/// From a raw frame to its IP packet.
 pub mod parser;
+/// From a raw frame to what each protocol observes in it.
 pub mod process;
 pub mod stats;
 
@@ -141,6 +146,7 @@ pub use huginn_net_tls::{
 // ---------------------------------------------------------------------------
 // Public module alias
 // ---------------------------------------------------------------------------
+/// Same as [`parser::packet`].
 pub mod packet_parser {
     pub use crate::parser::packet::*;
 }

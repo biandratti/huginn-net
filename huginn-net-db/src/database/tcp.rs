@@ -16,9 +16,13 @@ use huginn_net_tcp::observable::P0fTcp;
 #[cfg(feature = "tcp")]
 #[derive(Debug, Clone)]
 pub struct TcpDatabase {
+    /// The classes a label can have, such as `win` or `unix` (`classes` in the file).
     pub classes: Vec<String>,
+    /// The types of link of `[mtu]`, with their MTUs.
     pub mtu: Vec<(String, Vec<u16>)>,
+    /// The signatures of `[tcp:request]`: the SYN of a client.
     pub tcp_request: FingerprintCollection<P0fTcp, tcp::Signature, TcpIndexKey>,
+    /// The signatures of `[tcp:response]`: the SYN+ACK of a server.
     pub tcp_response: FingerprintCollection<P0fTcp, tcp::Signature, TcpIndexKey>,
 }
 

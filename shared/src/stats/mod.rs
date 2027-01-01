@@ -12,11 +12,12 @@ mod metrics;
 mod snapshot;
 
 pub use counters::{
-    Counter, Counters, DispatchSide, MAX_RESULT_KINDS, StatsHandle, WorkSide, WorkerCounters,
+    Counter, Counters, DispatchSide, FlowCounts, KindCounts, MAX_RESULT_KINDS, ResultKind,
+    ResultKinds, StatsHandle, WorkSide, WorkerCounters,
 };
 pub use metrics::{
-    CATALOG, CONNECTIONS_EVICTED, Descriptor, Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED,
-    PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED,
-    QUEUE_DEPTH, RESULTS,
+    CATALOG, CONNECTIONS_EVICTED, Descriptor, MESSAGES_INCOMPLETE, Metric, PACKETS_DISCARDED,
+    PACKETS_DISPATCHED, PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED,
+    PACKETS_PROCESSED, PACKETS_REPEATED, QUEUE_DEPTH, RESULTS,
 };
 pub use snapshot::{AnalyzerStats, PoolStats, ResultCount, WorkerStats};

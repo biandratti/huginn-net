@@ -1,10 +1,13 @@
-#[cfg(all(feature = "syn", feature = "syn-ack"))]
 #[path = "../shared/cases/captures.rs"]
 mod captures;
-#[cfg(all(feature = "syn", feature = "syn-ack"))]
 mod link_type;
 mod parallel;
+#[cfg(any(
+    feature = "syn",
+    feature = "syn-ack",
+    feature = "mtu",
+    feature = "uptime"
+))]
 mod pcap_golden;
-#[cfg(feature = "full")]
 mod stats;
 mod truncated_pcap;

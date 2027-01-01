@@ -1,8 +1,10 @@
 use core::fmt;
 use std::fmt::Formatter;
 
+/// A TCP signature of the database. `to_string()` gives it as the file has it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Signature {
+    /// IP version.
     pub version: super::IpVersion,
     /// initial TTL used by the OS.
     pub ittl: super::Ttl,

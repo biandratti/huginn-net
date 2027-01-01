@@ -1,7 +1,7 @@
 //! One analysis run, inline or in a worker pool.
 
 use super::config::ParallelConfig;
-use super::processor::{Processor, process_one};
+use super::processor::{Processor, finish, process_one};
 use super::worker::WorkerPool;
 use crate::shared::link::Next;
 use crate::shared::shutdown::{ShutdownConfig, run_capture};
@@ -36,24 +36,24 @@ pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
             read
         }
         None => {
-            let work = match counters.worker(0) {
-                Some(block) if !counters.is_parallel() => &block.work,
-                _ => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "the counters were built for parallel mode",
-                    )
-                    .into());
-                }
-            };
+            if counters.is_parallel() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the counters were built for parallel mode",
+                )
+                .into());
+            }
+            let work = &counters.first().work;
             let mut processor = make();
-            run_capture(source, cancel, shutdown.drain_delay, |packet| {
+            let read = run_capture(source, cancel, shutdown.drain_delay, |packet| {
                 if !P::accepts(&packet) {
                     counters.ignored().incr();
                     return true;
                 }
                 process_one(&mut processor, &packet, results, work)
-            })
+            });
+            finish(&mut processor, work);
+            read
         }
     }
 }

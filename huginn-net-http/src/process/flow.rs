@@ -9,10 +9,11 @@ use crate::process::requests::RequestReader;
 use crate::shared::connections::Connections;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use crate::shared::parse::Parsed;
-#[cfg(feature = "p0f-response")]
-use crate::shared::reassembly::Head;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use crate::shared::reassembly::StreamHead;
+#[cfg(feature = "p0f-response")]
+use crate::shared::reassembly::{Head, Received};
+use crate::shared::stats::FlowCounts;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use pnet::packet::Packet;
 use pnet::packet::ipv4::Ipv4Packet;
@@ -115,6 +116,12 @@ impl HttpProcessors {
         }
     }
 
+    /// Whether the data, without a whole response, starts one, for certain.
+    #[cfg(feature = "p0f-response")]
+    fn has_started_response(&self, data: &[u8]) -> bool {
+        self.http1.can_process_response(data) || self.http2.has_started_response(data)
+    }
+
     /// Whether the data starts an HTTP response, for certain. Data of other protocols can look like
     /// an HTTP/2 frame.
     #[cfg(feature = "p0f-response")]
@@ -165,17 +172,23 @@ impl ObservableHttpPackage {
 #[doc(hidden)]
 pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
 
-/// Reads the first response. A broken one, or one over [`MAX_BUFFERED_BYTES`], is an error, unless the
-/// data may not be HTTP.
+/// Reads the first response. A broken one, or one that is not complete when nothing else will be read,
+/// is an error, unless the data may not be HTTP.
 #[cfg(feature = "p0f-response")]
 fn read_response(
-    data: &[u8],
+    received: Received<'_>,
     processors: &HttpProcessors,
 ) -> Head<Result<ObservableHttpResponse, HuginnNetHttpError>> {
+    let Received { data, is_full } = received;
     let error = match processors.parse_response(data) {
         Ok(Parsed::Complete(head)) => return Head::Parsed(Ok(head)),
-        Ok(Parsed::Incomplete) if data.len() <= MAX_BUFFERED_BYTES => return Head::Incomplete,
-        Ok(Parsed::Incomplete) => HuginnNetHttpError::Parse("HTTP head too large".to_string()),
+        Ok(Parsed::Incomplete) if !is_full => return Head::Incomplete,
+        Ok(Parsed::Incomplete) if data.len() > MAX_BUFFERED_BYTES => {
+            HuginnNetHttpError::Parse("HTTP head too large".to_string())
+        }
+        Ok(Parsed::Incomplete) => {
+            HuginnNetHttpError::Parse("Part of an HTTP response is missing".to_string())
+        }
         Err(error) => error,
     };
     if processors.is_response(data) {
@@ -225,8 +238,23 @@ impl TcpFlow {
         }
     }
 
-    /// A FIN ends only the sender's side; the other side may still send.
-    fn close(&mut self, from_client: bool) {
+    /// Requests and responses half read.
+    fn half_read(&self, processors: &HttpProcessors) -> u64 {
+        [
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+            self.client.is_half_read(processors),
+            #[cfg(feature = "p0f-response")]
+            processors.has_started_response(self.server.head()),
+        ]
+        .into_iter()
+        .map(u64::from)
+        .sum()
+    }
+
+    /// A FIN ends only the sender's side; the other side may still send. Returns what it leaves half
+    /// read.
+    fn close(&mut self, from_client: bool, processors: &HttpProcessors) -> u64 {
+        let before = self.half_read(processors);
         #[cfg(any(feature = "p0f-request", feature = "akamai"))]
         if from_client {
             self.client.close();
@@ -235,6 +263,7 @@ impl TcpFlow {
         if !from_client {
             self.server.close();
         }
+        before.saturating_sub(self.half_read(processors))
     }
 }
 
@@ -247,7 +276,7 @@ pub struct HttpFlows {
     waiting: Connections<ConnectionKey, TcpFlow>,
     /// With a request or response read, or being read.
     reading: Connections<ConnectionKey, TcpFlow>,
-    evicted: u64,
+    counts: FlowCounts,
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
 }
@@ -259,7 +288,7 @@ impl HttpFlows {
         Self {
             waiting: Connections::new(max_connections, FLOW_TTL),
             reading: Connections::new(max_connections, FLOW_TTL),
-            evicted: 0,
+            counts: FlowCounts::default(),
             #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             all_requests: false,
         }
@@ -274,15 +303,29 @@ impl HttpFlows {
         self
     }
 
-    /// Connections evicted with results pending, since the last call.
+    /// What following the connections adds to the metrics, since the last call.
     #[doc(hidden)]
-    pub fn take_evicted(&mut self) -> u64 {
-        std::mem::take(&mut self.evicted)
+    pub fn take_counts(&mut self) -> FlowCounts {
+        std::mem::take(&mut self.counts)
     }
+
+    /// Ends every connection: there are no more packets.
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
+    #[doc(hidden)]
+    pub fn finish(&mut self, processors: &HttpProcessors) {
+        for flow in self.reading.drain() {
+            count_incomplete(&mut self.counts, &flow, processors);
+        }
+    }
+
+    /// Without features there is nothing to read.
+    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
+    #[doc(hidden)]
+    pub fn finish(&mut self, _: &HttpProcessors) {}
 
     /// Connections tracked, with and without HTTP.
     #[doc(hidden)]
-    pub fn tracked(&mut self) -> usize {
+    pub fn tracked(&self) -> usize {
         self.waiting.count().saturating_add(self.reading.count())
     }
 }
@@ -292,14 +335,15 @@ impl HttpFlows {
 impl HttpFlows {
     /// Starts a connection, over again if the ports are reused. A copy of its SYN does not (RFC 9293,
     /// 3.10.7.4).
-    fn open(&mut self, key: ConnectionKey, flow: TcpFlow) {
+    fn open(&mut self, key: ConnectionKey, flow: TcpFlow, processors: &HttpProcessors) {
         if self.get_mut(&key).is_some_and(|open| {
             open.opener == flow.opener && open.syn_sequence == flow.syn_sequence
         }) {
             return;
         }
-        self.reading.remove(&key);
-        let evicted = self.waiting.insert(key, flow);
+        self.remove(&key, processors);
+        // Nothing is half read in `waiting`: data that may be HTTP moves its connection to `reading`.
+        let evicted = self.waiting.insert(key, flow, drop);
         self.count_evicted(evicted);
     }
 
@@ -311,9 +355,11 @@ impl HttpFlows {
     }
 
     /// Marks a connection as carrying HTTP.
-    fn read(&mut self, key: ConnectionKey) {
+    fn read(&mut self, key: ConnectionKey, processors: &HttpProcessors) {
         if let Some(flow) = self.waiting.remove(&key) {
-            let evicted = self.reading.insert(key, flow);
+            let evicted = self.reading.insert(key, flow, |flow| {
+                count_incomplete(&mut self.counts, &flow, processors);
+            });
             self.count_evicted(evicted);
         }
     }
@@ -321,15 +367,24 @@ impl HttpFlows {
     /// Every connection kept has a request or response pending, or may send more requests.
     fn count_evicted(&mut self, evicted: Option<TcpFlow>) {
         if evicted.is_some() {
-            self.evicted = self.evicted.saturating_add(1);
+            self.counts.evicted = self.counts.evicted.saturating_add(1);
         }
     }
 
-    fn remove(&mut self, key: &ConnectionKey) {
-        if self.reading.remove(key).is_none() {
-            self.waiting.remove(key);
+    fn remove(&mut self, key: &ConnectionKey, processors: &HttpProcessors) {
+        match self.reading.remove(key) {
+            Some(flow) => count_incomplete(&mut self.counts, &flow, processors),
+            None => {
+                self.waiting.remove(key);
+            }
         }
     }
+}
+
+/// Counts what is half read in a connection that ended.
+#[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
+fn count_incomplete(counts: &mut FlowCounts, flow: &TcpFlow, processors: &HttpProcessors) {
+    counts.incomplete = counts.incomplete.saturating_add(flow.half_read(processors));
 }
 
 /// A TCP packet with the addresses of its IP packet.
@@ -454,7 +509,7 @@ pub(super) fn process_segment(
             #[cfg(feature = "p0f-response")]
             server: StreamHead::new(),
         };
-        http_flows.open(key, flow);
+        http_flows.open(key, flow, processors);
     }
 
     // With every request, one is also enough: its sender is the client.
@@ -473,7 +528,7 @@ pub(super) fn process_segment(
                     #[cfg(feature = "p0f-response")]
                     server: StreamHead::starting_at(tcp.get_acknowledgement()),
                 };
-                http_flows.open(key, flow);
+                http_flows.open(key, flow, processors);
             }
         }
     }
@@ -507,8 +562,8 @@ pub(super) fn process_segment(
         {
             let response = flow
                 .server
-                .feed(sequence, payload, MAX_BUFFERED_BYTES, |data| {
-                    read_response(data, processors)
+                .feed(sequence, payload, MAX_BUFFERED_BYTES, |received| {
+                    read_response(received, processors)
                 });
             is_http = response.is_some() || !flow.server.is_done();
             match response.transpose() {
@@ -519,10 +574,12 @@ pub(super) fn process_segment(
     }
 
     let is_fin = flags & TcpFlags::FIN != 0;
+    let mut half_read = 0;
     if is_fin {
-        flow.close(from_client);
+        half_read = flow.close(from_client, processors);
     }
     let is_done = flow.is_done();
+    http_flows.counts.incomplete = http_flows.counts.incomplete.saturating_add(half_read);
     // With every request, the client may send more, and their responses are not the first one.
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     let is_followed = http_flows.all_requests
@@ -531,9 +588,9 @@ pub(super) fn process_segment(
     #[cfg(not(any(feature = "p0f-request", feature = "akamai")))]
     let is_followed = false;
     if flags & TcpFlags::RST != 0 || (is_done && !is_followed) {
-        http_flows.remove(&key);
+        http_flows.remove(&key, processors);
     } else if is_http {
-        http_flows.read(key);
+        http_flows.read(key, processors);
     }
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     if from_client && http_flows.all_requests {

@@ -25,6 +25,7 @@ stable-v1 = []
 
 [dependencies]
 crossbeam-channel = { workspace = true }
+linked-hash-map = { workspace = true }
 pcap-file = { workspace = true }
 pnet = { workspace = true }
 serde = { workspace = true, optional = true }
@@ -32,7 +33,6 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tls-parser = { workspace = true }
 tracing = { workspace = true }
-ttl_cache = { workspace = true }
 
 [dev-dependencies]
 clap = { workspace = true }

@@ -2,10 +2,13 @@ use super::common::{HostRole, IpPort, MatchQuality};
 use std::fmt;
 use std::fmt::Formatter;
 
+/// The type of link an MTU belongs to.
 #[derive(Debug)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct MTUQualityMatched {
+    /// Its name. `None` if the MTU is not in the database, or there is no matcher.
     pub link: Option<String>,
+    /// How good the match is.
     pub quality: MatchQuality,
 }
 

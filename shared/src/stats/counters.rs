@@ -5,8 +5,45 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Max result kinds per crate; extra kinds are not counted.
+/// The most kinds of results a protocol can have.
 pub const MAX_RESULT_KINDS: usize = 8;
+
+/// How many results there are of each kind, in the order of its [`ResultKinds`].
+pub type KindCounts = [u64; MAX_RESULT_KINDS];
+
+/// One kind of result: its name in the metrics, and how many of them a `T` has.
+pub type ResultKind<T> = (&'static str, fn(&T) -> u64);
+
+/// The kinds of results that a protocol counts in its metrics.
+#[derive(Debug)]
+pub struct ResultKinds<T: 'static>(&'static [ResultKind<T>]);
+
+impl<T> ResultKinds<T> {
+    /// Checks that each kind has a counter. In a `const`, as it is always used, the check is done
+    /// when compiling.
+    ///
+    /// # Panics
+    /// If there are more kinds than counters ([`MAX_RESULT_KINDS`]).
+    pub const fn new(kinds: &'static [ResultKind<T>]) -> Self {
+        assert!(kinds.len() <= MAX_RESULT_KINDS, "too many kinds of results");
+        Self(kinds)
+    }
+
+    /// Their names.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + use<T> {
+        self.0.iter().map(|(name, _)| *name)
+    }
+
+    /// How many results of each kind `output` has.
+    #[inline]
+    pub fn count(&self, output: &T) -> KindCounts {
+        let mut counts = KindCounts::default();
+        for (count, (_, count_in)) in counts.iter_mut().zip(self.0) {
+            *count = count_in(output);
+        }
+        counts
+    }
+}
 
 /// A monotonic counter with a single writer.
 ///
@@ -56,12 +93,47 @@ pub struct WorkSide {
     pub filtered: Counter,
     /// Processed packets whose processing failed.
     pub errors: Counter,
+    /// Copies of a SYN or SYN+ACK.
+    pub repeated: Counter,
     /// Connections evicted with results pending.
     pub evicted: Counter,
+    /// Messages half read when their connection ended.
+    pub incomplete: Counter,
     /// Packets left unprocessed at the shutdown deadline.
     pub discarded: Counter,
-    /// Results sent, one counter per result kind.
+    /// Results sent of each kind.
     pub results: [Counter; MAX_RESULT_KINDS],
+}
+
+/// What following the connections adds to the metrics.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlowCounts {
+    /// Copies of a SYN or SYN+ACK.
+    pub repeated: u64,
+    /// Connections evicted with results pending.
+    pub evicted: u64,
+    /// Messages half read when their connection ended.
+    pub incomplete: u64,
+}
+
+impl WorkSide {
+    /// Adds `counts`.
+    pub fn add_flows(&self, counts: FlowCounts) {
+        let FlowCounts { repeated, evicted, incomplete } = counts;
+        self.repeated.add(repeated);
+        self.evicted.add(evicted);
+        self.incomplete.add(incomplete);
+    }
+
+    /// Adds the results that were sent.
+    #[inline]
+    pub fn add_results(&self, counts: &KindCounts) {
+        for (counter, &count) in self.results.iter().zip(counts) {
+            if count > 0 {
+                counter.add(count);
+            }
+        }
+    }
 }
 
 /// Counters of one worker (or of the whole analyzer in sequential mode).
@@ -77,28 +149,29 @@ pub struct WorkerCounters {
 #[derive(Debug)]
 pub struct Counters {
     protocol: &'static str,
-    result_kinds: &'static [&'static str],
+    result_kinds: Vec<&'static str>,
     parallel: bool,
     ignored: Counter,
-    workers: Box<[WorkerCounters]>,
+    /// There is always one.
+    first: Arc<WorkerCounters>,
+    others: Vec<Arc<WorkerCounters>>,
 }
 
 impl Counters {
     /// Counters for `protocol` with `result_kinds`. `workers` is `None` in sequential mode.
-    pub fn new(
+    pub fn new<T>(
         protocol: &'static str,
-        result_kinds: &'static [&'static str],
+        result_kinds: &ResultKinds<T>,
         workers: Option<NonZeroUsize>,
     ) -> Arc<Self> {
-        let blocks = workers.map_or(1, NonZeroUsize::get);
+        let others = workers.map_or(1..1, |workers| 1..workers.get());
         Arc::new(Self {
             protocol,
-            result_kinds: result_kinds
-                .split_at(result_kinds.len().min(MAX_RESULT_KINDS))
-                .0,
+            result_kinds: result_kinds.names().collect(),
             parallel: workers.is_some(),
             ignored: Counter::default(),
-            workers: (0..blocks).map(|_| WorkerCounters::default()).collect(),
+            first: Arc::default(),
+            others: others.map(|_| Arc::default()).collect(),
         })
     }
 
@@ -117,23 +190,22 @@ impl Counters {
         &self.ignored
     }
 
-    /// Number of counter blocks (workers, or 1 in sequential mode).
-    pub fn worker_count(&self) -> usize {
-        self.workers.len()
+    /// The counters of the first worker, the only ones in sequential mode.
+    pub fn first(&self) -> &WorkerCounters {
+        &self.first
     }
 
-    /// Counters of worker `id` (block 0 in sequential mode).
-    pub fn worker(&self, id: usize) -> Option<&WorkerCounters> {
-        self.workers.get(id)
+    /// The counters of each worker, in order.
+    pub fn workers(&self) -> impl Iterator<Item = &Arc<WorkerCounters>> {
+        std::iter::once(&self.first).chain(&self.others)
     }
 
     /// Reads every counter.
     pub fn snapshot(&self) -> AnalyzerStats {
         let workers: Vec<WorkerStats> = self
-            .workers
-            .iter()
+            .workers()
             .enumerate()
-            .map(|(id, counters)| read_worker(id, counters, self.result_kinds))
+            .map(|(id, counters)| read_worker(id, counters, &self.result_kinds))
             .collect();
         let total = |count: fn(&WorkerStats) -> u64| {
             workers
@@ -144,21 +216,19 @@ impl Counters {
         let processed = total(|w| w.processed);
         let filtered = total(|w| w.filtered);
         let errors = total(|w| w.errors);
+        let repeated = total(|w| w.repeated);
         let evicted = total(|w| w.evicted);
+        let incomplete = total(|w| w.incomplete);
         let dispatched = total(|w| w.dispatched);
         let dropped = total(|w| w.dropped);
         let discarded = total(|w| w.discarded);
-        let results = self
-            .result_kinds
-            .iter()
-            .enumerate()
-            .map(|(index, kind)| ResultCount {
-                kind,
-                count: workers.iter().fold(0u64, |total, w| {
-                    total.saturating_add(w.results.get(index).map_or(0, |r| r.count))
-                }),
-            })
-            .collect();
+        let mut result_counts = KindCounts::default();
+        for worker in &workers {
+            for (total, result) in result_counts.iter_mut().zip(&worker.results) {
+                *total = total.saturating_add(result.count);
+            }
+        }
+        let results = name_results(&self.result_kinds, result_counts);
         let (accepted, pool) = if self.parallel {
             let pool = PoolStats { dispatched, dropped, discarded, workers };
             (dispatched.saturating_add(dropped), Some(pool))
@@ -172,18 +242,16 @@ impl Counters {
             processed,
             filtered,
             errors,
+            repeated,
             evicted,
+            incomplete,
             results,
             pool,
         }
     }
 }
 
-fn read_worker(
-    id: usize,
-    counters: &WorkerCounters,
-    kinds: &'static [&'static str],
-) -> WorkerStats {
+fn read_worker(id: usize, counters: &WorkerCounters, kinds: &[&'static str]) -> WorkerStats {
     let dispatched = counters.dispatch.dispatched.get();
     let processed = counters.work.processed.get();
     let discarded = counters.work.discarded.get();
@@ -198,13 +266,19 @@ fn read_worker(
         processed,
         filtered: counters.work.filtered.get(),
         errors: counters.work.errors.get(),
+        repeated: counters.work.repeated.get(),
         evicted: counters.work.evicted.get(),
-        results: kinds
-            .iter()
-            .zip(counters.work.results.iter())
-            .map(|(kind, count)| ResultCount { kind, count: count.get() })
-            .collect(),
+        incomplete: counters.work.incomplete.get(),
+        results: name_results(kinds, counters.work.results.each_ref().map(Counter::get)),
     }
+}
+
+fn name_results(kinds: &[&'static str], counts: KindCounts) -> Vec<ResultCount> {
+    kinds
+        .iter()
+        .zip(counts)
+        .map(|(kind, count)| ResultCount { kind, count })
+        .collect()
 }
 
 /// Read access to an analyzer's metrics, from any thread. Cheap to clone.

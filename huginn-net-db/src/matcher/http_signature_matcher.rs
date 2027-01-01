@@ -6,11 +6,13 @@ use huginn_net_http::observable::{P0fHttpRequest, P0fHttpResponse};
 use huginn_net_http::output::{Browser, MatchRank as HttpMatchRank, OsKind, WebServer};
 use std::sync::Arc;
 
+/// An [`HttpMatcher`] that borrows its database.
 pub struct HttpSignatureMatcher<'a> {
     database: &'a HttpDatabase,
 }
 
 impl<'a> HttpSignatureMatcher<'a> {
+    /// A matcher with the signatures of `database`.
     pub fn new(database: &'a HttpDatabase) -> Self {
         Self { database }
     }
@@ -118,11 +120,13 @@ impl<'a> HttpMatcher for HttpSignatureMatcher<'a> {
 // Shared, owned matcher (implements HttpMatcher)
 // ---------------------------------------------------------------------------
 
+/// An [`HttpMatcher`] that owns its database, so the analyzer can share it between threads.
 pub struct SharedHttpSignatureMatcher {
     database: Arc<HttpDatabase>,
 }
 
 impl SharedHttpSignatureMatcher {
+    /// A matcher with the signatures of `database`.
     pub fn new(database: Arc<HttpDatabase>) -> Self {
         Self { database }
     }
@@ -134,6 +138,7 @@ impl SharedHttpSignatureMatcher {
         Self { database: Arc::new(database.http.clone()) }
     }
 
+    /// Its database.
     pub fn database(&self) -> &HttpDatabase {
         &self.database
     }

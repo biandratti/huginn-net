@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
-const PCAP: &str = "../pcap/http-simple-get.pcap";
+/// One connection, with one result of each kind.
+const PCAP: &str = "../pcap/macos_tcp_flags.pcap";
 
 fn pcap_len() -> u64 {
     let file = File::open(PCAP).unwrap_or_else(|e| panic!("failed to open pcap: {e}"));
@@ -30,29 +31,20 @@ fn run(analyzer: &mut HuginnNetTcp) -> Vec<TcpAnalysisResult> {
     receiver.try_iter().collect()
 }
 
-fn kind(stats: &AnalyzerStats, kind: &str) -> u64 {
-    stats
-        .results
-        .iter()
-        .find(|r| r.kind == kind)
-        .map_or(0, |r| r.count)
-}
-
 fn parallel(workers: usize) -> ParallelConfig {
     ParallelConfig::new(workers).unwrap_or_else(|e| panic!("invalid config: {e}"))
 }
 
 /// Result counters match what was sent.
 fn assert_results_match(stats: &AnalyzerStats, results: &[TcpAnalysisResult]) {
-    let sent = |has: fn(&TcpAnalysisResult) -> bool| {
-        u64::try_from(results.iter().filter(|r| has(r)).count()).unwrap_or(u64::MAX)
-    };
-    assert_eq!(kind(stats, "syn"), sent(|r| r.syn.is_some()));
-    assert_eq!(kind(stats, "syn_ack"), sent(|r| r.syn_ack.is_some()));
-    assert_eq!(kind(stats, "client_mtu"), sent(|r| r.client_mtu.is_some()));
-    assert_eq!(kind(stats, "server_mtu"), sent(|r| r.server_mtu.is_some()));
-    assert_eq!(kind(stats, "client_uptime"), sent(|r| r.client_uptime.is_some()));
-    assert_eq!(kind(stats, "server_uptime"), sent(|r| r.server_uptime.is_some()));
+    // The results have a field for each kind, also in their text.
+    let results: Vec<String> = results.iter().map(|r| format!("{r:?}")).collect();
+    for counted in &stats.results {
+        let field = format!("{}: Some(", counted.kind);
+        let sent = results.iter().filter(|r| r.contains(&field)).count();
+        assert_eq!(sent, 1, "{}", counted.kind);
+        assert_eq!(counted.count, 1, "{}", counted.kind);
+    }
 }
 
 #[test]
@@ -66,7 +58,6 @@ fn test_sequential_stats_account_for_every_packet() {
     assert_eq!(stats.processed, stats.packets);
     assert_eq!((stats.filtered, stats.errors), (0, 0));
     assert!(stats.pool.is_none());
-    assert!(kind(&stats, "syn") > 0);
     assert_results_match(&stats, &results);
 }
 
@@ -120,7 +111,9 @@ fn test_counters_accumulate_over_runs() {
         assert_eq!(first.len(), second.len(), "a second run reports the same results");
         assert_eq!(after_second.packets, after_first.packets.saturating_mul(2));
         assert_eq!(after_second.processed, after_first.processed.saturating_mul(2));
-        assert_eq!(kind(&after_second, "syn"), kind(&after_first, "syn").saturating_mul(2));
+        for (first, second) in after_first.results.iter().zip(&after_second.results) {
+            assert_eq!(second.count, first.count.saturating_mul(2), "{}", first.kind);
+        }
     }
 }
 

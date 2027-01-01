@@ -8,7 +8,7 @@ use super::requests::Http2Requests;
 #[cfg(feature = "akamai")]
 use crate::akamai::{Akamai, PseudoHeader, extractor::fingerprint};
 use crate::error::HuginnNetHttpError;
-use crate::http::common as http_common;
+use crate::http::common::{self as http_common, Message};
 use crate::http::languages as http_languages;
 use crate::http::names;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
@@ -53,6 +53,19 @@ impl Http2Processor {
         })
     }
 
+    /// Whether `data`, without a whole response, has the start of one: a server also sends other frames
+    /// before it.
+    #[cfg(feature = "p0f-response")]
+    pub(crate) fn has_started_response(&self, data: &[u8]) -> bool {
+        let (frames, rest) = self.parser.split_frames(data);
+        self.starts_server_connection(data)
+            && (frames
+                .iter()
+                .any(|frame| frame.frame_type == Http2FrameType::Headers)
+                || Http2FrameHeader::read(rest)
+                    .is_some_and(|header| header.frame_type == Http2FrameType::Headers))
+    }
+
     /// The first request of a connection, from its preface.
     pub fn process_request(
         &self,
@@ -69,13 +82,17 @@ impl Http2Processor {
         requests: &mut Http2Requests,
         data: &[u8],
     ) -> Result<Parsed<ObservedFrame>, HuginnNetHttpError> {
-        http_common::observe(requests.read(&self.parser, data), HTTP2_REQUEST, |(size, read)| {
-            let observe = |read: Result<ReadRequest, _>| {
-                read.map(observe_request)
-                    .map_err(|error| http_common::parse_error(error, HTTP2_REQUEST))
-            };
-            (size, read.map(observe))
-        })
+        http_common::observe(
+            requests.read(&self.parser, data),
+            Message::Http2Request,
+            |(size, read)| {
+                let observe = |read: Result<ReadRequest, _>| {
+                    read.map(observe_request)
+                        .map_err(|error| http_common::parse_error(error, Message::Http2Request))
+                };
+                (size, read.map(observe))
+            },
+        )
     }
 
     /// The first final response of a connection.
@@ -90,8 +107,6 @@ impl Http2Processor {
 /// The size of a frame, and the request that it ends.
 #[cfg(any(feature = "p0f-request", feature = "akamai"))]
 type ObservedFrame = (usize, Option<Result<ObservableHttpRequest, HuginnNetHttpError>>);
-
-const HTTP2_REQUEST: &str = "HTTP/2 request";
 
 /// What is observed of a request, with its fingerprints.
 fn observe_request(read: ReadRequest) -> ObservableHttpRequest {
@@ -187,7 +202,7 @@ pub fn parse_http2_request(
     data: &[u8],
     parser: &http2_parser::Http2Parser,
 ) -> Result<Parsed<ObservableHttpRequest>, HuginnNetHttpError> {
-    http_common::observe(parser.read_request(data), HTTP2_REQUEST, observe_request)
+    http_common::observe(parser.read_request(data), Message::Http2Request, observe_request)
 }
 
 fn parse_http2_response(
@@ -196,7 +211,7 @@ fn parse_http2_response(
 ) -> Result<Parsed<ObservableHttpResponse>, HuginnNetHttpError> {
     http_common::observe(
         parser.parse_response(data),
-        "HTTP/2 response",
+        Message::Http2Response,
         convert_http2_response_to_observable,
     )
 }

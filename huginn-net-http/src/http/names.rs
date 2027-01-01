@@ -10,7 +10,7 @@ pub(crate) const CONNECTION: &str = "connection";
 pub(crate) const CONTENT_LENGTH: &str = "content-length";
 /// RFC 9110, 8.3.
 pub(crate) const CONTENT_TYPE: &str = "content-type";
-/// RFC 6265, 4.2.
+/// RFC 10025, 4.2.
 pub(crate) const COOKIE: &str = "cookie";
 /// RFC 9110, 7.2.
 pub(crate) const HOST: &str = "host";

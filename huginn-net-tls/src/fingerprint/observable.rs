@@ -19,5 +19,6 @@ pub struct ObservableTlsClient {
 /// Result of TLS packet processing
 #[derive(Debug)]
 pub struct ObservableTlsPackage {
+    /// The client, if the packet completes its ClientHello
     pub tls_client: Option<ObservableTlsClient>,
 }

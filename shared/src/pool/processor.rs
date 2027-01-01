@@ -2,7 +2,7 @@
 
 use super::config::ParallelConfig;
 use crate::shared::link::Frame;
-use crate::shared::stats::{Counters, MAX_RESULT_KINDS, WorkSide};
+use crate::shared::stats::{Counters, FlowCounts, ResultKinds, WorkSide};
 use std::fmt;
 use std::sync::{Arc, mpsc};
 use tracing::debug;
@@ -28,8 +28,8 @@ pub trait Processor: Send + 'static {
     type Error: fmt::Display;
     /// Protocol label (`tcp`, `http`, `tls`).
     const PROTOCOL: &'static str;
-    /// Result kind names, indexed like the `results` counters.
-    const RESULT_KINDS: &'static [&'static str];
+    /// The kinds of results an output can have.
+    const RESULT_KINDS: ResultKinds<Self::Output>;
 
     /// Processes one packet.
     ///
@@ -40,11 +40,11 @@ pub trait Processor: Send + 'static {
         packet: &Frame,
     ) -> Result<Outcome<Self::Output, Self::Error>, Self::Error>;
 
-    /// Connections evicted with results pending, since the last call.
-    fn take_evicted(&mut self) -> u64;
+    /// Ends the connections still open: there are no more packets.
+    fn finish(&mut self);
 
-    /// Calls `kind` with the [`Self::RESULT_KINDS`] index of each kind in `output`.
-    fn kinds(output: &Self::Output, kind: impl FnMut(usize));
+    /// What following the connections adds to the metrics, since the last call.
+    fn take_counts(&mut self) -> FlowCounts;
 
     /// Whether `packet` can give a result. The others, such as UDP, are ignored: counted, but not
     /// processed.
@@ -58,7 +58,7 @@ pub trait Processor: Send + 'static {
 impl Counters {
     /// Counters for `P`; `parallel` is `None` in sequential mode.
     pub fn for_processor<P: Processor>(parallel: Option<&ParallelConfig>) -> Arc<Self> {
-        Self::new(P::PROTOCOL, P::RESULT_KINDS, parallel.map(|config| config.workers))
+        Self::new(P::PROTOCOL, &P::RESULT_KINDS, parallel.map(|config| config.workers))
     }
 }
 
@@ -72,7 +72,7 @@ pub fn process_one<P: Processor>(
 ) -> bool {
     counters.processed.incr();
     let outcome = processor.process(packet);
-    counters.evicted.add(processor.take_evicted());
+    counters.add_flows(processor.take_counts());
     let count_error = |error: P::Error| {
         counters.errors.incr();
         debug!("{} packet not processed: {error}", P::PROTOCOL);
@@ -95,6 +95,12 @@ pub fn process_one<P: Processor>(
     }
 }
 
+/// Ends the connections of a processor without more packets, and updates `counters`.
+pub(super) fn finish<P: Processor>(processor: &mut P, counters: &WorkSide) {
+    processor.finish();
+    counters.add_flows(processor.take_counts());
+}
+
 /// Sends a result and counts it. Returns `false` once the result receiver is gone.
 fn send<P: Processor>(
     output: P::Output,
@@ -102,19 +108,10 @@ fn send<P: Processor>(
     counters: &WorkSide,
 ) -> bool {
     // Counted once sent: `send` takes the output.
-    let mut kinds = [0u64; MAX_RESULT_KINDS];
-    P::kinds(&output, |kind| {
-        if let Some(n) = kinds.get_mut(kind) {
-            *n = n.saturating_add(1);
-        }
-    });
+    let kinds = P::RESULT_KINDS.count(&output);
     if results.send(output).is_err() {
         return false;
     }
-    for (count, n) in counters.results.iter().zip(kinds) {
-        if n > 0 {
-            count.add(n);
-        }
-    }
+    counters.add_results(&kinds);
     true
 }

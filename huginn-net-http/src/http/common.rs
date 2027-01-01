@@ -36,7 +36,8 @@ impl HttpHeader {
 /// Represents an HTTP cookie
 #[derive(Debug, Clone, PartialEq)]
 pub struct HttpCookie {
-    /// Its name.
+    /// Its name. Without a `=`, all the text, which RFC 10025 (5.6) takes as the value of a cookie with
+    /// no name.
     pub name: String,
     /// Its value. `None` without a `=`.
     pub value: Option<String>,
@@ -154,22 +155,42 @@ pub fn extract_traffic_classification(value: Option<&str>) -> String {
     value.unwrap_or("???").to_string()
 }
 
+/// What a parser was reading, for its errors.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Message {
+    Http1Request,
+    Http1Response,
+    Http2Request,
+    Http2Response,
+}
+
+impl std::fmt::Display for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Http1Request => "HTTP/1.x request",
+            Self::Http1Response => "HTTP/1.x response",
+            Self::Http2Request => "HTTP/2 request",
+            Self::Http2Response => "HTTP/2 response",
+        })
+    }
+}
+
 /// Turns a parser result into an observation, logging and wrapping parse errors.
 pub(crate) fn observe<T, O, E: std::fmt::Display>(
     parsed: Result<crate::shared::parse::Parsed<T>, E>,
-    what: &str,
+    message: Message,
     convert: impl FnOnce(T) -> O,
 ) -> Result<crate::shared::parse::Parsed<O>, crate::error::HuginnNetHttpError> {
     parsed
-        .map(|message| message.map(convert))
-        .map_err(|error| parse_error(error, what))
+        .map(|parsed| parsed.map(convert))
+        .map_err(|error| parse_error(error, message))
 }
 
 /// Logs and wraps the error of a parser.
 pub(crate) fn parse_error(
     error: impl std::fmt::Display,
-    what: &str,
+    message: Message,
 ) -> crate::error::HuginnNetHttpError {
-    tracing::debug!("Failed to parse {what}: {error}");
-    crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {what}: {error}"))
+    tracing::debug!("Failed to parse {message}: {error}");
+    crate::error::HuginnNetHttpError::Parse(format!("Failed to parse {message}: {error}"))
 }

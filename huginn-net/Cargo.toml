@@ -56,7 +56,6 @@ pnet = { workspace = true }
 serde = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-ttl_cache = { workspace = true }
 
 [dev-dependencies]
 clap = { workspace = true }

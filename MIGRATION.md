@@ -171,6 +171,8 @@ Only if you call these directly:
 | `huginn_net_tcp`: `process_ipv4_packet`, `process_ipv6_packet`, `tcp_process::process_tcp_ipv4`, `process_tcp_ipv6`; `huginn_net`: `process::process_ipv4`, `process_ipv6` | one more argument after the packet, the `SystemTime` when it was captured |
 | `TcpTimestamp::now(ts_val)`, `TcpTimestamp::new(ts_val, recv_time_ms)` | `TcpTimestamp { ts_val, received }`, with the `SystemTime` when the packet was captured |
 | `UptimeTracker`, `Connection`, `ConnectionKey`, `FrequencyState`, `check_ts_tcp`, `calculate_uptime_improved`; `process::flow_state` | removed: `process_ipv4_packet` and `process_ipv6_packet` give the uptime, and `ConnectionTracker` keeps what it needs |
+| `huginn_net_tcp::process::ObservablePackage` | removed: no function returned it. `process_ipv4_packet` gives the `TcpAnalysisResult` |
+| `huginn_net::quality_match!`, `huginn_net::simple_quality_match!`, module `huginn_net::matcher` | removed: use a `match` on your `Option` with the matcher |
 | `parse_options_raw(buf)` leaving a cut off option out of `olayout` | the option is there, the last one, as in p0f |
 | `ParsedTcpOptions::malformed: bool` | `Vec<Malformed>`, the options that are not valid: use `!malformed.is_empty()`. An option that declares a wrong length is there too |
 | `Ttl::Value(ttl)` and `Ttl::Bad(0)` in `ittl` of an observed packet | match `Ttl::Guess(ttl)` when there is no distance (`65+?`), and `Ttl::Distance(ttl, hops)` up to 35 hops, not 30. `ttl::observed_ttl(&ittl)` gives the TTL of any of them |

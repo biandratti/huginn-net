@@ -9,9 +9,13 @@ use std::fmt;
 /// that is unrelated to the fuzzy-userland gate, which only applies to TCP.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
+    /// Whether it is concrete or generic.
     pub ty: Type,
+    /// The class of the system, such as `unix`. `None` for an application (`!`).
     pub class: Option<String>,
+    /// The name of the system or application.
     pub name: String,
+    /// The version or variant, if it has one.
     pub flavor: Option<String>,
 }
 
@@ -29,7 +33,9 @@ impl Label {
 /// - `Generic`: A generic label with broader characteristics.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
+    /// A concrete system or application (`s`).
     Specified,
+    /// A family of them (`g`), used when no concrete one matches.
     Generic,
 }
 

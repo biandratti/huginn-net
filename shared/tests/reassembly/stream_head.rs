@@ -1,12 +1,12 @@
 //! `StreamHead` tests.
 
-use crate::lib::shared::reassembly::{Head, StreamHead};
+use crate::lib::shared::reassembly::{Head, Received, StreamHead};
 
 const LIMIT: usize = 64;
 
 /// A reader that parses once `len` bytes are there, and rejects a head not starting with `b'G'`.
-fn reader(len: usize) -> impl Fn(&[u8]) -> Head<Vec<u8>> {
-    move |data: &[u8]| {
+fn reader(len: usize) -> impl Fn(Received<'_>) -> Head<Vec<u8>> {
+    move |Received { data, .. }| {
         if data.first().is_some_and(|&b| b != b'G') {
             Head::Rejected
         } else if data.len() >= len {
@@ -227,4 +227,19 @@ fn test_segments_too_far_ahead() {
     stream.consume(1000);
     assert!(!stream.is_too_far(1164, LIMIT));
     assert!(stream.is_too_far(1165, LIMIT));
+}
+
+/// The reader can tell why nothing else will be read.
+#[test]
+fn test_the_reader_knows_that_too_much_is_held() {
+    let read = |received: Received<'_>| Head::Parsed((received.data.to_vec(), received.is_full));
+    let mut stream = StreamHead::new();
+    stream.begin(99);
+    assert_eq!(stream.feed(100, b"GET ", LIMIT, |_| Head::<()>::Incomplete), None);
+    // One byte is missing, so the head does not grow.
+    assert_eq!(stream.feed(105, &[b'x'; 40], LIMIT, read), None);
+    let expected = Some((b"GET ".to_vec(), true));
+    assert_eq!(stream.feed(145, &[b'x'; 40], LIMIT, read), expected);
+    assert!(stream.is_done());
+    assert_eq!(stream.feed(185, &[b'x'; 40], LIMIT, read), None);
 }

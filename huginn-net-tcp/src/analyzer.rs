@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use tracing::debug;
 
+/// Thread-safe TCP matcher, e.g. `huginn_net_db::SharedTcpSignatureMatcher`.
 pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 
 /// A TCP-focused passive fingerprinting analyzer.

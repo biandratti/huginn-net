@@ -10,7 +10,7 @@ pub struct Descriptor {
     pub name: &'static str,
     /// One-line description.
     pub description: &'static str,
-    /// UCUM-style unit (`{packet}`, `{connection}`, `{result}`).
+    /// UCUM-style unit (`{packet}`, `{connection}`, `{message}`, `{result}`).
     pub unit: &'static str,
     /// `true` for a counter, `false` for a gauge.
     pub monotonic: bool,
@@ -38,11 +38,23 @@ pub const PACKETS_FILTERED: Descriptor =
 /// `huginn_net.packets.errors`
 pub const PACKETS_ERRORS: Descriptor =
     counter("huginn_net.packets.errors", "Packets whose processing failed", "{packet}");
+/// `huginn_net.packets.repeated`
+pub const PACKETS_REPEATED: Descriptor = counter(
+    "huginn_net.packets.repeated",
+    "Copies of a SYN or SYN+ACK, not reported again (TCP only)",
+    "{packet}",
+);
 /// `huginn_net.connections.evicted`
 pub const CONNECTIONS_EVICTED: Descriptor = counter(
     "huginn_net.connections.evicted",
     "Connections evicted with results pending",
     "{connection}",
+);
+/// `huginn_net.messages.incomplete`
+pub const MESSAGES_INCOMPLETE: Descriptor = counter(
+    "huginn_net.messages.incomplete",
+    "Requests, responses and ClientHellos half read when their connection ended",
+    "{message}",
 );
 /// `huginn_net.packets.dispatched`
 pub const PACKETS_DISPATCHED: Descriptor =
@@ -76,7 +88,9 @@ pub const CATALOG: &[Descriptor] = &[
     PACKETS_PROCESSED,
     PACKETS_FILTERED,
     PACKETS_ERRORS,
+    PACKETS_REPEATED,
     CONNECTIONS_EVICTED,
+    MESSAGES_INCOMPLETE,
     PACKETS_DISPATCHED,
     PACKETS_DROPPED,
     PACKETS_DISCARDED,
@@ -133,7 +147,9 @@ impl AnalyzerStats {
                     push(&PACKETS_PROCESSED, worker, None, w.processed);
                     push(&PACKETS_FILTERED, worker, None, w.filtered);
                     push(&PACKETS_ERRORS, worker, None, w.errors);
+                    push(&PACKETS_REPEATED, worker, None, w.repeated);
                     push(&CONNECTIONS_EVICTED, worker, None, w.evicted);
+                    push(&MESSAGES_INCOMPLETE, worker, None, w.incomplete);
                     push(&PACKETS_DISPATCHED, worker, None, w.dispatched);
                     push(&PACKETS_DROPPED, worker, None, w.dropped);
                     push(&PACKETS_DISCARDED, worker, None, w.discarded);
@@ -147,7 +163,9 @@ impl AnalyzerStats {
                 push(&PACKETS_PROCESSED, None, None, self.processed);
                 push(&PACKETS_FILTERED, None, None, self.filtered);
                 push(&PACKETS_ERRORS, None, None, self.errors);
+                push(&PACKETS_REPEATED, None, None, self.repeated);
                 push(&CONNECTIONS_EVICTED, None, None, self.evicted);
+                push(&MESSAGES_INCOMPLETE, None, None, self.incomplete);
                 for r in &self.results {
                     push(&RESULTS, None, Some(r.kind), r.count);
                 }

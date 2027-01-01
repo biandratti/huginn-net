@@ -1,9 +1,9 @@
+/// The connections and what each of their packets shows.
 pub mod flow;
 mod flow_state;
 pub mod processor;
 
-use self::flow as tcp_process;
-use self::flow::ObservableTCPPackage;
+use self::flow::{ObservableTCPPackage, TcpSegment, process_segment};
 use crate::error::HuginnNetTcpError;
 use crate::matcher_api::TcpMatcher;
 #[cfg(feature = "mtu")]
@@ -23,12 +23,13 @@ use crate::output::UptimeOutput;
 use crate::output::{IpPort, TcpAnalysisResult};
 #[cfg(feature = "mtu")]
 use crate::output::{MTUOutput, MTUQualityMatched, MatchRank};
-use crate::parser::packet::IpPayload;
+use crate::shared::stats::FlowCounts;
+#[cfg(any(feature = "syn", feature = "syn-ack"))]
+use crate::tcp::observable::ObservableTcp;
 #[cfg(feature = "uptime")]
 use crate::uptime::ObservableUptime;
 use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
-use std::net::IpAddr;
 use std::time::SystemTime;
 
 pub use processor::TcpPacketProcessor;
@@ -44,17 +45,11 @@ impl ConnectionTracker {
         Self { flows: flow_state::FlowTable::new(max_connections) }
     }
 
-    /// Connections evicted with results pending, since the last call.
+    /// What following the connections adds to the metrics, since the last call.
     #[doc(hidden)]
-    pub fn take_evicted(&mut self) -> u64 {
-        self.flows.take_evicted()
+    pub fn take_counts(&mut self) -> FlowCounts {
+        self.flows.take_counts()
     }
-}
-
-pub struct ObservablePackage {
-    pub source: IpPort,
-    pub destination: IpPort,
-    pub tcp_result: TcpAnalysisResult,
 }
 
 /// Processes an IPv4 packet for TCP content.
@@ -67,28 +62,7 @@ pub fn process_ipv4_packet(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-    create_observable_package_ipv4(ipv4, received, connection_tracker, matcher)
-        .map(|pkg| pkg.tcp_result)
-}
-
-fn create_observable_package_ipv4(
-    ipv4: &Ipv4Packet<'_>,
-    received: SystemTime,
-    connection_tracker: &mut ConnectionTracker,
-    matcher: Option<&dyn TcpMatcher>,
-) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = IpPayload::from(ipv4)
-        .tcp()
-        .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
-
-    let source = IpPort { ip: IpAddr::V4(ipv4.get_source()), port: tcp.get_source() };
-    let destination =
-        IpPort { ip: IpAddr::V4(ipv4.get_destination()), port: tcp.get_destination() };
-
-    let tcp_package = tcp_process::process_tcp_ipv4(ipv4, received, connection_tracker)?;
-    let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
-
-    Ok(ObservablePackage { source, destination, tcp_result })
+    process(TcpSegment::ipv4(ipv4)?, received, connection_tracker, matcher)
 }
 
 /// Processes an IPv6 packet for TCP content.
@@ -101,28 +75,19 @@ pub fn process_ipv6_packet(
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
 ) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
-    create_observable_package_ipv6(ipv6, received, connection_tracker, matcher)
-        .map(|pkg| pkg.tcp_result)
+    process(TcpSegment::ipv6(ipv6)?, received, connection_tracker, matcher)
 }
 
-fn create_observable_package_ipv6(
-    ipv6: &Ipv6Packet<'_>,
+fn process(
+    segment: TcpSegment<'_>,
     received: SystemTime,
     connection_tracker: &mut ConnectionTracker,
     matcher: Option<&dyn TcpMatcher>,
-) -> Result<ObservablePackage, HuginnNetTcpError> {
-    let tcp = IpPayload::from(ipv6)
-        .tcp()
-        .ok_or_else(|| HuginnNetTcpError::Parse("Invalid TCP packet".to_string()))?;
-
-    let source = IpPort { ip: IpAddr::V6(ipv6.get_source()), port: tcp.get_source() };
-    let destination =
-        IpPort { ip: IpAddr::V6(ipv6.get_destination()), port: tcp.get_destination() };
-
-    let tcp_package = tcp_process::process_tcp_ipv6(ipv6, received, connection_tracker)?;
-    let tcp_result = analysis_result(tcp_package, &source, &destination, matcher);
-
-    Ok(ObservablePackage { source, destination, tcp_result })
+) -> Result<TcpAnalysisResult, HuginnNetTcpError> {
+    let end = |(ip, port)| IpPort { ip, port };
+    let (source, destination) = (end(segment.source()), end(segment.destination()));
+    let package = process_segment(segment, received, connection_tracker)?;
+    Ok(analysis_result(package, &source, &destination, matcher))
 }
 
 /// Matches what one packet showed and builds its outputs.
@@ -145,19 +110,13 @@ fn analysis_result(
 
     TcpAnalysisResult {
         #[cfg(feature = "syn")]
-        syn: package.tcp_request.map(|sig| SynTCPOutput {
-            source: source.clone(),
-            destination: destination.clone(),
-            os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_request(&sig.p0f)),
-            sig,
-        }),
+        syn: package
+            .tcp_request
+            .map(|sig| syn_output(sig, source, destination, matcher)),
         #[cfg(feature = "syn-ack")]
-        syn_ack: package.tcp_response.map(|sig| SynAckTCPOutput {
-            source: source.clone(),
-            destination: destination.clone(),
-            os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_response(&sig.p0f)),
-            sig,
-        }),
+        syn_ack: package
+            .tcp_response
+            .map(|sig| syn_ack_output(sig, source, destination, matcher)),
         #[cfg(feature = "mtu")]
         client_mtu: package
             .client_mtu
@@ -177,8 +136,44 @@ fn analysis_result(
     }
 }
 
+/// The result of a SYN.
+#[cfg(feature = "syn")]
+#[doc(hidden)]
+pub fn syn_output(
+    sig: ObservableTcp,
+    source: &IpPort,
+    destination: &IpPort,
+    matcher: Option<&dyn TcpMatcher>,
+) -> SynTCPOutput {
+    SynTCPOutput {
+        source: source.clone(),
+        destination: destination.clone(),
+        os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_request(&sig.p0f)),
+        sig,
+    }
+}
+
+/// The result of a SYN+ACK.
+#[cfg(feature = "syn-ack")]
+#[doc(hidden)]
+pub fn syn_ack_output(
+    sig: ObservableTcp,
+    source: &IpPort,
+    destination: &IpPort,
+    matcher: Option<&dyn TcpMatcher>,
+) -> SynAckTCPOutput {
+    SynAckTCPOutput {
+        source: source.clone(),
+        destination: destination.clone(),
+        os_matched: classify_tcp_match(matcher, &sig.p0f, |m| m.match_tcp_response(&sig.p0f)),
+        sig,
+    }
+}
+
+/// The result of the MTU of the host with `role`.
 #[cfg(feature = "mtu")]
-fn mtu_output(
+#[doc(hidden)]
+pub fn mtu_output(
     mtu: ObservableMtu,
     role: HostRole,
     source: &IpPort,
@@ -194,8 +189,10 @@ fn mtu_output(
     }
 }
 
+/// The result of the uptime of the host with `role`.
 #[cfg(feature = "uptime")]
-fn uptime_output(
+#[doc(hidden)]
+pub fn uptime_output(
     uptime: ObservableUptime,
     role: HostRole,
     source: &IpPort,

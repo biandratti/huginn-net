@@ -1,10 +1,15 @@
+/// What the results share: hosts, systems and the quality of a match.
 pub mod common;
+/// The MTU of a host.
 #[cfg(feature = "mtu")]
 pub mod mtu;
+/// The fingerprint of a client.
 #[cfg(feature = "syn")]
 pub mod syn;
+/// The fingerprint of a server.
 #[cfg(feature = "syn-ack")]
 pub mod syn_ack;
+/// The uptime of a host.
 #[cfg(feature = "uptime")]
 pub mod uptime;
 
@@ -69,4 +74,27 @@ pub struct TcpAnalysisResult {
     /// Present only when the `uptime` feature is enabled.
     #[cfg(feature = "uptime")]
     pub server_uptime: Option<UptimeOutput>,
+}
+
+impl TcpAnalysisResult {
+    /// Whether the packet has no result.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        [
+            #[cfg(feature = "syn")]
+            self.syn.is_none(),
+            #[cfg(feature = "syn-ack")]
+            self.syn_ack.is_none(),
+            #[cfg(feature = "mtu")]
+            self.client_mtu.is_none(),
+            #[cfg(feature = "mtu")]
+            self.server_mtu.is_none(),
+            #[cfg(feature = "uptime")]
+            self.client_uptime.is_none(),
+            #[cfg(feature = "uptime")]
+            self.server_uptime.is_none(),
+        ]
+        .into_iter()
+        .all(std::convert::identity)
+    }
 }

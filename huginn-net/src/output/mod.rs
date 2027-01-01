@@ -74,6 +74,7 @@ pub struct FingerprintResult {
 }
 
 impl FingerprintResult {
+    /// Whether no protocol has a result.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         [

@@ -1,0 +1,35 @@
+{
+  "pcap_file": "fp_tcp_iOS27_iphone.pcapng",
+  "pcap_path": "../pcap/fp_tcp_iOS27_iphone.pcapng",
+  "expected_connections": 1,
+  "connections": [
+    {
+      "source": {
+        "ip": "192.168.2.6",
+        "port": 55525
+      },
+      "destination": {
+        "ip": "17.248.209.62",
+        "port": 443
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": "iOS/macOS",
+          "os_family": "unix",
+          "os_variant": null,
+          "quality": "Matched(1.0)",
+          "fuzzy": "none",
+          "raw_signature": "4:64+0:0:1460:65535,6:mss,nop,ws,nop,nop,ts,sok,eol+1:df:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: Some(\"Ethernet or modem\"), quality: Matched(Specific) }",
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}

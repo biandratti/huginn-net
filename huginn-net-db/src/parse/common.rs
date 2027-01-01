@@ -52,6 +52,10 @@ pub(crate) use impl_from_str;
 #[cfg(any(feature = "tcp", feature = "http"))]
 macro_rules! str_parser {
     ($name:ident, $ty:ty, $parse:ident) => {
+        #[doc = concat!("Reads a [`", stringify!($ty), "`] as the database writes it.")]
+        ///
+        /// # Errors
+        /// If it cannot be read, or there is something after it.
         pub fn $name(s: &str) -> ::std::result::Result<$ty, $crate::error::DatabaseError> {
             let (remaining, value) = $parse(s).map_err(|err| {
                 $crate::error::DatabaseError::Parse(format!(

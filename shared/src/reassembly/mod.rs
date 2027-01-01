@@ -3,4 +3,4 @@
 
 mod stream_head;
 
-pub use stream_head::{Head, StreamHead};
+pub use stream_head::{Head, Received, StreamHead};

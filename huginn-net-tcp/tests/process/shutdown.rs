@@ -1,15 +1,33 @@
 //! Stopping a worker pool.
 
-use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{ParallelConfig, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
+use huginn_net_tcp::{TcpAnalysisResult, TcpPacketProcessor};
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
 use std::sync::mpsc;
 use std::time::Duration;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
+
+/// The kinds of result of a SYN.
+const SYN_KINDS: [&str; 2] = ["syn", "client_mtu"];
+
+/// The results of `processed` SYN packets: one each, if a feature reports them.
+fn results_of(processed: u64) -> u64 {
+    if cfg!(any(feature = "syn", feature = "mtu")) {
+        processed
+    } else {
+        0
+    }
+}
+
+/// How many results were sent.
+fn sent(results: &mpsc::Receiver<TcpAnalysisResult>) -> u64 {
+    let count = results.try_iter().count();
+    u64::try_from(count).unwrap_or_else(|e| panic!("too many results: {e}"))
+}
 
 /// `count` copies of the client SYN, each from its own source IP (a new flow each).
 fn syn_packets(count: u64) -> Vec<Frame> {
@@ -21,7 +39,9 @@ fn syn_packets(count: u64) -> Vec<Frame> {
     };
     (0..count)
         .map(|i| {
-            let [_, _, hi, lo] = u32::try_from(i).unwrap_or(0).to_be_bytes();
+            let [_, _, hi, lo] = u32::try_from(i)
+                .unwrap_or_else(|e| panic!("too many packets: {e}"))
+                .to_be_bytes();
             let mut packet = syn.clone();
             packet[26..30].copy_from_slice(&[192, 168, hi, lo]);
             Frame::new(LinkType::Ethernet, packet)
@@ -60,7 +80,7 @@ fn test_finish_processes_every_queued_packet() {
         (PACKETS, 0, 0)
     );
     assert_eq!(stats.processed, PACKETS);
-    assert_eq!(u64::try_from(rx.try_iter().count()).unwrap_or(0), PACKETS);
+    assert_eq!(sent(&rx), results_of(PACKETS));
 }
 
 /// Each packet is processed or discarded; only processed SYNs are reported.
@@ -86,11 +106,13 @@ fn test_zero_timeout_accounts_for_every_packet() {
         .unwrap_or_else(|| panic!("parallel stats without pool"));
     assert_eq!(pool_stats.dropped, 0);
     assert_eq!(stats.processed.saturating_add(pool_stats.discarded), PACKETS);
-    let syn = stats
-        .results
-        .iter()
-        .find(|r| r.kind == "syn")
-        .map_or(0, |r| r.count);
-    assert_eq!(syn, stats.processed);
-    assert_eq!(u64::try_from(rx.try_iter().count()).unwrap_or(0), stats.processed);
+    for result in &stats.results {
+        let expected = if SYN_KINDS.contains(&result.kind) {
+            stats.processed
+        } else {
+            0
+        };
+        assert_eq!(result.count, expected, "{}", result.kind);
+    }
+    assert_eq!(sent(&rx), results_of(stats.processed));
 }

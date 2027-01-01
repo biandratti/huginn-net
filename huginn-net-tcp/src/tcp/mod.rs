@@ -1,8 +1,12 @@
+/// The options of the IPv4 header.
 pub mod ip_options;
+/// What is observed of a SYN or SYN+ACK: [`ObservableTcp`].
 pub mod observable;
 pub mod quirks;
 pub mod syn_options;
+/// The initial TTL and the hops to a host.
 pub mod ttl;
+/// The window as a multiple of the MSS or the MTU.
 pub mod window_size;
 
 pub use ip_options::IpOptions;
@@ -18,8 +22,11 @@ use std::fmt::Formatter;
 /// IP protocol version (or wildcard) seen in a fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IpVersion {
+    /// IPv4.
     V4,
+    /// IPv6.
     V6,
+    /// Any of them (`*`). Only in a signature.
     Any,
 }
 

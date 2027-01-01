@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 //! # huginn-net-db
@@ -8,8 +9,8 @@
 //! This crate provides:
 //! - Parsing of p0f database format
 //! - Database structures for TCP and HTTP signatures
-//! - Traits for fingerprint matching
-//! - Observable signal types
+//! - The matchers that the TCP and HTTP analyzers use
+//! - The traits they are made of
 //!
 //! ## Cargo Features
 //!
@@ -35,10 +36,12 @@
 //! huginn-net-db = { version = "2.0.0", features = ["tcp"] }
 //! ```
 
+/// How a signature is compared with an observation, and the best match chosen.
 #[path = "matcher/traits.rs"]
 pub mod db_matching_trait;
 
 pub mod database;
+/// The error: [`DatabaseError`].
 pub mod error;
 
 pub mod parse;
@@ -48,9 +51,11 @@ pub mod http;
 #[cfg(feature = "tcp")]
 pub mod tcp;
 
+/// Matches HTTP requests and responses with the database.
 #[cfg(feature = "http")]
 #[path = "matcher/http_signature_matcher.rs"]
 pub mod http_signature_matcher;
+/// Matches SYN and SYN+ACK packets, and MTUs, with the database.
 #[cfg(feature = "tcp")]
 #[path = "matcher/tcp_signature_matcher.rs"]
 pub mod tcp_signature_matcher;

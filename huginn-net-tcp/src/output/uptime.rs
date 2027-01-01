@@ -6,13 +6,21 @@ use std::fmt::Formatter;
 #[derive(Debug)]
 #[cfg_attr(feature = "json", derive(serde::Serialize))]
 pub struct UptimeOutput {
+    /// The host the uptime belongs to, the one that sent the packet.
     pub source: IpPort,
+    /// The other host.
     pub destination: IpPort,
+    /// The side of the connection `source` is.
     pub role: HostRole,
+    /// Whole days since the host started.
     pub days: u32,
+    /// Hours, on top of `days`.
     pub hours: u32,
+    /// Minutes, on top of `hours`.
     pub min: u32,
+    /// Days after which the timestamps, and so the uptime, start over.
     pub up_mod_days: u32,
+    /// Frequency measured of the clock of the timestamps, in Hz.
     pub freq: f64,
 }
 

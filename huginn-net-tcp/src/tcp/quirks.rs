@@ -12,6 +12,7 @@ use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 pub struct QuirkSet(u32);
 
 impl QuirkSet {
+    /// No quirks.
     pub const EMPTY: Self = Self(0);
 
     /// Bits that may disappear from traffic vs the signature (`df`, `id+`).
@@ -27,31 +28,37 @@ impl QuirkSet {
     pub const MASK_WHEN_OBS_V6: Self =
         Self(Quirk::Df.bit() | Quirk::NonZeroID.bit() | Quirk::ZeroID.bit());
 
+    /// The set with these bits. See [`Self::bits`].
     #[inline]
     pub const fn from_bits(bits: u32) -> Self {
         Self(bits)
     }
 
+    /// The bitmask, with one bit for each quirk.
     #[inline]
     pub const fn bits(self) -> u32 {
         self.0
     }
 
+    /// Whether there are no quirks.
     #[inline]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
+    /// Whether `quirk` is in the set.
     #[inline]
     pub const fn contains(self, quirk: Quirk) -> bool {
         self.0 & quirk.bit() != 0
     }
 
+    /// Adds `quirk`.
     #[inline]
     pub fn insert(&mut self, quirk: Quirk) {
         self.0 |= quirk.bit();
     }
 
+    /// The set with `quirk` added.
     #[inline]
     pub const fn with(self, quirk: Quirk) -> Self {
         Self(self.0 | quirk.bit())

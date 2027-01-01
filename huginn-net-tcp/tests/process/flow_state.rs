@@ -1,5 +1,7 @@
 //! How a connection is followed: one case per rule of p0f (`flow_dispatch` in `process.c`). What is
 //! expected is what p0f 3.09b reports for the same packets, or the difference is explained.
+//!
+//! What is expected is written for every feature, and only what the enabled ones report is compared.
 
 use huginn_net_tcp::HostRole::{self, Client, Server};
 use huginn_net_tcp::shared::link::{Frame, LinkType};
@@ -26,11 +28,22 @@ struct Packet {
     /// Bytes of data that the capture left out.
     cut: u16,
     client: u16,
+    client_port: u16,
 }
 
 fn packet(from: HostRole, at_ms: u32, flags: u8, sequence: u32) -> Packet {
     let mss = (flags & SYN != 0).then_some(if from == Client { 1460 } else { 1400 });
-    Packet { from, at_ms, flags, sequence, mss, data: &[], cut: 0, client: 1 }
+    Packet {
+        from,
+        at_ms,
+        flags,
+        sequence,
+        mss,
+        data: &[],
+        cut: 0,
+        client: 1,
+        client_port: 50_000,
+    }
 }
 
 fn syn(at_ms: u32) -> Packet {
@@ -49,7 +62,7 @@ fn ack(from: HostRole, at_ms: u32) -> Packet {
 impl Packet {
     fn frame(&self) -> Frame {
         let [high, low] = self.client.to_be_bytes();
-        let client = ([10, 0, high, low], 50_000u16);
+        let client = ([10, 0, high, low], self.client_port);
         let server = ([20, 0, 0, 1], 80u16);
         let (source, destination, first_sequence, clock) = match self.from {
             Client => (client, server, 1000u32, 1_000_000u32),
@@ -107,11 +120,15 @@ fn reported(packets: &[Packet]) -> Vec<String> {
         let Some(result) = process(&mut processor, packet) else {
             continue;
         };
+        #[cfg(feature = "syn")]
         reported.extend(result.syn.map(|_| "syn".to_string()));
+        #[cfg(feature = "syn-ack")]
         reported.extend(result.syn_ack.map(|_| "syn+ack".to_string()));
+        #[cfg(feature = "mtu")]
         for mtu in [result.client_mtu, result.server_mtu].into_iter().flatten() {
             reported.push(format!("{} mtu {}", mtu.role, mtu.mtu));
         }
+        #[cfg(feature = "uptime")]
         for uptime in [result.client_uptime, result.server_uptime]
             .into_iter()
             .flatten()
@@ -122,14 +139,34 @@ fn reported(packets: &[Packet]) -> Vec<String> {
     reported
 }
 
+/// Whether the enabled features report `line`.
+fn is_enabled(line: &str) -> bool {
+    match line {
+        "syn" => cfg!(feature = "syn"),
+        "syn+ack" => cfg!(feature = "syn-ack"),
+        line if line.contains(" mtu ") => cfg!(feature = "mtu"),
+        line if line.contains(" uptime ") => cfg!(feature = "uptime"),
+        line => panic!("no feature reports {line}"),
+    }
+}
+
+/// Checks everything that is reported for `packets`.
+fn check_all(packets: &[Packet], expected: &[&str]) {
+    let expected: Vec<&str> = expected
+        .iter()
+        .copied()
+        .filter(|line| is_enabled(line))
+        .collect();
+    assert_eq!(reported(packets), expected);
+}
+
 const HANDSHAKE: [&str; 4] = ["syn", "client mtu 1500", "syn+ack", "server mtu 1440"];
 const CLIENT_UPTIME: &str = "client uptime 1000";
 const SERVER_UPTIME: &str = "server uptime 1000";
 
 /// Checks what is reported after the SYN and the SYN+ACK of a connection.
 fn check(packets: &[Packet], uptimes: &[&str]) {
-    let expected: Vec<&str> = HANDSHAKE.iter().chain(uptimes).copied().collect();
-    assert_eq!(reported(packets), expected);
+    check_all(packets, &[&HANDSHAKE, uptimes].concat());
 }
 
 #[test]
@@ -178,19 +215,13 @@ fn test_a_whole_handshake_sent_again_is_ignored() {
 fn test_a_new_syn_starts_a_new_connection() {
     let again = Packet { sequence: 70_000, ..syn(500) };
     let packets = [syn(0), syn_ack(10), again, syn_ack(510), ack(Server, 600)];
-    let expected: Vec<&str> = HANDSHAKE
-        .iter()
-        .chain(&HANDSHAKE)
-        .chain(&[SERVER_UPTIME])
-        .copied()
-        .collect();
-    assert_eq!(reported(&packets), expected);
+    check_all(&packets, &[&HANDSHAKE[..], &HANDSHAKE, &[SERVER_UPTIME]].concat());
 }
 
 #[test]
 fn test_a_syn_ack_of_the_client_is_ignored() {
     let packets = [syn(0), packet(Client, 10, SYN_ACK, 0)];
-    assert_eq!(reported(&packets), ["syn", "client mtu 1500"]);
+    check_all(&packets, &["syn", "client mtu 1500"]);
 }
 
 /// p0f reports nothing: here the capture may only have the packets of the server.
@@ -203,13 +234,13 @@ fn test_a_syn_ack_without_its_syn_is_reported_once_without_uptime() {
         ack(Server, 1200),
         ack(Server, 1300),
     ];
-    assert_eq!(reported(&packets), ["syn+ack", "server mtu 1440"]);
+    check_all(&packets, &["syn+ack", "server mtu 1440"]);
 }
 
 #[test]
 fn test_no_uptime_without_the_syn_ack() {
     let packets = [syn(0), ack(Client, 11), ack(Client, 100), ack(Client, 200)];
-    assert_eq!(reported(&packets), ["syn", "client mtu 1500"]);
+    check_all(&packets, &["syn", "client mtu 1500"]);
 }
 
 /// After a packet that is missing, that side is not measured. The other one is.
@@ -260,7 +291,7 @@ fn test_a_connection_is_followed_for_30_seconds() {
     check(&[syn(0), syn_ack(10), ack(Client, 30_001)], &[]);
     // By then it is another connection, even with the same sequence number.
     let packets = [syn(0), syn(30_001)];
-    assert_eq!(reported(&packets), ["syn", "client mtu 1500", "syn", "client mtu 1500"]);
+    check_all(&packets, &["syn", "client mtu 1500", "syn", "client mtu 1500"]);
 }
 
 /// p0f stops when it has read the HTTP, or if the data is not HTTP.
@@ -286,19 +317,12 @@ fn test_a_connection_is_followed_whatever_it_carries() {
 /// at a random number in each connection (RFC 7323, 5.4), so it would not be a clock.
 #[test]
 fn test_connections_of_a_host_are_not_compared() {
-    let mut other = syn(1000).frame();
-    other.data[20..22].copy_from_slice(&50_001u16.to_be_bytes());
-    let mut processor = TcpPacketProcessor::new(1000, None, None);
-    assert!(process(&mut processor, &syn(0)).is_some());
-    match processor.process(&other) {
-        Ok(Outcome::Result(result)) => {
-            assert!(result.syn.is_some() && result.client_uptime.is_none())
-        }
-        _ => panic!("SYN not reported"),
-    }
+    let other = Packet { client_port: 50_001, ..syn(1000) };
+    check_all(&[syn(0), other], &["syn", "client mtu 1500", "syn", "client mtu 1500"]);
 }
 
 /// The limit counts connections, not sides.
+#[cfg(feature = "uptime")]
 #[test]
 fn test_as_many_connections_as_the_limit() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
@@ -315,6 +339,7 @@ fn test_as_many_connections_as_the_limit() {
 }
 
 /// The MSS of the client, that can be the unit of the window of the server.
+#[cfg(feature = "syn-ack")]
 #[test]
 fn test_the_syn_ack_gets_the_mss_of_the_syn() {
     for (mss, expected) in [(Some(1000), Some(1000)), (Some(0), None), (None, None)] {
@@ -340,18 +365,34 @@ fn clients(
     }
 }
 
+/// How many of `connections`, whose SYN+ACK did not arrive, had something left to report.
+fn pending(connections: u64) -> u64 {
+    if cfg!(any(feature = "syn-ack", feature = "mtu", feature = "uptime")) {
+        connections
+    } else {
+        0
+    }
+}
+
 #[test]
-fn test_connections_forgotten_before_their_uptime_are_counted() {
+fn test_connections_forgotten_before_their_syn_ack_are_counted() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     clients(&mut processor, 1..=100, syn(0));
-    assert_eq!(processor.take_evicted(), 0, "there is room for 100");
+    assert_eq!(processor.take_counts().evicted, 0, "there is room for 100");
     clients(&mut processor, 101..=150, syn(0));
-    assert_eq!(processor.take_evicted(), 50, "without their SYN+ACK");
-    clients(&mut processor, 101..=150, syn_ack(10));
-    clients(&mut processor, 51..=100, syn_ack(10));
-    clients(&mut processor, 151..=250, syn(20));
-    assert_eq!(processor.take_evicted(), 100, "without their uptimes");
-    assert_eq!(processor.take_evicted(), 0, "counted once");
+    assert_eq!(processor.take_counts().evicted, pending(50));
+    assert_eq!(processor.take_counts().evicted, 0, "counted once");
+}
+
+/// After the SYN+ACK only the uptimes are left.
+#[test]
+fn test_connections_forgotten_before_their_uptimes_are_counted() {
+    let mut processor = TcpPacketProcessor::new(100, None, None);
+    clients(&mut processor, 1..=100, syn(0));
+    clients(&mut processor, 1..=100, syn_ack(10));
+    clients(&mut processor, 101..=200, syn(20));
+    let expected = if cfg!(feature = "uptime") { 100 } else { 0 };
+    assert_eq!(processor.take_counts().evicted, expected);
 }
 
 #[test]
@@ -361,9 +402,9 @@ fn test_connections_forgotten_after_their_uptimes_are_not_counted() {
         clients(&mut processor, 1..=100, step);
     }
     clients(&mut processor, 101..=200, syn(300));
-    assert_eq!(processor.take_evicted(), 0);
+    assert_eq!(processor.take_counts().evicted, 0);
     clients(&mut processor, 201..=201, syn(300));
-    assert_eq!(processor.take_evicted(), 1);
+    assert_eq!(processor.take_counts().evicted, pending(1));
 }
 
 /// The age is by capture time.
@@ -372,7 +413,32 @@ fn test_connections_too_old_are_not_counted() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     clients(&mut processor, 1..=100, syn(0));
     clients(&mut processor, 101..=150, syn(30_001));
-    assert_eq!(processor.take_evicted(), 0);
+    assert_eq!(processor.take_counts().evicted, 0);
     clients(&mut processor, 151..=250, syn(30_002));
-    assert_eq!(processor.take_evicted(), 50, "the ones that were not too old");
+    assert_eq!(processor.take_counts().evicted, pending(50), "the ones that were not too old");
+}
+
+#[test]
+fn test_copies_of_a_handshake_are_counted() {
+    let copies = |packets: &[Packet]| {
+        let mut processor = TcpPacketProcessor::new(100, None, None);
+        for packet in packets {
+            process(&mut processor, packet);
+        }
+        let counts = processor.take_counts();
+        assert_eq!((counts.evicted, counts.incomplete), (0, 0));
+        assert_eq!(processor.take_counts().repeated, 0, "counted once");
+        counts.repeated
+    };
+    let new_syn = Packet { sequence: 7, ..syn(20) };
+    assert_eq!(copies(&[syn(0), syn_ack(10), ack(Client, 100), ack(Server, 200)]), 0);
+    assert_eq!(copies(&[syn(0), syn(10), syn(20)]), 2);
+    assert_eq!(copies(&[syn(0), syn_ack(10), syn_ack(20)]), 1);
+    assert_eq!(copies(&[syn_ack(10), syn_ack(20)]), 1, "without the SYN");
+    assert_eq!(copies(&[syn(0), new_syn]), 0, "another connection");
+    assert_eq!(
+        copies(&[syn(0), Packet { from: Client, ..syn_ack(10) }]),
+        0,
+        "not of the server"
+    );
 }
