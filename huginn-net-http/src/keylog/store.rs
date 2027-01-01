@@ -112,7 +112,7 @@ impl KeyLog {
     /// them, and are read with a later packet of the client, for up to 60 s since the connection started.
     ///
     /// # Errors
-    /// If the file exists and cannot be read.
+    /// If the file exists and cannot be read, or is not a regular file.
     pub fn follow(path: impl Into<PathBuf>) -> io::Result<Self> {
         let mut followed =
             Followed { path: path.into(), store: Store::default(), read: 0, size: 0 };
@@ -182,7 +182,14 @@ impl Followed {
     /// See [`KeyLog::read_new`]. Nothing is kept open, so the file can be created or replaced at any time.
     fn read_new(&mut self) -> io::Result<bool> {
         let size = match std::fs::metadata(&self.path) {
-            Ok(metadata) => metadata.len(),
+            Ok(metadata) if metadata.is_file() => metadata.len(),
+            // The size of a directory or a device can be 0: it would look like an empty file.
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the key log is not a regular file",
+                ));
+            }
             // Not created yet, or removed: the next one is another file.
             Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
             Err(error) => return Err(error),

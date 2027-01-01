@@ -158,8 +158,10 @@ fn only_the_last_secrets_are_kept() {
 
 #[test]
 fn a_file_that_cannot_be_read_is_an_error() {
-    // A directory.
+    // A directory. Its size is 0 on Windows, as the one of a device on Unix.
     assert!(KeyLog::follow(env!("CARGO_TARGET_TMPDIR")).is_err());
+    #[cfg(unix)]
+    assert!(KeyLog::follow("/dev/null").is_err());
 
     let file = File::new("directory");
     let mut connection = Connection::with(file.follow());

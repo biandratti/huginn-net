@@ -143,15 +143,6 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 # pcap or pcapng file
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log file -f <CAPTURE_FILE>
 
-# HTTPS, with the secrets that its client writes (SSLKEYLOGFILE). Only for test data: the results have the
-# URLs of HTTPS requests. Needs the feature `keylog`. The same for `cli`, with the feature `http-keylog`
-cargo build --release --example cli-http -p huginn-net-http --features full,keylog
-RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log --keylog <KEY_LOG_FILE> file -f <CAPTURE_FILE>
-
-# Live: the file is followed, and may not exist yet. Then start the client, for example
-# SSLKEYLOGFILE=/tmp/keys.log google-chrome --user-data-dir=/tmp/chrome-test
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log --keylog /tmp/keys.log live single -i <INTERFACE>
-
 # Filtering examples
 # Filter by port, in both directions (HTTP on port 80)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 live single -i <INTERFACE>
@@ -165,6 +156,43 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 # File with filtering
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 file -f <CAPTURE_FILE>
 ```
+
+#### HTTPS with a key log
+
+Shows the requests of HTTPS connections, and the Akamai fingerprint of the HTTP/2 ones, with the secrets that the client writes to the file in `SSLKEYLOGFILE`. Only for test data: the results have the URLs of HTTPS requests.
+
+```
+# Build example. For `cli`: --example cli -p huginn-net --features full,http-keylog
+cargo build --release --example cli-http -p huginn-net-http --features full,keylog
+
+# A capture of this repository, with its key log
+./target/release/examples/cli-http -l http-capture.log --keylog pcap/keylog/tls13-chrome.keys file -f pcap/keylog/tls13-chrome.pcap
+
+# Live: start the capture first. The key log may not exist yet
+sudo ./target/release/examples/cli-http -l http-capture.log --keylog $HOME/keys.log -p 443 live single -i <INTERFACE>
+```
+
+Then, in another terminal, start one client:
+
+```
+SSLKEYLOGFILE=$HOME/keys.log google-chrome --user-data-dir=/tmp/chrome-test --disable-quic
+
+SSLKEYLOGFILE=$HOME/keys.log firefox
+
+SSLKEYLOGFILE=$HOME/keys.log curl -s -o /dev/null https://www.wikipedia.org
+```
+
+An HTTP/2 client gives a line like this one, of Chrome 159:
+
+```
+HTTP  AKAMAI         127.0.0.1:36790        → 127.0.0.1:8454                1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p         —
+```
+
+- The path of the key log has to be absolute.
+- Chrome: `--user-data-dir` starts a new Chrome, because one that is already open does not read the variable. `--disable-quic` is for HTTP/3, which is not read.
+- Firefox: close it first. The one of snap has its own `/tmp`, so the key log cannot be there.
+- `NO KEYS` also counts the other programs of the machine, which write no secrets.
+- Delete the key log when you finish: with it, a capture of that traffic can be decrypted.
 
 #### Stopping
 

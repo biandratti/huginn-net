@@ -196,17 +196,27 @@ If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part 
 ## HTTPS with a key log
 
 - **What it gives:** the requests, as if they were sent without TLS: the same types, fingerprints and errors. `transport` in `HttpRequestOutput` has the TLS version and the cipher suite. Responses are not read
-- **Read:** TLS 1.3 and 1.2, with AES-GCM or ChaCha20-Poly1305. The feature is `keylog` in `huginn-net-http`, and `http-keylog` in `huginn-net`
+- **Read:** TLS 1.3 and 1.2, with the cipher suites below. The feature is `keylog` in `huginn-net-http`, and `http-keylog` in `huginn-net`
 - **RFCs:** 9850 (key log), 9846 (TLS 1.3), 5246 (TLS 1.2), 5288 and 5289 (AES-GCM), 7905 (ChaCha20-Poly1305)
+
+| Version | Cipher suites that are read |
+|---|---|
+| TLS 1.3 | `TLS_AES_128_GCM_SHA256` (`0x1301`), `TLS_AES_256_GCM_SHA384` (`0x1302`), `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`) |
+| TLS 1.2, AES-128-GCM | RSA (`0x009C`), DHE_RSA (`0x009E`), ECDHE_ECDSA (`0xC02B`), ECDHE_RSA (`0xC02F`) |
+| TLS 1.2, AES-256-GCM | RSA (`0x009D`), DHE_RSA (`0x009F`), ECDHE_ECDSA (`0xC02C`), ECDHE_RSA (`0xC030`) |
+| TLS 1.2, ChaCha20-Poly1305 | ECDHE_RSA (`0xCCA8`), ECDHE_ECDSA (`0xCCA9`), DHE_RSA (`0xCCAA`) |
+
+Any other is `UnsupportedCipherSuite`, with its number: CBC, CCM, RC4, 3DES, ARIA, Camellia, and the ones with PSK.
+The server chooses the suite, so this happens mostly with old servers. TLS 1.1 and older, and QUIC, are not read.
 
 | What is wrong | Result |
 |---|---|
 | A line of the key log is not valid, such as the last one of a file that is being written | not read, and counted in `KeyLog::invalid_lines()`. Other labels are not an error |
 | The key log does not have the secrets of the connection | nothing, and no error. The metric `undecrypted` counts it |
 | The file is followed (`KeyLog::follow`), and the secrets come later | up to 32 KB of the connection wait for them, for up to 60 s since its SYN. They are read with the next packet of the client |
-| The file cannot be read | `Err(Io)`. With `KeyLog::follow`, a file that does not exist yet is not an error |
+| The file cannot be read | `Err(Io)`. With `KeyLog::follow`, a file that does not exist yet is not an error, and a directory or a device is |
 | The capture does not have the SYN | nothing, and no error |
-| Another TLS version, or another cipher (CBC, CCM) | `Err(Decrypt(UnsupportedVersion))` or `Err(Decrypt(UnsupportedCipherSuite))` |
+| Another TLS version, or a cipher suite that is not in the table above | `Err(Decrypt(UnsupportedVersion))` or `Err(Decrypt(UnsupportedCipherSuite))` |
 | A record does not open with the secret | `Err(Decrypt(WrongSecret))` |
 | A record or a message is not valid TLS | `Err(Decrypt(Malformed))` |
 | The early data, or the ServerHello, is larger than 32 KB | `Err(Decrypt(TooLarge))` |
