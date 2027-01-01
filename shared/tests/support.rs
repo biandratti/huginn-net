@@ -3,7 +3,7 @@
 //! A test packet is `[route, code]`: the worker index, or [`IGNORED`], and what processing
 //! produces.
 
-use crate::lib::shared::link::{Capture, Frame, LinkType, Next};
+use crate::lib::shared::link::{Capture, Frame, LinkType, Next, Source};
 use crate::lib::shared::pool::{Outcome, Processor};
 use crate::lib::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
 use std::io;

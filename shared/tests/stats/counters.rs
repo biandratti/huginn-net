@@ -3,8 +3,8 @@
 use super::KINDS;
 use crate::cases::support::{FLOW_METRICS, RESULT_KINDS};
 use crate::lib::shared::stats::{
-    Counter, Counters, DispatchSide, MAX_RESULT_KINDS, ResultKind, ResultKinds, StatsHandle,
-    WorkSide,
+    Counter, Counters, DropCounter, MAX_RESULT_KINDS, ReadSide, ResultKind, ResultKinds,
+    StatsHandle, WorkSide,
 };
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -23,7 +23,7 @@ fn test_counter_add_incr_get() {
 /// Each counter block owns its cache lines (128 bytes covers adjacent-line prefetch).
 #[test]
 fn test_counter_blocks_are_cache_line_aligned() {
-    assert!(align_of::<DispatchSide>() >= 128);
+    assert!(align_of::<ReadSide>() >= 128);
     assert!(align_of::<WorkSide>() >= 128);
 }
 
@@ -31,15 +31,15 @@ fn test_counter_blocks_are_cache_line_aligned() {
 fn test_sequential_counters_shape() {
     let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, None);
     assert_eq!(counters.protocol(), "test");
-    assert!(!counters.is_parallel());
     assert_eq!(counters.workers().count(), 1);
+    assert!(counters.snapshot().workers.is_empty());
 }
 
 #[test]
 fn test_parallel_counters_shape() {
     let counters = Counters::new("test", &KINDS, FLOW_METRICS, NonZeroUsize::new(3));
-    assert!(counters.is_parallel());
     assert_eq!(counters.workers().count(), 3);
+    assert_eq!(counters.snapshot().workers.len(), 3);
 }
 
 #[test]
@@ -65,4 +65,17 @@ fn test_result_kinds_count() {
 fn test_too_many_result_kinds_are_refused() {
     static KINDS: [ResultKind<()>; MAX_RESULT_KINDS + 1] = [("a", |()| 1); MAX_RESULT_KINDS + 1];
     let _ = ResultKinds::new(&KINDS);
+}
+
+/// Once the system does not say what it lost, the total is not known.
+#[test]
+fn test_drop_counter() {
+    let dropped = DropCounter::default();
+    assert_eq!(dropped.get(), Some(0));
+    dropped.add(Some(2));
+    dropped.add(Some(3));
+    assert_eq!(dropped.get(), Some(5));
+    dropped.add(None);
+    dropped.add(Some(1));
+    assert_eq!(dropped.get(), None);
 }

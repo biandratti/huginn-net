@@ -3,29 +3,22 @@
 //! ```text
 //!   RUNNING      capture and process packets
 //!      |
-//!      | cancel signal                    end of input or read error (pcap)
-//!      v                                                    |
-//!   DRAINING     keep capturing and processing              |
-//!      |         for drain_delay                            |
-//!      |                                                    |
-//!      | drain_delay elapsed, end of input or read error    |
-//!      v                                                    |
-//!   FINISHING    capture stopped; workers finish the  <-----+
-//!      |         packets already in their queues
-//!      |
-//!      | queues empty, or shutdown_timeout elapsed
-//!      | (packets still queued are discarded)
+//!      | cancel signal               end of input, or read error
+//!      v                                        |
+//!   DRAINING     keep capturing and processing  |
+//!      |         for the drain delay            |
+//!      |                                        |
+//!      v                                        |
+//!   FINISHING    capture stopped; workers  <----+
+//!      |         finish the packets in their queues
 //!      v
 //!   STOPPED      analyze_network / analyze_file returns
 //! ```
 //!
-//! - DRAINING is skipped when `drain_delay` is zero.
-//! - FINISHING is immediate in sequential mode (no queue).
-//! - Packets cut at the `shutdown_timeout` deadline are counted as `discarded`.
-//! - After a pcap read error, `analyze_file` returns that error once STOPPED.
+//! - DRAINING is skipped when the drain delay is zero.
+//! - FINISHING is immediate without queues: in sequential mode, and in live capture on Linux.
+//! - After a read error, `analyze_*` returns that error once STOPPED.
 
 mod capture;
-mod config;
 
 pub use capture::{CAPTURE_POLL_INTERVAL, run_capture};
-pub use config::ShutdownConfig;

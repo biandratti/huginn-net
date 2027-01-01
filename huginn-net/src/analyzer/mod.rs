@@ -38,6 +38,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 use tracing::debug;
 
 #[cfg(feature = "db")]
@@ -48,9 +49,9 @@ pub use huginn_net_http::observable::ObservableHttpRequest;
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::observable::ObservableHttpResponse;
 pub use huginn_net_tcp::observable::ObservableTcp;
-use huginn_net_tcp::shared::link::{Capture, may_be_tcp};
+use huginn_net_tcp::shared::link::{Capture, Frame, may_be_tcp};
 use huginn_net_tcp::shared::shutdown::run_capture;
-use huginn_net_tcp::{FilterConfig, InvalidConfig, ShutdownConfig};
+use huginn_net_tcp::{FilterConfig, InvalidConfig};
 pub use huginn_net_tls::ObservableTlsClient;
 
 /// Configuration for protocol analysis
@@ -174,7 +175,7 @@ pub struct HuginnNet<'a> {
     pub(crate) config: AnalysisConfig,
     max_connections: NonZeroUsize,
     filter_config: Option<FilterConfig>,
-    shutdown_config: ShutdownConfig,
+    drain_delay: Duration,
     counters: ProtocolCounters,
     #[cfg(not(feature = "db"))]
     _lifetime: std::marker::PhantomData<&'a ()>,
@@ -247,7 +248,7 @@ impl<'a> HuginnNet<'a> {
             config,
             max_connections,
             filter_config: None,
-            shutdown_config: ShutdownConfig::default(),
+            drain_delay: Duration::ZERO,
         })
     }
 
@@ -287,7 +288,7 @@ impl<'a> HuginnNet<'a> {
             config,
             max_connections,
             filter_config: None,
-            shutdown_config: ShutdownConfig::default(),
+            drain_delay: Duration::ZERO,
             _lifetime: std::marker::PhantomData,
         })
     }
@@ -335,10 +336,10 @@ impl<'a> HuginnNet<'a> {
         self
     }
 
-    /// Set how analysis stops. Only `drain_delay` applies; `shutdown_timeout` is ignored
-    /// (sequential, no queue). See [`ShutdownConfig`].
-    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
-        self.shutdown_config = config;
+    /// How long the capture goes on after the cancel signal, so that open connections can finish
+    /// (builder pattern). Zero by default.
+    pub fn with_drain_delay(mut self, drain_delay: Duration) -> Self {
+        self.drain_delay = drain_delay;
         self
     }
 
@@ -379,9 +380,10 @@ impl<'a> HuginnNet<'a> {
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> io::Result<()> {
         self.clear_flows();
-        let drain_delay = self.shutdown_config.drain_delay;
-        let source = || capture.next_frame();
-        let read = run_capture(source, cancel_signal.as_deref(), drain_delay, |packet| {
+        let drain_delay = self.drain_delay;
+        let counters = self.counters.clone();
+        let dropped = |packets| counters.dropped(packets);
+        let process = |packet: Frame| {
             if !may_be_tcp(&packet.data, packet.link) {
                 self.counters.ignored();
                 return true;
@@ -419,7 +421,9 @@ impl<'a> HuginnNet<'a> {
                     true
                 }
             }
-        });
+        };
+        let cancel = cancel_signal.as_deref();
+        let read = run_capture(&mut capture, cancel, drain_delay, process, dropped);
         self.http_flows.finish(&self.http_processors);
         self.tls_flows.finish();
         self.count_flows();
@@ -435,6 +439,9 @@ impl<'a> HuginnNet<'a> {
     }
 
     /// Captures and analyzes packets on the specified network interface.
+    ///
+    /// If the traffic is faster than the analyzer reads, the system drops packets. On Linux,
+    /// [`AnalyzerStats::dropped`](crate::AnalyzerStats::dropped) counts them.
     ///
     /// Sends `FingerprintResult` through the provided channel.
     ///

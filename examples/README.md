@@ -67,11 +67,10 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-cap
 
 # Live capture - Parallel mode (multi-threaded)
 # -w: number of worker threads
-# -q: queue size per worker (default: 1000)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 4
 
-# Example for high load scenarios (more workers, larger queues)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 8 -q 10000
+# Example for high load scenarios (more workers)
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log live parallel -i <INTERFACE> -w 8
 
 # pcap or pcapng file
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tls -l tls-capture.log file -f <CAPTURE_FILE>
@@ -99,11 +98,10 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-cap
 
 # Live capture - Parallel mode (multi-threaded, hash-based worker assignment)
 # -w: number of worker threads
-# -q: queue size per worker (default: 1000)
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 4
 
-# Example for high load scenarios (more workers, larger queues)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 8 -q 10000
+# Example for high load scenarios (more workers)
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log live parallel -i <INTERFACE> -w 8
 
 # pcap or pcapng file
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-tcp -l tcp-capture.log file -f <CAPTURE_FILE>
@@ -133,12 +131,11 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live single -i <INTERFACE>
 
 # Live capture - Parallel mode (multi-threaded, flow-based routing)
-# -w: number of worker threads (recommended: 2 for optimal performance)
-# -q: queue size per worker (default: 1000)
+# -w: number of worker threads
 sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 2
 
-# Example for 10 Gbps traffic (2 workers recommended)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 2
+# Example with more workers
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log live parallel -i <INTERFACE> -w 4
 
 # pcap or pcapng file
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log file -f <CAPTURE_FILE>
@@ -196,19 +193,16 @@ HTTP  AKAMAI         127.0.0.1:36790        → 127.0.0.1:8454                1:
 
 #### Stopping
 
-Ctrl-C stops the capture. Two flags, set before the subcommand, control how:
-
-- `--drain-delay <SECS>` (default 0): keep capturing and processing for this long after Ctrl-C, so connections in progress can complete. All CLIs.
-- `--shutdown-timeout <SECS>` (default 5): in parallel mode, how long workers may spend on packets already queued once capture has stopped (Ctrl-C plus drain delay, or end of a pcap). Packets still queued at the deadline are reported as discarded in the pool stats; 0 stops at once. `cli-tcp`, `cli-tls` and `cli-http` only; `cli` is sequential.
+Ctrl-C stops the capture. `--drain-delay <SECS>` (default 0), set before the subcommand, keeps capturing and processing for this long after it, so connections in progress can complete. What was read is always processed.
 
 ```
-# Keep capturing 10 s after Ctrl-C, then give the workers up to 30 s to finish
-sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --drain-delay 10 --shutdown-timeout 30 live parallel -i <INTERFACE> -w 4
+# Keep capturing 10 s after Ctrl-C
+sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --drain-delay 10 live parallel -i <INTERFACE> -w 4
 ```
 
 #### Metrics
 
-Every CLI reports the analyzer metrics while it runs, and once more, final, when it stops. They do not depend on results, so a quiet or filtered live capture still reports queue depth and drops.
+Every CLI reports the analyzer metrics while it runs, and once more, final, when it stops. They do not depend on results, so a quiet or filtered live capture still reports them.
 
 - **On a terminal**, the metrics stay in a table at the bottom, below the results, redrawn every second. Every `--stats-interval <SECS>` seconds (default 10; 0: only at the end) they are also written to the `-l` file.
 - **When stdout is not a terminal** (piped or redirected), nothing is drawn: the metrics are logged to stderr and the `-l` file every `--stats-interval` seconds.
@@ -217,12 +211,12 @@ The table, built from `stats().snapshot().metrics()` (the same values a Promethe
 
 ```
 ── stats · 00:00:31 · parallel, 4 workers ──────────────────────────────────────────────
-        PROCESSED     RATE    IGNORED  FILTERED  ERRORS  REPEATED  EVICTED  DROPPED  DISCARDED  QUEUED   RESULTS
-TCP        48,000  16.0K/s      9,000         0       3         9        0       12          0       6   SYN 600  SYNACK 132  MTU-CLIENT 600  MTU-SERVER 132  UPTIME-CLIENT 410  UPTIME-SERVER 98
-  w0        4,800   1.6K/s          -         0       0         2        0        0          0       0
-  w1        9,600   3.2K/s          -         0       0         4        0        0          0       1
-  w2       14,400   4.8K/s          -         0       3         3        0        0          0       2
-  w3       19,200   6.4K/s          -         0       0         0        0       12          0       3
+        PROCESSED     RATE    IGNORED  FILTERED  ERRORS  REPEATED  EVICTED  DROPPED   RESULTS
+TCP        48,000  16.0K/s      9,000         0       3         9        0       12   SYN 600  SYNACK 132  MTU-CLIENT 600  MTU-SERVER 132  UPTIME-CLIENT 410  UPTIME-SERVER 98
+  w0        4,800   1.6K/s          -         0       0         2        0        0
+  w1        9,600   3.2K/s          -         0       0         4        0        0
+  w2       14,400   4.8K/s          -         0       3         3        0        0
+  w3       19,200   6.4K/s          -         0       0         0        0       12
 ```
 
 - `RATE` is packets processed per second since the previous redraw.
@@ -230,19 +224,20 @@ TCP        48,000  16.0K/s      9,000         0       3         9        0      
 - `REPEATED` counts the copies of a SYN or SYN+ACK, which are not reported again. Only TCP has it.
 - `EVICTED` counts the connections dropped for lack of room with results pending.
 - `INCOMPLETE` counts the requests, responses and ClientHellos that started to arrive, but whose connection ended before they were complete. Only HTTP and TLS have it.
-- `ERRORS`, `EVICTED`, `DROPPED` and `DISCARDED` turn bold red above zero; `QUEUED` (packets waiting in the worker queues) turns yellow.
+- `DROPPED` counts the packets that came faster than they are read, which the system dropped. Only Linux says it. With more workers it goes down.
+- `ERRORS`, `EVICTED` and `DROPPED` turn bold red above zero.
 - Each result kind has the color of its rows above.
 - `NO KEYS` counts the TLS connections whose secrets are not in the key log. Only HTTP has it, in a build with the key log. It is 0 without `--keylog`.
 - A column is shown if some row has its metric. `-` is a metric that the row does not have.
-- `DROPPED`, `DISCARDED`, `QUEUED` and the worker rows appear in parallel mode only. In sequential mode there is no queue: each packet is processed as it is read. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
+- The worker rows appear in parallel mode only. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
 
 The log lines keep the text form:
 
 ```
-tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
+tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 dropped=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
-In parallel mode the line goes on with the pool (`dispatched`, `dropped`, `discarded`) and one line per worker (`queued`, ...).
+In parallel mode, one more line per worker.
 
 ```
 # Metrics below the results, and in tcp-capture.log every 5 s, during a parallel live capture

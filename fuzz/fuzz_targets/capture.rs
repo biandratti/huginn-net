@@ -4,7 +4,7 @@
 use huginn_net::{AnalysisConfig, CapturedPacket, Database, FingerprintResult, HuginnNet};
 use huginn_net_http::HttpPacketProcessor;
 use huginn_net_tcp::TcpPacketProcessor;
-use huginn_net_tcp::shared::link::{Capture, Next};
+use huginn_net_tcp::shared::link::{Capture, Next, Source};
 use huginn_net_tls::TlsPacketProcessor;
 use libfuzzer_sys::fuzz_target;
 use std::io::Cursor;
@@ -19,7 +19,7 @@ static DATABASE: LazyLock<Database> =
 /// its own types.
 macro_rules! results {
     ($krate:ident, $data:expr, $processor:expr) => {{
-        use $krate::shared::link::{Capture, Next};
+        use $krate::shared::link::{Capture, Next, Source};
         use $krate::shared::pool::{Outcome, Processor};
 
         fn run<P: Processor>(data: &[u8], mut processor: P) -> Vec<Option<P::Output>> {

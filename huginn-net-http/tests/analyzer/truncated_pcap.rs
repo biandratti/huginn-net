@@ -1,6 +1,6 @@
 //! A truncated pcap ends the run with an error.
 
-use huginn_net_http::{HuginnNetHttp, ParallelConfig};
+use huginn_net_http::HuginnNetHttp;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
@@ -21,12 +21,12 @@ fn truncated_pcap() -> PathBuf {
 #[test]
 fn test_truncated_pcap_returns_an_error() {
     let path = truncated_pcap();
-    let parallel = ParallelConfig::new(2).unwrap_or_else(|e| panic!("invalid config: {e}"));
     for mut analyzer in [
         HuginnNetHttp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}")),
         HuginnNetHttp::new(1000)
             .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-            .with_parallel(parallel),
+            .with_parallel(2)
+            .unwrap_or_else(|e| panic!("invalid workers: {e}")),
     ] {
         let (sender, _receiver) = mpsc::channel();
         let result = analyzer.analyze_file(&path.to_string_lossy(), sender, None);

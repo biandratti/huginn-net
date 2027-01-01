@@ -1,17 +1,23 @@
 //! Link layer tests: where each capture type places the IP packet.
 
 mod capture;
+#[cfg(target_os = "linux")]
+mod drops;
 mod payload;
 mod pcap;
 mod pcapng;
 
-use crate::lib::shared::link::{IpPacket, LinkType, LiveCapture, Next, TcpEndpoints, parse_packet};
-use crate::lib::shared::shutdown::CAPTURE_POLL_INTERVAL;
+use crate::lib::shared::link::{
+    IpPacket, LinkType, LiveCapture, Next, Source, TcpEndpoints, parse_packet,
+};
 use pcap_file::DataLink;
 use pnet::datalink::{DataLinkReceiver, NetworkInterface};
 use std::collections::VecDeque;
 use std::io;
-use std::time::Instant;
+#[cfg(target_os = "linux")]
+use std::num::NonZeroUsize;
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// IPv4 + TCP ports, from `src`.
 fn ipv4(src: [u8; 4]) -> Vec<u8> {
@@ -95,22 +101,40 @@ impl DataLinkReceiver for Reads {
     }
 }
 
-fn capture(reads: Vec<io::Result<Vec<u8>>>, exists: bool) -> LiveCapture {
-    let interface = NetworkInterface {
+fn interface() -> NetworkInterface {
+    NetworkInterface {
         name: "test0".to_string(),
         description: String::new(),
         index: 1,
         mac: None,
         ips: Vec::new(),
         flags: 0,
-    };
+    }
+}
+
+fn capture(reads: Vec<io::Result<Vec<u8>>>, exists: bool) -> LiveCapture {
     let receiver = Reads { reads: reads.into(), last: Vec::new() };
-    LiveCapture::from_parts(Box::new(receiver), &interface, Box::new(move || exists))
+    LiveCapture::from_parts(Box::new(receiver), &interface(), Box::new(move || exists))
 }
 
 /// The error of `pnet` while an interface is down, at once in each read.
 fn down() -> io::Result<Vec<u8>> {
     Err(io::Error::other("Unexpected poll event"))
+}
+
+/// What a capture waits after a read that fails.
+const RETRY: Duration = Duration::from_millis(10);
+
+/// Linux gives the error of an interface that was down with its first packet, and the packets that
+/// follow are waiting.
+#[test]
+fn test_live_capture_goes_on_at_once_after_the_error_of_the_socket() {
+    let error = Err(io::Error::from(io::ErrorKind::NetworkDown));
+    let mut capture = capture(vec![error, Ok(ipv4([10, 0, 0, 1]))], true);
+    let start = Instant::now();
+    assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
+    assert!(matches!(capture.next_frame(), Ok(Next::Packet(_))));
+    assert!(start.elapsed() < RETRY, "a pause with packets waiting");
 }
 
 #[test]
@@ -120,7 +144,7 @@ fn test_live_capture_waits_while_the_interface_is_down() {
     for _ in 0..2 {
         let start = Instant::now();
         assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
-        assert!(start.elapsed() >= CAPTURE_POLL_INTERVAL, "no pause before the next read");
+        assert!(start.elapsed() >= RETRY, "no pause before the next read");
     }
     match capture.next_frame() {
         Ok(Next::Packet(frame)) => assert_eq!(*frame.data, *packet),
@@ -134,6 +158,48 @@ fn test_live_capture_ends_when_the_interface_is_gone() {
     match capture(vec![down()], false).next_frame() {
         Err(e) => assert_eq!(e.to_string(), "the interface is gone: Unexpected poll event"),
         Ok(_) => panic!("goes on"),
+    }
+}
+
+/// While a group of captures is opened, a packet can be in two of them.
+#[test]
+fn test_a_capture_of_a_group_throws_away_what_it_reads_at_first() {
+    let (early, late) = (ipv4([10, 0, 0, 1]), ipv4([10, 0, 0, 2]));
+    let mut capture =
+        capture(vec![Ok(early.clone()), Ok(early), Ok(late.clone())], true).settling();
+    for _ in 0..2 {
+        assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
+    }
+    thread::sleep(Duration::from_millis(20));
+    match capture.next_frame() {
+        Ok(Next::Packet(frame)) => assert_eq!(*frame.data, *late),
+        Ok(_) => panic!("still throws packets away"),
+        Err(e) => panic!("cannot read: {e}"),
+    }
+}
+
+/// Nothing was waiting, so it came after the group was open.
+#[test]
+fn test_a_capture_of_a_group_keeps_a_packet_that_takes_long_to_arrive() {
+    struct Quiet(Vec<u8>);
+    impl DataLinkReceiver for Quiet {
+        fn next(&mut self) -> io::Result<&[u8]> {
+            thread::sleep(Duration::from_millis(20));
+            Ok(&self.0)
+        }
+    }
+
+    let receiver = Box::new(Quiet(ipv4([10, 0, 0, 1])));
+    let mut capture = LiveCapture::from_parts(receiver, &interface(), Box::new(|| true)).settling();
+    assert!(matches!(capture.next_frame(), Ok(Next::Packet(_))), "its first packet is lost");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_a_group_on_an_unknown_interface_is_an_error() {
+    match LiveCapture::open_group("no-such-interface", NonZeroUsize::MIN) {
+        Err(e) => assert_eq!(e.kind(), io::ErrorKind::NotFound),
+        Ok(_) => panic!("opened"),
     }
 }
 

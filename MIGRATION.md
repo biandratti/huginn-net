@@ -47,12 +47,12 @@ analyzer.init_pool(sender.clone())?;
 analyzer.analyze_pcap(path, sender, None)?;
 
 // after
-let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(ParallelConfig::new(4)?);
+let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(4)?;
 analyzer.analyze_file(path, sender, None)?;
 ```
 
-- `ParallelConfig::new(workers)` and `.with_queue_size(n)` (default 1000) return
-  `InvalidConfig` for zero. `batch_size` and `timeout_ms` are gone.
+- Only the number of workers is left: `InvalidConfig` if it is zero. `queue_size`, `batch_size` and
+  `timeout_ms` are gone. A full queue no longer drops packets: the reader waits.
 - Remove `init_pool` and `worker_pool()`: each `analyze_*` call starts and stops its workers.
 - `WorkerPool`, `DispatchResult` and the `parallel` module are no longer public.
 
@@ -67,14 +67,16 @@ let stats: Option<PoolStats> = analyzer.stats();
 // after: both modes; take the handle before the run, read it from any thread
 let stats = analyzer.stats();
 analyzer.analyze_file(path, sender, None)?;
-let snapshot: AnalyzerStats = stats.snapshot(); // pool metrics in snapshot.pool
+let snapshot: AnalyzerStats = stats.snapshot(); // one WorkerStats per worker in snapshot.workers
 ```
 
 | Before | After |
 |---|---|
-| `PoolStats::total_dispatched` / `total_dropped` | `dispatched` / `dropped` |
-| `WorkerStats::queue_size` | `queued` |
-| `WorkerStats::dropped` (HTTP: also processing failures) | `dropped`: queue full only; failures are `errors` |
+| `PoolStats` | removed: the totals are in `AnalyzerStats`, and the workers in its field `workers` |
+| `PoolStats::total_dispatched` | `processed` |
+| `PoolStats::total_dropped` | `dropped: Option<u64>`: packets that the system dropped before they were read. `None` if it does not say it: only Linux does |
+| `WorkerStats::queue_size` | removed |
+| `WorkerStats::dropped` | `dropped`, as above. In HTTP it also had the packets that failed: they are `errors` |
 
 - Call `stats()` after `with_parallel`, which starts the counters over.
 - The structs are `#[non_exhaustive]`: read them, do not build them.
@@ -149,12 +151,6 @@ For example:
 
 Each `analyze_*` call starts with empty flow state. A connection split across two calls (for
 example rotated capture files) is not reported: feed them through one call.
-
-### Shutdown
-
-In parallel mode, `analyze_*` now processes the queued packets before it returns, for at most
-`shutdown_timeout` (default 5 s). To drop them as before:
-`with_shutdown(ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() })`.
 
 ### Lower-level API
 

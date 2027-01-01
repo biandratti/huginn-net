@@ -3,14 +3,13 @@ use crate::filter::FilterConfig;
 use crate::output::TlsClientOutput;
 use crate::process::TlsPacketProcessor;
 use crate::shared::link::Capture;
-use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
-use crate::shared::shutdown::ShutdownConfig;
+use crate::shared::pool::{InvalidConfig, Run, worker_count};
 use crate::shared::stats::{Counters, StatsHandle};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use tracing::debug;
+use std::time::Duration;
 
 /// A TLS-focused passive fingerprinting analyzer using JA4 methodology.
 ///
@@ -63,11 +62,11 @@ use tracing::debug;
 /// **Parallel, with metrics:**
 ///
 /// ```no_run
-/// use huginn_net_tls::{HuginnNetTls, ParallelConfig};
+/// use huginn_net_tls::HuginnNetTls;
 /// use std::sync::mpsc;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut analyzer = HuginnNetTls::new(1000)?.with_parallel(ParallelConfig::new(4)?);
+/// let mut analyzer = HuginnNetTls::new(1000)?.with_parallel(4)?;
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_file("capture.pcap", tx, None)?;
@@ -77,10 +76,10 @@ use tracing::debug;
 /// ```
 pub struct HuginnNetTls {
     max_connections: NonZeroUsize,
-    parallel: Option<ParallelConfig>,
+    workers: Option<NonZeroUsize>,
     filter_config: Option<FilterConfig>,
     s1_excluded_extensions: Arc<[u16]>,
-    shutdown_config: ShutdownConfig,
+    drain_delay: Duration,
     counters: Arc<Counters>,
 }
 
@@ -97,30 +96,36 @@ impl HuginnNetTls {
             NonZeroUsize::new(max_connections).ok_or(InvalidConfig::ZeroMaxConnections)?;
         Ok(Self {
             max_connections,
-            parallel: None,
+            workers: None,
             filter_config: None,
             s1_excluded_extensions: Arc::from([]),
-            shutdown_config: ShutdownConfig::default(),
+            drain_delay: Duration::ZERO,
             counters: Counters::for_processor::<TlsPacketProcessor>(None),
         })
     }
 
-    /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
-    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
-        self.shutdown_config = config;
+    /// How long the capture goes on after the cancel signal, so that open connections can finish
+    /// (builder pattern). Zero by default.
+    pub fn with_drain_delay(mut self, drain_delay: Duration) -> Self {
+        self.drain_delay = drain_delay;
         self
     }
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
-    /// by connection.
+    /// Each `analyze_*` call runs `workers` threads, and each connection has its worker. In
+    /// live capture on Linux the workers read from the interface, and the kernel shares the
+    /// connections. Otherwise one more thread reads the packets and queues them to the workers.
     ///
-    /// Resets the metrics: call [`Self::stats`] after this.
-    pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
-        self.parallel = Some(config);
-        self.counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
-        self
+    /// Resets the metrics: take [`Self::stats`] after this call.
+    ///
+    /// # Errors
+    /// [`InvalidConfig::ZeroWorkers`] if `workers` is zero.
+    pub fn with_parallel(mut self, workers: usize) -> Result<Self, InvalidConfig> {
+        let workers = worker_count(workers)?;
+        self.workers = Some(workers);
+        self.counters = Counters::for_processor::<TlsPacketProcessor>(Some(workers));
+        Ok(self)
     }
 
     /// Configure packet filtering (builder pattern).
@@ -147,33 +152,29 @@ impl HuginnNetTls {
         StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Runs one analysis over `capture`, sequential or with a fresh worker pool.
-    fn process_with(
-        &mut self,
-        mut capture: Capture,
-        sender: Sender<TlsClientOutput>,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetTlsError> {
-        let processor = || {
+    fn run<'a>(
+        &'a self,
+        results: &'a Sender<TlsClientOutput>,
+        cancel: Option<&'a AtomicBool>,
+    ) -> Run<'a, TlsPacketProcessor> {
+        Run { cancel, drain_delay: self.drain_delay, results, counters: &self.counters }
+    }
+
+    /// Makes the processor of each worker, or the only one in sequential mode.
+    fn processors(&self) -> impl Fn() -> TlsPacketProcessor + '_ {
+        || {
             TlsPacketProcessor::new(
                 self.max_connections.get(),
                 self.filter_config.clone(),
                 Arc::clone(&self.s1_excluded_extensions),
             )
-        };
-        pool::run(
-            || capture.next_frame(),
-            cancel_signal.as_deref(),
-            &self.shutdown_config,
-            self.parallel.as_ref(),
-            processor,
-            &sender,
-            &self.counters,
-        )?;
-        Ok(())
+        }
     }
 
     /// Analyzes TLS packets from a live network interface.
+    ///
+    /// If the traffic is faster than the analyzer reads, the system drops packets. On Linux,
+    /// [`AnalyzerStats::dropped`](crate::AnalyzerStats::dropped) counts them.
     ///
     /// # Errors
     ///
@@ -185,10 +186,12 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let capture = Capture::interface(interface_name)?;
-        debug!("Using network interface: {interface_name}");
-
-        self.process_with(capture, sender, cancel_signal)
+        self.run(&sender, cancel_signal.as_deref()).read_interface(
+            interface_name,
+            self.workers,
+            self.processors(),
+        )?;
+        Ok(())
     }
 
     /// Analyzes TLS packets from a pcap or pcapng file.
@@ -204,8 +207,12 @@ impl HuginnNetTls {
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {
-        let capture = Capture::file(path)?;
-
-        self.process_with(capture, sender, cancel_signal)
+        let mut capture = Capture::file(path)?;
+        self.run(&sender, cancel_signal.as_deref()).read(
+            &mut capture,
+            self.workers,
+            self.processors(),
+        )?;
+        Ok(())
     }
 }

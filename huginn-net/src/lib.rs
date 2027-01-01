@@ -133,7 +133,7 @@ pub use huginn_net_tcp::observable::ObservableTcp;
 pub use huginn_net_tcp;
 pub use huginn_net_tcp::{
     AnalyzerStats, FilterConfig, InvalidConfig, IpFilter, LinkType, Metric, PortFilter,
-    ResultCount, ShutdownConfig, SubnetFilter, UnsupportedLinkType, metrics,
+    ResultCount, SubnetFilter, UnsupportedLinkType, metrics,
 };
 
 pub use huginn_net_http;

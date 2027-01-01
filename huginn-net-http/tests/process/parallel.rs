@@ -2,11 +2,10 @@
 
 use huginn_net_http::HttpPacketProcessor;
 use huginn_net_http::shared::link::{Frame, LinkType};
-use huginn_net_http::shared::pool::{ParallelConfig, Processor, WorkerPool};
+use huginn_net_http::shared::pool::{Processor, WorkerPool};
 use huginn_net_http::shared::stats::Counters;
 use std::num::NonZeroUsize;
 use std::sync::mpsc;
-use std::time::Duration;
 
 const WORKERS: NonZeroUsize = match NonZeroUsize::new(4) {
     Some(workers) => workers,
@@ -58,22 +57,17 @@ fn test_connections_spread_over_workers() {
 
 #[test]
 fn test_every_dispatched_packet_is_processed() {
-    let config = ParallelConfig::new(WORKERS.get())
-        .and_then(|c| c.with_queue_size(1_000))
-        .unwrap_or_else(|e| panic!("invalid config: {e}"));
-    let counters = Counters::for_processor::<HttpPacketProcessor>(Some(&config));
+    let counters = Counters::for_processor::<HttpPacketProcessor>(Some(WORKERS));
     let (tx, _rx) = mpsc::channel();
     let make = || HttpPacketProcessor::new(1_000, None, None, None);
     let mut pool =
-        WorkerPool::new(&config, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
+        WorkerPool::new(WORKERS, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
     for port in 40_000..40_100u16 {
         pool.dispatch(tcp_packet(([10, 0, 0, 1], port), ([10, 0, 0, 2], 80)));
     }
-    pool.finish(Duration::from_secs(60))
+    pool.finish()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     assert_eq!((stats.packets, stats.processed), (100, 100));
-    let workers = stats.pool.map(|p| p.workers).unwrap_or_default();
-    assert!(workers.iter().all(|w| w.processed == w.dispatched));
 }

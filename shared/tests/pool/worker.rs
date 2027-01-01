@@ -1,168 +1,120 @@
 //! `WorkerPool` tests.
 
-use super::{LONG, assert_accounted, assert_invalid_input, counts, parallel};
+use super::{assert_accounted, assert_invalid_input, workers};
 use crate::cases::support::{
     GATE, IGNORED, NOTHING, PANIC, RESULT_A, TestProcessor, packet, wait_until,
 };
 use crate::lib::shared::pool::WorkerPool;
 use crate::lib::shared::stats::Counters;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::Duration;
+
+/// More packets than a worker can have waiting.
+const MORE_THAN_A_QUEUE: u64 = 5_000;
+
+fn pool(
+    count: usize,
+    make: impl FnMut() -> TestProcessor,
+    results: &mpsc::Sender<Vec<usize>>,
+) -> (WorkerPool<TestProcessor>, Arc<Counters>) {
+    let counters = Counters::for_processor::<TestProcessor>(Some(workers(count)));
+    let pool = WorkerPool::new(workers(count), make, results, &counters)
+        .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    (pool, counters)
+}
 
 /// A route past the last worker wraps around instead of being lost.
 #[test]
 fn test_route_past_last_worker_wraps() {
-    let config = parallel(2, 10);
     let (tx, _rx) = mpsc::channel();
-    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
-    let mut pool = WorkerPool::new(&config, TestProcessor::new, &tx, &counters)
-        .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    let (mut pool, counters) = pool(2, TestProcessor::new, &tx);
     assert!(pool.dispatch(packet(3, NOTHING)));
-    pool.finish(LONG)
-        .unwrap_or_else(|e| panic!("finish failed: {e}"));
-
-    let workers = counters
-        .snapshot()
-        .pool
-        .map(|p| p.workers)
-        .unwrap_or_default();
-    let dispatched: Vec<u64> = workers.iter().map(|w| w.dispatched).collect();
-    assert_eq!(dispatched, vec![0, 1]);
-}
-
-/// A packet that does not fit in its worker's queue is dropped, not blocked on.
-#[test]
-fn test_full_queue_drops() {
-    let config = parallel(1, 2);
-    let (tx, _rx) = mpsc::channel();
-    let (open, gate) = mpsc::channel();
-    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
-    let mut pool = WorkerPool::new(&config, TestProcessor::gated(gate), &tx, &counters)
-        .unwrap_or_else(|e| panic!("pool failed: {e}"));
-
-    // The worker takes the gate packet and blocks; the queue is empty again.
-    pool.dispatch(packet(0, GATE));
-    wait_until(|| counters.snapshot().processed == 1);
-    for _ in 0..5 {
-        pool.dispatch(packet(0, NOTHING));
-    }
-    drop(open);
-    pool.finish(LONG)
+    pool.finish()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
-    assert_accounted(&stats);
-    let Some(pool) = &stats.pool else {
-        panic!("parallel stats without pool")
-    };
-    assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (3, 3, 0));
-    assert_eq!(stats.processed, 3);
+    let processed: Vec<u64> = stats.workers.iter().map(|w| w.processed).collect();
+    assert_eq!(processed, vec![0, 1]);
 }
 
-/// Ignored packets take no place in a queue: they never make a packet of a flow be dropped.
+/// With its queue full, a worker makes the reader wait, and then every packet is processed.
+#[test]
+fn test_a_full_queue_waits_and_loses_nothing() {
+    let (tx, _rx) = mpsc::channel();
+    let (open, gate) = mpsc::channel::<()>();
+    let (mut pool, counters) = pool(1, TestProcessor::gated(gate), &tx);
+    let queued = AtomicU64::new(0);
+    thread::scope(|scope| {
+        let queued = &queued;
+        scope.spawn(move || {
+            assert!(pool.dispatch(packet(0, GATE)));
+            for _ in 0..MORE_THAN_A_QUEUE {
+                assert!(pool.dispatch(packet(0, NOTHING)));
+                queued.fetch_add(1, Ordering::SeqCst);
+            }
+            pool.finish()
+                .unwrap_or_else(|e| panic!("finish failed: {e}"));
+        });
+        // Until the queue is full: nothing more gets in.
+        wait_until(|| {
+            let before = queued.load(Ordering::SeqCst);
+            thread::sleep(Duration::from_millis(20));
+            before > 0 && before == queued.load(Ordering::SeqCst)
+        });
+        assert!(queued.load(Ordering::SeqCst) < MORE_THAN_A_QUEUE, "the queue has no limit");
+        drop(open);
+    });
+
+    let stats = counters.snapshot();
+    assert_accounted(&stats);
+    assert_eq!((stats.processed, stats.dropped), (MORE_THAN_A_QUEUE + 1, Some(0)));
+}
+
+/// Ignored packets take no place in a queue.
 #[test]
 fn test_ignored_packets_do_not_fill_a_queue() {
-    let config = parallel(1, 2);
     let (tx, _rx) = mpsc::channel();
-    let (open, gate) = mpsc::channel();
-    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
-    let mut pool = WorkerPool::new(&config, TestProcessor::gated(gate), &tx, &counters)
-        .unwrap_or_else(|e| panic!("pool failed: {e}"));
-
+    let (open, gate) = mpsc::channel::<()>();
+    let (mut pool, counters) = pool(1, TestProcessor::gated(gate), &tx);
     pool.dispatch(packet(0, GATE));
-    wait_until(|| counters.snapshot().processed == 1);
-    for _ in 0..100 {
+    for _ in 0..MORE_THAN_A_QUEUE {
         assert!(pool.dispatch(packet(IGNORED, NOTHING)));
     }
-    pool.dispatch(packet(0, NOTHING));
-    pool.dispatch(packet(0, NOTHING));
     drop(open);
-    pool.finish(LONG)
+    pool.finish()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     assert_accounted(&stats);
-    assert_eq!((stats.ignored, stats.processed), (100, 3));
-    assert_eq!(stats.pool.map(|p| p.dropped), Some(0));
+    assert_eq!((stats.ignored, stats.processed), (MORE_THAN_A_QUEUE, 1));
 }
 
 /// A capture of ignored packets only also stops once the result receiver is gone.
 #[test]
 fn test_dispatch_of_ignored_packets_reports_a_gone_receiver() {
-    let config = parallel(1, 10);
     let (tx, rx) = mpsc::channel();
     drop(rx);
-    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
-    let mut pool = WorkerPool::new(&config, TestProcessor::new, &tx, &counters)
-        .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    let (mut pool, _) = pool(1, TestProcessor::new, &tx);
     pool.dispatch(packet(0, RESULT_A));
     wait_until(|| !pool.dispatch(packet(IGNORED, NOTHING)));
 }
 
-/// After a processor panic, the packets queued on that worker are still accounted for.
+/// The reader does not wait for ever for a worker that is gone.
 #[test]
-fn test_worker_panic_accounts_for_its_queue() {
-    let config = parallel(1, 100);
+fn test_a_worker_panic_ends_a_dispatch_that_waits() {
     let (tx, _rx) = mpsc::channel();
-    let (open, gate) = mpsc::channel::<()>();
-    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
-    let mut pool = WorkerPool::new(&config, TestProcessor::gated(gate), &tx, &counters)
-        .unwrap_or_else(|e| panic!("pool failed: {e}"));
-
-    pool.dispatch(packet(0, GATE));
-    wait_until(|| counters.snapshot().processed == 1);
+    let (mut pool, _) = pool(1, TestProcessor::new, &tx);
     pool.dispatch(packet(0, PANIC));
-    for _ in 0..5 {
-        pool.dispatch(packet(0, RESULT_A));
-    }
-    drop(open);
-    assert!(pool.finish(LONG).is_err(), "worker panic not reported");
-
-    let stats = counters.snapshot();
-    assert_accounted(&stats);
-    let Some(pool) = &stats.pool else {
-        panic!("parallel stats without pool")
-    };
-    assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (7, 0, 5));
-    assert_eq!(stats.processed, 2);
-}
-
-/// Packets still queued at the shutdown deadline are discarded, each one counted once.
-#[test]
-fn test_deadline_discards_queued_packets() {
-    let config = parallel(1, 100);
-    let (tx, _rx) = mpsc::channel();
-    let (open, gate) = mpsc::channel::<()>();
-    let counters = Counters::for_processor::<TestProcessor>(Some(&config));
-    let mut pool = WorkerPool::new(&config, TestProcessor::gated(gate), &tx, &counters)
-        .unwrap_or_else(|e| panic!("pool failed: {e}"));
-
-    pool.dispatch(packet(0, GATE));
-    wait_until(|| counters.snapshot().processed == 1);
-    for _ in 0..5 {
-        pool.dispatch(packet(0, RESULT_A));
-    }
-    // The deadline passes while the worker is blocked; it then discards the rest.
-    let closed = pool.close(Duration::ZERO);
-    drop(open);
-    closed
-        .join()
-        .unwrap_or_else(|e| panic!("finish failed: {e}"));
-
-    let stats = counters.snapshot();
-    assert_accounted(&stats);
-    let Some(pool) = &stats.pool else {
-        panic!("parallel stats without pool")
-    };
-    assert_eq!((pool.dispatched, pool.discarded), (6, 5));
-    assert_eq!(stats.processed, 1);
-    assert_eq!(counts(&stats.results), vec![("a", 0), ("b", 0)]);
+    wait_until(|| !pool.dispatch(packet(0, NOTHING)));
+    assert!(pool.finish().is_err(), "worker panic not reported");
 }
 
 #[test]
 fn test_pool_rejects_counters_of_another_size() {
     let (tx, _rx) = mpsc::channel();
-    let counters = Counters::for_processor::<TestProcessor>(Some(&parallel(3, 10)));
-    let pool = WorkerPool::new(&parallel(2, 10), TestProcessor::new, &tx, &counters);
+    let counters = Counters::for_processor::<TestProcessor>(Some(workers(3)));
+    let pool = WorkerPool::new(workers(2), TestProcessor::new, &tx, &counters);
     assert_invalid_input(pool.map(|_| ()));
 }

@@ -5,14 +5,13 @@ use crate::keylog::KeyLog;
 use crate::output::HttpAnalysisResult;
 use crate::process::{HttpPacketProcessor, SharedHttpMatcher, SharedObservedOsSource};
 use crate::shared::link::Capture;
-use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
-use crate::shared::shutdown::ShutdownConfig;
+use crate::shared::pool::{InvalidConfig, Run, worker_count};
 use crate::shared::stats::{Counters, StatsHandle};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use tracing::debug;
+use std::time::Duration;
 
 /// An HTTP-focused passive fingerprinting analyzer.
 ///
@@ -57,11 +56,11 @@ use tracing::debug;
 /// **Parallel, with metrics:**
 ///
 /// ```no_run
-/// use huginn_net_http::{HuginnNetHttp, ParallelConfig};
+/// use huginn_net_http::HuginnNetHttp;
 /// use std::sync::mpsc;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut analyzer = HuginnNetHttp::new(1000)?.with_parallel(ParallelConfig::new(2)?);
+/// let mut analyzer = HuginnNetHttp::new(1000)?.with_parallel(2)?;
 /// let stats = analyzer.stats();
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_file("capture.pcap", tx, None)?;
@@ -73,13 +72,13 @@ pub struct HuginnNetHttp {
     matcher: Option<SharedHttpMatcher>,
     os_source: Option<SharedObservedOsSource>,
     max_connections: NonZeroUsize,
-    parallel: Option<ParallelConfig>,
+    workers: Option<NonZeroUsize>,
     filter_config: Option<FilterConfig>,
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
     #[cfg(feature = "keylog")]
     keylog: Option<KeyLog>,
-    shutdown_config: ShutdownConfig,
+    drain_delay: Duration,
     counters: Arc<Counters>,
 }
 
@@ -98,31 +97,39 @@ impl HuginnNetHttp {
             matcher: None,
             os_source: None,
             max_connections,
-            parallel: None,
+            workers: None,
             filter_config: None,
             #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             all_requests: false,
             #[cfg(feature = "keylog")]
             keylog: None,
-            shutdown_config: ShutdownConfig::default(),
+            drain_delay: Duration::ZERO,
             counters: Counters::for_processor::<HttpPacketProcessor>(None),
         })
     }
 
-    /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
-    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
-        self.shutdown_config = config;
+    /// How long the capture goes on after the cancel signal, so that open connections can finish
+    /// (builder pattern). Zero by default.
+    pub fn with_drain_delay(mut self, drain_delay: Duration) -> Self {
+        self.drain_delay = drain_delay;
         self
     }
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Packets are routed to workers by connection. Resets the metrics, so call
-    /// [`Self::stats`] after this.
-    pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
-        self.parallel = Some(config);
-        self.counters = Counters::for_processor::<HttpPacketProcessor>(Some(&config));
-        self
+    /// Each `analyze_*` call runs `workers` threads, and each connection has its worker. In
+    /// live capture on Linux the workers read from the interface, and the kernel shares the
+    /// connections. Otherwise one more thread reads the packets and queues them to the workers.
+    ///
+    /// Resets the metrics: take [`Self::stats`] after this call.
+    ///
+    /// # Errors
+    /// [`InvalidConfig::ZeroWorkers`] if `workers` is zero.
+    pub fn with_parallel(mut self, workers: usize) -> Result<Self, InvalidConfig> {
+        let workers = worker_count(workers)?;
+        self.workers = Some(workers);
+        self.counters = Counters::for_processor::<HttpPacketProcessor>(Some(workers));
+        Ok(self)
     }
 
     /// Plug a signature matcher (e.g. `huginn_net_db::SharedHttpSignatureMatcher`).
@@ -178,14 +185,17 @@ impl HuginnNetHttp {
         StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Runs one analysis, sequentially or with a fresh worker pool.
-    fn process_with(
-        &mut self,
-        mut capture: Capture,
-        sender: Sender<HttpAnalysisResult>,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetHttpError> {
-        let processor = || {
+    fn run<'a>(
+        &'a self,
+        results: &'a Sender<HttpAnalysisResult>,
+        cancel: Option<&'a AtomicBool>,
+    ) -> Run<'a, HttpPacketProcessor> {
+        Run { cancel, drain_delay: self.drain_delay, results, counters: &self.counters }
+    }
+
+    /// Makes the processor of each worker, or the only one in sequential mode.
+    fn processors(&self) -> impl Fn() -> HttpPacketProcessor + '_ {
+        || {
             let processor = HttpPacketProcessor::new(
                 self.max_connections.get(),
                 self.matcher.as_ref().map(Arc::clone),
@@ -203,20 +213,13 @@ impl HuginnNetHttp {
                 return processor.with_keylog(keylog.clone());
             }
             processor
-        };
-        pool::run(
-            || capture.next_frame(),
-            cancel_signal.as_deref(),
-            &self.shutdown_config,
-            self.parallel.as_ref(),
-            processor,
-            &sender,
-            &self.counters,
-        )?;
-        Ok(())
+        }
     }
 
     /// Analyzes HTTP packets from a live network interface.
+    ///
+    /// If the traffic is faster than the analyzer reads, the system drops packets. On Linux,
+    /// [`AnalyzerStats::dropped`](crate::AnalyzerStats::dropped) counts them.
     ///
     /// # Errors
     ///
@@ -228,10 +231,12 @@ impl HuginnNetHttp {
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
-        let capture = Capture::interface(interface_name)?;
-        debug!("Using network interface: {interface_name}");
-
-        self.process_with(capture, sender, cancel_signal)
+        self.run(&sender, cancel_signal.as_deref()).read_interface(
+            interface_name,
+            self.workers,
+            self.processors(),
+        )?;
+        Ok(())
     }
 
     /// Analyzes HTTP packets from a pcap or pcapng file.
@@ -247,8 +252,12 @@ impl HuginnNetHttp {
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {
-        let capture = Capture::file(path)?;
-
-        self.process_with(capture, sender, cancel_signal)
+        let mut capture = Capture::file(path)?;
+        self.run(&sender, cancel_signal.as_deref()).read(
+            &mut capture,
+            self.workers,
+            self.processors(),
+        )?;
+        Ok(())
     }
 }

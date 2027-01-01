@@ -1,6 +1,6 @@
 use crate::packets::{ipv4_syn, ipv6_syn, with_data};
 use huginn_net_tcp::HuginnNetTcpError;
-use huginn_net_tcp::shared::link::{Capture, Frame, LinkType, Next};
+use huginn_net_tcp::shared::link::{Capture, Frame, LinkType, Next, Source};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::{
     FilterConfig, HuginnNetTcp, PortFilter, TcpAnalysisResult, TcpPacketProcessor,

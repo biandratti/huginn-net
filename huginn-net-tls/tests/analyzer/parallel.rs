@@ -3,9 +3,7 @@
 //! Input: `pcap/sigalg-grease.pcap` repeated with a distinct client port per copy, so packets
 //! are still queued at end of file.
 
-use huginn_net_tls::{
-    AnalyzerStats, HuginnNetTls, ParallelConfig, ShutdownConfig, TlsClientOutput,
-};
+use huginn_net_tls::{AnalyzerStats, HuginnNetTls, TlsClientOutput};
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -13,10 +11,9 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 const SOURCE_PCAP: &str = "../pcap/sigalg-grease.pcap";
+const SOURCE_PACKETS: u64 = 37;
 const CONNECTIONS: u16 = 500;
 const MAX_CONNECTIONS: usize = 10_000;
-/// Large enough that dispatch never drops a packet.
-const QUEUE_SIZE: usize = 100_000;
 
 /// Writes `SOURCE_PCAP` repeated `CONNECTIONS` times, one client port per copy.
 fn synthetic_pcap(name: &str) -> PathBuf {
@@ -103,30 +100,12 @@ fn analyze_sequential(path: &Path) -> Vec<TlsClientOutput> {
     receiver.try_iter().collect()
 }
 
-/// Every packet read is accounted for.
-fn assert_accounted(stats: &AnalyzerStats) {
-    let pool = stats
-        .pool
-        .as_ref()
-        .unwrap_or_else(|| panic!("parallel stats without pool"));
-    assert_eq!(stats.packets, pool.dispatched.saturating_add(pool.dropped));
-    assert_eq!(pool.dispatched, stats.processed.saturating_add(pool.discarded));
-    assert!(pool.workers.iter().all(|w| w.queued == 0), "packets still queued: {stats}");
-}
-
-fn analyze_parallel(
-    path: &Path,
-    workers: usize,
-    shutdown: ShutdownConfig,
-) -> (Vec<TlsClientOutput>, AnalyzerStats) {
+fn analyze_parallel(path: &Path, workers: usize) -> (Vec<TlsClientOutput>, AnalyzerStats) {
     let path = path.to_string_lossy();
-    let config = ParallelConfig::new(workers)
-        .and_then(|c| c.with_queue_size(QUEUE_SIZE))
-        .unwrap_or_else(|e| panic!("invalid config: {e}"));
     let mut analyzer = HuginnNetTls::new(MAX_CONNECTIONS)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .with_parallel(config)
-        .with_shutdown(shutdown);
+        .with_parallel(workers)
+        .unwrap_or_else(|e| panic!("invalid workers: {e}"));
     let (sender, receiver) = channel();
     analyzer
         .analyze_file(&path, sender, None)
@@ -134,27 +113,23 @@ fn analyze_parallel(
 
     // Workers have stopped: stats are final.
     let stats = analyzer.stats().snapshot();
-    assert_accounted(&stats);
-    assert_eq!(
-        stats.pool.as_ref().map(|p| p.dropped),
-        Some(0),
-        "dispatch dropped packets, the queue is too small"
-    );
+    assert_eq!(stats.packets, u64::from(CONNECTIONS).saturating_mul(SOURCE_PACKETS));
+    assert_eq!((stats.processed, stats.dropped), (stats.packets, Some(0)));
     (receiver.try_iter().collect(), stats)
 }
 
 fn assert_same_as_sequential(name: &str, workers: usize) {
     let path = synthetic_pcap(name);
     let sequential = client_ports(&analyze_sequential(&path));
-    let (results, stats) = analyze_parallel(&path, workers, ShutdownConfig::default());
+    let (results, stats) = analyze_parallel(&path, workers);
     let _ = std::fs::remove_file(&path);
-    let discarded = stats.pool.map_or(0, |p| p.discarded);
 
     let expected: Vec<u16> = (0..CONNECTIONS).map(|i| 20000u16.wrapping_add(i)).collect();
     assert_eq!(sequential, expected, "sequential: one ClientHello per connection");
-    assert_eq!(discarded, 0, "parallel with {workers} workers discarded packets");
     assert_eq!(results.len(), sequential.len(), "parallel with {workers} workers: ClientHellos");
     assert_eq!(client_ports(&results), sequential, "parallel with {workers} workers");
+    let counted: u64 = stats.results.iter().map(|r| r.count).sum();
+    assert_eq!(counted, u64::from(CONNECTIONS), "the results counted");
 }
 
 /// Packets still queued at end of file are processed.
@@ -166,23 +141,4 @@ fn test_parallel_one_worker_drains_queue_at_end_of_pcap() {
 #[test]
 fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
-}
-
-/// The results counted are the ones sent, also when the shutdown deadline discards packets.
-#[test]
-fn test_parallel_zero_shutdown_timeout_counts_the_results_sent() {
-    let path = synthetic_pcap("timeout");
-    let shutdown = ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() };
-    let (results, stats) = analyze_parallel(&path, 1, shutdown);
-    let _ = std::fs::remove_file(&path);
-
-    let packets_per_connection = 37u64;
-    let total = u64::from(CONNECTIONS).saturating_mul(packets_per_connection);
-    assert_eq!(stats.packets, total);
-    let hellos = stats
-        .results
-        .iter()
-        .find(|r| r.kind == "client_hello")
-        .map_or(0, |r| r.count);
-    assert_eq!(u64::try_from(results.len()).unwrap_or(0), hellos);
 }

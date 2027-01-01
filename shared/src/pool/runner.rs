@@ -1,59 +1,67 @@
 //! One analysis run, inline or in a worker pool.
 
-use super::config::ParallelConfig;
 use super::processor::{Processor, finish, process_one};
 use super::worker::WorkerPool;
-use crate::shared::link::Next;
-use crate::shared::shutdown::{ShutdownConfig, run_capture};
+use crate::shared::link::Source;
+use crate::shared::shutdown::run_capture;
 use crate::shared::stats::Counters;
-use std::fmt;
 use std::io;
+use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
-/// Runs one analysis: reads `source` until it ends or `drain_delay` after `cancel`, processing
-/// inline (`parallel` is `None`) or in a worker pool. Processors come from `make`.
-///
-/// # Errors
-///
-/// `InvalidInput` if `counters` do not match the mode, the thread spawn error, a worker panic,
-/// or the error of `source`, returned after the workers finish their queues.
-pub fn run<P: Processor, E: fmt::Display + From<io::Error>>(
-    source: impl FnMut() -> Result<Next, E>,
-    cancel: Option<&AtomicBool>,
-    shutdown: &ShutdownConfig,
-    parallel: Option<&ParallelConfig>,
-    mut make: impl FnMut() -> P,
-    results: &mpsc::Sender<P::Output>,
-    counters: &Arc<Counters>,
-) -> Result<(), E> {
-    match parallel {
-        Some(config) => {
-            let mut pool = WorkerPool::new(config, make, results, counters)?;
-            let read =
-                run_capture(source, cancel, shutdown.drain_delay, |packet| pool.dispatch(packet));
-            pool.finish(shutdown.shutdown_timeout)?;
-            read
-        }
-        None => {
-            if counters.is_parallel() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "the counters were built for parallel mode",
-                )
-                .into());
+/// What does not change between the ways to run an analysis.
+pub struct Run<'a, P: Processor> {
+    /// Stops the capture once it is `true`.
+    pub cancel: Option<&'a AtomicBool>,
+    /// How long the capture goes on after that.
+    pub drain_delay: Duration,
+    /// Where the results go.
+    pub results: &'a mpsc::Sender<P::Output>,
+    /// What is counted.
+    pub counters: &'a Arc<Counters>,
+}
+
+impl<P: Processor> Run<'_, P> {
+    /// Reads `source` until it ends or it is cancelled, processing inline (`workers` is `None`) or in
+    /// a worker pool. Processors come from `make`.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` if the counters do not match the mode, the thread spawn error, a worker panic,
+    /// or the error of `source`, returned after the workers finish their queues.
+    pub fn read(
+        &self,
+        source: &mut impl Source,
+        workers: Option<NonZeroUsize>,
+        mut make: impl FnMut() -> P,
+    ) -> io::Result<()> {
+        let counters = self.counters;
+        let dropped = |packets| counters.add_dropped(packets);
+        match workers {
+            Some(workers) => {
+                let mut pool = WorkerPool::new(workers, make, self.results, counters)?;
+                let dispatch = |packet| pool.dispatch(packet);
+                let read = run_capture(source, self.cancel, self.drain_delay, dispatch, dropped);
+                pool.finish()?;
+                read
             }
-            let work = &counters.first().work;
-            let mut processor = make();
-            let read = run_capture(source, cancel, shutdown.drain_delay, |packet| {
-                if !P::accepts(&packet) {
-                    counters.ignored().incr();
-                    return true;
-                }
-                process_one(&mut processor, &packet, results, work)
-            });
-            finish(&mut processor, work);
-            read
+            None => {
+                counters.check_sequential()?;
+                let first = counters.first();
+                let mut processor = make();
+                let process = |packet| {
+                    if !P::accepts(&packet) {
+                        first.read.ignored.incr();
+                        return true;
+                    }
+                    process_one(&mut processor, &packet, self.results, &first.work)
+                };
+                let read = run_capture(source, self.cancel, self.drain_delay, process, dropped);
+                finish(&mut processor, &first.work);
+                read
+            }
         }
     }
 }

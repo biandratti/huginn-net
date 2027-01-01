@@ -1,9 +1,12 @@
+mod connections;
+mod workers;
+
+use connections::repeat_connections;
 use criterion::{Criterion, criterion_group, criterion_main};
 use huginn_net_db::{Database, HttpSignatureMatcher, SharedHttpSignatureMatcher};
+use huginn_net_http as protocol;
 use huginn_net_http::matcher_api::HttpMatcher;
 use huginn_net_http::shared::link::{Frame, LinkType};
-use huginn_net_http::shared::pool::{ParallelConfig, WorkerPool};
-use huginn_net_http::shared::stats::Counters;
 use huginn_net_http::{
     HttpFlows, HttpPacketProcessor, HttpProcessors, process_ipv4_packet, process_ipv6_packet,
 };
@@ -13,6 +16,7 @@ use std::fs::File;
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use workers::{run_queues, run_sequential, run_shares, share};
 
 fn shared_matcher(db: Arc<Database>) -> Arc<dyn HttpMatcher + Send + Sync> {
     Arc::new(SharedHttpSignatureMatcher::from_database(&db))
@@ -1052,38 +1056,13 @@ fn bench_http_processing_overhead(c: &mut Criterion) {
     }
 }
 
-/// Runs `packets` through a pool of `workers` until all are processed. Queues hold the whole
-/// set so nothing is dropped.
-fn run_parallel(workers: usize, packets: &[Frame], matcher: &Arc<dyn HttpMatcher + Send + Sync>) {
-    let config =
-        match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {
-            Ok(config) => config,
-            Err(e) => panic!("invalid parallel config: {e}"),
-        };
-    let counters = Counters::for_processor::<HttpPacketProcessor>(Some(&config));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let make = || HttpPacketProcessor::new(1000, Some(Arc::clone(matcher)), None, None);
-    let mut pool = match WorkerPool::new(&config, make, &tx, &counters) {
-        Ok(pool) => pool,
-        Err(e) => panic!("Failed to create worker pool: {e}"),
-    };
-    drop(tx);
-    for packet in packets {
-        pool.dispatch(packet.clone());
-    }
-    pool.finish(Duration::from_secs(3600))
-        .unwrap_or_else(|e| panic!("finish failed: {e}"));
-    while rx.recv().is_ok() {}
-    if let Some(pool) = counters.snapshot().pool {
-        assert_eq!(pool.dropped, 0, "parallel bench dropped packets");
-    }
-}
-
 /// Benchmark HTTP parallel processing with different worker counts
 fn bench_http_parallel_processing(c: &mut Criterion) {
     use std::sync::Arc;
 
-    let packets = match load_packets_repeated("../pcap/http-simple-get.pcap", REPEAT_COUNT) {
+    let packets = match load_packets_from_pcap("../pcap/http-simple-get.pcap")
+        .and_then(|packets| repeat_connections(&packets, REPEAT_COUNT))
+    {
         Ok(pkts) => pkts,
         Err(e) => {
             eprintln!("Failed to load HTTP PCAP file for parallel benchmark: {e}");
@@ -1106,17 +1085,55 @@ fn bench_http_parallel_processing(c: &mut Criterion) {
     let matcher = shared_matcher(db);
 
     println!("HTTP Parallel Processing Analysis:");
-    println!("  Total packets: {} (repeated {}x)", packets.len(), REPEAT_COUNT);
+    println!("  Total packets: {} ({} connections)", packets.len(), REPEAT_COUNT);
+    let make = || HttpPacketProcessor::new(1000, Some(Arc::clone(&matcher)), None, None);
+    let expected =
+        run_sequential(&packets, make).unwrap_or_else(|e| panic!("sequential run failed: {e}"));
+    let run_parallel = |workers| {
+        run_queues(&packets, workers, make, &expected)
+            .unwrap_or_else(|e| panic!("{workers} workers: {e}"))
+    };
+    println!("  Every run must give: {expected:?}");
+    for workers in [2, 4, 8] {
+        println!("  Packets of each of {workers} workers: {:?}", run_parallel(workers));
+    }
     println!("--------------------");
 
     let worker_counts = [2, 4, 8];
     let mut group = c.benchmark_group("HTTP_Parallel_Processing");
 
+    // The same packets without a pool, to compare with.
+    group.bench_function("sequential", |b| {
+        b.iter(|| {
+            let processors = HttpProcessors::new();
+            let mut flows = HttpFlows::new(REPEAT_COUNT);
+            for packet in &packets {
+                black_box(process_http_packet(
+                    packet,
+                    &mut flows,
+                    &processors,
+                    Some(matcher.as_ref()),
+                ));
+            }
+        })
+    });
+
     for &num_workers in &worker_counts {
         let bench_name = format!("parallel_{num_workers}_workers");
         group.bench_function(&bench_name, |b| {
             b.iter(|| {
-                run_parallel(num_workers, &packets, &matcher);
+                run_parallel(num_workers);
+            })
+        });
+    }
+
+    // Each worker reads its own packets, as in live capture on Linux. Compare with one worker, not with
+    // `sequential`: these threads are new in each iteration, and start on a slow core.
+    for num_workers in [1, 2, 4, 8] {
+        let shares = share(&packets, num_workers).unwrap_or_else(|e| panic!("not shared: {e}"));
+        group.bench_function(format!("readers_{num_workers}_workers"), |b| {
+            b.iter(|| {
+                run_shares(&shares, make, &expected).unwrap_or_else(|e| panic!("run failed: {e}"));
             })
         });
     }
@@ -1126,21 +1143,21 @@ fn bench_http_parallel_processing(c: &mut Criterion) {
     // Measure parallel processing times for reporting
     let parallel_2_workers_time = measure_average_time(
         || {
-            run_parallel(2, &packets, &matcher);
+            run_parallel(2);
         },
         3,
     );
 
     let parallel_4_workers_time = measure_average_time(
         || {
-            run_parallel(4, &packets, &matcher);
+            run_parallel(4);
         },
         3,
     );
 
     let parallel_8_workers_time = measure_average_time(
         || {
-            run_parallel(8, &packets, &matcher);
+            run_parallel(8);
         },
         3,
     );

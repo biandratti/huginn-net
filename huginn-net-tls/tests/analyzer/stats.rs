@@ -1,7 +1,7 @@
 //! Analyzer metrics in sequential and parallel mode.
 
 use huginn_net_tls::{
-    AnalyzerStats, HuginnNetTls, HuginnNetTlsError, InvalidConfig, ParallelConfig, TlsClientOutput,
+    AnalyzerStats, HuginnNetTls, HuginnNetTlsError, InvalidConfig, TlsClientOutput,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -26,8 +26,10 @@ fn kind(stats: &AnalyzerStats, kind: &str) -> u64 {
         .map_or(0, |r| r.count)
 }
 
-fn parallel(workers: usize) -> ParallelConfig {
-    ParallelConfig::new(workers).unwrap_or_else(|e| panic!("invalid config: {e}"))
+fn parallel(workers: usize) -> HuginnNetTls {
+    HuginnNetTls::new(1000)
+        .and_then(|analyzer| analyzer.with_parallel(workers))
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
 }
 
 fn assert_results_match(stats: &AnalyzerStats, results: &[TlsClientOutput]) {
@@ -44,25 +46,19 @@ fn test_sequential_stats_account_for_every_packet() {
     assert_eq!(stats.protocol, "tls");
     assert_eq!((stats.packets, stats.processed), (PCAP_PACKETS, PCAP_PACKETS));
     assert_eq!((stats.filtered, stats.errors), (0, 0));
-    assert!(stats.pool.is_none());
+    assert!(stats.workers.is_empty());
     assert_eq!(kind(&stats, "client_hello"), 1);
     assert_results_match(&stats, &results);
 }
 
 #[test]
 fn test_parallel_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetTls::new(1000)
-        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .with_parallel(parallel(2));
+    let mut analyzer = parallel(2);
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
-    let pool = stats
-        .pool
-        .as_ref()
-        .unwrap_or_else(|| panic!("parallel stats without pool"));
-    assert_eq!(pool.workers.len(), 2);
-    assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (PCAP_PACKETS, 0, 0));
+    assert_eq!(stats.workers.len(), 2);
+    assert_eq!(stats.dropped, Some(0));
     assert_eq!(stats.processed, PCAP_PACKETS);
     assert_results_match(&stats, &results);
 }
@@ -71,9 +67,7 @@ fn test_parallel_stats_account_for_every_packet() {
 fn test_counters_accumulate_over_runs() {
     for mut analyzer in [
         HuginnNetTls::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}")),
-        HuginnNetTls::new(1000)
-            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-            .with_parallel(parallel(2)),
+        parallel(2),
     ] {
         let first = run(&mut analyzer);
         let second = run(&mut analyzer);
@@ -88,9 +82,7 @@ fn test_counters_accumulate_over_runs() {
 /// Counters never go backwards and end at the final values.
 #[test]
 fn test_stats_readable_from_another_thread() {
-    let mut analyzer = HuginnNetTls::new(1000)
-        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .with_parallel(parallel(2));
+    let mut analyzer = parallel(2);
     let handle = analyzer.stats();
     let done = Arc::new(AtomicBool::new(false));
     let reader = {
@@ -125,8 +117,8 @@ fn test_no_connections_is_refused() {
 }
 
 #[test]
-fn test_invalid_parallel_config_converts_to_analyzer_error() {
-    let error = match ParallelConfig::new(0) {
+fn test_no_workers_is_refused() {
+    let error = match HuginnNetTls::new(1000).and_then(|analyzer| analyzer.with_parallel(0)) {
         Ok(_) => panic!("zero workers accepted"),
         Err(e) => HuginnNetTlsError::from(e),
     };
@@ -137,12 +129,7 @@ fn test_invalid_parallel_config_converts_to_analyzer_error() {
 #[test]
 fn test_only_what_is_counted_is_reported() {
     let analyzer = HuginnNetTls::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    for analyzer in [
-        analyzer,
-        HuginnNetTls::new(1000)
-            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-            .with_parallel(parallel(2)),
-    ] {
+    for analyzer in [analyzer, parallel(2)] {
         let stats = analyzer.stats().snapshot();
         let counted = (stats.repeated, stats.incomplete, stats.undecrypted);
         assert_eq!(counted, (None, Some(0), None));

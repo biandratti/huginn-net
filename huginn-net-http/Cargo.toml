@@ -48,6 +48,9 @@ tls-parser = { workspace = true, optional = true }
 tracing = { workspace = true }
 zeroize = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
+
 [dev-dependencies]
 aes-gcm = { workspace = true }
 clap = { workspace = true }

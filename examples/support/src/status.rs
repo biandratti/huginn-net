@@ -182,8 +182,6 @@ enum Style {
     Total,
     /// Dim at zero.
     Quiet,
-    /// Dim at zero, or bold yellow.
-    Waiting,
     /// Dim at zero, or bold red.
     Alarm,
 }
@@ -199,8 +197,6 @@ const COLUMNS: &[Column] = &[
     column("INCOMPLETE", 12, Cell::Count("huginn_net.messages.incomplete", Style::Quiet)),
     column("NO KEYS", 9, Cell::Count("huginn_net.connections.undecrypted", Style::Quiet)),
     column("DROPPED", 9, Cell::Count("huginn_net.packets.dropped", Style::Alarm)),
-    column("DISCARDED", 11, Cell::Count("huginn_net.packets.discarded", Style::Alarm)),
-    column("QUEUED", 8, Cell::Count("huginn_net.queue.depth", Style::Waiting)),
 ];
 
 const fn column(title: &'static str, width: usize, cell: Cell) -> Column {
@@ -224,7 +220,6 @@ impl Style {
             (Style::Total, _) => paint(text, "1"),
             (_, 0) => paint(text, "2"),
             (Style::Quiet, _) => text.to_string(),
-            (Style::Waiting, _) => paint(text, "1;33"),
             (Style::Alarm, _) => paint(text, "1;31"),
         }
     }

@@ -1,9 +1,10 @@
 //! Live counters, written while packets are processed, and the handle that reads them.
 
-use super::snapshot::{AnalyzerStats, PoolStats, ResultCount, WorkerStats};
+use super::snapshot::{AnalyzerStats, ResultCount, WorkerStats};
+use std::io;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The most kinds of results a protocol can have.
 pub const MAX_RESULT_KINDS: usize = 8;
@@ -83,14 +84,38 @@ impl Counter {
     }
 }
 
-/// Per-worker counters written by the capture thread. Cache-line aligned to avoid false sharing.
+/// The packets that the system lost, if it says how many.
+#[derive(Debug, Default)]
+pub struct DropCounter {
+    count: Counter,
+    is_unknown: AtomicBool,
+}
+
+impl DropCounter {
+    /// Adds the packets lost. After a `None`, the total is not known. Single writer only.
+    pub fn add(&self, dropped: Option<u64>) {
+        match dropped {
+            Some(dropped) => self.count.add(dropped),
+            None => self.is_unknown.store(true, Ordering::Relaxed),
+        }
+    }
+
+    /// Current value.
+    pub fn get(&self) -> Option<u64> {
+        (!self.is_unknown.load(Ordering::Relaxed)).then(|| self.count.get())
+    }
+}
+
+/// Per-worker counters written by the thread that reads the packets. In live capture on Linux it is
+/// the worker. Otherwise it is the capture thread, which only uses those of the first worker.
+/// Cache-line aligned to avoid false sharing.
 #[derive(Debug, Default)]
 #[repr(align(128))]
-pub struct DispatchSide {
-    /// Packets queued to the worker.
-    pub dispatched: Counter,
-    /// Packets not queued because the queue was full or the worker stopped.
-    pub dropped: Counter,
+pub struct ReadSide {
+    /// Packets read but not processed.
+    pub ignored: Counter,
+    /// Packets that the system lost.
+    pub dropped: DropCounter,
 }
 
 /// Per-worker counters written by the worker (the capture thread in sequential mode).
@@ -112,8 +137,6 @@ pub struct WorkSide {
     pub incomplete: Counter,
     /// TLS connections without secrets.
     pub undecrypted: Counter,
-    /// Packets left unprocessed at the shutdown deadline.
-    pub discarded: Counter,
     /// Results sent of each kind.
     pub results: [Counter; MAX_RESULT_KINDS],
 }
@@ -155,8 +178,8 @@ impl WorkSide {
 /// Counters of one worker (or of the whole analyzer in sequential mode).
 #[derive(Debug, Default)]
 pub struct WorkerCounters {
-    /// Written by the capture thread.
-    pub dispatch: DispatchSide,
+    /// Written by the thread that reads the packets.
+    pub read: ReadSide,
     /// Written by the worker.
     pub work: WorkSide,
 }
@@ -168,7 +191,6 @@ pub struct Counters {
     result_kinds: Vec<&'static str>,
     flow_metrics: &'static [FlowMetric],
     parallel: bool,
-    ignored: Counter,
     /// There is always one.
     first: Arc<WorkerCounters>,
     others: Vec<Arc<WorkerCounters>>,
@@ -188,7 +210,6 @@ impl Counters {
             result_kinds: result_kinds.names().collect(),
             flow_metrics,
             parallel: workers.is_some(),
-            ignored: Counter::default(),
             first: Arc::default(),
             others: others.map(|_| Arc::default()).collect(),
         })
@@ -199,14 +220,45 @@ impl Counters {
         self.protocol
     }
 
-    /// Whether these counters belong to a worker pool.
-    pub fn is_parallel(&self) -> bool {
-        self.parallel
+    /// Checks that these counters are for this number of workers.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput`.
+    pub(crate) fn check(&self, workers: usize) -> io::Result<()> {
+        if self.parallel && self.workers().count() == workers {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("the counters were not built for {workers} workers"),
+        ))
     }
 
-    /// Packets read but not processed, in either mode. Only the capture thread may add to it.
-    pub fn ignored(&self) -> &Counter {
-        &self.ignored
+    /// Checks that these counters are for sequential mode.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput`.
+    pub(crate) fn check_sequential(&self) -> io::Result<()> {
+        if self.parallel {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the counters were built for parallel mode",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Adds the packets that the system lost, when one thread reads for every worker. Not known for
+    /// one is not known for any.
+    pub fn add_dropped(&self, packets: Option<u64>) {
+        match packets {
+            Some(_) => self.first.read.dropped.add(packets),
+            None => self
+                .workers()
+                .for_each(|worker| worker.read.dropped.add(None)),
+        }
     }
 
     /// The counters of the first worker, the only ones in sequential mode.
@@ -231,22 +283,22 @@ impl Counters {
                 .iter()
                 .fold(0u64, |total, w| total.saturating_add(count(w)))
         };
-        let flow_total = |count: fn(&WorkerStats) -> Option<u64>| {
+        let total_if_known = |count: fn(&WorkerStats) -> Option<u64>| {
             workers
                 .iter()
                 .try_fold(0u64, |total, w| Some(total.saturating_add(count(w)?)))
         };
-        let ignored = self.ignored.get();
+        let ignored = self
+            .workers()
+            .fold(0u64, |total, w| total.saturating_add(w.read.ignored.get()));
         let processed = total(|w| w.processed);
         let filtered = total(|w| w.filtered);
         let errors = total(|w| w.errors);
-        let repeated = flow_total(|w| w.repeated);
+        let repeated = total_if_known(|w| w.repeated);
         let evicted = total(|w| w.evicted);
-        let incomplete = flow_total(|w| w.incomplete);
-        let undecrypted = flow_total(|w| w.undecrypted);
-        let dispatched = total(|w| w.dispatched);
-        let dropped = total(|w| w.dropped);
-        let discarded = total(|w| w.discarded);
+        let incomplete = total_if_known(|w| w.incomplete);
+        let undecrypted = total_if_known(|w| w.undecrypted);
+        let dropped = total_if_known(|w| w.dropped);
         let mut result_counts = KindCounts::default();
         for worker in &workers {
             for (total, result) in result_counts.iter_mut().zip(&worker.results) {
@@ -254,15 +306,10 @@ impl Counters {
             }
         }
         let results = name_results(&self.result_kinds, result_counts);
-        let (accepted, pool) = if self.parallel {
-            let pool = PoolStats { dispatched, dropped, discarded, workers };
-            (dispatched.saturating_add(dropped), Some(pool))
-        } else {
-            (processed, None)
-        };
         AnalyzerStats {
             protocol: self.protocol,
-            packets: accepted.saturating_add(ignored),
+            packets: processed.saturating_add(ignored),
+            dropped,
             ignored,
             processed,
             filtered,
@@ -272,25 +319,17 @@ impl Counters {
             incomplete,
             undecrypted,
             results,
-            pool,
+            workers: if self.parallel { workers } else { Vec::new() },
         }
     }
 
     fn read_worker(&self, id: usize, counters: &WorkerCounters) -> WorkerStats {
         let flow =
             |metric, counter: &Counter| self.flow_metrics.contains(&metric).then(|| counter.get());
-        let dispatched = counters.dispatch.dispatched.get();
-        let processed = counters.work.processed.get();
-        let discarded = counters.work.discarded.get();
         WorkerStats {
             id,
-            queued: dispatched
-                .saturating_sub(processed)
-                .saturating_sub(discarded),
-            dispatched,
-            dropped: counters.dispatch.dropped.get(),
-            discarded,
-            processed,
+            dropped: counters.read.dropped.get(),
+            processed: counters.work.processed.get(),
             filtered: counters.work.filtered.get(),
             errors: counters.work.errors.get(),
             repeated: flow(FlowMetric::Repeated, &counters.work.repeated),

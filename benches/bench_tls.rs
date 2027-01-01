@@ -1,7 +1,10 @@
+mod connections;
+mod workers;
+
+use connections::repeat_connections;
 use criterion::{Criterion, criterion_group, criterion_main};
+use huginn_net_tls as protocol;
 use huginn_net_tls::shared::link::{Frame, LinkType};
-use huginn_net_tls::shared::pool::{ParallelConfig, WorkerPool};
-use huginn_net_tls::shared::stats::Counters;
 use huginn_net_tls::{TlsFlows, TlsPacketProcessor};
 use huginn_net_tls::{process_ipv4_packet, process_ipv6_packet, tls_process::is_tls_traffic};
 use pcap_file::pcap::PcapReader;
@@ -16,6 +19,7 @@ use std::fs::File;
 use std::hint::black_box;
 use std::sync::Mutex;
 use std::time::Duration;
+use workers::{run_queues, run_sequential, run_shares, share};
 
 /// Number of times to repeat the PCAP dataset for stable benchmarks
 const REPEAT_COUNT: usize = 1000;
@@ -326,61 +330,10 @@ fn load_packets_from_pcap(pcap_path: &str) -> Result<Vec<Frame>, Box<dyn Error>>
     Ok(packets)
 }
 
-/// Load packets from PCAP and repeat them for stable benchmarks. Each repetition uses its own
-/// client port, otherwise it is a retransmission and its ClientHello is read only once.
+/// Each repetition is another connection: the same one is a retransmission, whose ClientHello is
+/// read only once.
 fn load_packets_repeated(pcap_path: &str, repeat: usize) -> Result<Vec<Frame>, Box<dyn Error>> {
-    let packets = load_packets_from_pcap(pcap_path)?;
-    let Some(client_port) = packets.first().and_then(tcp_ports).map(|(src, _)| src) else {
-        return Ok(packets);
-    };
-
-    let capacity = packets.len().saturating_mul(repeat);
-    let mut repeated = Vec::with_capacity(capacity);
-    for round in 0..repeat {
-        let port = u16::try_from(round % 50_000).map_or(client_port, |n| n.saturating_add(10_000));
-        repeated.extend(packets.iter().map(|p| with_port(p, client_port, port)));
-    }
-    Ok(repeated)
-}
-
-/// Offset of the TCP header in a frame.
-fn tcp_offset(packet: &Frame) -> Option<usize> {
-    let (ip, header_len) =
-        match huginn_net_tls::packet_parser::parse_packet(&packet.data, packet.link) {
-            huginn_net_tls::packet_parser::IpPacket::Ipv4(ipv4) => {
-                (ipv4.packet().as_ptr(), usize::from(ipv4.get_header_length()).checked_mul(4)?)
-            }
-            huginn_net_tls::packet_parser::IpPacket::Ipv6(ipv6) => (ipv6.packet().as_ptr(), 40),
-            huginn_net_tls::packet_parser::IpPacket::CutOff
-            | huginn_net_tls::packet_parser::IpPacket::None => return None,
-        };
-    (ip as usize)
-        .checked_sub(packet.data.as_ptr() as usize)?
-        .checked_add(header_len)
-}
-
-fn tcp_ports(packet: &Frame) -> Option<(u16, u16)> {
-    let at = tcp_offset(packet)?;
-    let ports = packet.data.get(at..at.checked_add(4)?)?;
-    Some((
-        u16::from_be_bytes([ports[0], ports[1]]),
-        u16::from_be_bytes([ports[2], ports[3]]),
-    ))
-}
-
-/// Copy of the frame with TCP port `from` (either side) replaced by `to`.
-fn with_port(packet: &Frame, from: u16, to: u16) -> Frame {
-    let mut out = packet.clone();
-    if let Some(at) = tcp_offset(packet) {
-        for field in [at, at.saturating_add(2)] {
-            if let Some(port) = out.data.get_mut(field..field.saturating_add(2)) {
-                if *port == from.to_be_bytes() {
-                    port.copy_from_slice(&to.to_be_bytes());
-                }
-            }
-        }
-    }
-    out
+    repeat_connections(&load_packets_from_pcap(pcap_path)?, repeat)
 }
 
 /// Detect if packet contains TLS traffic (using library function)
@@ -914,33 +867,6 @@ fn bench_tls_ja4_calculation_overhead(c: &mut Criterion) {
     }
 }
 
-/// Runs `packets` through a pool of `workers` until all are processed. Queues hold the whole
-/// set so nothing is dropped.
-fn run_parallel(workers: usize, packets: &[Frame]) {
-    let config =
-        match ParallelConfig::new(workers).and_then(|c| c.with_queue_size(packets.len().max(1))) {
-            Ok(config) => config,
-            Err(e) => panic!("invalid parallel config: {e}"),
-        };
-    let counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let make = || TlsPacketProcessor::new(10000, None, std::sync::Arc::from([]));
-    let mut pool = match WorkerPool::new(&config, make, &tx, &counters) {
-        Ok(pool) => pool,
-        Err(e) => panic!("Failed to create worker pool: {e}"),
-    };
-    drop(tx);
-    for packet in packets {
-        pool.dispatch(packet.clone());
-    }
-    pool.finish(Duration::from_secs(3600))
-        .unwrap_or_else(|e| panic!("finish failed: {e}"));
-    while rx.recv().is_ok() {}
-    if let Some(pool) = counters.snapshot().pool {
-        assert_eq!(pool.dropped, 0, "parallel bench dropped packets");
-    }
-}
-
 /// Benchmark TLS parallel processing with different worker counts
 fn bench_tls_parallel_processing(c: &mut Criterion) {
     let packets = match load_packets_repeated("../pcap/tls12.pcap", REPEAT_COUNT) {
@@ -957,17 +883,49 @@ fn bench_tls_parallel_processing(c: &mut Criterion) {
     }
 
     println!("TLS Parallel Processing Analysis:");
-    println!("  Total packets: {} (repeated {}x)", packets.len(), REPEAT_COUNT);
+    println!("  Total packets: {} ({} connections)", packets.len(), REPEAT_COUNT);
+    let make = || TlsPacketProcessor::new(10000, None, std::sync::Arc::from([]));
+    let expected =
+        run_sequential(&packets, make).unwrap_or_else(|e| panic!("sequential run failed: {e}"));
+    let run_parallel = |workers| {
+        run_queues(&packets, workers, make, &expected)
+            .unwrap_or_else(|e| panic!("{workers} workers: {e}"))
+    };
+    println!("  Every run must give: {expected:?}");
+    for workers in [2, 4, 8] {
+        println!("  Packets of each of {workers} workers: {:?}", run_parallel(workers));
+    }
     println!("--------------------");
 
     let worker_counts = [2, 4, 8];
     let mut group = c.benchmark_group("TLS_Parallel_Processing");
 
+    // The same packets without a pool, to compare with.
+    group.bench_function("sequential", |b| {
+        b.iter(|| {
+            let mut flows = TlsFlows::new(REPEAT_COUNT);
+            for packet in &packets {
+                black_box(process_tls_packet(packet, &mut flows));
+            }
+        })
+    });
+
     for &num_workers in &worker_counts {
         let bench_name = format!("parallel_{num_workers}_workers");
         group.bench_function(&bench_name, |b| {
             b.iter(|| {
-                run_parallel(num_workers, &packets);
+                run_parallel(num_workers);
+            })
+        });
+    }
+
+    // Each worker reads its own packets, as in live capture on Linux. Compare with one worker, not with
+    // `sequential`: these threads are new in each iteration, and start on a slow core.
+    for num_workers in [1, 2, 4, 8] {
+        let shares = share(&packets, num_workers).unwrap_or_else(|e| panic!("not shared: {e}"));
+        group.bench_function(format!("readers_{num_workers}_workers"), |b| {
+            b.iter(|| {
+                run_shares(&shares, make, &expected).unwrap_or_else(|e| panic!("run failed: {e}"));
             })
         });
     }
@@ -977,21 +935,21 @@ fn bench_tls_parallel_processing(c: &mut Criterion) {
     // Measure parallel processing times for reporting
     let parallel_2_workers_time = measure_average_time(
         || {
-            run_parallel(2, &packets);
+            run_parallel(2);
         },
         3,
     );
 
     let parallel_4_workers_time = measure_average_time(
         || {
-            run_parallel(4, &packets);
+            run_parallel(4);
         },
         3,
     );
 
     let parallel_8_workers_time = measure_average_time(
         || {
-            run_parallel(8, &packets);
+            run_parallel(8);
         },
         3,
     );

@@ -24,10 +24,10 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - TCP: 2.51M pps, HTTP: 705K pps, TLS: 86K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - TCP: 2.68M pps, HTTP/1: 1.20M pps, TLS: 89K pps per core, measured with `full` on a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
-- **Production-ready parallel processing** - Use protocol-specific crates with multi-threaded worker pools for high-throughput live capture
+- **Parallel processing** - The protocol-specific crates read an interface from several threads at once on Linux
 - **Typed observable data access** - Access to typed TCP signatures, HTTP headers, TLS extensions, and other observable signals for custom fingerprinting and analysis
 - **Extensible fingerprinting** - Build custom fingerprints using typed observable data (`ObservableTcp`, `ObservableHttpRequest/Response`, `ObservableTlsClient`) without being limited to predefined signatures
 - **UA vs TCP OS** - With `db` + `tcp-syn`, compare the User-Agent OS to this connection's SYN (`HttpRequestOutput.ua_os`)
@@ -276,15 +276,16 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
-// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 incomplete=0 results[request=1 response=1]
-// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 incomplete=0 results[client_hello=0]
+// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 dropped=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 dropped=0 evicted=0 incomplete=0 results[request=1 response=1]
+// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 dropped=0 evicted=0 incomplete=0 results[client_hello=0]
 ```
 
 One block per enabled protocol, with the same counters as that protocol's crate. To export them,
 use `snapshot().metrics()`; `huginn_net::metrics::CATALOG` lists every metric. A metric that a protocol does
 not count is not in its block: `None` in the snapshot, not 0.
 
+- `dropped`: see [Lost packets](#lost-packets). It is the same number in every block.
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `incomplete`: requests, responses and ClientHellos that started to arrive, but whose connection ended
   before they were complete, or the capture did. Only HTTP and TLS count them.
@@ -292,11 +293,30 @@ not count is not in its block: `None` in the snapshot, not 0.
   counts them, with the feature `http-keylog`.
 - `repeated`: copies of a SYN or SYN+ACK, which are not reported again. Only TCP counts them.
 
+### Lost packets
+
+**Live capture can lose packets if the traffic is very high.** They wait in a buffer of the system until they
+are read. If they come faster than that, for long or in a short burst, the buffer fills and the system drops
+the new ones. Every passive tool has this limit: it cannot ask the sender to wait. A connection with a lost
+packet can be left without its fingerprint.
+
+- On Linux, `stats().snapshot().dropped` counts them. Watch it.
+- On macOS and Windows they are not counted: `dropped` is `None`, which does not mean 0.
+- When the capture stops, what is still in the buffer is not read, and not counted.
+- What the network card loses is not counted here: see `ip -s link`.
+
+If `dropped` grows, turn off the protocols that you do not need, or use the crate of each protocol in
+parallel mode, which is for this.
+
+If it only grows in bursts, make the buffer larger before starting, for example
+`sudo sysctl -w net.core.rmem_default=8388608`. It changes the default of every program.
+
+With a file nothing is lost: `dropped` is always 0.
+
 ### Stopping
 
-`with_shutdown(ShutdownConfig { drain_delay, .. })`: `drain_delay` (default 0) keeps capturing
-after the cancel signal, so open connections can finish. This analyzer is sequential, so
-`shutdown_timeout` does not apply.
+`with_drain_delay(duration)`: after the cancel signal, the capture goes on for this time (default 0), so
+open connections can finish.
 
 > **Note:** This crate provides sequential (single-threaded) analysis for all protocols. For production high-throughput scenarios, use the protocol-specific crates (`huginn-net-tcp`, `huginn-net-http`, `huginn-net-tls`) with their optimized parallel processing modes.
 
@@ -360,9 +380,9 @@ For production deployments or high-throughput scenarios, use the protocol-specif
 
 | Crate | Purpose | Parallel Support | Best For |
 |-------|---------|------------------|----------|
-| **[huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Flow-based hash routing | Live capture, connection tracking |
-| **[huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md)** | HTTP browser/server detection | Flow-based hash routing | Live capture, request/response matching |
-| **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Flow-based hash routing | Live capture, stateless processing |
+| **[huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Yes, by connection | Live capture, connection tracking |
+| **[huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md)** | HTTP browser/server detection | Yes, by connection | Live capture, request/response matching |
+| **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Yes, by connection | Live capture, stateless processing |
 
 **Performance Notes:**
 > **When to use `huginn-net`:** Quick prototyping, general analysis, capture file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode.

@@ -2,12 +2,11 @@
 
 use huginn_net_tls::TlsPacketProcessor;
 use huginn_net_tls::shared::link::{Frame, LinkType};
-use huginn_net_tls::shared::pool::{ParallelConfig, WorkerPool};
+use huginn_net_tls::shared::pool::{WorkerPool, worker_count};
 use huginn_net_tls::shared::stats::Counters;
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
 
 const SOURCE_PCAP: &str = "../pcap/sigalg-grease.pcap";
 
@@ -24,19 +23,17 @@ fn pcap_packets() -> Vec<Frame> {
     packets
 }
 
-fn run(timeout: Duration) -> (u64, Arc<Counters>) {
-    let config = ParallelConfig::new(2)
-        .and_then(|c| c.with_queue_size(1_000))
-        .unwrap_or_else(|e| panic!("invalid config: {e}"));
-    let counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
+fn run() -> (u64, Arc<Counters>) {
+    let workers = worker_count(2).unwrap_or_else(|e| panic!("invalid workers: {e}"));
+    let counters = Counters::for_processor::<TlsPacketProcessor>(Some(workers));
     let (tx, rx) = mpsc::channel();
     let make = || TlsPacketProcessor::new(1_000, None, Arc::from([]));
     let mut pool =
-        WorkerPool::new(&config, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
+        WorkerPool::new(workers, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
     for packet in pcap_packets() {
         pool.dispatch(packet);
     }
-    pool.finish(timeout)
+    pool.finish()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
     (u64::try_from(rx.try_iter().count()).unwrap_or(u64::MAX), counters)
 }
@@ -53,24 +50,9 @@ fn hellos(counters: &Counters) -> u64 {
 /// Queued packets are processed before `finish` returns.
 #[test]
 fn test_finish_processes_every_queued_packet() {
-    let (sent, counters) = run(Duration::from_secs(60));
+    let (sent, counters) = run();
     let stats = counters.snapshot();
-    let pool = stats
-        .pool
-        .unwrap_or_else(|| panic!("parallel stats without pool"));
-    assert_eq!((pool.dropped, pool.discarded), (0, 0));
+    assert_eq!(stats.dropped, Some(0));
     assert_eq!(stats.processed, stats.packets);
     assert_eq!((hellos(&counters), sent), (1, 1));
-}
-
-/// Zero timeout: every dispatched packet is processed or discarded.
-#[test]
-fn test_zero_timeout_accounts_for_every_packet() {
-    let (sent, counters) = run(Duration::ZERO);
-    let stats = counters.snapshot();
-    let pool = stats
-        .pool
-        .unwrap_or_else(|| panic!("parallel stats without pool"));
-    assert_eq!(pool.dispatched, stats.processed.saturating_add(pool.discarded));
-    assert_eq!(hellos(&counters), sent);
 }
