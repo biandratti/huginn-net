@@ -126,12 +126,12 @@ fn test_what_the_connections_lose_is_counted() {
         let ends = if stats.pool.is_some() { 2 } else { 1 };
         assert_eq!(
             (stats.repeated, stats.evicted, stats.incomplete, stats.undecrypted),
-            (6, 9, 12 + ends, 15)
+            (Some(6), 9, Some(12 + ends), Some(15))
         );
         if let Some(pool) = &stats.pool {
             let counts = |w: &WorkerStats| (w.repeated, w.evicted, w.incomplete, w.undecrypted);
             let workers: Vec<_> = pool.workers.iter().map(counts).collect();
-            assert_eq!(workers, [(2, 3, 5, 5), (4, 6, 9, 10)]);
+            assert_eq!(workers, [(Some(2), 3, Some(5), Some(5)), (Some(4), 6, Some(9), Some(10))]);
         }
     }
 }

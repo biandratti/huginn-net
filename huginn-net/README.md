@@ -275,19 +275,20 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
-// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[request=1 response=1]
-// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 undecrypted=0 results[client_hello=0]
+// tcp: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=0 server_uptime=0]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 incomplete=0 results[request=1 response=1]
+// tls: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 incomplete=0 results[client_hello=0]
 ```
 
 One block per enabled protocol, with the same counters as that protocol's crate. To export them,
-use `snapshot().metrics()`; `huginn_net::metrics::CATALOG` lists every metric.
+use `snapshot().metrics()`; `huginn_net::metrics::CATALOG` lists every metric. A metric that a protocol does
+not count is not in its block: `None` in the snapshot, not 0.
 
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `incomplete`: requests, responses and ClientHellos that started to arrive, but whose connection ended
-  before they were complete, or the capture did. Always 0 in TCP.
+  before they were complete, or the capture did. Only HTTP and TLS count them.
 - `undecrypted`: TLS connections whose secrets are not in the [key log](#https-with-a-key-log). Only HTTP
-  counts them, and only if there is one.
+  counts them, with the feature `http-keylog`.
 - `repeated`: copies of a SYN or SYN+ACK, which are not reported again. Only TCP counts them.
 
 ### Stopping

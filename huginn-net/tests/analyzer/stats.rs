@@ -357,9 +357,9 @@ fn test_what_the_end_of_the_capture_cuts_is_counted() {
         let stats = block(stats, name);
         (stats.repeated, stats.evicted, stats.incomplete, stats.errors)
     };
-    assert_eq!(counts(&stats.tcp, "tcp"), (1, 0, 0, 0));
-    assert_eq!(counts(&stats.http, "http"), (0, 0, 1, 0));
-    assert_eq!(counts(&stats.tls, "tls"), (0, 0, 0, 0));
+    assert_eq!(counts(&stats.tcp, "tcp"), (Some(1), 0, None, 0));
+    assert_eq!(counts(&stats.http, "http"), (None, 0, Some(1), 0));
+    assert_eq!(counts(&stats.tls, "tls"), (None, 0, Some(0), 0));
 }
 
 #[test]
@@ -460,4 +460,18 @@ fn test_every_http_request_is_an_option() {
         read(analyzer(AnalysisConfig::default()), 1);
         read(analyzer(AnalysisConfig::default()).with_all_http_requests(), requests);
     }
+}
+
+/// The same as the crate of each protocol.
+#[test]
+fn test_only_what_a_protocol_counts_is_reported() {
+    let stats = analyzer(AnalysisConfig::default()).stats().snapshot();
+    let counted = |stats: &Option<AnalyzerStats>, name| {
+        let stats = block(stats, name);
+        (stats.repeated, stats.incomplete, stats.undecrypted)
+    };
+    assert_eq!(counted(&stats.tcp, "tcp"), (Some(0), None, None));
+    let undecrypted = cfg!(feature = "http-keylog").then_some(0);
+    assert_eq!(counted(&stats.http, "http"), (None, Some(0), undecrypted));
+    assert_eq!(counted(&stats.tls, "tls"), (None, Some(0), None));
 }

@@ -165,8 +165,12 @@ fn there_is_nothing_without_the_secrets() {
         let stats = other_keys.stats();
         assert!(analyze(other_keys, name).is_empty(), "{name}");
         let stats = stats.snapshot();
-        assert!(stats.undecrypted > 0, "{name}: {stats}");
-        assert_eq!((stats.errors, stats.evicted, stats.incomplete), (0, 0, 0), "{name}: {stats}");
+        assert!(stats.undecrypted > Some(0), "{name}: {stats}");
+        assert_eq!(
+            (stats.errors, stats.evicted, stats.incomplete),
+            (0, 0, Some(0)),
+            "{name}: {stats}"
+        );
         // The secrets of other connections.
         let other = if name == "tls13-chrome" {
             "tls12-chrome"

@@ -4,6 +4,7 @@ mod counters;
 mod metrics;
 mod snapshot;
 
+use crate::cases::support::FLOW_METRICS;
 use crate::lib::shared::stats::{Counters, FlowCounts, ResultKinds};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ const KINDS: ResultKinds<()> = ResultKinds::new(&[("a", |()| 1)]);
 
 /// Two workers with known values. Worker 1 has processed > dispatched, as seen mid-run.
 fn parallel_counters() -> Arc<Counters> {
-    let counters = Counters::new("test", &KINDS, NonZeroUsize::new(2));
+    let counters = Counters::new("test", &KINDS, FLOW_METRICS, NonZeroUsize::new(2));
     counters.ignored().add(7);
     let mut workers = counters.workers();
     let (Some(w0), Some(w1)) = (workers.next(), workers.next()) else {

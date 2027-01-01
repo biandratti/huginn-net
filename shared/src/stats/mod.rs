@@ -12,8 +12,8 @@ mod metrics;
 mod snapshot;
 
 pub use counters::{
-    Counter, Counters, DispatchSide, FlowCounts, KindCounts, MAX_RESULT_KINDS, ResultKind,
-    ResultKinds, StatsHandle, WorkSide, WorkerCounters,
+    Counter, Counters, DispatchSide, FlowCounts, FlowMetric, KindCounts, MAX_RESULT_KINDS,
+    ResultKind, ResultKinds, StatsHandle, WorkSide, WorkerCounters,
 };
 pub use metrics::{
     CATALOG, CONNECTIONS_EVICTED, CONNECTIONS_UNDECRYPTED, Descriptor, MESSAGES_INCOMPLETE, Metric,

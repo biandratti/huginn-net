@@ -72,5 +72,5 @@ fn a_connection_without_secrets_is_counted() {
         .filter(|metric| metric.name == "huginn_net.connections.undecrypted")
         .map(|metric| (metric.protocol, metric.value))
         .collect();
-    assert_eq!(undecrypted, [("tcp", 0), ("http", 1), ("tls", 0)]);
+    assert_eq!(undecrypted, [("http", 1)]);
 }

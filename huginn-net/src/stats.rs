@@ -10,7 +10,9 @@
 use crate::analyzer::AnalysisConfig;
 use crate::output::FingerprintResult;
 use crate::process::{ProtocolErrors, Stage};
-use huginn_net_tcp::shared::stats::{Counters, FlowCounts, KindCounts, ResultKinds, WorkSide};
+use huginn_net_tcp::shared::stats::{
+    Counters, FlowCounts, FlowMetric, KindCounts, ResultKinds, WorkSide,
+};
 use huginn_net_tcp::{AnalyzerStats, Metric, StatsHandle};
 use std::fmt;
 use std::sync::Arc;
@@ -99,6 +101,20 @@ const HTTP: ResultKinds<FingerprintResult> = ResultKinds::new(&[
 const TLS: ResultKinds<FingerprintResult> =
     ResultKinds::new(&[("client_hello", |result| result.tls_client.is_some().into())]);
 
+// The same as the protocol crates.
+const TCP_FLOWS: &[FlowMetric] = &[FlowMetric::Repeated];
+const HTTP_FLOWS: &[FlowMetric] = &[
+    #[cfg(any(
+        feature = "http-p0f-request",
+        feature = "http-p0f-response",
+        feature = "http-akamai"
+    ))]
+    FlowMetric::Incomplete,
+    #[cfg(feature = "http-keylog")]
+    FlowMetric::Undecrypted,
+];
+const TLS_FLOWS: &[FlowMetric] = &[FlowMetric::Incomplete];
+
 /// Written only by the thread running `analyze_*`.
 #[derive(Debug)]
 pub(crate) struct ProtocolCounters {
@@ -109,12 +125,13 @@ pub(crate) struct ProtocolCounters {
 
 impl ProtocolCounters {
     pub(crate) fn new(config: &AnalysisConfig) -> Self {
-        let counters =
-            |enabled: bool, protocol, kinds| enabled.then(|| Counters::new(protocol, kinds, None));
+        let counters = |enabled: bool, protocol, kinds, flows| {
+            enabled.then(|| Counters::new(protocol, kinds, flows, None))
+        };
         Self {
-            tcp: counters(config.tcp_enabled, "tcp", &TCP),
-            http: counters(config.http_enabled, "http", &HTTP),
-            tls: counters(config.tls_enabled, "tls", &TLS),
+            tcp: counters(config.tcp_enabled, "tcp", &TCP, TCP_FLOWS),
+            http: counters(config.http_enabled, "http", &HTTP, HTTP_FLOWS),
+            tls: counters(config.tls_enabled, "tls", &TLS, TLS_FLOWS),
         }
     }
 

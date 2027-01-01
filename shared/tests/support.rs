@@ -5,7 +5,7 @@
 
 use crate::lib::shared::link::{Capture, Frame, LinkType, Next};
 use crate::lib::shared::pool::{Outcome, Processor};
-use crate::lib::shared::stats::{FlowCounts, ResultKinds};
+use crate::lib::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
 use std::io;
 use std::sync::mpsc;
 use std::thread;
@@ -35,6 +35,10 @@ pub(crate) const FLOWS: u8 = 7;
 pub(crate) const RESULT_AND_ERROR: u8 = 8;
 
 /// A result is a list of kinds: 0 is `a` and 1 is `b`.
+/// Each metric that not every protocol counts.
+pub(crate) const FLOW_METRICS: &[FlowMetric] =
+    &[FlowMetric::Repeated, FlowMetric::Incomplete, FlowMetric::Undecrypted];
+
 pub(crate) const RESULT_KINDS: ResultKinds<Vec<usize>> =
     ResultKinds::new(&[("a", |result| count(result, 0)), ("b", |result| count(result, 1))]);
 
@@ -66,6 +70,7 @@ impl Processor for TestProcessor {
     type Error = String;
     const PROTOCOL: &'static str = "test";
     const RESULT_KINDS: ResultKinds<Vec<usize>> = RESULT_KINDS;
+    const FLOW_METRICS: &'static [FlowMetric] = FLOW_METRICS;
 
     fn process(&mut self, packet: &Frame) -> Result<Outcome<Vec<usize>, String>, String> {
         self.is_used = true;
