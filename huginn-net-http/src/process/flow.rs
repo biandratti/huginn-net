@@ -9,10 +9,10 @@ use crate::process::requests::RequestReader;
 use crate::shared::connections::Connections;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use crate::shared::parse::Parsed;
-#[cfg(feature = "p0f-response")]
-use crate::shared::reassembly::Head;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use crate::shared::reassembly::StreamHead;
+#[cfg(feature = "p0f-response")]
+use crate::shared::reassembly::{Head, Received};
 use crate::shared::stats::FlowCounts;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use pnet::packet::Packet;
@@ -172,14 +172,14 @@ impl ObservableHttpPackage {
 #[doc(hidden)]
 pub const MAX_BUFFERED_BYTES: usize = 32 * 1024;
 
-/// Reads the first response. A broken one, or one that is not complete when nothing else will be read
-/// (`is_full`), is an error, unless the data may not be HTTP.
+/// Reads the first response. A broken one, or one that is not complete when nothing else will be read,
+/// is an error, unless the data may not be HTTP.
 #[cfg(feature = "p0f-response")]
 fn read_response(
-    data: &[u8],
-    is_full: bool,
+    received: Received<'_>,
     processors: &HttpProcessors,
 ) -> Head<Result<ObservableHttpResponse, HuginnNetHttpError>> {
+    let Received { data, is_full } = received;
     let error = match processors.parse_response(data) {
         Ok(Parsed::Complete(head)) => return Head::Parsed(Ok(head)),
         Ok(Parsed::Incomplete) if !is_full => return Head::Incomplete,
@@ -560,11 +560,11 @@ pub(super) fn process_segment(
     } else {
         #[cfg(feature = "p0f-response")]
         {
-            let response =
-                flow.server
-                    .feed(sequence, payload, MAX_BUFFERED_BYTES, |data, is_full| {
-                        read_response(data, is_full, processors)
-                    });
+            let response = flow
+                .server
+                .feed(sequence, payload, MAX_BUFFERED_BYTES, |received| {
+                    read_response(received, processors)
+                });
             is_http = response.is_some() || !flow.server.is_done();
             match response.transpose() {
                 Ok(response) => observable_http_package.http_response = response,

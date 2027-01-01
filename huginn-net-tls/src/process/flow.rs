@@ -8,7 +8,7 @@ use crate::error::HuginnNetTlsError;
 use crate::fingerprint::ClientHello;
 use crate::shared::connections::Connections;
 use crate::shared::parse::Parsed;
-use crate::shared::reassembly::{Head, StreamHead};
+use crate::shared::reassembly::{Head, Received, StreamHead};
 use crate::shared::stats::FlowCounts;
 use std::time::Duration;
 use tls_parser::{TlsHandshakeType, TlsRecordType, parse_tls_record_header};
@@ -224,8 +224,9 @@ fn starts_client_hello(payload: &[u8]) -> bool {
 }
 
 /// Reads the ClientHello at the start of the client's data. Rejected if there is none. It is an error if
-/// it is not complete and nothing else will be read (`is_full`).
-fn read_head(data: &[u8], is_full: bool) -> Head<Result<ClientHello, HuginnNetTlsError>> {
+/// it is not complete and nothing else will be read.
+fn read_head(received: Received<'_>) -> Head<Result<ClientHello, HuginnNetTlsError>> {
+    let Received { data, is_full } = received;
     let hello = skip_change_cipher_spec(data);
     // Not TLS is seen in the first bytes, without waiting for a whole record.
     let is_other = match parse_tls_record_header(hello) {

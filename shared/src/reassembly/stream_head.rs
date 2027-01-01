@@ -1,5 +1,15 @@
 //! [`StreamHead`]: in-order bytes from where the reading is, plus the segments held past a gap.
 
+/// What has arrived of a direction, for its reader.
+#[derive(Debug, Clone, Copy)]
+pub struct Received<'a> {
+    /// The bytes in order, from the start.
+    pub data: &'a [u8],
+    /// More bytes than the limit are held. Nothing else will be read, so a head that is not complete
+    /// will never be.
+    pub is_full: bool,
+}
+
 /// Result of reading the reassembled head.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Head<T> {
@@ -86,7 +96,7 @@ impl StreamHead {
     }
 
     /// Adds the segment at `sequence` and runs `read` if the head grew, or if more than `limit` bytes are
-    /// held: then with `true`, because nothing else will be read. Returns the parsed value once.
+    /// held. Returns the parsed value once.
     ///
     /// Done once `read` parses or rejects, or more than `limit` bytes are held. Segments starting
     /// before the start or more than `limit` bytes past it are ignored. Without a SYN, the first segment fed
@@ -96,14 +106,14 @@ impl StreamHead {
         sequence: u32,
         payload: &[u8],
         limit: usize,
-        read: impl FnOnce(&[u8], bool) -> Head<T>,
+        read: impl FnOnce(Received<'_>) -> Head<T>,
     ) -> Option<T> {
         let grew = self.push(sequence, payload, limit);
         let is_full = self.held() > limit;
         if !grew && !is_full {
             return None;
         }
-        let head = read(&self.head, is_full);
+        let head = read(Received { data: &self.head, is_full });
         if is_full || !matches!(head, Head::Incomplete) {
             self.close();
         }
