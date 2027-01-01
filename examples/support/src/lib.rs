@@ -145,6 +145,7 @@ pub enum Kind {
     UptimeClient,
     UptimeServer,
     HttpRequest,
+    HttpAkamai,
     HttpResponse,
     Tls,
     TlsS1,
@@ -159,7 +160,7 @@ impl Kind {
             | Self::MtuServer
             | Self::UptimeClient
             | Self::UptimeServer => Protocol::Tcp,
-            Self::HttpRequest | Self::HttpResponse => Protocol::Http,
+            Self::HttpRequest | Self::HttpAkamai | Self::HttpResponse => Protocol::Http,
             Self::Tls | Self::TlsS1 => Protocol::Tls,
         }
     }
@@ -173,6 +174,7 @@ impl Kind {
             Self::UptimeClient => "UPTIME-CLIENT",
             Self::UptimeServer => "UPTIME-SERVER",
             Self::HttpRequest => "REQUEST",
+            Self::HttpAkamai => "AKAMAI",
             Self::HttpResponse => "RESPONSE",
             Self::Tls => "JA4",
             Self::TlsS1 => "S1",
@@ -189,6 +191,7 @@ impl Kind {
             Self::UptimeClient => "1;96",
             Self::UptimeServer => "1;94",
             Self::HttpRequest => "1;92",
+            Self::HttpAkamai => "32",
             Self::HttpResponse => "1;91",
             Self::Tls => "1;95",
             Self::TlsS1 => "1;37",

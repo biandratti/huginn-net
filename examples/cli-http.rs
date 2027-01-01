@@ -34,7 +34,7 @@ struct Args {
     shutdown: ShutdownOptions,
 
     /// Read every HTTP request of a connection, not only the first
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     #[arg(long = "all-requests")]
     all_requests: bool,
 
@@ -131,7 +131,7 @@ fn main() {
             info!("Initializing HTTP analyzer in sequential mode");
         }
     }
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     if args.all_requests {
         analyzer = analyzer.with_all_requests();
     }
@@ -186,10 +186,11 @@ fn main() {
 }
 
 fn print_http(output: &HttpAnalysisResult) {
-    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
     let _ = output;
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     for request in &output.http_requests {
+        #[cfg(feature = "p0f-request")]
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
@@ -217,6 +218,18 @@ fn print_http(output: &HttpAnalysisResult) {
             )
             .note_opt(request.lang.as_deref())
             .emit();
+        #[cfg(feature = "akamai")]
+        if let Some(akamai) = &request.sig.akamai {
+            support::Event::new(support::Kind::HttpAkamai)
+                .between(
+                    &request.source.ip,
+                    request.source.port,
+                    &request.destination.ip,
+                    request.destination.port,
+                )
+                .signature(akamai.to_string())
+                .emit();
+        }
     }
     #[cfg(feature = "p0f-response")]
     if let Some(response) = &output.http_response {

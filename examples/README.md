@@ -19,6 +19,9 @@ Before a release, or locally after touching examples:
 
 Each event is one line: the observed signature, then the matcher result.
 
+An HTTP/2 client gives two lines: `REQUEST`, with its p0f signature, and `AKAMAI`, with its Akamai fingerprint. The second one
+is of the connection, so it comes once, with its first HTTP/2 request. Only HTTP/2 without TLS is read.
+
 Analysis events go to **stdout**. Operational messages (`Starting capture...`, stats) go to **stderr** and, with `-l`, to that file. The multi-line block (`[TCP SYN]`, `OS:`, `Sig:`) remains the `Display` of the library types.
 
 ### Process packages

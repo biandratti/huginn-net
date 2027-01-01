@@ -29,7 +29,7 @@ struct Args {
     stats: StatsOptions,
 
     /// Read every HTTP request of a connection, not only the first
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     #[arg(long = "all-requests")]
     all_requests: bool,
 
@@ -136,7 +136,7 @@ fn main() {
         analyzer = analyzer.with_filter(filter_cfg);
     }
 
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     if args.all_requests {
         analyzer = analyzer.with_all_http_requests();
     }
@@ -267,8 +267,9 @@ fn print_human(output: &FingerprintResult) {
             emit_uptime(uptime);
         }
     }
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     for request in &output.http_requests {
+        #[cfg(feature = "http-p0f-request")]
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
@@ -294,6 +295,18 @@ fn print_human(output: &FingerprintResult) {
             )
             .note_opt(request.lang.as_deref())
             .emit();
+        #[cfg(feature = "http-akamai")]
+        if let Some(akamai) = &request.sig.akamai {
+            support::Event::new(support::Kind::HttpAkamai)
+                .between(
+                    &request.source.ip,
+                    request.source.port,
+                    &request.destination.ip,
+                    request.destination.port,
+                )
+                .signature(akamai.to_string())
+                .emit();
+        }
     }
     #[cfg(feature = "http-p0f-response")]
     if let Some(response) = &output.http_response {
