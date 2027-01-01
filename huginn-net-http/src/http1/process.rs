@@ -1,6 +1,6 @@
 use super::parser as http1_parser;
 use crate::error::HuginnNetHttpError;
-use crate::http::common as http_common;
+use crate::http::common::{self as http_common, Message};
 use crate::http::languages as http_languages;
 use crate::http::observable::{ObservableHttpRequest, ObservableHttpResponse};
 use crate::shared::parse::Parsed;
@@ -59,9 +59,11 @@ impl Http1Processor {
         &self,
         data: &[u8],
     ) -> Result<Parsed<(ObservableHttpRequest, usize)>, HuginnNetHttpError> {
-        http_common::observe(self.parser.read_request(data), HTTP1_REQUEST, |(request, size)| {
-            (convert_http1_request_to_observable(request), size)
-        })
+        http_common::observe(
+            self.parser.read_request(data),
+            Message::Http1Request,
+            |(request, size)| (convert_http1_request_to_observable(request), size),
+        )
     }
 
     /// The final response at the start of `data`.
@@ -72,8 +74,6 @@ impl Http1Processor {
         parse_http1_response(data, &self.parser)
     }
 }
-
-const HTTP1_REQUEST: &str = "HTTP/1.x request";
 
 fn convert_http1_request_to_observable(req: http1_parser::Http1Request) -> ObservableHttpRequest {
     let lang = req
@@ -126,7 +126,7 @@ pub fn parse_http1_request(
 ) -> Result<Parsed<ObservableHttpRequest>, HuginnNetHttpError> {
     http_common::observe(
         parser.parse_request(data),
-        HTTP1_REQUEST,
+        Message::Http1Request,
         convert_http1_request_to_observable,
     )
 }
@@ -138,7 +138,7 @@ pub fn parse_http1_response(
 ) -> Result<Parsed<ObservableHttpResponse>, HuginnNetHttpError> {
     http_common::observe(
         parser.parse_response(data),
-        "HTTP/1.x response",
+        Message::Http1Response,
         convert_http1_response_to_observable,
     )
 }

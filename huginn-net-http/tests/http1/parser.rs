@@ -456,10 +456,10 @@ fn test_parse_cookies_direct() {
 }
 
 #[test]
-fn test_parse_cookies_rfc6265_compliance() {
+fn test_parse_cookies_of_one_header() {
     let parser = Http1Parser::new();
 
-    // RFC 6265 examples - HTTP/1.x single cookie header format
+    // The format of RFC 10025, 4.2.1, and cookies without `=` (5.8.3).
     let rfc_cases = vec![
         (
             "session_id=abc123; user_id=456; theme=dark; lang=en",

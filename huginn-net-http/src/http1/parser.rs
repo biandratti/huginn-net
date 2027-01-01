@@ -287,7 +287,7 @@ impl Http1Parser {
         Ok((headers, malformed))
     }
 
-    /// HTTP/1.x cookie parsing - single cookie header with '; ' separation according to RFC 6265
+    /// The cookies of one `Cookie` header, separated by `; ` (RFC 10025, 4.2.1).
     pub fn parse_cookies(&self, cookie_header: &str) -> Vec<HttpCookie> {
         parse_cookie_values([cookie_header])
     }

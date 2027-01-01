@@ -139,7 +139,7 @@ reported by p0f only, from an earlier connection of the same host.
 
 - **Fingerprint:** `version:horder:habsent:expsw`, as p0f
 - **Based on:** p0f v3
-- **RFCs:** 9110 (HTTP), 9112 (HTTP/1.1), 6265 (cookies)
+- **RFCs:** 9110 (HTTP), 9112 (HTTP/1.1), 10025 (cookies)
 
 | What is wrong | Result |
 |---|---|
@@ -230,6 +230,6 @@ If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part 
 | Akamai HTTP/2 | [Black Hat EU 2017](https://www.blackhat.com/docs/eu-17/materials/eu-17-Shuster-Passive-Fingerprinting-Of-HTTP2-Clients-wp.pdf) |
 | IP | [RFC 791](https://www.rfc-editor.org/rfc/rfc791), [RFC 8200](https://www.rfc-editor.org/rfc/rfc8200) |
 | TCP | [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293), [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168), [RFC 7323](https://www.rfc-editor.org/rfc/rfc7323) |
-| HTTP | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112), [RFC 6265](https://www.rfc-editor.org/rfc/rfc6265) |
+| HTTP | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112), [RFC 10025](https://www.rfc-editor.org/rfc/rfc10025) |
 | HTTP/2 | [RFC 9113](https://www.rfc-editor.org/rfc/rfc9113), [RFC 7541](https://www.rfc-editor.org/rfc/rfc7541), [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218) |
 | TLS | [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846), [RFC 5246](https://www.rfc-editor.org/rfc/rfc5246), [RFC 8701](https://www.rfc-editor.org/rfc/rfc8701), [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066), [RFC 7301](https://www.rfc-editor.org/rfc/rfc7301), [RFC 8422](https://www.rfc-editor.org/rfc/rfc8422) |
