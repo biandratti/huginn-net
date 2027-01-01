@@ -22,7 +22,7 @@
 //! | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, [`HttpRequestOutput`], [`Browser`], [`BrowserQualityMatched`], [`UaOsAgreement`]). |
 //! | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, [`HttpResponseOutput`], [`WebServer`], [`WebServerQualityMatched`]). |
 //! | `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. It is in `ObservableHttpRequest::akamai`, in `FingerprintResult::http_requests`. Works without `http-p0f-request`. |
-//! | `http-keylog` | No | Pass-through for `huginn-net-http/keylog`: HTTP requests of TLS connections, with the secrets that the client wrote to a key log (`HuginnNet::with_keylog`, `KeyLog`). Turns `http-akamai` on. Only for test data. Not included in `full`. |
+//! | `http-keylog` | No | **Experimental**: its API can change in a minor release. Pass-through for `huginn-net-http/keylog`: HTTP requests of TLS connections, with the secrets that the client wrote to a key log (`HuginnNet::with_keylog`, `KeyLog`). Turns `http-akamai` on. Only for test data. Not included in `full`. |
 //! | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1` via [`huginn_net_tls`]: JA4 minus the session / resumption extension types. Widen the list with `ClientHello::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. |
 //! | `json` | No | Enables [`serde::Serialize`] on [`FingerprintResult`] and analysis output types (pass-through to `huginn-net-tcp/json`, `huginn-net-http/json`, `huginn-net-tls/json`). Not included in `full`. |
 //!

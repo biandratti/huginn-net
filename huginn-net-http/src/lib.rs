@@ -27,7 +27,7 @@
 //! | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in [`ObservableHttpRequest`], and `browser_matched`, `params` and `ua_os` in [`HttpRequestOutput`]. |
 //! | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates [`HttpResponseOutput`].                           |
 //! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in [`ObservableHttpRequest::akamai`], without the field `p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: [`AkamaiReader`] and `extract_akamai_fingerprint*`. |
-//! | `keylog`       | No      | Reads the HTTP requests of TLS 1.2 and 1.3 connections, with the secrets that the client wrote to a key log (`SSLKEYLOGFILE`): [`KeyLog`] and [`HuginnNetHttp::with_keylog`]. Turns `akamai` on. Only for test data. Not included in `full`. |
+//! | `keylog`       | No      | **Experimental**: its API can change in a minor release. Reads the HTTP requests of TLS 1.2 and 1.3 connections, with the secrets that the client wrote to a key log (`SSLKEYLOGFILE`): [`KeyLog`] and [`HuginnNetHttp::with_keylog`]. Turns `akamai` on. Only for test data. Not included in `full`. |
 //! | `json`         | No      | Enables [`serde::Serialize`] on [`HttpAnalysisResult`] and HTTP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
 //! When a build disables every feature that would consume a packet's side

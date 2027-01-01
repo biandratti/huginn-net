@@ -44,6 +44,8 @@ enum Label {
 
 /// The TLS secrets that a client wrote, to decrypt its connections.
 ///
+/// Experimental: this can change in a minor release.
+///
 /// Browsers, curl and others write them to the file of the environment variable `SSLKEYLOGFILE`,
 /// in the format of RFC 9850. Who has this file can read those connections: use it only with test
 /// data, never in production (RFC 9850, 1.1).
@@ -288,6 +290,7 @@ fn read_line(line: &[u8]) -> Line {
     else {
         return Line::Invalid;
     };
+    // The names of TLS 1.2 (RFC 9850, 2.2) and TLS 1.3 (RFC 9850, 2.1).
     let label = match label {
         b"CLIENT_RANDOM" => Label::Master,
         b"CLIENT_EARLY_TRAFFIC_SECRET" => Label::Early,

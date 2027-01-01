@@ -117,7 +117,7 @@ Both give the same fingerprint. For broken frames, see [TECHNICAL.md](https://gi
 
 Browsers, curl and others write the secrets of their TLS connections to the file that the variable
 `SSLKEYLOGFILE` names. With that file, the analyzer reads the requests of those connections, in TLS 1.2 and 1.3.
-It needs the feature `keylog`, which is not in `full`:
+It needs the feature `keylog`, which is not in `full`. It is **experimental**: its API can change in a minor release.
 
 ```rust
 use huginn_net_http::{HuginnNetHttp, KeyLog};
@@ -185,7 +185,7 @@ consume, or use `full` for every fingerprint:
 | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in `ObservableHttpRequest`, and `browser_matched`, `params` and `ua_os` in `HttpRequestOutput`. |
 | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates `HttpResponseOutput`. |
 | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in `ObservableHttpRequest::akamai`, without `ObservableHttpRequest::p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: `AkamaiReader` and `extract_akamai_fingerprint*`. |
-| `keylog`       | No      | Reads the requests of TLS connections with the secrets of a [key log](#https-with-a-key-log). Turns `akamai` on. Only for test data, so it is not in `full`: `features = ["full", "keylog"]`. |
+| `keylog`       | No      | **Experimental**: its API can change in a minor release. Reads the requests of TLS connections with the secrets of a [key log](#https-with-a-key-log). Turns `akamai` on. Only for test data, so it is not in `full`: `features = ["full", "keylog"]`. |
 | `json`          | No      | Derives `serde::Serialize` on all output types (`HttpAnalysisResult`, `HttpRequestOutput`, `HttpResponseOutput`). Opt in explicitly: `features = ["full", "json"]`. |
 
 Common opt-in patterns:

@@ -196,7 +196,8 @@ If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part 
 ## HTTPS with a key log
 
 - **What it gives:** the requests, as if they were sent without TLS: the same types, fingerprints and errors. `transport` in `HttpRequestOutput` has the TLS version and the cipher suite. Responses are not read
-- **Read:** TLS 1.3 and 1.2, with the cipher suites below. The feature is `keylog` in `huginn-net-http`, and `http-keylog` in `huginn-net`
+- **Where:** locally, with a client that you control, because it has to write its secrets. To get the Akamai fingerprint of your users on a server, use [huginn-proxy](https://github.com/biandratti/huginn-proxy): it terminates TLS, so it needs no key log. TCP and JA4 fingerprints need neither: what they read is not encrypted
+- **Read:** TLS 1.3 and 1.2, with the cipher suites below. The feature is `keylog` in `huginn-net-http`, and `http-keylog` in `huginn-net`. It is experimental: its API can change in a minor release
 - **RFCs:** 9850 (key log), 9846 (TLS 1.3), 5246 (TLS 1.2), 5288 and 5289 (AES-GCM), 7905 (ChaCha20-Poly1305)
 
 | Version | Cipher suites that are read |

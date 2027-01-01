@@ -68,7 +68,7 @@ consume, or use `full` for every fingerprint:
 | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, `HttpRequestOutput`, `Browser`, `BrowserQualityMatched`, `UaOsAgreement`). With `db` + `tcp-syn`, the umbrella feeds that connection's SYN OS into `ua_os`. |
 | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, `HttpResponseOutput`, `WebServer`, `WebServerQualityMatched`). |
 | `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. It is in `ObservableHttpRequest::akamai`, in `FingerprintResult::http_requests`. Works without `http-p0f-request`. |
-| `http-keylog` | No | Pass-through for `huginn-net-http/keylog`: the HTTP requests of TLS connections, with the secrets of a [key log](#https-with-a-key-log). Turns `http-akamai` on. Only for test data, so it is not in `full`: `features = ["full", "http-keylog"]`. |
+| `http-keylog` | No | **Experimental**: its API can change in a minor release. Pass-through for `huginn-net-http/keylog`: the HTTP requests of TLS connections, with the secrets of a [key log](#https-with-a-key-log). Turns `http-akamai` on. Only for test data, so it is not in `full`: `features = ["full", "http-keylog"]`. |
 | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1`: official JA4 minus the session / resumption extension types. |
 | `json` | No | Derives `serde::Serialize` on all output types (`FingerprintResult` and its fields). Enables JSON serialization via `serde_json`. Independent of `full` — opt in explicitly: `features = ["full", "json"]`. |
 
@@ -218,7 +218,8 @@ For complete working examples with signal handling, error management, and CLI op
 ### HTTPS with a key log
 
 With the secrets that a client writes to its `SSLKEYLOGFILE`, the HTTP requests of its TLS connections are in the
-results too, next to the TCP and TLS fingerprints. It needs the feature `http-keylog`:
+results too, next to the TCP and TLS fingerprints. It needs the feature `http-keylog`, which is
+**experimental**: its API can change in a minor release.
 
 ```rust
 use huginn_net::{AnalysisConfig, FingerprintResult, HuginnNet, KeyLog};
