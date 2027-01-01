@@ -1,0 +1,48 @@
+[
+  {
+    "client_port": 39716,
+    "tls": "TLSv1.3",
+    "cipher_suite": 4866,
+    "http": "1.1",
+    "method": "GET",
+    "uri": "/one",
+    "headers": [
+      [
+        "Host",
+        "localhost:8447"
+      ],
+      [
+        "User-Agent",
+        "curl/8.5.0"
+      ],
+      [
+        "Accept",
+        "*/*"
+      ]
+    ],
+    "akamai": null
+  },
+  {
+    "client_port": 39716,
+    "tls": "TLSv1.3",
+    "cipher_suite": 4866,
+    "http": "1.1",
+    "method": "GET",
+    "uri": "/two",
+    "headers": [
+      [
+        "Host",
+        "localhost:8447"
+      ],
+      [
+        "User-Agent",
+        "curl/8.5.0"
+      ],
+      [
+        "Accept",
+        "*/*"
+      ]
+    ],
+    "akamai": null
+  }
+]

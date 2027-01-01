@@ -27,7 +27,7 @@ local server, in a network without other traffic, with a test certificate. The s
 | Chrome 159 and Firefox 159.0.1 | `tls12-chrome`, `tls13-chrome`, `tls12-firefox`, `tls13-firefox` |
 | `openssl s_client`: early data that the server accepts, and that it rejects (the data is the one of `http2-chrome-157.pcap`), and two KeyUpdate | `tls13-early-data`, `tls13-early-data-rejected`, `tls13-key-update` |
 
-Their requests in `huginn-net-http/tests/snapshots/keylog.json` are what the server (Node 24) logged.
+Their requests in `huginn-net-http/tests/snapshots/keylog/`, one file for each capture, are what the server (Node 24) logged.
 
 The expected values in the snapshots of a new capture come from other tools, not from our output:
 p0f 3.09b for TCP and HTTP (without the VLAN tags, which it cannot read) and tshark for JA4.

@@ -164,7 +164,7 @@ Add this to your `Cargo.toml`:
 ```toml
 [dependencies]
 # Pick the analyses you want via `features` (see "Cargo Features" below).
-# `full` is the convenience alias for "everything this version offers".
+# `full` is every fingerprint.
 huginn-net-http = { version = "2.2.2", features = ["full"] }
 # Optional: only needed if you want browser/server fingerprint matching.
 # Skip it for an observation-only build (raw HTTP signatures, Akamai
@@ -177,11 +177,11 @@ huginn-net-db = { version = "2.2.2", features = ["http"] }
 ### Cargo Features
 
 All features are **opt-in** (default = `[]`). Pick the analyses you actually
-consume, or use `full` to opt into everything this version offers:
+consume, or use `full` for every fingerprint:
 
 | Feature        | Default | Description |
 |----------------|---------|-------------|
-| `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades. |
+| `full`         | No      | Every fingerprint: `p0f-request`, `p0f-response` and `akamai`. New fingerprints are added to it. `json` and `keylog` are not in it: add them by name. |
 | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in `ObservableHttpRequest`, and `browser_matched`, `params` and `ua_os` in `HttpRequestOutput`. |
 | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates `HttpResponseOutput`. |
 | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in `ObservableHttpRequest::akamai`, without `ObservableHttpRequest::p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: `AkamaiReader` and `extract_akamai_fingerprint*`. |
@@ -191,7 +191,7 @@ consume, or use `full` to opt into everything this version offers:
 Common opt-in patterns:
 
 ```toml
-# Everything this version offers (forward-compatible with future axes).
+# Every fingerprint, and the ones that later versions add.
 huginn-net-http = { version = "2.2.2", features = ["full"] }
 
 # Client-side only (request fingerprinting), no akamai, no response parsing.

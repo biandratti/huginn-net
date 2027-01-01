@@ -18,12 +18,12 @@
 //! **All features are opt-in**: the default build is an empty shell that
 //! exposes only the always-on raw parsers and the matcher trait surface.
 //! Pick the analyses you actually consume, or use the convenience
-//! [`full`](#cargo-features) alias to opt into everything this version
-//! offers (including future axes added in later releases).
+//! [`full`](#cargo-features) alias for every
+//! fingerprint (including future axes added in later releases).
 //!
 //! | Feature        | Default | Description                                                                                                                                                  |
 //! |----------------|---------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
-//! | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades.                |
+//! | `full`         | No      | Every fingerprint: `p0f-request`, `p0f-response` and `akamai`. New fingerprints are added to it. `json` and `keylog` are not in it: add them by name.                |
 //! | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in [`ObservableHttpRequest`], and `browser_matched`, `params` and `ua_os` in [`HttpRequestOutput`]. |
 //! | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates [`HttpResponseOutput`].                           |
 //! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in [`ObservableHttpRequest::akamai`], without the field `p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: [`AkamaiReader`] and `extract_akamai_fingerprint*`. |
@@ -44,7 +44,7 @@
 //! Common opt-in examples:
 //!
 //! ```toml
-//! # Everything this version offers (forward-compatible).
+//! # Every fingerprint, and the ones that later versions add.
 //! huginn-net-http = { version = "2.0.0", features = ["full"] }
 //!
 //! # Observation-only client side, no `akamai`.

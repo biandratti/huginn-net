@@ -1,4 +1,4 @@
-//! Real clients. What each one sent is in `keylog.json`, as its server logged it: see `pcap/README.md`.
+//! Real clients. What each one sent is in `tests/snapshots/keylog/`, as its server logged it: see `pcap/README.md`.
 
 use huginn_net_http::HuginnNetHttpError::Decrypt;
 use huginn_net_http::shared::link::{Capture, Next};
@@ -8,8 +8,24 @@ use huginn_net_http::{
     KeyLog, ParallelConfig, TlsVersion, Transport, http::Version,
 };
 use serde::Deserialize;
-use std::collections::BTreeMap;
 use std::sync::mpsc;
+
+/// The captures with a snapshot.
+const CAPTURES: [&str; 13] = [
+    "tls12-aes128",
+    "tls12-aes256",
+    "tls12-chacha",
+    "tls12-chrome",
+    "tls12-firefox",
+    "tls13-aes128",
+    "tls13-chacha",
+    "tls13-chrome",
+    "tls13-client-cert",
+    "tls13-curl-two",
+    "tls13-firefox",
+    "tls13-http11",
+    "tls13-retry",
+];
 
 #[derive(Deserialize)]
 struct Expected {
@@ -23,10 +39,10 @@ struct Expected {
     akamai: Option<String>,
 }
 
-fn expected() -> BTreeMap<String, Vec<Expected>> {
-    let text = std::fs::read_to_string("tests/snapshots/keylog.json");
-    let text = text.unwrap_or_else(|e| panic!("keylog.json: {e}"));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("keylog.json: {e}"))
+fn expected(name: &str) -> Vec<Expected> {
+    let text = std::fs::read_to_string(format!("tests/snapshots/keylog/{name}.json"));
+    let text = text.unwrap_or_else(|e| panic!("{name}: {e}"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 fn capture(name: &str) -> String {
@@ -116,33 +132,34 @@ fn assert_request(name: &str, read: &HttpRequestOutput, expected: &Expected) {
 #[test]
 fn every_request_is_as_the_server_read_it() {
     let parallel = ParallelConfig::new(2).unwrap_or_else(|e| panic!("{e}"));
-    for (name, expected) in expected() {
+    for name in CAPTURES {
+        let expected = expected(name);
         let followed = || {
             let keylog = KeyLog::follow(format!("../pcap/keylog/{name}.keys"));
             keylog.unwrap_or_else(|e| panic!("{name}: {e}"))
         };
         for (analyzer, keylog) in [
-            (analyzer(), key_log(&name)),
-            (analyzer().with_parallel(parallel), key_log(&name)),
+            (analyzer(), key_log(name)),
+            (analyzer().with_parallel(parallel), key_log(name)),
             (analyzer(), followed()),
             (analyzer().with_parallel(parallel), followed()),
         ] {
             let analyzer = analyzer.with_all_requests().with_keylog(keylog);
-            let requests = analyze(analyzer, &name);
+            let requests = analyze(analyzer, name);
             assert_eq!(requests.len(), expected.len(), "{name}");
             for (read, expected) in requests.iter().zip(&expected) {
-                assert_request(&name, read, expected);
+                assert_request(name, read, expected);
             }
         }
-        let first = analyze(analyzer().with_keylog(key_log(&name)), &name);
+        let first = analyze(analyzer().with_keylog(key_log(name)), name);
         assert_eq!(first.len(), 1, "{name}");
-        assert_request(&name, &first[0], &expected[0]);
+        assert_request(name, &first[0], &expected[0]);
     }
 }
 
 #[test]
 fn there_is_nothing_without_the_secrets() {
-    for name in expected().keys() {
+    for name in CAPTURES {
         assert!(analyze(analyzer(), name).is_empty(), "{name}");
         let other_keys = analyzer().with_keylog(KeyLog::parse(b""));
         let stats = other_keys.stats();

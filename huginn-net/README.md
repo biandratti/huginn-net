@@ -55,11 +55,11 @@ re-exported by the umbrella crate.
 ### Cargo Features
 
 All features are **opt-in** (default = `[]`). Pick the analyses you actually
-consume, or use `full` to opt into everything this version offers:
+consume, or use `full` for every fingerprint:
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `full` | No | Convenience alias for "everything this version offers" (currently `db` + every `tcp-*` + every `http-*` except `http-keylog` + `tls-stable-v1`). Stable across version upgrades; additions land here automatically. |
+| `full` | No | Every fingerprint, and the database: `db`, every `tcp-*`, `http-p0f-request`, `http-p0f-response`, `http-akamai` and `tls-stable-v1`. New fingerprints are added to it. `json` and `http-keylog` are not in it: add them by name. |
 | `db` | No | Pulls in `huginn-net-db` and enables p0f signature matching for TCP and HTTP. Combine with any `tcp-*` / `http-*` for labelled output; omit for an observation-only build (raw signatures + JA4, no database). |
 | `tcp-syn` | No | Pass-through for `huginn-net-tcp/syn`: TCP SYN fingerprinting (`FingerprintResult::tcp_syn`). |
 | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
@@ -78,8 +78,7 @@ struct and lets the parser skip its work (the TCP layer also early-exits
 when no enabled feature consumes a packet's side; the HTTP layer short-
 circuits flow tracking when both p0f sides are disabled).
 
-Everything this version offers (forward-compatible; future analyses land
-in `full` automatically):
+Every fingerprint, and the ones that later versions add:
 
 ```toml
 [dependencies]

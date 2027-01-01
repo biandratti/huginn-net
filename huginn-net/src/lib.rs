@@ -8,12 +8,12 @@
 //!
 //! **All features are opt-in**: the default build is an empty shell. Pick the
 //! analyses you actually consume, or use the convenience
-//! [`full`](#cargo-features) alias to opt into everything this version
-//! offers (including future axes added in later releases).
+//! [`full`](#cargo-features) alias for every
+//! fingerprint (including future axes added in later releases).
 //!
 //! | Feature | Default | Description |
 //! |---------|---------|-------------|
-//! | `full` | No | Convenience alias for "everything this version offers" (currently `db` + every `tcp-*` + every `http-*` except `http-keylog` + `tls-stable-v1`). Stable across version upgrades; additions land here automatically. |
+//! | `full` | No | Every fingerprint, and the database: `db`, every `tcp-*`, `http-p0f-request`, `http-p0f-response`, `http-akamai` and `tls-stable-v1`. New fingerprints are added to it. `json` and `http-keylog` are not in it: add them by name. |
 //! | `db` | No | Pulls in [`huginn_net_db`] and enables p0f signature matching for TCP and HTTP. Combine with any `tcp-*` / `http-*` for label-producing builds; omit for an observation-only build (e.g. JA4-only or downstream consumers that bring their own matcher implementation). |
 //! | `tcp-syn` | No | Pass-through for `huginn-net-tcp/syn`: TCP SYN fingerprinting (`FingerprintResult::tcp_syn`). |
 //! | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
@@ -36,7 +36,7 @@
 //! Common opt-in examples:
 //!
 //! ```toml
-//! # Everything this version offers (forward-compatible).
+//! # Every fingerprint, and the ones that later versions add.
 //! huginn-net = { version = "2.0.0", features = ["full"] }
 //!
 //! # p0f-style TCP+HTTP fingerprinting with database matching.
