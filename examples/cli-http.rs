@@ -38,6 +38,11 @@ struct Args {
     #[arg(long = "all-requests")]
     all_requests: bool,
 
+    /// TLS secrets of the client (`SSLKEYLOGFILE`), to read its HTTPS requests. Read once, when starting
+    #[cfg(feature = "keylog")]
+    #[arg(long = "keylog", value_name = "FILE")]
+    keylog: Option<String>,
+
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
 }
@@ -134,6 +139,19 @@ fn main() {
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     if args.all_requests {
         analyzer = analyzer.with_all_requests();
+    }
+    #[cfg(feature = "keylog")]
+    if let Some(path) = &args.keylog {
+        let keylog = match huginn_net_http::KeyLog::from_file(path) {
+            Ok(keylog) => keylog,
+            Err(e) => {
+                error!("Failed to read the key log {path}: {e}");
+                return;
+            }
+        };
+        let (connections, invalid) = (keylog.len(), keylog.invalid_lines());
+        info!("Key log: {connections} connections, {invalid} invalid lines");
+        analyzer = analyzer.with_keylog(keylog);
     }
     if let Some(filter_config) = build_filter(&args.filter) {
         analyzer = analyzer.with_filter(filter_config);

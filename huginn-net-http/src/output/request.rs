@@ -1,6 +1,7 @@
 use super::common::IpPort;
 #[cfg(feature = "p0f-request")]
 use super::common::{Browser, MatchQuality};
+use crate::http::Transport;
 #[cfg(feature = "p0f-request")]
 use crate::http::{HttpParams, UaOsAgreement};
 use crate::observable::ObservableHttpRequest;
@@ -26,6 +27,8 @@ pub struct HttpRequestOutput {
     pub source: IpPort,
     /// The destination IP address and port of the server receiving the request.
     pub destination: IpPort,
+    /// How the request was read: as sent, or decrypted.
+    pub transport: Transport,
     /// The preferred language indicated in the `Accept-Language` header, if present.
     pub lang: Option<String>,
     /// Notes about the matched signature: whether the host is lying about its
@@ -70,6 +73,9 @@ impl fmt::Display for HttpRequestOutput {
             "[HTTP Request] {}:{} → {}:{}",
             self.source.ip, self.source.port, self.destination.ip, self.destination.port,
         )?;
+        if self.transport != Transport::Cleartext {
+            writeln!(f, "Read:    {}", self.transport)?;
+        }
         #[cfg(feature = "p0f-request")]
         {
             let browser = self.browser_matched.browser.as_ref();

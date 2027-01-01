@@ -1,0 +1,481 @@
+{
+  "tls12-aes128": [
+    {
+      "client_port": 45168,
+      "tls": "TLSv1.2",
+      "cipher_suite": 49199,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    }
+  ],
+  "tls12-aes256": [
+    {
+      "client_port": 56368,
+      "tls": "TLSv1.2",
+      "cipher_suite": 49200,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    }
+  ],
+  "tls12-chacha": [
+    {
+      "client_port": 47786,
+      "tls": "TLSv1.2",
+      "cipher_suite": 52392,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    }
+  ],
+  "tls12-chrome": [
+    {
+      "client_port": 44422,
+      "tls": "TLSv1.2",
+      "cipher_suite": 49199,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "sec-ch-ua",
+          "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\""
+        ],
+        [
+          "sec-ch-ua-mobile",
+          "?0"
+        ],
+        [
+          "sec-ch-ua-platform",
+          "\"Linux\""
+        ],
+        [
+          "upgrade-insecure-requests",
+          "1"
+        ],
+        [
+          "user-agent",
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36"
+        ],
+        [
+          "accept",
+          "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+        ],
+        [
+          "sec-fetch-site",
+          "none"
+        ],
+        [
+          "sec-fetch-mode",
+          "navigate"
+        ],
+        [
+          "sec-fetch-user",
+          "?1"
+        ],
+        [
+          "sec-fetch-dest",
+          "document"
+        ],
+        [
+          "accept-encoding",
+          "gzip, deflate, br, zstd"
+        ],
+        [
+          "accept-language",
+          "en-US,en;q=0.9"
+        ],
+        [
+          "priority",
+          "u=0, i"
+        ]
+      ],
+      "akamai": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"
+    }
+  ],
+  "tls12-firefox": [
+    {
+      "client_port": 33802,
+      "tls": "TLSv1.2",
+      "cipher_suite": 49199,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0"
+        ],
+        [
+          "accept",
+          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        ],
+        [
+          "accept-language",
+          "en-US,en;q=0.9"
+        ],
+        [
+          "accept-encoding",
+          "gzip, deflate, br, zstd"
+        ],
+        [
+          "upgrade-insecure-requests",
+          "1"
+        ],
+        [
+          "sec-fetch-dest",
+          "document"
+        ],
+        [
+          "sec-fetch-mode",
+          "navigate"
+        ],
+        [
+          "sec-fetch-site",
+          "none"
+        ],
+        [
+          "sec-fetch-user",
+          "?1"
+        ],
+        [
+          "priority",
+          "u=0, i"
+        ],
+        [
+          "te",
+          "trailers"
+        ]
+      ],
+      "akamai": "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s"
+    }
+  ],
+  "tls13-aes128": [
+    {
+      "client_port": 55228,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4865,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    }
+  ],
+  "tls13-chacha": [
+    {
+      "client_port": 45698,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4867,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    }
+  ],
+  "tls13-chrome": [
+    {
+      "client_port": 36790,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "sec-ch-ua",
+          "\"Google Chrome\";v=\"159\", \"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"159\""
+        ],
+        [
+          "sec-ch-ua-mobile",
+          "?0"
+        ],
+        [
+          "sec-ch-ua-platform",
+          "\"Linux\""
+        ],
+        [
+          "upgrade-insecure-requests",
+          "1"
+        ],
+        [
+          "user-agent",
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36"
+        ],
+        [
+          "accept",
+          "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"
+        ],
+        [
+          "sec-fetch-site",
+          "none"
+        ],
+        [
+          "sec-fetch-mode",
+          "navigate"
+        ],
+        [
+          "sec-fetch-user",
+          "?1"
+        ],
+        [
+          "sec-fetch-dest",
+          "document"
+        ],
+        [
+          "accept-encoding",
+          "gzip, deflate, br, zstd"
+        ],
+        [
+          "accept-language",
+          "en-US,en;q=0.9"
+        ],
+        [
+          "priority",
+          "u=0, i"
+        ]
+      ],
+      "akamai": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p"
+    }
+  ],
+  "tls13-client-cert": [
+    {
+      "client_port": 43448,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    }
+  ],
+  "tls13-curl-two": [
+    {
+      "client_port": 56664,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/one",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    },
+    {
+      "client_port": 56664,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/two",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": null
+    }
+  ],
+  "tls13-firefox": [
+    {
+      "client_port": 49794,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "Mozilla/5.0 (X11; Linux x86_64; rv:159.0) Gecko/20100101 Firefox/159.0"
+        ],
+        [
+          "accept",
+          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        ],
+        [
+          "accept-language",
+          "en-US,en;q=0.9"
+        ],
+        [
+          "accept-encoding",
+          "gzip, deflate, br, zstd"
+        ],
+        [
+          "upgrade-insecure-requests",
+          "1"
+        ],
+        [
+          "sec-fetch-dest",
+          "document"
+        ],
+        [
+          "sec-fetch-mode",
+          "navigate"
+        ],
+        [
+          "sec-fetch-site",
+          "none"
+        ],
+        [
+          "sec-fetch-user",
+          "?1"
+        ],
+        [
+          "priority",
+          "u=0, i"
+        ],
+        [
+          "te",
+          "trailers"
+        ]
+      ],
+      "akamai": "1:65536;2:0;4:131072;5:16384|12517377|0|m,p,a,s"
+    }
+  ],
+  "tls13-http11": [
+    {
+      "client_port": 39716,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "1.1",
+      "method": "GET",
+      "uri": "/one",
+      "headers": [
+        [
+          "Host",
+          "localhost:8447"
+        ],
+        [
+          "User-Agent",
+          "curl/8.5.0"
+        ],
+        [
+          "Accept",
+          "*/*"
+        ]
+      ],
+      "akamai": null
+    },
+    {
+      "client_port": 39716,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "1.1",
+      "method": "GET",
+      "uri": "/two",
+      "headers": [
+        [
+          "Host",
+          "localhost:8447"
+        ],
+        [
+          "User-Agent",
+          "curl/8.5.0"
+        ],
+        [
+          "Accept",
+          "*/*"
+        ]
+      ],
+      "akamai": null
+    }
+  ],
+  "tls13-retry": [
+    {
+      "client_port": 43464,
+      "tls": "TLSv1.3",
+      "cipher_suite": 4866,
+      "http": "2.0",
+      "method": "GET",
+      "uri": "/",
+      "headers": [
+        [
+          "user-agent",
+          "curl/8.5.0"
+        ],
+        [
+          "accept",
+          "*/*"
+        ]
+      ],
+      "akamai": "3:100;4:10485760;2:0|1048510465|0|m,s,a,p"
+    }
+  ]
+}

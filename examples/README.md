@@ -20,7 +20,7 @@ Before a release, or locally after touching examples:
 Each event is one line: the observed signature, then the matcher result.
 
 An HTTP/2 client gives two lines: `REQUEST`, with its p0f signature, and `AKAMAI`, with its Akamai fingerprint. The second one
-is of the connection, so it comes once, with its first HTTP/2 request. Only HTTP/2 without TLS is read.
+is of the connection, so it comes once, with its first HTTP/2 request. HTTP/2 over TLS is only read with a key log (`cli-http --keylog`).
 
 Analysis events go to **stdout**. Operational messages (`Starting capture...`, stats) go to **stderr** and, with `-l`, to that file. The multi-line block (`[TCP SYN]`, `OS:`, `Sig:`) remains the `Display` of the library types.
 
@@ -142,6 +142,11 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 
 # pcap or pcapng file
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log file -f <CAPTURE_FILE>
+
+# HTTPS in a file, with the secrets of its client (SSLKEYLOGFILE). Only for test data: the results have the
+# URLs of HTTPS requests. Needs the feature `keylog`
+cargo build --release --example cli-http -p huginn-net-http --features full,keylog
+RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log --keylog <KEY_LOG_FILE> file -f <CAPTURE_FILE>
 
 # Filtering examples
 # Filter by port, in both directions (HTTP on port 80)

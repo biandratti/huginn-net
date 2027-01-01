@@ -70,7 +70,7 @@ This applies to `HuginnNetHttp` and to HTTP in `huginn-net` (`with_all_http_requ
 | Traffic | TCP (p0f) | HTTP (p0f) | Akamai HTTP/2 | TLS (JA4) |
 |---------|-----------|------------|---------------|-----------|
 | Plain HTTP | yes | yes | yes, with HTTP/2 | - |
-| HTTPS | yes | no | `AkamaiReader`, inside a proxy that terminates TLS | yes |
+| HTTPS | yes | with a [key log](#https-with-a-key-log) | with a key log, or `AkamaiReader` inside a proxy that terminates TLS | yes |
 
 p0f HTTP signatures are for plain HTTP/1: p0f is older than HTTP/2 and never read encrypted
 traffic. HTTP/2 requests are parsed and get a signature, but they come back `NotMatched`: the
@@ -91,7 +91,7 @@ if let Some(akamai) = &request.sig.akamai {
 }
 ```
 
-The analyzer only reads HTTP/2 without TLS. For HTTPS, use the bytes that a proxy has already decrypted.
+The analyzer reads HTTP/2 without TLS, or with a [key log](#https-with-a-key-log). In a proxy, use the bytes that it has already decrypted:
 
 **On its own**, from the bytes of the client as they arrive:
 
@@ -112,6 +112,38 @@ if let Parsed::Complete(parsed) = reader.add_bytes(&http2_data)? {
 It is `Parsed::Incomplete` until the first request has arrived, because without it there is no pseudo-header order. `AkamaiReader::with_max_captured_bytes(n)` sets how many bytes of a connection are read while waiting (default 64 KiB).
 
 Both give the same fingerprint. For broken frames, see [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#akamai-http2).
+
+### HTTPS with a key log
+
+Browsers, curl and others write the secrets of their TLS connections to the file that the variable
+`SSLKEYLOGFILE` names. With that file, the analyzer reads the requests of those connections, in TLS 1.2 and 1.3.
+It needs the feature `keylog`, which is not in `full`:
+
+```rust
+use huginn_net_http::{HuginnNetHttp, KeyLog};
+use std::sync::mpsc;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let keylog = KeyLog::from_file("firefox.keys")?;
+    let mut analyzer = HuginnNetHttp::new(1000)?.with_keylog(keylog);
+
+    let (sender, receiver) = mpsc::channel();
+    analyzer.analyze_file("firefox.pcap", sender, None)?;
+    for request in receiver.into_iter().flat_map(|result| result.http_requests) {
+        println!("{} {:?}", request.transport, request.sig.akamai);
+    }
+    Ok(())
+}
+```
+
+> **Only for test data.** Who has this file can read those connections, and
+> [RFC 9850](https://www.rfc-editor.org/rfc/rfc9850#section-1.1) forbids its use in production. The results then
+> have what HTTPS hides, such as cookies and URLs: take care of where you write them.
+
+- The file is read once, by `KeyLog::from_file`. Secrets that the client writes later are not read, so it is for captures that have ended.
+- The capture needs the SYN of the connection. Responses are not read.
+- Only AES-GCM and ChaCha20-Poly1305, which are the ciphers of today's browsers.
+- A connection without secrets gives nothing, and no error. What happens with broken data is in [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#https-with-a-key-log).
 
 ## Quick Start
 
@@ -145,6 +177,7 @@ consume, or use `full` to opt into everything this version offers:
 | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in `ObservableHttpRequest`, and `browser_matched`, `params` and `ua_os` in `HttpRequestOutput`. |
 | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates `HttpResponseOutput`. |
 | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in `ObservableHttpRequest::akamai`, without `ObservableHttpRequest::p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: `AkamaiReader` and `extract_akamai_fingerprint*`. |
+| `keylog`       | No      | Reads the requests of TLS connections with the secrets of a [key log](#https-with-a-key-log). Turns `akamai` on. Only for test data, so it is not in `full`: `features = ["full", "keylog"]`. |
 | `json`          | No      | Derives `serde::Serialize` on all output types (`HttpAnalysisResult`, `HttpRequestOutput`, `HttpResponseOutput`). Opt in explicitly: `features = ["full", "json"]`. |
 
 Common opt-in patterns:

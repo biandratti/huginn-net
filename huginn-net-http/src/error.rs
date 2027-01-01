@@ -33,6 +33,12 @@ pub enum HuginnNetHttpError {
     #[error("Malformed pseudo-headers in HEADERS frame: {0}")]
     MalformedPseudoHeaders(String),
 
+    /// The secrets of the key log are known, but the connection cannot be decrypted.
+    #[cfg(feature = "keylog")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "keylog")))]
+    #[error("TLS: {0}")]
+    Decrypt(#[from] crate::keylog::DecryptError),
+
     /// The analyzer, or its parallel mode, cannot be built like this.
     #[error("Invalid configuration: {0}")]
     InvalidConfig(#[from] crate::shared::pool::InvalidConfig),

@@ -49,6 +49,14 @@ impl HttpPacketProcessor {
         self.flows = self.flows.with_all_requests();
         self
     }
+
+    /// See [`HttpFlows::with_keylog`].
+    #[cfg(feature = "keylog")]
+    #[must_use]
+    pub fn with_keylog(mut self, keylog: std::sync::Arc<crate::keylog::KeyLog>) -> Self {
+        self.flows = self.flows.with_keylog(keylog);
+        self
+    }
 }
 
 impl Processor for HttpPacketProcessor {

@@ -1,11 +1,17 @@
 use crate::error::HuginnNetHttpError;
 #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+use crate::http::Transport;
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use crate::http::observable::ObservableHttpRequest;
 #[cfg(feature = "p0f-response")]
 use crate::http::observable::ObservableHttpResponse;
+#[cfg(feature = "keylog")]
+use crate::keylog::KeyLog;
 use crate::parser::packet::IpPayload;
 #[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use crate::process::requests::RequestReader;
+#[cfg(feature = "keylog")]
+use crate::process::tls::TlsReader;
 use crate::shared::connections::Connections;
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 use crate::shared::parse::Parsed;
@@ -20,6 +26,8 @@ use pnet::packet::ipv4::Ipv4Packet;
 use pnet::packet::ipv6::Ipv6Packet;
 use pnet::packet::tcp::TcpPacket;
 use std::net::IpAddr;
+#[cfg(feature = "keylog")]
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Address and port of one side of a connection.
@@ -142,6 +150,9 @@ pub struct ObservableHttpPackage {
     /// [`HttpFlows::with_all_requests`].
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     pub http_requests: Vec<ObservableHttpRequest>,
+    /// How `http_requests` were read.
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+    pub transport: Transport,
     /// The first response of its connection.
     #[cfg(feature = "p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
@@ -156,6 +167,8 @@ impl ObservableHttpPackage {
         Self {
             #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             http_requests: Vec::new(),
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+            transport: Transport::Cleartext,
             #[cfg(feature = "p0f-response")]
             http_response: None,
             error: None,
@@ -208,6 +221,10 @@ struct TcpFlow {
     syn_sequence: Option<u32>,
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     client: RequestReader,
+    /// The same data as `client`, if there is a key log: only one of them can read it, and the other one
+    /// gives up with the first bytes.
+    #[cfg(feature = "keylog")]
+    tls: Option<Box<TlsReader>>,
     #[cfg(feature = "p0f-response")]
     server: StreamHead,
 }
@@ -215,6 +232,10 @@ struct TcpFlow {
 #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
 impl TcpFlow {
     fn is_done(&self) -> bool {
+        #[cfg(feature = "keylog")]
+        if self.tls.as_ref().is_some_and(|tls| !tls.is_done()) {
+            return false;
+        }
         #[cfg(all(
             any(feature = "p0f-request", feature = "akamai"),
             feature = "p0f-response"
@@ -243,6 +264,10 @@ impl TcpFlow {
         [
             #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             self.client.is_half_read(processors),
+            #[cfg(feature = "keylog")]
+            self.tls
+                .as_ref()
+                .is_some_and(|tls| tls.is_half_read(processors)),
             #[cfg(feature = "p0f-response")]
             processors.has_started_response(self.server.head()),
         ]
@@ -263,6 +288,14 @@ impl TcpFlow {
         if !from_client {
             self.server.close();
         }
+        #[cfg(feature = "keylog")]
+        if let Some(tls) = &mut self.tls {
+            if from_client {
+                tls.close();
+            } else {
+                tls.close_server();
+            }
+        }
         before.saturating_sub(self.half_read(processors))
     }
 }
@@ -279,6 +312,8 @@ pub struct HttpFlows {
     counts: FlowCounts,
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
+    #[cfg(feature = "keylog")]
+    keylog: Option<Arc<KeyLog>>,
 }
 
 impl HttpFlows {
@@ -291,7 +326,18 @@ impl HttpFlows {
             counts: FlowCounts::default(),
             #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             all_requests: false,
+            #[cfg(feature = "keylog")]
+            keylog: None,
         }
+    }
+
+    /// Decrypts the TLS connections that are in `keylog`, from their SYN.
+    #[cfg(feature = "keylog")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "keylog")))]
+    #[must_use]
+    pub fn with_keylog(mut self, keylog: Arc<KeyLog>) -> Self {
+        self.keylog = Some(keylog);
+        self
     }
 
     /// Reads every request of a connection, not only the first. Also of the connections already open
@@ -506,6 +552,11 @@ pub(super) fn process_segment(
                 StreamHead::from_syn(tcp.get_sequence()),
                 http_flows.all_requests,
             ),
+            #[cfg(feature = "keylog")]
+            tls: http_flows.keylog.as_ref().map(|keylog| {
+                let keylog = Arc::clone(keylog);
+                Box::new(TlsReader::new(keylog, tcp.get_sequence(), http_flows.all_requests))
+            }),
             #[cfg(feature = "p0f-response")]
             server: StreamHead::new(),
         };
@@ -524,6 +575,8 @@ pub(super) fn process_segment(
                     opener: *source,
                     syn_sequence: None,
                     client: RequestReader::new(StreamHead::starting_at(tcp.get_sequence()), true),
+                    #[cfg(feature = "keylog")]
+                    tls: None,
                     // Where the client expects the next data of the server.
                     #[cfg(feature = "p0f-response")]
                     server: StreamHead::starting_at(tcp.get_acknowledgement()),
@@ -541,6 +594,10 @@ pub(super) fn process_segment(
     #[cfg(feature = "p0f-response")]
     if syn && !from_client {
         flow.server.begin(tcp.get_sequence());
+    }
+    #[cfg(feature = "keylog")]
+    if let (true, false, Some(tls)) = (syn, from_client, &mut flow.tls) {
+        tls.begin_server(tcp.get_sequence());
     }
 
     // Whether this packet's data is, or may still become, a request or response.
@@ -570,6 +627,26 @@ pub(super) fn process_segment(
                 Ok(response) => observable_http_package.http_response = response,
                 Err(error) => observable_http_package.error = Some(error),
             }
+        }
+    }
+
+    #[cfg(feature = "keylog")]
+    if let Some(tls) = &mut flow.tls {
+        if from_client {
+            let read = tls.feed_client(sequence, payload, processors);
+            is_http |= read.error.is_some()
+                || !read.requests.is_empty()
+                || (!payload.is_empty() && !tls.is_done());
+            if let Some(transport) = read.decrypted {
+                observable_http_package.transport = transport;
+                observable_http_package.http_requests = read.requests;
+            }
+            if read.error.is_some() {
+                observable_http_package.error = read.error;
+            }
+        } else if let Some(error) = tls.feed_server(sequence, payload) {
+            is_http = true;
+            observable_http_package.error = Some(error.into());
         }
     }
 

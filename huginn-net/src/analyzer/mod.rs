@@ -547,6 +547,8 @@ impl<'a> HuginnNet<'a> {
         }
 
         #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+        let transport = observable_package.http_transport;
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
         let http_requests = observable_package
             .http_requests
             .into_iter()
@@ -569,7 +571,14 @@ impl<'a> HuginnNet<'a> {
                 )))]
                 let observed = ObservedOsInput::NoSource;
 
-                request_output(request, http_source, http_destination, http_matcher, observed)
+                request_output(
+                    request,
+                    transport,
+                    http_source,
+                    http_destination,
+                    http_matcher,
+                    observed,
+                )
             })
             .collect();
 

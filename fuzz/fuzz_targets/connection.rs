@@ -1,7 +1,7 @@
 //! A TCP connection.
 
 const SYN: u8 = 0b10;
-const ACK: u8 = 0b1_0000;
+pub(crate) const ACK: u8 = 0b1_0000;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Side {
@@ -34,7 +34,7 @@ pub(crate) fn check_segments(
     whole
 }
 
-fn packet(from: Side, sequence: u32, flags: u8, data: &[u8]) -> Vec<u8> {
+pub(crate) fn packet(from: Side, sequence: u32, flags: u8, data: &[u8]) -> Vec<u8> {
     let client = ([10, 0, 0, 1], 40_000_u16.to_be_bytes());
     let server = ([10, 0, 0, 2], 80_u16.to_be_bytes());
     let (source, destination) = match from {
