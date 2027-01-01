@@ -1,0 +1,89 @@
+{
+  "pcap_file": "fp_tcp_win11.pcapng",
+  "pcap_path": "../pcap/fp_tcp_win11.pcapng",
+  "expected_connections": 3,
+  "connections": [
+    {
+      "source": {
+        "ip": "::1",
+        "port": 65257
+      },
+      "destination": {
+        "ip": "::1",
+        "port": 5985
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": null,
+          "os_family": null,
+          "os_variant": null,
+          "quality": "NotMatched",
+          "raw_signature": "6:128+0:0:65475:mtu*1,8:mss,nop,ws,nop,nop,sok:flow:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: None, quality: NotMatched }",
+          "raw_mtu": 65535
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "fe80::dfbb:bb9a:162d:52f4",
+        "port": 51155
+      },
+      "destination": {
+        "ip": "fe80::dfbb:bb9a:162d:52f4",
+        "port": 5985
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": null,
+          "os_family": null,
+          "os_variant": null,
+          "quality": "NotMatched",
+          "raw_signature": "6:128+0:0:65475:mtu*1,8:mss,nop,ws,nop,nop,sok:flow:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: None, quality: NotMatched }",
+          "raw_mtu": 65535
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "192.168.1.31",
+        "port": 56137
+      },
+      "destination": {
+        "ip": "192.168.1.29",
+        "port": 3000
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": "Windows",
+          "os_family": "win",
+          "os_variant": "10",
+          "quality": "Matched(1.0)",
+          "fuzzy": "none",
+          "raw_signature": "4:128+0:0:1460:65535,8:mss,nop,ws,nop,nop,sok:df,id+:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: Some(\"Ethernet or modem\"), quality: Matched(Specific) }",
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}

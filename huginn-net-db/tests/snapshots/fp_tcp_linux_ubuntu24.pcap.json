@@ -1,0 +1,35 @@
+{
+  "pcap_file": "fp_tcp_linux_ubuntu24.pcap",
+  "pcap_path": "../pcap/fp_tcp_linux_ubuntu24.pcap",
+  "expected_connections": 1,
+  "connections": [
+    {
+      "source": {
+        "ip": "192.168.160.37",
+        "port": 32868
+      },
+      "destination": {
+        "ip": "116.203.142.127",
+        "port": 443
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": "Linux",
+          "os_family": "unix",
+          "os_variant": null,
+          "quality": "Matched(1.0)",
+          "fuzzy": "none",
+          "raw_signature": "4:64+0:0:1460:mss*44,7:mss,sok,ts,nop,ws:df,id+:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: Some(\"Ethernet or modem\"), quality: Matched(Specific) }",
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}

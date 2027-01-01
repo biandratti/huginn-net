@@ -301,6 +301,17 @@ fn run_golden_test(snapshot_name: &str) {
 fn test_golden_tcp_pcap_with_matcher() {
     let cases = [
         "macos_tcp_flags.pcap",
+        "fp_tcp_android13.pcapng",
+        "fp_tcp_android16.pcapng",
+        "fp_tcp_freebsd15.pcap",
+        "fp_tcp_iOS15_iPhone.pcapng",
+        "fp_tcp_iOS18_iPad.pcapng",
+        "fp_tcp_iOS27_iphone.pcapng",
+        "fp_tcp_iPadOS27.pcapng",
+        "fp_tcp_linux_ubuntu24.pcap",
+        "fp_tcp_macos27.pcapng",
+        "fp_tcp_win10.pcapng",
+        "fp_tcp_win11.pcapng",
         // add more snapshot names here as pcap files are added
     ];
     for name in cases {

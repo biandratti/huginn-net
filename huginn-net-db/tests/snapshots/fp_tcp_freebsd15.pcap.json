@@ -1,0 +1,83 @@
+{
+  "pcap_file": "fp_tcp_freebsd15.pcap",
+  "pcap_path": "../pcap/fp_tcp_freebsd15.pcap",
+  "expected_connections": 3,
+  "connections": [
+    {
+      "source": {
+        "ip": "192.168.122.54",
+        "port": 24132
+      },
+      "destination": {
+        "ip": "192.168.122.62",
+        "port": 22
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": "FreeBSD",
+          "os_family": "unix",
+          "os_variant": "9.x",
+          "quality": "Matched(0.5)",
+          "fuzzy": "missing id+",
+          "raw_signature": "4:64+0:0:1460:65535,6:mss,nop,ws,sok,ts:df:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: Some(\"Ethernet or modem\"), quality: Matched(Specific) }",
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "192.168.122.62",
+        "port": 22
+      },
+      "destination": {
+        "ip": "192.168.122.54",
+        "port": 24132
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": {
+          "os_name": null,
+          "os_family": null,
+          "os_variant": null,
+          "quality": "NotMatched",
+          "raw_signature": "4:64+0:0:1460:mss*45,7:mss,sok,ts,nop,ws:df:0"
+        },
+        "client_mtu": null,
+        "server_mtu": {
+          "link_type": "MTUQualityMatched { link: Some(\"Ethernet or modem\"), quality: Matched(Specific) }",
+          "raw_mtu": 1500
+        },
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    },
+    {
+      "source": {
+        "ip": "192.168.122.54",
+        "port": 24132
+      },
+      "destination": {
+        "ip": "192.168.122.62",
+        "port": 22
+      },
+      "tcp_analysis": {
+        "syn": null,
+        "syn_ack": null,
+        "client_mtu": null,
+        "server_mtu": null,
+        "client_uptime": {
+          "uptime_days": 1,
+          "raw_frequency": "1152.78"
+        },
+        "server_uptime": null
+      }
+    }
+  ]
+}

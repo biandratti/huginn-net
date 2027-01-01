@@ -1,0 +1,34 @@
+{
+  "pcap_file": "fp_tcp_android13.pcapng",
+  "pcap_path": "../pcap/fp_tcp_android13.pcapng",
+  "expected_connections": 1,
+  "connections": [
+    {
+      "source": {
+        "ip": "192.168.2.5",
+        "port": 58782
+      },
+      "destination": {
+        "ip": "192.168.2.1",
+        "port": 853
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": null,
+          "os_family": null,
+          "os_variant": null,
+          "quality": "NotMatched",
+          "raw_signature": "4:64+0:0:1212:65535,10:mss,sok,ts,nop,ws,?34,nop,nop:df,id+:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: None, quality: NotMatched }",
+          "raw_mtu": 1252
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}

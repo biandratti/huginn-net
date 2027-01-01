@@ -1,0 +1,35 @@
+{
+  "pcap_file": "fp_tcp_win10.pcapng",
+  "pcap_path": "../pcap/fp_tcp_win10.pcapng",
+  "expected_connections": 1,
+  "connections": [
+    {
+      "source": {
+        "ip": "192.168.1.187",
+        "port": 64132
+      },
+      "destination": {
+        "ip": "192.168.1.29",
+        "port": 3000
+      },
+      "tcp_analysis": {
+        "syn": {
+          "os_name": "Windows",
+          "os_family": "win",
+          "os_variant": "10",
+          "quality": "Matched(1.0)",
+          "fuzzy": "none",
+          "raw_signature": "4:128+0:0:1460:mss*44,8:mss,nop,ws,nop,nop,sok:df,id+:0"
+        },
+        "syn_ack": null,
+        "client_mtu": {
+          "link_type": "MTUQualityMatched { link: Some(\"Ethernet or modem\"), quality: Matched(Specific) }",
+          "raw_mtu": 1500
+        },
+        "server_mtu": null,
+        "client_uptime": null,
+        "server_uptime": null
+      }
+    }
+  ]
+}
