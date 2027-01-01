@@ -12,7 +12,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::{FlowCounts, ResultKinds};
+use crate::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
 
 /// Processes HTTP packets: raw filter, parsing, flow reassembly and matching.
 ///
@@ -49,6 +49,14 @@ impl HttpPacketProcessor {
         self.flows = self.flows.with_all_requests();
         self
     }
+
+    /// See [`HttpFlows::with_keylog`].
+    #[cfg(feature = "keylog")]
+    #[must_use]
+    pub fn with_keylog(mut self, keylog: crate::keylog::KeyLog) -> Self {
+        self.flows = self.flows.with_keylog(keylog);
+        self
+    }
 }
 
 impl Processor for HttpPacketProcessor {
@@ -61,6 +69,12 @@ impl Processor for HttpPacketProcessor {
         #[cfg(feature = "p0f-response")]
         ("response", |result| result.http_response.is_some().into()),
     ]);
+    const FLOW_METRICS: &'static [FlowMetric] = &[
+        #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
+        FlowMetric::Incomplete,
+        #[cfg(feature = "keylog")]
+        FlowMetric::Undecrypted,
+    ];
 
     fn process(
         &mut self,

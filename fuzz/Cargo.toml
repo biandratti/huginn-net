@@ -34,6 +34,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "keylog"
+path = "fuzz_targets/keylog.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tcp"
 path = "fuzz_targets/tcp.rs"
 test = false
@@ -48,9 +55,10 @@ doc = false
 bench = false
 
 [dependencies]
+aes-gcm = { workspace = true }
 huginn-net = { workspace = true, features = ["full"] }
 huginn-net-db = { workspace = true, features = ["full"] }
-huginn-net-http = { workspace = true, features = ["full"] }
+huginn-net-http = { workspace = true, features = ["full", "keylog"] }
 huginn-net-tcp = { workspace = true, features = ["full"] }
 huginn-net-tls = { workspace = true, features = ["full"] }
 libfuzzer-sys = { workspace = true }

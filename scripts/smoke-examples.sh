@@ -62,9 +62,10 @@ record() {
 }
 
 # Run a CLI on a PCAP; require exit 0 and stdout matching EXPECT_REGEX.
-# Args: name package example features pcap expect_regex
+# Args: name package example features pcap expect_regex [cli_args...]
 smoke_pcap() {
     local name="$1" package="$2" example="$3" features="$4" pcap="$5" expect="$6"
+    shift 6
     local out="$TMPDIR_SMOKE/${name}.out"
     local err="$TMPDIR_SMOKE/${name}.err"
     local log="$TMPDIR_SMOKE/${name}.log"
@@ -72,7 +73,7 @@ smoke_pcap() {
     group_open "pcap $name"
     set +e
     cargo run -q -p "$package" --example "$example" --features "$features" -- \
-        -l "$log" \
+        -l "$log" "$@" \
         file -f "$pcap" \
         >"$out" 2>"$err"
     local rc=$?
@@ -142,8 +143,12 @@ smoke_live() {
 echo "PCAP smoke (cwd=$ROOT)"
 smoke_pcap cli-tcp  huginn-net-tcp  cli-tcp  "full" pcap/macos_tcp_flags.pcap            '^TCP +SYN '
 smoke_pcap cli-http huginn-net-http cli-http "full" pcap/http-simple-get.pcap             '^HTTP +REQUEST '
+smoke_pcap cli-http-akamai huginn-net-http cli-http "full" pcap/http2-chrome-157.pcap  '^HTTP +AKAMAI .+ 1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p '
+smoke_pcap cli-http-keylog huginn-net-http cli-http "full,keylog" pcap/keylog/tls13-firefox.pcap '^HTTP +AKAMAI .+ 1:65536;2:0;4:131072;5:16384\|12517377\|0\|m,p,a,s ' --keylog pcap/keylog/tls13-firefox.keys
 smoke_pcap cli-tls  huginn-net-tls  cli-tls  "full" pcap/tls12.pcap                       '^TLS +(JA4|S1) .+ (1\.[0-3]|ssl[23]|00)$'
 smoke_pcap cli      huginn-net      cli      "full" pcap/http-simple-get.pcap             '^(TCP +SYN |HTTP +REQUEST |TLS +(JA4|S1) )'
+smoke_pcap cli-akamai huginn-net     cli      "full" pcap/http2-firefox-159.pcap '^HTTP +AKAMAI .+ 1:65536;2:0;4:131072;5:16384\|12517377\|0\|m,p,a,s '
+smoke_pcap cli-keylog huginn-net     cli      "full,http-keylog" pcap/keylog/tls12-chrome.pcap '^HTTP +AKAMAI .+ 1:65536;2:0;4:6291456;6:262144\|15663105\|0\|m,a,s,p ' --keylog pcap/keylog/tls12-chrome.keys
 
 if [[ -n "$INTERFACE" ]]; then
     echo

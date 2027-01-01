@@ -5,11 +5,14 @@ pub mod languages;
 pub(crate) mod names;
 /// What is observed of a request or response.
 pub mod observable;
+/// How the data was read: with or without TLS.
+pub mod transport;
 pub mod ua_os;
 
 pub use common::{HeaderSource, HttpCookie, HttpHeader, MatchedSignatureNotes, build_params};
 pub use languages::get_highest_quality_language;
 pub use observable::*;
+pub use transport::{TlsVersion, Transport};
 pub use ua_os::{
     NotCheckedReason, ObservedOs, ObservedOsInput, ObservedOsSource, UaOsAgreement,
     check_ua_os_agreement,

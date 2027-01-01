@@ -19,6 +19,9 @@ Before a release, or locally after touching examples:
 
 Each event is one line: the observed signature, then the matcher result.
 
+An HTTP/2 client gives two lines: `REQUEST`, with its p0f signature, and `AKAMAI`, with its Akamai fingerprint. The second one
+is of the connection, so it comes once, with its first HTTP/2 request. HTTP/2 over TLS is only read with a key log (`--keylog`, in `cli` and `cli-http`).
+
 Analysis events go to **stdout**. Operational messages (`Starting capture...`, stats) go to **stderr** and, with `-l`, to that file. The multi-line block (`[TCP SYN]`, `OS:`, `Sig:`) remains the `Display` of the library types.
 
 ### Process packages
@@ -154,6 +157,43 @@ sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-c
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli-http -l http-capture.log -p 80 file -f <CAPTURE_FILE>
 ```
 
+#### HTTPS with a key log
+
+Shows the requests of HTTPS connections, and the Akamai fingerprint of the HTTP/2 ones, with the secrets that the client writes to the file in `SSLKEYLOGFILE`. Only for test data: the results have the URLs of HTTPS requests.
+
+```
+# Build example. For `cli`: --example cli -p huginn-net --features full,http-keylog
+cargo build --release --example cli-http -p huginn-net-http --features full,keylog
+
+# A capture of this repository, with its key log
+./target/release/examples/cli-http -l http-capture.log --keylog pcap/keylog/tls13-chrome.keys file -f pcap/keylog/tls13-chrome.pcap
+
+# Live: start the capture first. The key log may not exist yet
+sudo ./target/release/examples/cli-http -l http-capture.log --keylog $HOME/keys.log -p 443 live single -i <INTERFACE>
+```
+
+Then, in another terminal, start one client:
+
+```
+SSLKEYLOGFILE=$HOME/keys.log google-chrome --user-data-dir=/tmp/chrome-test --disable-quic
+
+SSLKEYLOGFILE=$HOME/keys.log firefox
+
+SSLKEYLOGFILE=$HOME/keys.log curl -s -o /dev/null https://www.wikipedia.org
+```
+
+An HTTP/2 client gives a line like this one, of Chrome 159:
+
+```
+HTTP  AKAMAI         127.0.0.1:36790        → 127.0.0.1:8454                1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p         —
+```
+
+- The path of the key log has to be absolute.
+- Chrome: `--user-data-dir` starts a new Chrome, because one that is already open does not read the variable. `--disable-quic` is for HTTP/3, which is not read.
+- Firefox: close it first. The one of snap has its own `/tmp`, so the key log cannot be there.
+- `NO KEYS` also counts the other programs of the machine, which write no secrets.
+- Delete the key log when you finish: with it, a capture of that traffic can be decrypted.
+
 #### Stopping
 
 Ctrl-C stops the capture. Two flags, set before the subcommand, control how:
@@ -177,27 +217,29 @@ The table, built from `stats().snapshot().metrics()` (the same values a Promethe
 
 ```
 ── stats · 00:00:31 · parallel, 4 workers ──────────────────────────────────────────────
-        PROCESSED     RATE    IGNORED  FILTERED  ERRORS  REPEATED  EVICTED  INCOMPLETE  DROPPED  DISCARDED  QUEUED   RESULTS
-TCP        48,000  16.0K/s      9,000         0       3         9        0           0       12          0       6   SYN 600  SYNACK 132  MTU-CLIENT 600  MTU-SERVER 132  UPTIME-CLIENT 410  UPTIME-SERVER 98
-  w0        4,800   1.6K/s          0         0       0         2        0           0        0          0       0
-  w1        9,600   3.2K/s          0         0       0         4        0           0        0          0       1
-  w2       14,400   4.8K/s          0         0       3         3        0           0        0          0       2
-  w3       19,200   6.4K/s          0         0       0         0        0           0       12          0       3
+        PROCESSED     RATE    IGNORED  FILTERED  ERRORS  REPEATED  EVICTED  DROPPED  DISCARDED  QUEUED   RESULTS
+TCP        48,000  16.0K/s      9,000         0       3         9        0       12          0       6   SYN 600  SYNACK 132  MTU-CLIENT 600  MTU-SERVER 132  UPTIME-CLIENT 410  UPTIME-SERVER 98
+  w0        4,800   1.6K/s          -         0       0         2        0        0          0       0
+  w1        9,600   3.2K/s          -         0       0         4        0        0          0       1
+  w2       14,400   4.8K/s          -         0       3         3        0        0          0       2
+  w3       19,200   6.4K/s          -         0       0         0        0       12          0       3
 ```
 
 - `RATE` is packets processed per second since the previous redraw.
-- `IGNORED` counts the packets that are not TCP, such as UDP. They are not processed and reach no worker, so the worker rows show 0.
-- `REPEATED` counts the copies of a SYN or SYN+ACK, which are not reported again. Always 0 in HTTP and TLS.
+- `IGNORED` counts the packets that are not TCP, such as UDP. They are not processed and reach no worker.
+- `REPEATED` counts the copies of a SYN or SYN+ACK, which are not reported again. Only TCP has it.
 - `EVICTED` counts the connections dropped for lack of room with results pending.
-- `INCOMPLETE` counts the requests, responses and ClientHellos that started to arrive, but whose connection ended before they were complete. Always 0 in TCP.
+- `INCOMPLETE` counts the requests, responses and ClientHellos that started to arrive, but whose connection ended before they were complete. Only HTTP and TLS have it.
 - `ERRORS`, `EVICTED`, `DROPPED` and `DISCARDED` turn bold red above zero; `QUEUED` (packets waiting in the worker queues) turns yellow.
 - Each result kind has the color of its rows above.
-- `DROPPED`, `DISCARDED`, `QUEUED` and the worker rows appear in parallel mode only. In sequential mode there is no queue: each packet is processed as it is read, so those counters are always zero. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
+- `NO KEYS` counts the TLS connections whose secrets are not in the key log. Only HTTP has it, in a build with the key log. It is 0 without `--keylog`.
+- A column is shown if some row has its metric. `-` is a metric that the row does not have.
+- `DROPPED`, `DISCARDED`, `QUEUED` and the worker rows appear in parallel mode only. In sequential mode there is no queue: each packet is processed as it is read. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
 
 The log lines keep the text form:
 
 ```
-tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
+tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 In parallel mode the line goes on with the pool (`dispatched`, `dropped`, `discarded`) and one line per worker (`queued`, ...).

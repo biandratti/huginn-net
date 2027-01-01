@@ -34,9 +34,15 @@ struct Args {
     shutdown: ShutdownOptions,
 
     /// Read every HTTP request of a connection, not only the first
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     #[arg(long = "all-requests")]
     all_requests: bool,
+
+    /// TLS secrets of the client (`SSLKEYLOGFILE`), to read its HTTPS requests. In live capture the file is
+    /// followed, and may not exist yet
+    #[cfg(feature = "keylog")]
+    #[arg(long = "keylog", value_name = "FILE")]
+    keylog: Option<String>,
 
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
@@ -131,9 +137,26 @@ fn main() {
             info!("Initializing HTTP analyzer in sequential mode");
         }
     }
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     if args.all_requests {
         analyzer = analyzer.with_all_requests();
+    }
+    #[cfg(feature = "keylog")]
+    if let Some(path) = &args.keylog {
+        let keylog = match &args.command {
+            Commands::Live { .. } => huginn_net_http::KeyLog::follow(path),
+            Commands::File { .. } => huginn_net_http::KeyLog::from_file(path),
+        };
+        let keylog = match keylog {
+            Ok(keylog) => keylog,
+            Err(e) => {
+                error!("Failed to read the key log {path}: {e}");
+                return;
+            }
+        };
+        let (connections, invalid) = (keylog.len(), keylog.invalid_lines());
+        info!("Key log: {connections} connections, {invalid} invalid lines");
+        analyzer = analyzer.with_keylog(keylog);
     }
     if let Some(filter_config) = build_filter(&args.filter) {
         analyzer = analyzer.with_filter(filter_config);
@@ -186,10 +209,11 @@ fn main() {
 }
 
 fn print_http(output: &HttpAnalysisResult) {
-    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response")))]
+    #[cfg(not(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai")))]
     let _ = output;
-    #[cfg(feature = "p0f-request")]
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     for request in &output.http_requests {
+        #[cfg(feature = "p0f-request")]
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
@@ -217,6 +241,18 @@ fn print_http(output: &HttpAnalysisResult) {
             )
             .note_opt(request.lang.as_deref())
             .emit();
+        #[cfg(feature = "akamai")]
+        if let Some(akamai) = &request.sig.akamai {
+            support::Event::new(support::Kind::HttpAkamai)
+                .between(
+                    &request.source.ip,
+                    request.source.port,
+                    &request.destination.ip,
+                    request.destination.port,
+                )
+                .signature(akamai.to_string())
+                .emit();
+        }
     }
     #[cfg(feature = "p0f-response")]
     if let Some(response) = &output.http_response {

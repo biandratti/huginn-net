@@ -8,12 +8,12 @@
 //!
 //! **All features are opt-in**: the default build is an empty shell. Pick the
 //! analyses you actually consume, or use the convenience
-//! [`full`](#cargo-features) alias to opt into everything this version
-//! offers (including future axes added in later releases).
+//! [`full`](#cargo-features) alias for every
+//! fingerprint (including future axes added in later releases).
 //!
 //! | Feature | Default | Description |
 //! |---------|---------|-------------|
-//! | `full` | No | Convenience alias for "everything this version offers" (currently `db` + every `tcp-*` + every `http-*` + `tls-stable-v1`). Stable across version upgrades; additions land here automatically. |
+//! | `full` | No | Every fingerprint, and the database: `db`, every `tcp-*`, `http-p0f-request`, `http-p0f-response`, `http-akamai` and `tls-stable-v1`. New fingerprints are added to it. `json` and `http-keylog` are not in it: add them by name. |
 //! | `db` | No | Pulls in [`huginn_net_db`] and enables p0f signature matching for TCP and HTTP. Combine with any `tcp-*` / `http-*` for label-producing builds; omit for an observation-only build (e.g. JA4-only or downstream consumers that bring their own matcher implementation). |
 //! | `tcp-syn` | No | Pass-through for `huginn-net-tcp/syn`: TCP SYN fingerprinting (`FingerprintResult::tcp_syn`). |
 //! | `tcp-syn-ack` | No | Pass-through for `huginn-net-tcp/syn-ack`: TCP SYN+ACK fingerprinting (`FingerprintResult::tcp_syn_ack`). |
@@ -22,6 +22,7 @@
 //! | `http-p0f-request` | No | Pass-through for `huginn-net-http/p0f-request`: HTTP request fingerprinting (`FingerprintResult::http_requests`, [`HttpRequestOutput`], [`Browser`], [`BrowserQualityMatched`], [`UaOsAgreement`]). |
 //! | `http-p0f-response` | No | Pass-through for `huginn-net-http/p0f-response`: HTTP response fingerprinting (`FingerprintResult::http_response`, [`HttpResponseOutput`], [`WebServer`], [`WebServerQualityMatched`]). |
 //! | `http-akamai` | No | Pass-through for `huginn-net-http/akamai`: the Akamai fingerprint of HTTP/2 clients. It is in `ObservableHttpRequest::akamai`, in `FingerprintResult::http_requests`. Works without `http-p0f-request`. |
+//! | `http-keylog` | No | **Experimental**: its API can change in a minor release. Pass-through for `huginn-net-http/keylog`: HTTP requests of TLS connections, with the secrets that the client wrote to a key log (`HuginnNet::with_keylog`, `KeyLog`). Turns `http-akamai` on. Only for test data. Not included in `full`. |
 //! | `tls-stable-v1` | No | Adds `JA4_s1` / `JA4_rs1` via [`huginn_net_tls`]: JA4 minus the session / resumption extension types. Widen the list with `ClientHello::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. |
 //! | `json` | No | Enables [`serde::Serialize`] on [`FingerprintResult`] and analysis output types (pass-through to `huginn-net-tcp/json`, `huginn-net-http/json`, `huginn-net-tls/json`). Not included in `full`. |
 //!
@@ -35,7 +36,7 @@
 //! Common opt-in examples:
 //!
 //! ```toml
-//! # Everything this version offers (forward-compatible).
+//! # Every fingerprint, and the ones that later versions add.
 //! huginn-net = { version = "2.0.0", features = ["full"] }
 //!
 //! # p0f-style TCP+HTTP fingerprinting with database matching.
@@ -114,10 +115,14 @@ pub use huginn_net_http::output::{
 };
 #[cfg(feature = "http-p0f-response")]
 pub use huginn_net_http::output::{HttpResponseOutput, WebServerQualityMatched};
+#[cfg(feature = "http-keylog")]
+pub use huginn_net_http::{DecryptError, KeyLog};
 #[cfg(feature = "http-p0f-request")]
 pub use huginn_net_http::{
     NotCheckedReason, ObservedOs, ObservedOsInput, ObservedOsSource, UaOsAgreement,
 };
+#[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+pub use huginn_net_http::{TlsVersion, Transport};
 
 pub use huginn_net_tls::ObservableTlsClient;
 pub use huginn_net_tls::output::TlsClientOutput;

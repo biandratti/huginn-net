@@ -2,7 +2,7 @@
 
 use super::config::ParallelConfig;
 use crate::shared::link::Frame;
-use crate::shared::stats::{Counters, FlowCounts, ResultKinds, WorkSide};
+use crate::shared::stats::{Counters, FlowCounts, FlowMetric, ResultKinds, WorkSide};
 use std::fmt;
 use std::sync::{Arc, mpsc};
 use tracing::debug;
@@ -30,6 +30,8 @@ pub trait Processor: Send + 'static {
     const PROTOCOL: &'static str;
     /// The kinds of results an output can have.
     const RESULT_KINDS: ResultKinds<Self::Output>;
+    /// The metrics of its connections that it counts. The others are not reported.
+    const FLOW_METRICS: &'static [FlowMetric];
 
     /// Processes one packet.
     ///
@@ -58,7 +60,8 @@ pub trait Processor: Send + 'static {
 impl Counters {
     /// Counters for `P`; `parallel` is `None` in sequential mode.
     pub fn for_processor<P: Processor>(parallel: Option<&ParallelConfig>) -> Arc<Self> {
-        Self::new(P::PROTOCOL, &P::RESULT_KINDS, parallel.map(|config| config.workers))
+        let workers = parallel.map(|config| config.workers);
+        Self::new(P::PROTOCOL, &P::RESULT_KINDS, P::FLOW_METRICS, workers)
     }
 }
 

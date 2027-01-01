@@ -19,19 +19,37 @@ json = ["dep:serde"]
 p0f-request = []
 p0f-response = []
 akamai = []
+keylog = [
+    "akamai",
+    "dep:aes-gcm",
+    "dep:chacha20poly1305",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:sha2",
+    "dep:tls-parser",
+    "dep:zeroize",
+]
 
 [dependencies]
+aes-gcm = { workspace = true, optional = true }
+chacha20poly1305 = { workspace = true, optional = true }
 crossbeam-channel = { workspace = true }
+hkdf = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
 httparse = { workspace = true }
 linked-hash-map = { workspace = true }
 loona-hpack = { workspace = true }
 pcap-file = { workspace = true }
 pnet = { workspace = true }
 serde = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 thiserror = { workspace = true }
+tls-parser = { workspace = true, optional = true }
 tracing = { workspace = true }
+zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
+aes-gcm = { workspace = true }
 clap = { workspace = true }
 criterion = { workspace = true }
 ctrlc = { workspace = true }

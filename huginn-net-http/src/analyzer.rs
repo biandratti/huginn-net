@@ -1,5 +1,7 @@
 use crate::error::HuginnNetHttpError;
 use crate::filter::FilterConfig;
+#[cfg(feature = "keylog")]
+use crate::keylog::KeyLog;
 use crate::output::HttpAnalysisResult;
 use crate::process::{HttpPacketProcessor, SharedHttpMatcher, SharedObservedOsSource};
 use crate::shared::link::Capture;
@@ -75,6 +77,8 @@ pub struct HuginnNetHttp {
     filter_config: Option<FilterConfig>,
     #[cfg(any(feature = "p0f-request", feature = "akamai"))]
     all_requests: bool,
+    #[cfg(feature = "keylog")]
+    keylog: Option<KeyLog>,
     shutdown_config: ShutdownConfig,
     counters: Arc<Counters>,
 }
@@ -98,6 +102,8 @@ impl HuginnNetHttp {
             filter_config: None,
             #[cfg(any(feature = "p0f-request", feature = "akamai"))]
             all_requests: false,
+            #[cfg(feature = "keylog")]
+            keylog: None,
             shutdown_config: ShutdownConfig::default(),
             counters: Counters::for_processor::<HttpPacketProcessor>(None),
         })
@@ -155,6 +161,18 @@ impl HuginnNetHttp {
         self
     }
 
+    /// Decrypts the TLS connections whose secrets are in `keylog`, and reads their requests (builder
+    /// pattern). Not their responses.
+    ///
+    /// For live capture, use [`KeyLog::follow`]. The capture needs the start of the connection, from its SYN. What is decrypted is in the results as
+    /// any other request, with its cookies and URLs: see [`KeyLog`].
+    #[cfg(feature = "keylog")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "keylog")))]
+    pub fn with_keylog(mut self, keylog: KeyLog) -> Self {
+        self.keylog = Some(keylog);
+        self
+    }
+
     /// Handle on the analyzer's metrics, cumulative over every `analyze_*` call.
     pub fn stats(&self) -> StatsHandle {
         StatsHandle::new(Arc::clone(&self.counters))
@@ -175,8 +193,14 @@ impl HuginnNetHttp {
                 self.filter_config.clone(),
             );
             #[cfg(any(feature = "p0f-request", feature = "akamai"))]
-            if self.all_requests {
-                return processor.with_all_requests();
+            let processor = if self.all_requests {
+                processor.with_all_requests()
+            } else {
+                processor
+            };
+            #[cfg(feature = "keylog")]
+            if let Some(keylog) = &self.keylog {
+                return processor.with_keylog(keylog.clone());
             }
             processor
         };

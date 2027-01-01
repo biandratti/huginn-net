@@ -28,10 +28,14 @@ authors = ["Maximiliano Biandratti"]
 repository = "https://github.com/biandratti/huginn-net"
 
 [workspace.dependencies]
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 clap = { version = "4.6.10", features = ["derive"] }
 criterion = { version = "0.8.2", features = ["html_reports"] }
 crossbeam-channel = "0.5.17"
 ctrlc = "3.5.4"
+hkdf = "0.13.0"
+hmac = { version = "0.13.0", features = ["zeroize"] }
 httparse = "1.10.1"
 huginn-net = { path = "huginn-net", version = "2.2.2" }
 huginn-net-db = { path = "huginn-net-db", version = "2.2.2" }
@@ -49,10 +53,11 @@ pnet = "0.35.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
 sha2 = "0.11.0"
-thiserror = "2.0.28"
+thiserror = "2.0.30"
 tls-parser = "0.12.2"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+zeroize = "1.9.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

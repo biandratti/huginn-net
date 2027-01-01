@@ -36,10 +36,22 @@ pub(super) struct ReadRequests {
     pub(super) requests: Vec<ObservableHttpRequest>,
     /// Why one cannot be read. The first, if there are several.
     pub(super) error: Option<HuginnNetHttpError>,
+    /// How they were read, if not as they were sent.
+    #[cfg(feature = "keylog")]
+    pub(super) decrypted: Option<crate::http::Transport>,
 }
 
 impl ReadRequests {
-    fn fail(&mut self, error: HuginnNetHttpError) {
+    /// Adds what was read later.
+    #[cfg(feature = "keylog")]
+    pub(super) fn add(&mut self, later: Self) {
+        self.requests.extend(later.requests);
+        if let Some(error) = later.error {
+            self.fail(error);
+        }
+    }
+
+    pub(super) fn fail(&mut self, error: HuginnNetHttpError) {
         if self.error.is_none() {
             self.error = Some(error);
         }

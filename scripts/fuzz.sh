@@ -2,7 +2,7 @@
 #
 # Fuzz one parser, starting from fuzz/seeds. `capture` also starts from pcap.
 #
-# Usage: scripts/fuzz.sh <capture|http1|http2|tcp|tls> [seconds, 60 by default]
+# Usage: scripts/fuzz.sh <capture|http1|http2|keylog|tcp|tls> [seconds, 60 by default]
 #
 # Needs nightly Rust and `cargo install cargo-fuzz`. The input that fails is printed, and kept in
 # fuzz/artifacts.

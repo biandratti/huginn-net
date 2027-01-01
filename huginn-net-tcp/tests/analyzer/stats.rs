@@ -164,3 +164,19 @@ fn test_invalid_parallel_config_converts_to_analyzer_error() {
     };
     assert!(matches!(error, HuginnNetTcpError::InvalidConfig(InvalidConfig::ZeroWorkers)));
 }
+
+/// What this crate does not count is not reported, not even as zero.
+#[test]
+fn test_only_what_is_counted_is_reported() {
+    let analyzer = HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
+    for analyzer in [
+        analyzer,
+        HuginnNetTcp::new(1000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_parallel(parallel(2)),
+    ] {
+        let stats = analyzer.stats().snapshot();
+        let counted = (stats.repeated, stats.incomplete, stats.undecrypted);
+        assert_eq!(counted, (Some(0), None, None));
+    }
+}

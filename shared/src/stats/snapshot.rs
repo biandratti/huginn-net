@@ -19,13 +19,17 @@ pub struct AnalyzerStats {
     pub filtered: u64,
     /// Processed packets whose processing failed.
     pub errors: u64,
-    /// Copies of a SYN or SYN+ACK, which are not reported again. Only TCP counts them.
-    pub repeated: u64,
+    /// Copies of a SYN or SYN+ACK, which are not reported again. `None` where they are not counted: only
+    /// TCP does.
+    pub repeated: Option<u64>,
     /// Connections evicted with results pending: `max_connections` is too low.
     pub evicted: u64,
-    /// Requests, responses and ClientHellos half read when their connection ended, or the analysis. Only
-    /// HTTP and TLS have them.
-    pub incomplete: u64,
+    /// Requests, responses and ClientHellos half read when their connection ended, or the analysis.
+    /// `None` where they are not counted: only HTTP and TLS do.
+    pub incomplete: Option<u64>,
+    /// TLS connections whose secrets are not in the key log. `None` where they are not counted: only HTTP
+    /// with the feature of the key log does. 0 if the analyzer has no key log.
+    pub undecrypted: Option<u64>,
     /// Results sent to the result channel, per result kind.
     pub results: Vec<ResultCount>,
     /// Worker pool metrics, `Some` only in parallel mode.
@@ -77,14 +81,24 @@ pub struct WorkerStats {
     pub filtered: u64,
     /// Packets whose processing failed.
     pub errors: u64,
-    /// Copies of a SYN or SYN+ACK. Only TCP counts them.
-    pub repeated: u64,
+    /// As [`AnalyzerStats::repeated`].
+    pub repeated: Option<u64>,
     /// Connections evicted with results pending.
     pub evicted: u64,
-    /// Messages half read when their connection ended. Only HTTP and TLS have them.
-    pub incomplete: u64,
+    /// As [`AnalyzerStats::incomplete`].
+    pub incomplete: Option<u64>,
+    /// As [`AnalyzerStats::undecrypted`].
+    pub undecrypted: Option<u64>,
     /// Results sent, per result kind.
     pub results: Vec<ResultCount>,
+}
+
+/// Writes a count, if there is one.
+fn write_count(f: &mut fmt::Formatter<'_>, name: &str, count: Option<u64>) -> fmt::Result {
+    match count {
+        Some(count) => write!(f, " {name}={count}"),
+        None => Ok(()),
+    }
 }
 
 fn write_results(f: &mut fmt::Formatter<'_>, results: &[ResultCount]) -> fmt::Result {
@@ -100,18 +114,13 @@ impl fmt::Display for AnalyzerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: packets={} ignored={} processed={} filtered={} errors={} repeated={} \
-             evicted={} incomplete={}",
-            self.protocol,
-            self.packets,
-            self.ignored,
-            self.processed,
-            self.filtered,
-            self.errors,
-            self.repeated,
-            self.evicted,
-            self.incomplete
+            "{}: packets={} ignored={} processed={} filtered={} errors={}",
+            self.protocol, self.packets, self.ignored, self.processed, self.filtered, self.errors
         )?;
+        write_count(f, "repeated", self.repeated)?;
+        write_count(f, "evicted", Some(self.evicted))?;
+        write_count(f, "incomplete", self.incomplete)?;
+        write_count(f, "undecrypted", self.undecrypted)?;
         write_results(f, &self.results)?;
         if let Some(pool) = &self.pool {
             write!(f, " {pool}")?;
@@ -139,7 +148,7 @@ impl fmt::Display for WorkerStats {
         write!(
             f,
             "worker {}: queued={} dispatched={} dropped={} discarded={} processed={} filtered={} \
-             errors={} repeated={} evicted={} incomplete={}",
+             errors={}",
             self.id,
             self.queued,
             self.dispatched,
@@ -147,11 +156,12 @@ impl fmt::Display for WorkerStats {
             self.discarded,
             self.processed,
             self.filtered,
-            self.errors,
-            self.repeated,
-            self.evicted,
-            self.incomplete
+            self.errors
         )?;
+        write_count(f, "repeated", self.repeated)?;
+        write_count(f, "evicted", Some(self.evicted))?;
+        write_count(f, "incomplete", self.incomplete)?;
+        write_count(f, "undecrypted", self.undecrypted)?;
         write_results(f, &self.results)
     }
 }

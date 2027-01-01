@@ -94,6 +94,9 @@ pub struct ObservablePackage {
     /// The HTTP requests that end in the packet.
     #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     pub http_requests: Vec<ObservableHttpRequest>,
+    /// How `http_requests` were read.
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+    pub http_transport: huginn_net_http::Transport,
     /// The HTTP response whose headers end in the packet.
     #[cfg(feature = "http-p0f-response")]
     pub http_response: Option<ObservableHttpResponse>,
@@ -368,6 +371,8 @@ fn process_ip<P: IpPacketProcessor>(
         server_uptime: tcp_package.server_uptime,
         #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
         http_requests: http_package.http_requests,
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+        http_transport: http_package.transport,
         #[cfg(feature = "http-p0f-response")]
         http_response: http_package.http_response,
         tls_client: tls_client.map(|output| output.sig),

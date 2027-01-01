@@ -165,6 +165,8 @@ pub struct HuginnNet<'a> {
     http_flows: HttpFlows,
     #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     all_http_requests: bool,
+    #[cfg(feature = "http-keylog")]
+    keylog: Option<huginn_net_http::KeyLog>,
     http_processors: HttpProcessors,
     tls_flows: huginn_net_tls::TlsFlows,
     #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
@@ -235,6 +237,8 @@ impl<'a> HuginnNet<'a> {
             http_flows: HttpFlows::new(max_connections.get()),
             #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
             all_http_requests: false,
+            #[cfg(feature = "http-keylog")]
+            keylog: None,
             tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
             #[cfg(all(feature = "tcp-syn", feature = "http-p0f-request"))]
@@ -275,6 +279,8 @@ impl<'a> HuginnNet<'a> {
             http_flows: HttpFlows::new(max_connections.get()),
             #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
             all_http_requests: false,
+            #[cfg(feature = "http-keylog")]
+            keylog: None,
             tls_flows: huginn_net_tls::TlsFlows::new(max_connections.get()),
             http_processors: HttpProcessors::new(),
             counters: ProtocolCounters::new(&config),
@@ -315,6 +321,20 @@ impl<'a> HuginnNet<'a> {
         self
     }
 
+    /// Decrypts the TLS connections whose secrets are in `keylog`, and reads their HTTP requests. Not their
+    /// responses.
+    ///
+    /// For live capture, use [`KeyLog::follow`](huginn_net_http::KeyLog::follow). The capture needs the start
+    /// of the connection, from its SYN. What is decrypted is in the results as any other request, with its
+    /// cookies and URLs: see [`KeyLog`](huginn_net_http::KeyLog).
+    #[cfg(feature = "http-keylog")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "http-keylog")))]
+    pub fn with_keylog(mut self, keylog: huginn_net_http::KeyLog) -> Self {
+        self.http_flows = self.http_flows.with_keylog(keylog.clone());
+        self.keylog = Some(keylog);
+        self
+    }
+
     /// Set how analysis stops. Only `drain_delay` applies; `shutdown_timeout` is ignored
     /// (sequential, no queue). See [`ShutdownConfig`].
     pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
@@ -332,11 +352,19 @@ impl<'a> HuginnNet<'a> {
     fn clear_flows(&mut self) {
         let max_connections = self.max_connections.get();
         self.connection_tracker = ConnectionTracker::new(max_connections);
-        self.http_flows = HttpFlows::new(max_connections);
+        let http_flows = HttpFlows::new(max_connections);
         #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
-        if self.all_http_requests {
-            self.http_flows = HttpFlows::new(max_connections).with_all_requests();
-        }
+        let http_flows = if self.all_http_requests {
+            http_flows.with_all_requests()
+        } else {
+            http_flows
+        };
+        #[cfg(feature = "http-keylog")]
+        let http_flows = match &self.keylog {
+            Some(keylog) => http_flows.with_keylog(keylog.clone()),
+            None => http_flows,
+        };
+        self.http_flows = http_flows;
         self.tls_flows = huginn_net_tls::TlsFlows::new(max_connections);
         #[cfg(all(feature = "db", feature = "tcp-syn", feature = "http-p0f-request"))]
         {
@@ -547,6 +575,8 @@ impl<'a> HuginnNet<'a> {
         }
 
         #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
+        let transport = observable_package.http_transport;
+        #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
         let http_requests = observable_package
             .http_requests
             .into_iter()
@@ -569,7 +599,14 @@ impl<'a> HuginnNet<'a> {
                 )))]
                 let observed = ObservedOsInput::NoSource;
 
-                request_output(request, http_source, http_destination, http_matcher, observed)
+                request_output(
+                    request,
+                    transport,
+                    http_source,
+                    http_destination,
+                    http_matcher,
+                    observed,
+                )
             })
             .collect();
 

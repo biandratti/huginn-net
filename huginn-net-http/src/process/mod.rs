@@ -3,14 +3,14 @@ pub mod flow;
 pub mod processor;
 #[cfg(any(feature = "p0f-request", feature = "akamai"))]
 mod requests;
+#[cfg(feature = "keylog")]
+mod tls;
 
 pub use flow::{HttpFlows, HttpProcessors, ObservableHttpPackage};
 pub use processor::HttpPacketProcessor;
 
 use self::flow::{Segment, process_segment};
 use crate::error::HuginnNetHttpError;
-#[cfg(any(feature = "p0f-request", feature = "akamai"))]
-use crate::http::ObservedOsInput;
 use crate::http::ObservedOsSource;
 #[cfg(any(feature = "p0f-request", feature = "akamai"))]
 use crate::http::observable::ObservableHttpRequest;
@@ -20,6 +20,8 @@ use crate::http::observable::ObservableHttpResponse;
 use crate::http::{HttpParams, UaOsAgreement, check_ua_os_agreement};
 #[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
 use crate::http::{MatchedSignatureNotes, build_params};
+#[cfg(any(feature = "p0f-request", feature = "akamai"))]
+use crate::http::{ObservedOsInput, Transport};
 use crate::matcher_api::HttpMatcher;
 #[cfg(feature = "p0f-request")]
 use crate::output::BrowserQualityMatched;
@@ -101,6 +103,9 @@ fn build_http_result(
     ))]
     let _ = os_source;
 
+    #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+    let transport = http_package.transport;
+
     HttpAnalysisResult {
         #[cfg(any(feature = "p0f-request", feature = "akamai"))]
         http_requests: http_package
@@ -113,7 +118,7 @@ fn build_http_result(
                     Some(None) => ObservedOsInput::Missing,
                     Some(Some(os)) => ObservedOsInput::Present(os),
                 };
-                request_output(request, source, destination, matcher, observed)
+                request_output(request, transport, source, destination, matcher, observed)
             })
             .collect(),
         #[cfg(feature = "p0f-response")]
@@ -128,6 +133,7 @@ fn build_http_result(
 #[doc(hidden)]
 pub fn request_output(
     request: ObservableHttpRequest,
+    transport: Transport,
     source: IpPort,
     destination: IpPort,
     matcher: Option<&dyn HttpMatcher>,
@@ -141,6 +147,7 @@ pub fn request_output(
     HttpRequestOutput {
         source,
         destination,
+        transport,
         lang: request.lang.clone(),
         #[cfg(feature = "p0f-request")]
         params,

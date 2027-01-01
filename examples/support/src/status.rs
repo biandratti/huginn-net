@@ -160,7 +160,8 @@ where
 const PROCESSED: &str = "huginn_net.packets.processed";
 const RESULTS: &str = "huginn_net.results";
 
-/// One column of the table. All of it is here: to add a metric, add its line to [`COLUMNS`].
+/// One column of the table. All of it is here: to add a metric, add its line to [`COLUMNS`]. It is shown
+/// if some protocol has the metric.
 struct Column {
     title: &'static str,
     width: usize,
@@ -172,8 +173,6 @@ enum Cell {
     Rate,
     /// The count of a metric.
     Count(&'static str, Style),
-    /// As `Count`, of a metric that only the parallel mode has.
-    Parallel(&'static str, Style),
 }
 
 /// How a count is painted.
@@ -198,20 +197,25 @@ const COLUMNS: &[Column] = &[
     column("REPEATED", 10, Cell::Count("huginn_net.packets.repeated", Style::Quiet)),
     column("EVICTED", 9, Cell::Count("huginn_net.connections.evicted", Style::Alarm)),
     column("INCOMPLETE", 12, Cell::Count("huginn_net.messages.incomplete", Style::Quiet)),
-    column("DROPPED", 9, Cell::Parallel("huginn_net.packets.dropped", Style::Alarm)),
-    column("DISCARDED", 11, Cell::Parallel("huginn_net.packets.discarded", Style::Alarm)),
-    column("QUEUED", 8, Cell::Parallel("huginn_net.queue.depth", Style::Waiting)),
+    column("NO KEYS", 9, Cell::Count("huginn_net.connections.undecrypted", Style::Quiet)),
+    column("DROPPED", 9, Cell::Count("huginn_net.packets.dropped", Style::Alarm)),
+    column("DISCARDED", 11, Cell::Count("huginn_net.packets.discarded", Style::Alarm)),
+    column("QUEUED", 8, Cell::Count("huginn_net.queue.depth", Style::Waiting)),
 ];
 
 const fn column(title: &'static str, width: usize, cell: Cell) -> Column {
     Column { title, width, cell }
 }
 
-/// The columns to show.
-fn columns(parallel: bool) -> impl Iterator<Item = &'static Column> {
+/// The columns with a value in some row.
+fn columns(samples: &[Sample]) -> Vec<&'static Column> {
     COLUMNS
         .iter()
-        .filter(move |column| parallel || !matches!(column.cell, Cell::Parallel(..)))
+        .filter(|column| match column.cell {
+            Cell::Rate => true,
+            Cell::Count(metric, _) => samples.iter().any(|sample| sample.name == metric),
+        })
+        .collect()
 }
 
 impl Style {
@@ -231,11 +235,13 @@ impl Style {
 struct Counts<'a>(Vec<&'a Sample>);
 
 impl Counts<'_> {
-    fn of(&self, metric: &str) -> u64 {
+    /// `None` if the row does not have the metric.
+    fn of(&self, metric: &str) -> Option<u64> {
         self.0
             .iter()
             .filter(|sample| sample.name == metric)
-            .fold(0, |total, sample| total.saturating_add(sample.value))
+            .map(|sample| sample.value)
+            .reduce(u64::saturating_add)
     }
 
     /// Results per kind, colored like their result rows.
@@ -300,7 +306,8 @@ impl Table {
         let mut lines = vec![paint(&format!("{title}{rule}"), "2")];
 
         let mut header = " ".repeat(NAME);
-        for Column { title, width, .. } in columns(parallel) {
+        let columns = columns(samples);
+        for Column { title, width, .. } in &columns {
             header.push_str(&format!("{title:>width$}"));
         }
         header.push_str("   RESULTS");
@@ -310,14 +317,14 @@ impl Table {
             let (label, color) = protocol_style(protocol.name);
             let rate = self.rate(protocol.name, None, protocol.total.of(PROCESSED), seconds);
             let mut line =
-                row(&paint(&format!("{label:<NAME$}"), color), &protocol.total, &rate, parallel);
+                row(&paint(&format!("{label:<NAME$}"), color), &protocol.total, &rate, &columns);
             line.push_str("   ");
             line.push_str(&protocol.total.results());
             lines.push(line);
             for (id, counts) in &protocol.workers {
                 let rate = self.rate(protocol.name, Some(*id), counts.of(PROCESSED), seconds);
                 let name = paint(&format!("{:<NAME$}", format!("  w{id}")), "2");
-                lines.push(row(&name, counts, &rate, parallel));
+                lines.push(row(&name, counts, &rate, &columns));
             }
         }
         lines
@@ -328,9 +335,12 @@ impl Table {
         &mut self,
         protocol: &'static str,
         worker: Option<usize>,
-        processed: u64,
+        processed: Option<u64>,
         seconds: f64,
     ) -> String {
+        let Some(processed) = processed else {
+            return "-".to_string();
+        };
         let previous = self
             .previous
             .insert((protocol, worker), processed)
@@ -374,15 +384,16 @@ fn group(samples: &[Sample]) -> Vec<Protocol<'_>> {
 }
 
 /// One table row, after its name.
-fn row(name: &str, counts: &Counts<'_>, rate: &str, parallel: bool) -> String {
+fn row(name: &str, counts: &Counts<'_>, rate: &str, columns: &[&Column]) -> String {
     let mut line = name.to_string();
-    for &Column { width, ref cell, .. } in columns(parallel) {
+    for &&Column { width, ref cell, .. } in columns {
         match cell {
             Cell::Rate => line.push_str(&format!("{rate:>width$}")),
-            Cell::Count(metric, style) | Cell::Parallel(metric, style) => {
-                let count = counts.of(metric);
-                line.push_str(&style.paint(count, &format!("{:>width$}", thousands(count))));
-            }
+            Cell::Count(metric, style) => line.push_str(&match counts.of(metric) {
+                Some(count) => style.paint(count, &format!("{:>width$}", thousands(count))),
+                // It does not count it.
+                None => paint(&format!("{:>width$}", "-"), "2"),
+            }),
         }
     }
     line

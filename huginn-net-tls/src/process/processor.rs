@@ -9,7 +9,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::{FlowCounts, ResultKinds};
+use crate::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
 use std::sync::Arc;
 
 /// Processes TLS packets: filter, parse, reassemble the ClientHello, compute JA4.
@@ -37,6 +37,7 @@ impl Processor for TlsPacketProcessor {
     type Error = HuginnNetTlsError;
     const PROTOCOL: &'static str = "tls";
     const RESULT_KINDS: ResultKinds<TlsClientOutput> = ResultKinds::new(&[("client_hello", |_| 1)]);
+    const FLOW_METRICS: &'static [FlowMetric] = &[FlowMetric::Incomplete];
 
     fn process(
         &mut self,

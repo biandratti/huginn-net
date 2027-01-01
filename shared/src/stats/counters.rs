@@ -45,6 +45,17 @@ impl<T> ResultKinds<T> {
     }
 }
 
+/// A metric of the connections that not every protocol counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowMetric {
+    /// [`FlowCounts::repeated`]
+    Repeated,
+    /// [`FlowCounts::incomplete`]
+    Incomplete,
+    /// [`FlowCounts::undecrypted`]
+    Undecrypted,
+}
+
 /// A monotonic counter with a single writer.
 ///
 /// One writer means an increment can be a plain load and store, not an atomic read-modify-write.
@@ -99,6 +110,8 @@ pub struct WorkSide {
     pub evicted: Counter,
     /// Messages half read when their connection ended.
     pub incomplete: Counter,
+    /// TLS connections without secrets.
+    pub undecrypted: Counter,
     /// Packets left unprocessed at the shutdown deadline.
     pub discarded: Counter,
     /// Results sent of each kind.
@@ -114,15 +127,18 @@ pub struct FlowCounts {
     pub evicted: u64,
     /// Messages half read when their connection ended.
     pub incomplete: u64,
+    /// TLS connections whose secrets are not in the key log.
+    pub undecrypted: u64,
 }
 
 impl WorkSide {
     /// Adds `counts`.
     pub fn add_flows(&self, counts: FlowCounts) {
-        let FlowCounts { repeated, evicted, incomplete } = counts;
+        let FlowCounts { repeated, evicted, incomplete, undecrypted } = counts;
         self.repeated.add(repeated);
         self.evicted.add(evicted);
         self.incomplete.add(incomplete);
+        self.undecrypted.add(undecrypted);
     }
 
     /// Adds the results that were sent.
@@ -150,6 +166,7 @@ pub struct WorkerCounters {
 pub struct Counters {
     protocol: &'static str,
     result_kinds: Vec<&'static str>,
+    flow_metrics: &'static [FlowMetric],
     parallel: bool,
     ignored: Counter,
     /// There is always one.
@@ -158,16 +175,18 @@ pub struct Counters {
 }
 
 impl Counters {
-    /// Counters for `protocol` with `result_kinds`. `workers` is `None` in sequential mode.
+    /// Counters for `protocol` with `result_kinds`. Only the `flow_metrics` are reported. `workers` is `None` in sequential mode.
     pub fn new<T>(
         protocol: &'static str,
         result_kinds: &ResultKinds<T>,
+        flow_metrics: &'static [FlowMetric],
         workers: Option<NonZeroUsize>,
     ) -> Arc<Self> {
         let others = workers.map_or(1..1, |workers| 1..workers.get());
         Arc::new(Self {
             protocol,
             result_kinds: result_kinds.names().collect(),
+            flow_metrics,
             parallel: workers.is_some(),
             ignored: Counter::default(),
             first: Arc::default(),
@@ -205,20 +224,26 @@ impl Counters {
         let workers: Vec<WorkerStats> = self
             .workers()
             .enumerate()
-            .map(|(id, counters)| read_worker(id, counters, &self.result_kinds))
+            .map(|(id, counters)| self.read_worker(id, counters))
             .collect();
         let total = |count: fn(&WorkerStats) -> u64| {
             workers
                 .iter()
                 .fold(0u64, |total, w| total.saturating_add(count(w)))
         };
+        let flow_total = |count: fn(&WorkerStats) -> Option<u64>| {
+            workers
+                .iter()
+                .try_fold(0u64, |total, w| Some(total.saturating_add(count(w)?)))
+        };
         let ignored = self.ignored.get();
         let processed = total(|w| w.processed);
         let filtered = total(|w| w.filtered);
         let errors = total(|w| w.errors);
-        let repeated = total(|w| w.repeated);
+        let repeated = flow_total(|w| w.repeated);
         let evicted = total(|w| w.evicted);
-        let incomplete = total(|w| w.incomplete);
+        let incomplete = flow_total(|w| w.incomplete);
+        let undecrypted = flow_total(|w| w.undecrypted);
         let dispatched = total(|w| w.dispatched);
         let dropped = total(|w| w.dropped);
         let discarded = total(|w| w.discarded);
@@ -245,31 +270,38 @@ impl Counters {
             repeated,
             evicted,
             incomplete,
+            undecrypted,
             results,
             pool,
         }
     }
-}
 
-fn read_worker(id: usize, counters: &WorkerCounters, kinds: &[&'static str]) -> WorkerStats {
-    let dispatched = counters.dispatch.dispatched.get();
-    let processed = counters.work.processed.get();
-    let discarded = counters.work.discarded.get();
-    WorkerStats {
-        id,
-        queued: dispatched
-            .saturating_sub(processed)
-            .saturating_sub(discarded),
-        dispatched,
-        dropped: counters.dispatch.dropped.get(),
-        discarded,
-        processed,
-        filtered: counters.work.filtered.get(),
-        errors: counters.work.errors.get(),
-        repeated: counters.work.repeated.get(),
-        evicted: counters.work.evicted.get(),
-        incomplete: counters.work.incomplete.get(),
-        results: name_results(kinds, counters.work.results.each_ref().map(Counter::get)),
+    fn read_worker(&self, id: usize, counters: &WorkerCounters) -> WorkerStats {
+        let flow =
+            |metric, counter: &Counter| self.flow_metrics.contains(&metric).then(|| counter.get());
+        let dispatched = counters.dispatch.dispatched.get();
+        let processed = counters.work.processed.get();
+        let discarded = counters.work.discarded.get();
+        WorkerStats {
+            id,
+            queued: dispatched
+                .saturating_sub(processed)
+                .saturating_sub(discarded),
+            dispatched,
+            dropped: counters.dispatch.dropped.get(),
+            discarded,
+            processed,
+            filtered: counters.work.filtered.get(),
+            errors: counters.work.errors.get(),
+            repeated: flow(FlowMetric::Repeated, &counters.work.repeated),
+            evicted: counters.work.evicted.get(),
+            incomplete: flow(FlowMetric::Incomplete, &counters.work.incomplete),
+            undecrypted: flow(FlowMetric::Undecrypted, &counters.work.undecrypted),
+            results: name_results(
+                &self.result_kinds,
+                counters.work.results.each_ref().map(Counter::get),
+            ),
+        }
     }
 }
 

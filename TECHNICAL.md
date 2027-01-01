@@ -50,7 +50,7 @@ analyzer gives, adds the fingerprints:
 - `malformed` is in what you get too. In TLS it is in `client_hello`. HTTP/2 only has it in requests.
 - The fingerprint has the name of its method, and so does its field. `to_string()` gives its text.
 - Only p0f has a database, so only `p0f` is [compared with one](#matching-with-the-p0f-database).
-- An analyzer only reads HTTP/2 without TLS. For the Akamai fingerprint of HTTPS, give the decrypted bytes to `extract_akamai_fingerprint_from_bytes` or `AkamaiReader`.
+- An analyzer only reads HTTP without TLS, or [with a key log](#https-with-a-key-log). For the Akamai fingerprint of HTTPS in a proxy, give the decrypted bytes to `extract_akamai_fingerprint_from_bytes` or `AkamaiReader`.
 
 ### Only the parser
 
@@ -193,6 +193,46 @@ fingerprint needed the frame.
 If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part is only read with
 `with_all_requests()`, and only its frames, not the header `HTTP2-Settings`.
 
+## HTTPS with a key log
+
+- **What it gives:** the requests, as if they were sent without TLS: the same types, fingerprints and errors. `transport` in `HttpRequestOutput` has the TLS version and the cipher suite. Responses are not read
+- **Where:** locally, with a client that you control, because it has to write its secrets. To get the Akamai fingerprint of your users on a server, use [huginn-proxy](https://github.com/biandratti/huginn-proxy): it terminates TLS, so it needs no key log. TCP and JA4 fingerprints need neither: what they read is not encrypted
+- **Read:** TLS 1.3 and 1.2, with the cipher suites below. The feature is `keylog` in `huginn-net-http`, and `http-keylog` in `huginn-net`. It is experimental: its API can change in a minor release
+- **RFCs:** 9850 (key log), 9846 (TLS 1.3), 5246 (TLS 1.2), 5288 and 5289 (AES-GCM), 7905 (ChaCha20-Poly1305)
+
+| Version | Cipher suites that are read |
+|---|---|
+| TLS 1.3 | `TLS_AES_128_GCM_SHA256` (`0x1301`), `TLS_AES_256_GCM_SHA384` (`0x1302`), `TLS_CHACHA20_POLY1305_SHA256` (`0x1303`) |
+| TLS 1.2, AES-128-GCM | RSA (`0x009C`), DHE_RSA (`0x009E`), ECDHE_ECDSA (`0xC02B`), ECDHE_RSA (`0xC02F`) |
+| TLS 1.2, AES-256-GCM | RSA (`0x009D`), DHE_RSA (`0x009F`), ECDHE_ECDSA (`0xC02C`), ECDHE_RSA (`0xC030`) |
+| TLS 1.2, ChaCha20-Poly1305 | ECDHE_RSA (`0xCCA8`), ECDHE_ECDSA (`0xCCA9`), DHE_RSA (`0xCCAA`) |
+
+Any other is `UnsupportedCipherSuite`, with its number: CBC, CCM, RC4, 3DES, ARIA, Camellia, and the ones with PSK.
+The server chooses the suite, so this happens mostly with old servers. TLS 1.1 and older, and QUIC, are not read.
+
+| What is wrong | Result |
+|---|---|
+| A line of the key log is not valid, such as the last one of a file that is being written | not read, and counted in `KeyLog::invalid_lines()`. Other labels are not an error |
+| The key log does not have the secrets of the connection | nothing, and no error. The metric `undecrypted` counts it |
+| The client offers early data, and its secret is not in the key log | the same: a request could be lost, and the next one taken for the first |
+| The client offers early data, and no secret opens its records | skipped, up to 32 KB: the server may have chosen another cipher. If none opens later, nothing, and `undecrypted` counts it |
+| The file is followed (`KeyLog::follow`), and the secrets come later | up to 32 KB of the connection wait for them, for up to 60 s since its SYN. They are read with the next packet of the client |
+| The file cannot be read | `Err(Io)`. With `KeyLog::follow`, a file that does not exist yet is not an error, and a directory or a device is |
+| The capture does not have the SYN | nothing, and no error |
+| Another TLS version, or a cipher suite that is not in the table above | `Err(Decrypt(UnsupportedVersion))` or `Err(Decrypt(UnsupportedCipherSuite))` |
+| A record does not open with the secret | `Err(Decrypt(WrongSecret))` |
+| A record or a message is not valid TLS | `Err(Decrypt(Malformed))` |
+| The early data, or the ServerHello, is larger than 32 KB | `Err(Decrypt(TooLarge))` |
+| A segment was not captured, and more than 32 KB came after it | `Err(Decrypt(Missing))` |
+| A second handshake in TLS 1.2 | `Err(Decrypt(Renegotiation))`. The requests before it are read |
+
+After one of these errors, nothing else of that connection is read: each record needs the number of the ones
+before. A request that is broken, in records that are not, does not hide the next one (`with_all_requests()`).
+
+Early data (0-RTT) is read if the server accepted it. If not, the client sends the request again, and it is read
+once. With Encrypted Client Hello, a client logs its secrets with a random that the capture does not show, so
+there is nothing.
+
 ## TLS (JA4)
 
 - **Fingerprint:** JA4, in four forms: `ja4`, `ja4_r`, `ja4_o`, `ja4_ro`. With the feature `stable-v1`, also `ja4_s1` and `ja4_rs1`
@@ -232,4 +272,5 @@ If a connection changes from HTTP/1 to HTTP/2 (`Upgrade: h2c`), the HTTP/2 part 
 | TCP | [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293), [RFC 3168](https://www.rfc-editor.org/rfc/rfc3168), [RFC 7323](https://www.rfc-editor.org/rfc/rfc7323) |
 | HTTP | [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112), [RFC 10025](https://www.rfc-editor.org/rfc/rfc10025) |
 | HTTP/2 | [RFC 9113](https://www.rfc-editor.org/rfc/rfc9113), [RFC 7541](https://www.rfc-editor.org/rfc/rfc7541), [RFC 9218](https://www.rfc-editor.org/rfc/rfc9218) |
+| Key log | [RFC 9850](https://www.rfc-editor.org/rfc/rfc9850), [RFC 5288](https://www.rfc-editor.org/rfc/rfc5288), [RFC 5289](https://www.rfc-editor.org/rfc/rfc5289), [RFC 7905](https://www.rfc-editor.org/rfc/rfc7905) |
 | TLS | [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846), [RFC 5246](https://www.rfc-editor.org/rfc/rfc5246), [RFC 8701](https://www.rfc-editor.org/rfc/rfc8701), [RFC 6066](https://www.rfc-editor.org/rfc/rfc6066), [RFC 7301](https://www.rfc-editor.org/rfc/rfc7301), [RFC 8422](https://www.rfc-editor.org/rfc/rfc8422) |

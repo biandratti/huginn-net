@@ -56,6 +56,12 @@ pub const MESSAGES_INCOMPLETE: Descriptor = counter(
     "Requests, responses and ClientHellos half read when their connection ended",
     "{message}",
 );
+/// `huginn_net.connections.undecrypted`
+pub const CONNECTIONS_UNDECRYPTED: Descriptor = counter(
+    "huginn_net.connections.undecrypted",
+    "TLS connections whose secrets are not in the key log (HTTP with a key log only)",
+    "{connection}",
+);
 /// `huginn_net.packets.dispatched`
 pub const PACKETS_DISPATCHED: Descriptor =
     counter("huginn_net.packets.dispatched", "Packets queued to a worker", "{packet}");
@@ -82,7 +88,7 @@ pub const QUEUE_DEPTH: Descriptor = Descriptor {
 pub const RESULTS: Descriptor =
     counter("huginn_net.results", "Results sent to the result channel", "{result}");
 
-/// Every metric [`AnalyzerStats::metrics`] can report.
+/// Every metric that [`AnalyzerStats::metrics`] can report in some protocol.
 pub const CATALOG: &[Descriptor] = &[
     PACKETS_IGNORED,
     PACKETS_PROCESSED,
@@ -91,6 +97,7 @@ pub const CATALOG: &[Descriptor] = &[
     PACKETS_REPEATED,
     CONNECTIONS_EVICTED,
     MESSAGES_INCOMPLETE,
+    CONNECTIONS_UNDECRYPTED,
     PACKETS_DISPATCHED,
     PACKETS_DROPPED,
     PACKETS_DISCARDED,
@@ -120,8 +127,23 @@ pub struct Metric {
     pub value: u64,
 }
 
+/// The metrics that the protocol counts.
+fn counted(
+    repeated: Option<u64>,
+    incomplete: Option<u64>,
+    undecrypted: Option<u64>,
+) -> impl Iterator<Item = (&'static Descriptor, u64)> {
+    [
+        (&PACKETS_REPEATED, repeated),
+        (&MESSAGES_INCOMPLETE, incomplete),
+        (&CONNECTIONS_UNDECRYPTED, undecrypted),
+    ]
+    .into_iter()
+    .filter_map(|(descriptor, value)| Some((descriptor, value?)))
+}
+
 impl AnalyzerStats {
-    /// Every catalog value: per worker in parallel mode, analyzer totals in sequential mode.
+    /// The value of each metric of the catalog that the protocol counts: per worker in parallel mode, analyzer totals in sequential mode.
     /// Ignored packets reach no worker, so they are always a total.
     /// Pool totals are left to the backend.
     pub fn metrics(&self) -> impl Iterator<Item = Metric> {
@@ -147,9 +169,10 @@ impl AnalyzerStats {
                     push(&PACKETS_PROCESSED, worker, None, w.processed);
                     push(&PACKETS_FILTERED, worker, None, w.filtered);
                     push(&PACKETS_ERRORS, worker, None, w.errors);
-                    push(&PACKETS_REPEATED, worker, None, w.repeated);
                     push(&CONNECTIONS_EVICTED, worker, None, w.evicted);
-                    push(&MESSAGES_INCOMPLETE, worker, None, w.incomplete);
+                    for (descriptor, value) in counted(w.repeated, w.incomplete, w.undecrypted) {
+                        push(descriptor, worker, None, value);
+                    }
                     push(&PACKETS_DISPATCHED, worker, None, w.dispatched);
                     push(&PACKETS_DROPPED, worker, None, w.dropped);
                     push(&PACKETS_DISCARDED, worker, None, w.discarded);
@@ -163,9 +186,11 @@ impl AnalyzerStats {
                 push(&PACKETS_PROCESSED, None, None, self.processed);
                 push(&PACKETS_FILTERED, None, None, self.filtered);
                 push(&PACKETS_ERRORS, None, None, self.errors);
-                push(&PACKETS_REPEATED, None, None, self.repeated);
                 push(&CONNECTIONS_EVICTED, None, None, self.evicted);
-                push(&MESSAGES_INCOMPLETE, None, None, self.incomplete);
+                for (descriptor, value) in counted(self.repeated, self.incomplete, self.undecrypted)
+                {
+                    push(descriptor, None, None, value);
+                }
                 for r in &self.results {
                     push(&RESULTS, None, Some(r.kind), r.count);
                 }

@@ -247,7 +247,7 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
+// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -257,7 +257,6 @@ sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (
 
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `repeated`: copies of a SYN or SYN+ACK, which are not reported again.
-- `incomplete`: always 0 here, only HTTP and TLS use it.
 
 ### Stopping
 

@@ -161,3 +161,19 @@ fn test_every_request_is_an_option() {
         }
     }
 }
+
+/// What this crate does not count is not reported, not even as zero.
+#[test]
+fn test_only_what_is_counted_is_reported() {
+    let analyzer = HuginnNetHttp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
+    for analyzer in [
+        analyzer,
+        HuginnNetHttp::new(1000)
+            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+            .with_parallel(parallel(2)),
+    ] {
+        let stats = analyzer.stats().snapshot();
+        let counted = (stats.repeated, stats.incomplete, stats.undecrypted);
+        assert_eq!(counted, (None, Some(0), cfg!(feature = "keylog").then_some(0)));
+    }
+}

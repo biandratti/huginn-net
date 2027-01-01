@@ -199,6 +199,7 @@ Only if you call these directly:
 | `Http2Request.path: String` | `Option<String>`: a `CONNECT` has none |
 | struct literals of `ObservableHttpPackage` | add the `error` field: `None` if there is none |
 | `huginn_net_tcp::tcp::WindowSize::Mss(u8)`, `Mtu(u8)` | `Mss(u16)`, `Mtu(u16)` |
+| struct literals of `HttpRequestOutput` and `ObservableHttpPackage` | add the `transport` field: `Transport::Cleartext` if it was not decrypted |
 | `http_request: Option<_>` in `HttpAnalysisResult`, `FingerprintResult` and `ObservableHttpPackage` (also in JSON) | `http_requests: Vec<_>`: `for request in result.http_requests`. At most one, unless you turn on `with_all_requests()` |
 | `packet_parser::IpPacket::None` for an IP packet whose header is cut off | `IpPacket::CutOff` |
 | `Http1Request::content_length`, `Http1Response::content_length`: `Option<usize>` | `Option<String>`, as sent |

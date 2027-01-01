@@ -29,6 +29,7 @@
 
     { "crate": "huginn-net-http", "features": "" },
     { "crate": "huginn-net-http", "features": "akamai" },
+    { "crate": "huginn-net-http", "features": "keylog" },
     { "crate": "huginn-net-http", "features": "p0f-request" },
     { "crate": "huginn-net-http", "features": "p0f-response" },
     { "crate": "huginn-net-http", "features": "p0f-request,p0f-response" },
@@ -36,6 +37,9 @@
     { "crate": "huginn-net-http", "features": "p0f-request,akamai" },
     { "crate": "huginn-net-http", "features": "p0f-response,akamai" },
     { "crate": "huginn-net-http", "features": "full", "with_bench": true },
+    { "crate": "huginn-net-http", "features": "p0f-request,keylog,json" },
+    { "crate": "huginn-net-http", "features": "p0f-response,keylog" },
+    { "crate": "huginn-net-http", "features": "full,keylog" },
     { "crate": "huginn-net-http", "features": "json" },
 
     { "crate": "huginn-net",      "features": "" },
@@ -57,5 +61,7 @@
     { "crate": "huginn-net",      "features": "db,tcp-syn,tcp-syn-ack,tcp-mtu,tcp-uptime,http-p0f-request,http-p0f-response" },
     { "crate": "huginn-net",      "features": "tls-stable-v1" },
     { "crate": "huginn-net",      "features": "full" },
+    { "crate": "huginn-net",      "features": "http-keylog" },
+    { "crate": "huginn-net",      "features": "full,http-keylog" },
     { "crate": "huginn-net",      "features": "json" }
 ]

@@ -5,6 +5,12 @@ exclude-dev = true
 [advisories]
 version = 2
 unmaintained = "all"
+# ctutils 0.4.2, of the feature `keylog`: a possible timing leak. Here it only compares the tag that each
+# TLS record carries, which is not a secret. The fix (0.4.4) needs Rust 1.87: remove this when the MSRV
+# allows it.
+ignore = [
+    { id = "RUSTSEC-2026-0385", reason = "only compares public tags; the fix needs Rust 1.87" },
+]
 
 [licenses]
 version = 2

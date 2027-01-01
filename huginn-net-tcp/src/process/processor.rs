@@ -11,7 +11,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::{FlowCounts, ResultKinds};
+use crate::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
 
 /// Filters, parses, tracks and matches TCP packets.
 ///
@@ -51,6 +51,7 @@ impl Processor for TcpPacketProcessor {
         #[cfg(feature = "uptime")]
         ("server_uptime", |result| result.server_uptime.is_some().into()),
     ]);
+    const FLOW_METRICS: &'static [FlowMetric] = &[FlowMetric::Repeated];
 
     fn process(
         &mut self,

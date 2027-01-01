@@ -70,7 +70,7 @@ This applies to `HuginnNetHttp` and to HTTP in `huginn-net` (`with_all_http_requ
 | Traffic | TCP (p0f) | HTTP (p0f) | Akamai HTTP/2 | TLS (JA4) |
 |---------|-----------|------------|---------------|-----------|
 | Plain HTTP | yes | yes | yes, with HTTP/2 | - |
-| HTTPS | yes | no | `AkamaiReader`, inside a proxy that terminates TLS | yes |
+| HTTPS | yes | with a [key log](#https-with-a-key-log) | with a key log, or `AkamaiReader` inside a proxy that terminates TLS | yes |
 
 p0f HTTP signatures are for plain HTTP/1: p0f is older than HTTP/2 and never read encrypted
 traffic. HTTP/2 requests are parsed and get a signature, but they come back `NotMatched`: the
@@ -91,7 +91,7 @@ if let Some(akamai) = &request.sig.akamai {
 }
 ```
 
-The analyzer only reads HTTP/2 without TLS. For HTTPS, use the bytes that a proxy has already decrypted.
+The analyzer reads HTTP/2 without TLS, or with a [key log](#https-with-a-key-log). In a proxy, use the bytes that it has already decrypted:
 
 **On its own**, from the bytes of the client as they arrive:
 
@@ -113,6 +113,46 @@ It is `Parsed::Incomplete` until the first request has arrived, because without 
 
 Both give the same fingerprint. For broken frames, see [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#akamai-http2).
 
+### HTTPS with a key log
+
+Browsers, curl and others write the secrets of their TLS connections to the file that the variable
+`SSLKEYLOGFILE` names. With that file, the analyzer reads the requests of those connections, in TLS 1.2 and 1.3.
+It needs the feature `keylog`, which is not in `full`. It is **experimental**: its API can change in a minor release.
+
+```rust
+use huginn_net_http::{HuginnNetHttp, KeyLog};
+use std::sync::mpsc;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let keylog = KeyLog::from_file("firefox.keys")?;
+    let mut analyzer = HuginnNetHttp::new(1000)?.with_keylog(keylog);
+
+    let (sender, receiver) = mpsc::channel();
+    analyzer.analyze_file("firefox.pcap", sender, None)?;
+    for request in receiver.into_iter().flat_map(|result| result.http_requests) {
+        println!("{} {:?}", request.transport, request.sig.akamai);
+    }
+    Ok(())
+}
+```
+
+> **Only for test data.** Who has this file can read those connections, and
+> [RFC 9850](https://www.rfc-editor.org/rfc/rfc9850#section-1.1) forbids its use in production. The results then
+> have what HTTPS hides, such as cookies and URLs: take care of where you write them.
+
+- `KeyLog::from_file` reads the file once, for a capture file. For live capture, `KeyLog::follow` also reads what is added later, and the file may not exist yet:
+
+  ```rust
+  let keylog = KeyLog::follow("/tmp/firefox.keys")?;
+  HuginnNetHttp::new(1000)?.with_keylog(keylog).analyze_network("eth0", sender, None)?;
+  ```
+
+- A client can write its secrets a bit after its packets. Meanwhile up to 32 KB of the connection are held, and they are read with a later packet of the client, such as the one that acknowledges the response.
+- Give the client an absolute path in `SSLKEYLOGFILE`: Chrome 159 wrote nothing with a relative one.
+- The capture needs the SYN of the connection. Responses are not read.
+- Only AES-GCM and ChaCha20-Poly1305, which are the ciphers of today's browsers.
+- A connection without secrets gives nothing, and no error. The [metric](#metrics) `undecrypted` counts them. What happens with broken data is in [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#https-with-a-key-log).
+
 ## Quick Start
 
 > **Note:** Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.
@@ -124,7 +164,7 @@ Add this to your `Cargo.toml`:
 ```toml
 [dependencies]
 # Pick the analyses you want via `features` (see "Cargo Features" below).
-# `full` is the convenience alias for "everything this version offers".
+# `full` is every fingerprint.
 huginn-net-http = { version = "2.2.2", features = ["full"] }
 # Optional: only needed if you want browser/server fingerprint matching.
 # Skip it for an observation-only build (raw HTTP signatures, Akamai
@@ -137,20 +177,21 @@ huginn-net-db = { version = "2.2.2", features = ["http"] }
 ### Cargo Features
 
 All features are **opt-in** (default = `[]`). Pick the analyses you actually
-consume, or use `full` to opt into everything this version offers:
+consume, or use `full` for every fingerprint:
 
 | Feature        | Default | Description |
 |----------------|---------|-------------|
-| `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades. |
+| `full`         | No      | Every fingerprint: `p0f-request`, `p0f-response` and `akamai`. New fingerprints are added to it. `json` and `keylog` are not in it: add them by name. |
 | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in `ObservableHttpRequest`, and `browser_matched`, `params` and `ua_os` in `HttpRequestOutput`. |
 | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates `HttpResponseOutput`. |
 | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in `ObservableHttpRequest::akamai`, without `ObservableHttpRequest::p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: `AkamaiReader` and `extract_akamai_fingerprint*`. |
+| `keylog`       | No      | **Experimental**: its API can change in a minor release. Reads the requests of TLS connections with the secrets of a [key log](#https-with-a-key-log). Turns `akamai` on. Only for test data, so it is not in `full`: `features = ["full", "keylog"]`. |
 | `json`          | No      | Derives `serde::Serialize` on all output types (`HttpAnalysisResult`, `HttpRequestOutput`, `HttpResponseOutput`). Opt in explicitly: `features = ["full", "json"]`. |
 
 Common opt-in patterns:
 
 ```toml
-# Everything this version offers (forward-compatible with future axes).
+# Every fingerprint, and the ones that later versions add.
 huginn-net-http = { version = "2.2.2", features = ["full"] }
 
 # Client-side only (request fingerprinting), no akamai, no response parsing.
@@ -327,7 +368,7 @@ connections, and nothing more with the single connection of the benchmark pcap
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 repeated=0 evicted=0 incomplete=0 results[request=1 response=1]
+// http: packets=16 ignored=0 processed=16 filtered=0 errors=0 evicted=0 incomplete=0 results[request=1 response=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
@@ -338,7 +379,8 @@ sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `incomplete`: requests and responses that started to arrive, but whose connection ended before they
   were complete, or the capture did.
-- `repeated`: always 0 here, only TCP uses it.
+- `undecrypted`: TLS connections whose secrets are not in the [key log](#https-with-a-key-log). Only with the
+  feature `keylog`.
 
 ### Stopping
 

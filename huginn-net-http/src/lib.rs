@@ -18,15 +18,16 @@
 //! **All features are opt-in**: the default build is an empty shell that
 //! exposes only the always-on raw parsers and the matcher trait surface.
 //! Pick the analyses you actually consume, or use the convenience
-//! [`full`](#cargo-features) alias to opt into everything this version
-//! offers (including future axes added in later releases).
+//! [`full`](#cargo-features) alias for every
+//! fingerprint (including future axes added in later releases).
 //!
 //! | Feature        | Default | Description                                                                                                                                                  |
 //! |----------------|---------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
-//! | `full`         | No      | Convenience alias for "everything this version offers" (currently `p0f-request` + `p0f-response` + `akamai`). Stable across version upgrades.                |
+//! | `full`         | No      | Every fingerprint: `p0f-request`, `p0f-response` and `akamai`. New fingerprints are added to it. `json` and `keylog` are not in it: add them by name.                |
 //! | `p0f-request`  | No      | p0f-style fingerprinting of HTTP request side (client → server): header order, `Accept-Language`, User-Agent, browser matching. Gates `p0f` in [`ObservableHttpRequest`], and `browser_matched`, `params` and `ua_os` in [`HttpRequestOutput`]. |
 //! | `p0f-response` | No      | p0f-style fingerprinting of HTTP response side (server → client): header order, web-server matching. Gates [`HttpResponseOutput`].                           |
 //! | `akamai`       | No      | Akamai HTTP/2 client fingerprinting from SETTINGS/WINDOW_UPDATE/PRIORITY frames. It is in [`ObservableHttpRequest::akamai`], without the field `p0f` if `p0f-request` is off. Also on its own, from the bytes of the client: [`AkamaiReader`] and `extract_akamai_fingerprint*`. |
+//! | `keylog`       | No      | **Experimental**: its API can change in a minor release. Reads the HTTP requests of TLS 1.2 and 1.3 connections, with the secrets that the client wrote to a key log (`SSLKEYLOGFILE`): [`KeyLog`] and [`HuginnNetHttp::with_keylog`]. Turns `akamai` on. Only for test data. Not included in `full`. |
 //! | `json`         | No      | Enables [`serde::Serialize`] on [`HttpAnalysisResult`] and HTTP output types for JSON/NDJSON consumers. Not included in `full`. |
 //!
 //! When a build disables every feature that would consume a packet's side
@@ -43,7 +44,7 @@
 //! Common opt-in examples:
 //!
 //! ```toml
-//! # Everything this version offers (forward-compatible).
+//! # Every fingerprint, and the ones that later versions add.
 //! huginn-net-http = { version = "2.0.0", features = ["full"] }
 //!
 //! # Observation-only client side, no `akamai`.
@@ -79,6 +80,10 @@ pub mod http;
 pub mod http1;
 /// HTTP/2.
 pub mod http2;
+/// Decrypts TLS with the secrets of a key log: [`KeyLog`].
+#[cfg(feature = "keylog")]
+#[cfg_attr(docsrs, doc(cfg(feature = "keylog")))]
+pub mod keylog;
 pub mod matcher_api;
 /// The results.
 pub mod output;
@@ -102,9 +107,12 @@ pub use analyzer::HuginnNetHttp;
 pub use error::*;
 pub use filter::*;
 pub use http::observable::*;
+pub use http::{TlsVersion, Transport};
 pub use http1::process::{Http1Processor, parse_http1_request};
 pub use http2::process::{Http2Processor, parse_http2_request};
 pub use http2::{HTTP2_CONNECTION_PREFACE, Http2Frame, Http2FrameType, Http2Parser};
+#[cfg(feature = "keylog")]
+pub use keylog::{DecryptError, KeyLog};
 pub use matcher_api::{HttpMatcher, HttpRequestMatch, HttpResponseMatch, UaOsMatch};
 pub use output::*;
 #[doc(hidden)]
@@ -204,9 +212,10 @@ pub mod packet_parser {
 /// Every metric [`AnalyzerStats::metrics`] can report.
 pub mod metrics {
     pub use crate::shared::stats::{
-        CATALOG, CONNECTIONS_EVICTED, Descriptor, MESSAGES_INCOMPLETE, Metric, PACKETS_DISCARDED,
-        PACKETS_DISPATCHED, PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED,
-        PACKETS_PROCESSED, PACKETS_REPEATED, QUEUE_DEPTH, RESULTS,
+        CATALOG, CONNECTIONS_EVICTED, CONNECTIONS_UNDECRYPTED, Descriptor, MESSAGES_INCOMPLETE,
+        Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED, PACKETS_ERRORS,
+        PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED, PACKETS_REPEATED, QUEUE_DEPTH,
+        RESULTS,
     };
 }
 

@@ -29,9 +29,15 @@ struct Args {
     stats: StatsOptions,
 
     /// Read every HTTP request of a connection, not only the first
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     #[arg(long = "all-requests")]
     all_requests: bool,
+
+    /// TLS secrets of the client (`SSLKEYLOGFILE`), to read its HTTPS requests. In live capture the file is
+    /// followed, and may not exist yet
+    #[cfg(feature = "http-keylog")]
+    #[arg(long = "keylog", value_name = "FILE")]
+    keylog: Option<String>,
 
     /// Log file path
     #[arg(short = 'l', long = "log-file")]
@@ -136,9 +142,27 @@ fn main() {
         analyzer = analyzer.with_filter(filter_cfg);
     }
 
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     if args.all_requests {
         analyzer = analyzer.with_all_http_requests();
+    }
+
+    #[cfg(feature = "http-keylog")]
+    if let Some(path) = &args.keylog {
+        let keylog = match &args.command {
+            Commands::Live { .. } => huginn_net::KeyLog::follow(path),
+            Commands::File { .. } => huginn_net::KeyLog::from_file(path),
+        };
+        let keylog = match keylog {
+            Ok(keylog) => keylog,
+            Err(e) => {
+                error!("Failed to read the key log {path}: {e}");
+                return;
+            }
+        };
+        let (connections, invalid) = (keylog.len(), keylog.invalid_lines());
+        info!("Key log: {connections} connections, {invalid} invalid lines");
+        analyzer = analyzer.with_keylog(keylog);
     }
 
     // Sequential: only the drain delay applies.
@@ -267,8 +291,9 @@ fn print_human(output: &FingerprintResult) {
             emit_uptime(uptime);
         }
     }
-    #[cfg(feature = "http-p0f-request")]
+    #[cfg(any(feature = "http-p0f-request", feature = "http-akamai"))]
     for request in &output.http_requests {
+        #[cfg(feature = "http-p0f-request")]
         support::Event::new(support::Kind::HttpRequest)
             .between(
                 &request.source.ip,
@@ -294,6 +319,18 @@ fn print_human(output: &FingerprintResult) {
             )
             .note_opt(request.lang.as_deref())
             .emit();
+        #[cfg(feature = "http-akamai")]
+        if let Some(akamai) = &request.sig.akamai {
+            support::Event::new(support::Kind::HttpAkamai)
+                .between(
+                    &request.source.ip,
+                    request.source.port,
+                    &request.destination.ip,
+                    request.destination.port,
+                )
+                .signature(akamai.to_string())
+                .emit();
+        }
     }
     #[cfg(feature = "http-p0f-response")]
     if let Some(response) = &output.http_response {
