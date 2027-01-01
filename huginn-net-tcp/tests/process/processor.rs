@@ -1,4 +1,4 @@
-use crate::packets::{ipv4_syn, ipv6_syn};
+use crate::packets::{ipv4_syn, ipv6_syn, with_data};
 use huginn_net_tcp::HuginnNetTcpError;
 use huginn_net_tcp::shared::link::{Capture, Frame, LinkType, Next};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
@@ -167,17 +167,6 @@ fn test_ipv6_syn_that_cannot_be_read_is_an_error() {
     }
 }
 
-/// `packet` with `data` after the TCP header, and its length in the IP header.
-fn with_data(packet: &Frame, data: &[u8]) -> Vec<u8> {
-    let mut packet = [&packet.data, data].concat();
-    let is_ipv4 = packet[0] >> 4 == 4;
-    // The one of IPv6 does not count its header.
-    let length = packet.len().saturating_sub(if is_ipv4 { 0 } else { 40 }) as u16;
-    let field = if is_ipv4 { 2..4 } else { 4..6 };
-    packet[field].copy_from_slice(&length.to_be_bytes());
-    packet
-}
-
 /// The printed result of a raw IP packet, if it has one.
 fn result(packet: &[u8]) -> Result<Option<String>, HuginnNetTcpError> {
     let frame = Frame { link: LinkType::RawIp, received: UNIX_EPOCH, data: packet.into() };
@@ -213,7 +202,8 @@ fn test_syn_cut_by_the_capture_gives_the_same_or_nothing() {
 #[test]
 fn test_wrong_header_length_is_an_error() {
     let syn = with_data(&ipv4_syn(&[2, 4, 5, 180]), &[0; 40]);
-    assert!(result(&syn).is_ok());
+    let whole = result(&syn).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(whole.is_some(), cfg!(any(feature = "syn", feature = "mtu")));
     let changed = |at: usize, value: u8| {
         let mut packet = syn.clone();
         packet[at] = value;
@@ -227,5 +217,29 @@ fn test_wrong_header_length_is_an_error() {
     ];
     for (name, packet) in cases {
         assert!(result(&packet).is_err(), "{name}: {:?}", result(&packet));
+    }
+}
+
+/// p0f drops them too (`process.c`).
+#[test]
+fn test_flags_that_exclude_each_other_are_an_error() {
+    const FIN: u8 = 0x01;
+    const SYN: u8 = 0x02;
+    const RST: u8 = 0x04;
+    const PSH: u8 = 0x08;
+    const ACK: u8 = 0x10;
+    let with_flags = |flags: u8| {
+        let mut packet = ipv4_syn(&[2, 4, 5, 180]).data.to_vec();
+        packet[33] = flags;
+        result(&packet)
+    };
+    for flags in [SYN | FIN, SYN | RST, SYN | FIN | ACK, FIN | RST, PSH, 0] {
+        match with_flags(flags) {
+            Err(HuginnNetTcpError::InvalidTcpFlags(invalid)) => assert_eq!(invalid, flags),
+            other => panic!("flags {flags:#04x}: {other:?}"),
+        }
+    }
+    for flags in [SYN, SYN | ACK, SYN | PSH, ACK, FIN | ACK, RST] {
+        assert!(with_flags(flags).is_ok(), "flags {flags:#04x}");
     }
 }

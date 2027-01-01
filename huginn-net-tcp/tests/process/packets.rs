@@ -41,3 +41,14 @@ pub(crate) fn ipv4_syn(options: &[u8]) -> Frame {
     packet.extend(options);
     Frame::new(LinkType::RawIp, packet)
 }
+
+/// `packet` with `data` after the TCP header, and its length in the IP header.
+pub(crate) fn with_data(packet: &Frame, data: &[u8]) -> Vec<u8> {
+    let mut packet = [&packet.data, data].concat();
+    let is_ipv4 = packet[0] >> 4 == 4;
+    // The one of IPv6 does not count its header.
+    let length = packet.len().saturating_sub(if is_ipv4 { 0 } else { 40 }) as u16;
+    let field = if is_ipv4 { 2..4 } else { 4..6 };
+    packet[field].copy_from_slice(&length.to_be_bytes());
+    packet
+}

@@ -1,6 +1,6 @@
 //! The fingerprint of a SYN, from the bytes of its packet.
 
-use crate::packets::{ipv4_syn, ipv6_syn};
+use crate::packets::{ipv4_syn, ipv6_syn, with_data};
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
 use huginn_net_tcp::tcp::{Quirk, QuirkSet};
@@ -107,4 +107,70 @@ fn test_the_flag_that_must_be_zero_is_the_first_one() {
         let ipv4 = [&[0x45, 0, 0, 40, 0, 1, flags, 0, 64, 6], [0; 10].as_slice()].concat();
         assert_eq!(syn_quirks(&ipv4).contains(Quirk::MustBeZero), must_be_zero, "{flags}");
     }
+}
+
+/// One case per quirk that p0f reads from the TCP header of a SYN (`process.c`).
+#[test]
+fn test_odd_values_of_the_tcp_header_are_quirks() {
+    const SEQUENCE: usize = 24;
+    const ACKNOWLEDGEMENT: usize = 28;
+    const FLAGS: usize = 33;
+    const URGENT_POINTER: usize = 38;
+    let check = |name: &str, changes: &[(usize, &[u8])], quirks: &str| {
+        let mut packet = ipv4_syn(&[2, 4, 0x05, 0x64]).data.to_vec();
+        for (at, bytes) in changes {
+            packet[*at..][..bytes.len()].copy_from_slice(bytes);
+        }
+        let signature = observed(&Frame::new(LinkType::RawIp, packet)).to_string();
+        assert_eq!(signature, format!("4:64+0:0:1380:5472,0:mss:{quirks}:0"), "{name}");
+    };
+    check("nothing odd", &[], "df");
+    check("sequence number 0", &[(SEQUENCE, &[0; 4])], "df,seq-");
+    check("ACK number without the flag", &[(ACKNOWLEDGEMENT, &[0, 0, 0, 9])], "df,ack+");
+    check("urgent pointer without the flag", &[(URGENT_POINTER, &[0, 9])], "df,uptr+");
+    check("URG", &[(FLAGS, &[0x22])], "df,urgf+");
+    check(
+        "URG with its pointer",
+        &[(FLAGS, &[0x22]), (URGENT_POINTER, &[0, 9])],
+        "df,urgf+",
+    );
+    check("PSH", &[(FLAGS, &[0x0a])], "df,pushf+");
+}
+
+/// The last field of the signature: `0` without data, `+` with it.
+#[test]
+fn test_data_in_the_syn_is_in_the_signature() {
+    for syn in [ipv4_syn(&[2, 4, 0x05, 0x64]), ipv6_syn(6, &[])] {
+        let without = observed(&syn).to_string();
+        let with = observed(&Frame::new(LinkType::RawIp, with_data(&syn, b"data"))).to_string();
+        let Some(start) = without.strip_suffix(":0") else {
+            panic!("no data was sent: {without}");
+        };
+        assert_eq!(with, format!("{start}:+"));
+    }
+}
+
+/// The IP and TCP headers, with their options and extensions. The window can be a multiple of the
+/// MSS and them, the MTU.
+#[test]
+fn test_length_of_all_the_headers() {
+    let mss = [2, 4, 0x05, 0x64];
+    let with_window_scale = [&mss[..], &[1, 3, 3, 7]].concat();
+    for (name, packet, expected) in [
+        ("IPv4", ipv4_syn(&mss), 20 + 24),
+        ("IPv4, 8 bytes of options", ipv4_syn(&with_window_scale), 20 + 28),
+        ("IPv6", ipv6_syn(6, &[]), 40 + 24),
+        (
+            "IPv6, 8 bytes of extensions",
+            ipv6_syn(44, &[6, 0, 0, 0, 0, 0, 0, 1]),
+            40 + 8 + 24,
+        ),
+    ] {
+        assert_eq!(observed(&packet).p0f.tot_hdr, expected, "{name}");
+    }
+
+    let mut packet = ipv4_syn(&mss).data.to_vec();
+    packet[34..36].copy_from_slice(&(3 * (1380u16 + 44)).to_be_bytes());
+    let signature = observed(&Frame::new(LinkType::RawIp, packet)).to_string();
+    assert_eq!(signature, "4:64+0:0:1380:mtu*3,0:mss:df:0");
 }
