@@ -213,6 +213,8 @@ The server chooses the suite, so this happens mostly with old servers. TLS 1.1 a
 |---|---|
 | A line of the key log is not valid, such as the last one of a file that is being written | not read, and counted in `KeyLog::invalid_lines()`. Other labels are not an error |
 | The key log does not have the secrets of the connection | nothing, and no error. The metric `undecrypted` counts it |
+| The client offers early data, and its secret is not in the key log | the same: a request could be lost, and the next one taken for the first |
+| The client offers early data, and no secret opens its records | skipped, up to 32 KB: the server may have chosen another cipher. If none opens later, nothing, and `undecrypted` counts it |
 | The file is followed (`KeyLog::follow`), and the secrets come later | up to 32 KB of the connection wait for them, for up to 60 s since its SYN. They are read with the next packet of the client |
 | The file cannot be read | `Err(Io)`. With `KeyLog::follow`, a file that does not exist yet is not an error, and a directory or a device is |
 | The capture does not have the SYN | nothing, and no error |

@@ -212,14 +212,18 @@ impl Followed {
         let mut text = Zeroizing::new(Vec::with_capacity(capacity));
         file.take(added).read_to_end(&mut text)?;
         // The rest of the last line may not be written yet.
-        let Some(end) = text.iter().rposition(|byte| is_line_end(*byte)) else {
+        let unfinished = text
+            .iter()
+            .rev()
+            .take_while(|byte| !is_line_end(**byte))
+            .count();
+        let finished = text.len().saturating_sub(unfinished);
+        text.truncate(finished);
+        if text.is_empty() {
             return Ok(false);
-        };
-        let Some(lines) = text.get(..=end) else {
-            return Ok(false);
-        };
-        self.store.read(lines);
-        self.read = self.read.saturating_add(lines.len() as u64);
+        }
+        self.store.read(&text);
+        self.read = self.read.saturating_add(text.len() as u64);
         while self.store.connections.len() > MAX_FOLLOWED {
             self.store.connections.pop_front();
         }

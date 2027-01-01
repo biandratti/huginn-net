@@ -37,6 +37,7 @@ pub(super) struct TlsReader {
 enum SecretsState {
     /// There is no ClientHello yet: it may not be TLS.
     Unknown,
+    /// They are not there, or they do not open what the client sends.
     Missing,
     Found,
 }
@@ -272,8 +273,13 @@ impl TlsReader {
                 break;
             };
             done = done.saturating_add(size);
-            match records.open(&record, &mut self.plaintext, MAX_BUFFERED_BYTES)? {
-                Opened::Nothing => {}
+            let opened = records.open(&record, &mut self.plaintext, MAX_BUFFERED_BYTES)?;
+            self.secrets = match opened {
+                Opened::Skipped => SecretsState::Missing,
+                Opened::Nothing | Opened::Data => SecretsState::Found,
+            };
+            match opened {
+                Opened::Nothing | Opened::Skipped => {}
                 Opened::Data => {
                     // As in a connection without TLS: a request that is broken does not hide the next.
                     if self.all && processors.is_request(&self.plaintext) {

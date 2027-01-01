@@ -120,6 +120,12 @@ impl CipherSuite {
         Ok(Self { id, version, aead, hash })
     }
 
+    /// The version of TLS it is used in.
+    #[must_use]
+    pub const fn version(self) -> TlsVersion {
+        self.version
+    }
+
     /// What a request read with this suite says.
     #[must_use]
     pub const fn transport(self) -> Transport {
@@ -148,7 +154,9 @@ impl CipherSuite {
     const fn nonce(self) -> NonceOf {
         match (self.version, self.aead) {
             (TlsVersion::Tls12, Aead::Aes128Gcm | Aead::Aes256Gcm) => NonceOf::Record,
-            _ => NonceOf::Sequence,
+            (TlsVersion::Tls13, _) | (TlsVersion::Tls12, Aead::ChaCha20Poly1305) => {
+                NonceOf::Sequence
+            }
         }
     }
 }

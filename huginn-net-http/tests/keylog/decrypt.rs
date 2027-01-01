@@ -10,6 +10,7 @@ use huginn_net_http::HuginnNetHttpError::Decrypt;
 use huginn_net_http::http_process::MAX_BUFFERED_BYTES;
 use huginn_net_http::keylog::record::{CipherSuite, Record};
 use huginn_net_http::keylog::schedule::next_secret;
+use huginn_net_http::shared::stats::FlowCounts;
 use huginn_net_http::{Parsed, TlsVersion, Transport};
 
 const ACK: u8 = 0b1_0000;
@@ -198,6 +199,17 @@ mod early_data {
 
     const OFFERED: (u16, &[u8]) = (42, &[]);
 
+    /// A secret that is not in the key log.
+    const ANOTHER: [u8; 32] = [9; 32];
+
+    #[track_caller]
+    fn assert_undecrypted(mut connection: Connection) {
+        assert_read(&connection, &[]);
+        connection.end_capture();
+        let expected = FlowCounts { undecrypted: 1, ..FlowCounts::default() };
+        assert_eq!(connection.counts(), expected);
+    }
+
     fn start(key_log: &str) -> Connection {
         let mut connection = Connection::with_key_log(key_log);
         connection.client(&record(HANDSHAKE, &client_hello(&[OFFERED])));
@@ -220,23 +232,81 @@ mod early_data {
         assert_read(&connection, &["/one", "/two"]);
     }
 
-    /// The client sends its request again, so it is read once. The secret may not be in the key log.
+    /// The client sends its request again, so it is read once. If the server chose another cipher, the
+    /// early data does not open with its secret.
     #[test]
     fn rejected() {
-        let without_early: String = key_log()
-            .lines()
-            .filter(|line| !line.contains("EARLY"))
-            .map(|line| format!("{line}\n"))
-            .collect();
-        for key_log in [key_log(), without_early] {
-            let mut connection = start(&key_log);
-            let mut early = Sealer::tls13(&EARLY);
+        for secret in [EARLY, ANOTHER] {
+            let mut connection = start(&key_log());
+            let mut early = Sealer::tls13(&secret);
             connection.client(&early.seal(DATA, REQUEST));
             connection.client(&early.seal(DATA, TWO));
             connection.server(&hellos().1);
             connection.client(&Sealer::tls13(&IN_HANDSHAKE).seal(HANDSHAKE, &finished()));
             connection.client(&Sealer::tls13(&APPLICATION).seal(DATA, REQUEST));
             assert_read(&connection, &["/one"]);
+            connection.end_capture();
+            assert_eq!(connection.counts(), FlowCounts::default());
+        }
+    }
+
+    /// If it is not known what the early data has, `/two` cannot be given as the first request.
+    #[test]
+    fn without_its_secret_nothing_is_read() {
+        let without_early: String = key_log()
+            .split_inclusive('\n')
+            .filter(|line| !line.contains("EARLY"))
+            .collect();
+        let mut connection = start(&without_early);
+        let mut early = Sealer::tls13(&EARLY);
+        connection.client(&early.seal(DATA, REQUEST));
+        connection.server(&hellos().1);
+        connection.client(&early.seal(HANDSHAKE, &message(END_OF_EARLY_DATA, &[])));
+        connection.client(&Sealer::tls13(&IN_HANDSHAKE).seal(HANDSHAKE, &finished()));
+        connection.client(&Sealer::tls13(&APPLICATION).seal(DATA, TWO));
+        assert_undecrypted(connection);
+    }
+
+    /// What does not open may be early data, so it is not an error. But it is counted.
+    #[test]
+    fn a_wrong_secret_is_counted() {
+        let wrong = key_log().replace(&"02".repeat(32), &"09".repeat(32));
+        assert_ne!(wrong, key_log());
+        let mut connection = start(&wrong);
+        connection.server(&hellos().1);
+        connection.client(&Sealer::tls13(&IN_HANDSHAKE).seal(HANDSHAKE, &finished()));
+        connection.client(&Sealer::tls13(&APPLICATION).seal(DATA, REQUEST));
+        assert_undecrypted(connection);
+    }
+
+    /// Once one record opens with the early secret, all of the early data does.
+    #[test]
+    fn a_record_after_the_early_data_cannot_be_skipped() {
+        let mut connection = start(&key_log());
+        connection.server(&hellos().1);
+        connection.client(&Sealer::tls13(&EARLY).seal(DATA, REQUEST));
+        connection.client(&Sealer::tls13(&ANOTHER).seal(DATA, REQUEST));
+        assert_error(&connection, DecryptError::WrongSecret);
+    }
+
+    /// With what is skipped at the limit, and above. Each record adds 22 bytes: the header, the content
+    /// type and the tag.
+    #[test]
+    fn what_is_skipped_has_a_limit() {
+        for (last, is_read) in [(0, true), (1, false)] {
+            let mut connection = start(&key_log());
+            connection.server(&hellos().1);
+            let mut early = Sealer::tls13(&ANOTHER);
+            let half = MAX_BUFFERED_BYTES / 2 - 22;
+            connection.client(&early.seal(DATA, &vec![b'a'; half]));
+            connection.client(&early.seal(DATA, &vec![b'a'; half + last]));
+            connection.client(&Sealer::tls13(&IN_HANDSHAKE).seal(HANDSHAKE, &finished()));
+            connection.client(&Sealer::tls13(&APPLICATION).seal(DATA, REQUEST));
+            if is_read {
+                assert_read(&connection, &["/one"]);
+            } else {
+                assert_undecrypted(connection);
+            }
         }
     }
 

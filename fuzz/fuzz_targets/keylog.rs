@@ -50,9 +50,11 @@ struct Sealer {
 }
 
 impl Sealer {
-    fn new(secret: &[u8]) -> Option<Self> {
-        let suite = CipherSuite::new(TlsVersion::Tls13, 0x1301).ok()?;
-        Some(Self { keys: tls13_keys(suite, secret).ok()?, next: 0 })
+    fn new(secret: &[u8]) -> Self {
+        let keys = CipherSuite::new(TlsVersion::Tls13, 0x1301)
+            .and_then(|suite| tls13_keys(suite, secret))
+            .unwrap_or_else(|e| panic!("the secrets are ours: {e}"));
+        Self { keys, next: 0 }
     }
 
     fn seal(&mut self, kind: u8, content: &[u8]) -> Option<Vec<u8>> {
@@ -74,8 +76,8 @@ impl Sealer {
 
 /// Encrypts `data`, which has for each record: the key, the content type, the length and the content.
 fn sealed(mut data: &[u8]) -> Option<Vec<u8>> {
-    let mut handshake = Sealer::new(&HANDSHAKE)?;
-    let mut application = Sealer::new(&APPLICATION)?;
+    let mut handshake = Sealer::new(&HANDSHAKE);
+    let mut application = Sealer::new(&APPLICATION);
     let mut records = Vec::new();
     while let Some((&[key, kind, high, low], rest)) = data.split_first_chunk() {
         let length = usize::from(u16::from_be_bytes([high, low]));
