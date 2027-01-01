@@ -13,7 +13,7 @@ use huginn_net_tcp::{LinkType, TcpAnalysisResult, TcpPacketProcessor};
 use libfuzzer_sys::fuzz_target;
 use std::time::SystemTime;
 
-/// The most that a TCP header can have.
+/// Largest TCP header (15 words of 4 bytes, as the data offset has 4 bits) without its 20 fixed bytes.
 const MAX_OPTIONS: usize = 40;
 /// The longest IPv4 and TCP headers have 60 bytes each. In IPv6 they can be longer.
 const MAX_HEADERS: usize = 120;

@@ -14,15 +14,16 @@ pub type KindCounts = [u64; MAX_RESULT_KINDS];
 /// One kind of result: its name in the metrics, and how many of them a `T` has.
 pub type ResultKind<T> = (&'static str, fn(&T) -> u64);
 
-/// The kinds of results of a protocol, at most [`MAX_RESULT_KINDS`].
+/// The kinds of results that a protocol counts in its metrics.
 #[derive(Debug)]
 pub struct ResultKinds<T: 'static>(&'static [ResultKind<T>]);
 
 impl<T> ResultKinds<T> {
-    /// These kinds.
+    /// Checks that each kind has a counter. In a `const`, as it is always used, the check is done
+    /// when compiling.
     ///
     /// # Panics
-    /// If they are more than [`MAX_RESULT_KINDS`]. A constant with them does not compile.
+    /// If there are more kinds than counters ([`MAX_RESULT_KINDS`]).
     pub const fn new(kinds: &'static [ResultKind<T>]) -> Self {
         assert!(kinds.len() <= MAX_RESULT_KINDS, "too many kinds of results");
         Self(kinds)

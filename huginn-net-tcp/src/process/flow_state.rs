@@ -45,8 +45,8 @@ pub(super) struct Segment<'a> {
     pub(super) sequence: u32,
     /// Bytes of data on the wire.
     pub(super) payload_len: u32,
-    /// As sent: most packets need none, or only the timestamp.
-    pub(super) options: &'a [u8],
+    /// The TCP options, not parsed: most packets need none, or only the timestamp.
+    pub(super) raw_options: &'a [u8],
     pub(super) received: SystemTime,
 }
 
@@ -142,7 +142,7 @@ fn measure(flow: &mut Flow, segment: &Segment<'_>) -> Event {
         return Event::Nothing;
     }
     segment
-        .at(parse_timestamp(segment.options))
+        .at(parse_timestamp(segment.raw_options))
         .and_then(|timestamp| clock.measure(timestamp))
         .map_or(Event::Nothing, |uptime| Event::Uptime(role, uptime))
 }
@@ -204,7 +204,7 @@ impl FlowTable {
                 Event::Nothing
             }
             (SYN, _) => {
-                let options = parse_options_raw(segment.options);
+                let options = parse_options_raw(segment.raw_options);
                 let flow = Flow {
                     client: segment.sender,
                     started: segment.received,
@@ -225,7 +225,7 @@ impl FlowTable {
                     return Event::Nothing;
                 }
                 flow.acked = true;
-                let options = parse_options_raw(segment.options);
+                let options = parse_options_raw(segment.raw_options);
                 flow.server_side = Side::new(segment, &options);
                 Event::SynAck { options, peer_mss: flow.syn_mss }
             }
@@ -240,7 +240,7 @@ impl FlowTable {
                     server_side: Side::default(),
                 };
                 self.insert(key, flow);
-                Event::SynAck { options: parse_options_raw(segment.options), peer_mss: None }
+                Event::SynAck { options: parse_options_raw(segment.raw_options), peer_mss: None }
             }
             (_, None) => Event::Nothing,
             (ACK, Some(flow)) => {

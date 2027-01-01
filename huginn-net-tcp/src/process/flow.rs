@@ -351,7 +351,7 @@ pub(super) fn process_segment(
         tcp_type,
         sequence: tcp.get_sequence(),
         payload_len,
-        options: tcp.get_options_raw(),
+        raw_options: tcp.get_options_raw(),
         received,
     });
 
