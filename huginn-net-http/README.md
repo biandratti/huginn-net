@@ -390,17 +390,12 @@ OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric
 
 ### Lost packets
 
-**For live capture on Linux, make the buffer of the system larger before starting:**
+On Linux, a live capture loses packets when its buffer fills. `stats().snapshot().dropped` counts them. What to adjust depends
+on your traffic:
 
-```bash
-sudo sysctl -w net.core.rmem_default=8388608   # 8 MB, until the next reboot
-```
-
-The default one, 208 KB, fills when many packets come at once, such as when a web page loads, and the
-system drops the rest. `stats().snapshot().dropped` counts them. If it still grows:
-
-1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
-2. Enable only the features that you need, and [filter](#filtering) the traffic.
+1. The buffer, 208 KB by default. For example, 8 MB: `sudo sysctl -w net.core.rmem_default=8388608`.
+2. The workers of [parallel mode](#parallel-mode), while there are free CPU cores.
+3. The features that you enable, and the [filters](#filtering).
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

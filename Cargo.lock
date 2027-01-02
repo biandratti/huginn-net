@@ -640,7 +640,7 @@ dependencies = [
  "pnet",
  "serde",
  "serde_json",
- "thiserror 2.0.31",
+ "thiserror 2.0.32",
  "tracing",
 ]
 
@@ -653,7 +653,7 @@ dependencies = [
  "nom 8.0.0",
  "serde",
  "serde_json",
- "thiserror 2.0.31",
+ "thiserror 2.0.32",
  "tracing",
 ]
 
@@ -689,7 +689,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.31",
+ "thiserror 2.0.32",
  "tls-parser",
  "tracing",
  "zeroize",
@@ -711,7 +711,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "thiserror 2.0.31",
+ "thiserror 2.0.32",
  "tracing",
 ]
 
@@ -731,7 +731,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "thiserror 2.0.31",
+ "thiserror 2.0.32",
  "tls-parser",
  "tracing",
 ]
@@ -1038,7 +1038,7 @@ dependencies = [
  "byteorder_slice",
  "derive-into-owned",
  "once_cell",
- "thiserror 2.0.31",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -1497,11 +1497,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.31"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57fbff919f794f6ba95147b59dae8081ef492bc1074df2c8b37ce353e448a76c"
+checksum = "9e8694ddce8283bcba300341399ee0ec1700ca7765170f9b03f85e5ec829a35c"
 dependencies = [
- "thiserror-impl 2.0.31",
+ "thiserror-impl 2.0.32",
 ]
 
 [[package]]
@@ -1517,9 +1517,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.31"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "297f3dfdf5dc109245ee931890ac18b1c6f7402c64f9d30f011c9130f85afe1e"
+checksum = "dfb610aeb9fc84e5366be6490386efb0ea1525a3a194ddb143c6b2bfe6478a79"
 dependencies = [
  "proc-macro2",
  "quote",

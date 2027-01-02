@@ -59,14 +59,11 @@ What each fingerprint is based on, its RFCs, and what happens with data that is 
 ### Try it on Linux
 
 ```bash
-# A larger buffer, 8 MB until the next reboot: the default one loses packets
-sudo sysctl -w net.core.rmem_default=8388608
-
 cargo build --release --example cli -p huginn-net --features full
 sudo ./target/release/examples/cli live parallel -i <INTERFACE> -w 4
 ```
 
-More about the buffer in [lost packets](huginn-net/README.md#lost-packets).
+If `DROPPED` grows, adjust the workers and the buffer of the system to your traffic: see [lost packets](huginn-net/README.md#lost-packets).
 
 ### Choose Your Approach
 

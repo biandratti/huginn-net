@@ -3,11 +3,11 @@
 ip link show
 ```
 
-### Before a live capture, on Linux
+### If `DROPPED` grows, on Linux
+Adjust the workers (`-w`) and the buffer of the system to your traffic. For example, 8 MB until the next reboot:
 ```
-sudo sysctl -w net.core.rmem_default=8388608   # 8 MB, until the next reboot
+sudo sysctl -w net.core.rmem_default=8388608
 ```
-With the default buffer, 208 KB, packets are lost when many come at once: see `DROPPED` in the [metrics](#metrics).
 
 ### Smoke test (PCAP / optional live)
 
@@ -231,7 +231,7 @@ TCP        48,000  16.0K/s      9,000         0       3         9        0      
 - `REPEATED` counts the copies of a SYN or SYN+ACK, which are not reported again. Only TCP has it.
 - `EVICTED` counts the connections dropped for lack of room with results pending.
 - `INCOMPLETE` counts the requests, responses and ClientHellos that started to arrive, but whose connection ended before they were complete. Only HTTP and TLS have it.
-- `DROPPED` counts the packets that the system dropped before they were read: make [the buffer](#before-a-live-capture-on-linux) larger, or use more workers. Only Linux says it.
+- `DROPPED` counts the packets that the system dropped before they were read: see [what to adjust](#if-dropped-grows-on-linux). Only Linux says it.
 - `ERRORS`, `EVICTED` and `DROPPED` turn bold red above zero.
 - Each result kind has the color of its rows above.
 - `NO KEYS` counts the TLS connections whose secrets are not in the key log. Only HTTP has it, in a build with the key log. It is 0 without `--keylog`.
