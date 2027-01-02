@@ -40,7 +40,7 @@ Five crates. `huginn-net` calls the protocol crates. TCP and HTTP call `huginn-n
 
 Runs TCP, HTTP, and TLS in one `FingerprintResult`. Use it when you want more than one protocol.
 
-`full` enables `db` and every analysis this version ships. `db` already depends on `huginn-net-db`. Add that crate yourself only with `huginn-net-tcp` or `huginn-net-http`.
+`full` enables `db` and every fingerprint. `db` already depends on `huginn-net-db`. Add that crate yourself only with `huginn-net-tcp` or `huginn-net-http`.
 
 ```toml
 [dependencies]
@@ -53,9 +53,24 @@ Add `json` to serialize all output types with `serde_json`:
 huginn-net = { version = "{{huginn-net}}", features = ["full", "json"] }
 ```
 
-Each `tcp-*` / `http-*` feature adds a field on `FingerprintResult` and skips that parser when the feature is off. `tls-stable-v1` adds `JA4_s1` / `JA4_rs1`. `full` does not enable `huginn-net-http`'s `akamai` feature. That fingerprint is `Http2FingerprintExtractor`, called by you, not a field on `FingerprintResult`.
+| Feature | Description |
+|---------|-------------|
+| `full` | Every fingerprint, and the database. Not `json` nor `http-keylog` |
+| `db` | Names from `p0f.fp` for TCP and HTTP |
+| `tcp-syn` | TCP SYN (`tcp_syn`) |
+| `tcp-syn-ack` | TCP SYN+ACK (`tcp_syn_ack`) |
+| `tcp-mtu` | MTU of client and server (`tcp_client_mtu`, `tcp_server_mtu`) |
+| `tcp-uptime` | Uptime of client and server (`tcp_client_uptime`, `tcp_server_uptime`) |
+| `http-p0f-request` | HTTP requests (`http_requests`) |
+| `http-p0f-response` | HTTP responses (`http_response`) |
+| `http-akamai` | Akamai fingerprint of HTTP/2 clients, in `http_requests` |
+| `http-keylog` | Experimental: HTTPS requests, with a [key log](../https-key-log/) |
+| `tls-stable-v1` | `JA4_s1` and `JA4_rs1` |
+| `json` | `serde::Serialize` on all output types |
 
-Live capture and PCAP both go through the same analyzer. With `db` off, construct it with `HuginnNet::new_observable`. The raw signatures and JA4 are still there. OS, browser, and server labels are not.
+What is off is not compiled. JA4 (`tls_client`) is always on. Without `db`, or without `with_database`, there are no OS, browser or server names.
+
+Files and live capture, with one or several threads, use the same analyzer: see [Live capture and files](../capture/).
 
 `ObservableTcp`, `ObservableHttpRequest`, `ObservableHttpResponse`, and `ObservableTlsClient` are the parsed fields if you match them yourself.
 
@@ -74,8 +89,8 @@ huginn-net-db  = { version = "{{huginn-net-db}}", features = ["tcp"] }
 | `full` | Alias for `syn` + `syn-ack` + `mtu` + `uptime` |
 | `syn` | TCP SYN OS fingerprinting (client → server) |
 | `syn-ack` | TCP SYN+ACK OS fingerprinting (server → client) |
-| `mtu` | MTU extraction from the TCP MSS option |
-| `uptime` | Uptime estimation from TCP timestamps |
+| `mtu` | MTU of client and server, from the TCP MSS option |
+| `uptime` | Uptime of client and server, from TCP timestamps |
 | `json` | `serde::Serialize` on all output types |
 
 Match tiers are `Specific`, `Generic`, and `Fuzzy`. See [Matching](../matching/). Parsed fields you can match yourself: `ObservableTcp`, `ObservableMtu`, `ObservableUptime`.
@@ -95,10 +110,11 @@ huginn-net-db   = { version = "{{huginn-net-db}}", features = ["http"] }
 | `full` | Alias for `p0f-request` + `p0f-response` + `akamai` |
 | `p0f-request` | HTTP request fingerprinting (browser detection, Accept-Language, header order) |
 | `p0f-response` | HTTP response fingerprinting (web server detection) |
-| `akamai` | Standalone Akamai HTTP/2 fingerprint extractor (`Http2FingerprintExtractor`) |
+| `akamai` | Akamai fingerprint of HTTP/2 clients, in the results or on its own (`AkamaiReader`) |
+| `keylog` | Experimental, not in `full`: HTTPS requests, with a [key log](../https-key-log/) |
 | `json` | `serde::Serialize` on all output types |
 
-`akamai` builds the HTTP/2 fingerprint from SETTINGS, WINDOW_UPDATE, PRIORITY, and HEADERS. `Http2FingerprintExtractor` keeps pseudo-header order when TLS is terminated elsewhere. Parsed fields: `ObservableHttpRequest`, `ObservableHttpResponse`.
+Parsed fields: `ObservableHttpRequest`, `ObservableHttpResponse`.
 
 ### huginn-net-tls
 
@@ -142,7 +158,7 @@ A field that does not fit rejects the signature. Tiers are `Specific`, `Generic`
 
 How labels and `Params` are produced is documented under [Matching](../matching/).
 
-The version in each snippet is that crate’s current release on [crates.io](https://crates.io/).
+The version in each snippet is the newest one on [crates.io](https://crates.io/), also if it is a release candidate.
 
 ## Which Crate Should I Use?
 

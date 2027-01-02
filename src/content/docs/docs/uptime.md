@@ -31,8 +31,10 @@ Estimates uptime for the server (connection responder) based on TCP timestamps f
 
 ## Uptime Key Fields
 
-- **Uptime**: Estimated time since boot, in days, hours, and minutes. `modulo` is `u32::MAX / (freq × 86400)` days, the wrap of the timestamp counter. 250 Hz wraps near 198 days. 100 Hz wraps near 497 days.
-- **Freq**: TCP timestamp clock in Hz. Common kernel values are 100, 250, and 1000.
+- **Uptime**: Estimated time since boot, in days, hours, and minutes. `modulo` is how many days the timestamp counter takes to start again. 250 Hz wraps near 198 days. 100 Hz wraps near 497 days.
+- **Freq**: The clock of the timestamps, in Hz, as it was measured: for example `942.86`. The uptime is calculated with it rounded, here to 1000.
+
+It is reported once for each side of a connection, when two of its timestamps are far enough apart (25 ms or more).
 
 ## Known Limitations
 

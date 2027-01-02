@@ -3,7 +3,7 @@ title: TLS
 description: TLS ClientHello analysis and JA4 fingerprinting.
 ---
 
-Huginn Net fingerprints TLS **ClientHello on TCP** (JA4 prefix `t`) using the [JA4 specification](https://github.com/FoxIO-LLC/ja4) (FoxIO-style). JA4 over QUIC (`q`) and DTLS are on the roadmap; those packets are not parsed yet.
+Huginn Net fingerprints TLS **ClientHello on TCP** (JA4 prefix `t`) using the [JA4 specification](https://github.com/FoxIO-LLC/ja4) (FoxIO-style). JA4 over QUIC (`q`) is [planned](https://github.com/biandratti/huginn-net/issues/378). QUIC and DTLS are not read yet.
 
 ## TLS Signature (JA4)
 
@@ -74,7 +74,7 @@ Extensions dropped for **`stable-v1`** (filtered **before** hashing):
 | `0x0029`           | Pre-shared key ([RFC 8446](https://datatracker.ietf.org/doc/html/rfc8446)) |
 | `0x002a`           | Early data ([RFC 8446](https://datatracker.ietf.org/doc/html/rfc8446) §4.2.10; only with PSK) |
 
-To widen the denylist locally (not comparable across deployments), use `Signature::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. Empty `excluded` is the canonical list.
+To widen the denylist locally (not comparable across deployments), use `ClientHello::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. Empty `excluded` is the canonical list.
 
 ## TLS Key Fields
 
@@ -86,3 +86,21 @@ To widen the denylist locally (not comparable across deployments), use `Signatur
 - **JA4_ro**: JA4 raw fingerprint with original order (unsorted, full).
 - **JA4_s1**: Huginn stable JA4 (hashed), only with **`stable-v1`**; `generate_ja4()` minus `S1_SESSION_EXTENSIONS` (see table above).
 - **JA4_rs1**: Stable JA4 raw (full lists), pair of **JA4_s1**; same **`stable-v1`** gate.
+
+## Without an analyzer
+
+If you have the bytes of the connection, for example in a proxy, pass them from the start:
+
+```rust
+use huginn_net_tls::{Parsed, parse_tls_client_hello};
+
+if let Parsed::Complete(parsed) = parse_tls_client_hello(&data)? {
+    println!("{} {:?}", parsed.ja4, parsed.client_hello.sni);
+}
+```
+
+`Parsed::Incomplete` means that more bytes are needed. `TlsClientHelloReader::add_bytes` keeps them for you.
+
+## Broken ClientHellos
+
+If a part that JA4 does not use is broken, such as the content of `server_name`, you get the JA4, and that part in `client_hello.malformed`. If JA4 needs it, there is no result. Each case is in [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#tls-ja4).

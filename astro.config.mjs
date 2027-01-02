@@ -88,6 +88,7 @@ export default defineConfig({
             { label: 'Ecosystem', slug: 'docs/ecosystem' },
             { label: 'Matching', slug: 'docs/matching' },
             { label: 'Quick example', slug: 'docs/quick-example' },
+            { label: 'Live capture and files', slug: 'docs/capture' },
           ],
         },
         {
@@ -97,6 +98,7 @@ export default defineConfig({
             { label: 'TCP MTU', slug: 'docs/mtu' },
             { label: 'TCP Uptime', slug: 'docs/uptime' },
             { label: 'HTTP request and response', slug: 'docs/http' },
+            { label: 'HTTPS with a key log', slug: 'docs/https-key-log' },
             { label: 'TLS', slug: 'docs/tls' },
           ],
         },

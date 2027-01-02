@@ -118,7 +118,7 @@ const jsonLd = {
             <strong>Modular architecture:</strong> five crates; use the full suite or only TCP, HTTP, TLS, and matching as needed.
           </li>
           <li>
-            <strong>Passive analysis:</strong> no probes or endpoint agents; works for pcap review and live capture.
+            <strong>Passive analysis:</strong> no probes or endpoint agents; works for pcap and pcapng files, and live capture.
           </li>
           <li>
             <strong>Multi-protocol:</strong> TCP, HTTP/1.x, HTTP/2, and TLS together.
@@ -127,16 +127,16 @@ const jsonLd = {
             <strong>TLS and JA4:</strong> ClientHello on TCP, JA4 (FoxIO), SNI, ALPN, GREASE, plus optional <code>JA4_s1</code> / <code>JA4_rs1</code> stable fingerprints.
           </li>
           <li>
-            <strong>Akamai HTTP/2:</strong> frame parsing and Akamai fingerprints from SETTINGS/HEADERS order (Blackhat EU 2017 spec).
+            <strong>Akamai HTTP/2:</strong> the fingerprint of HTTP/2 clients (Black Hat EU 2017), in the results of the analyzers or from the bytes of a proxy.
           </li>
           <li>
-            <strong>p0f-style TCP:</strong> OS fingerprinting, MTU, uptime hints, signature databases.
+            <strong>p0f-style TCP:</strong> OS fingerprinting, MTU and uptime of client and server, signature databases.
           </li>
           <li>
             <strong>Typed signatures:</strong> observations are typed structs, so you can build your own database instead of using p0f's.
           </li>
           <li>
-            <strong>Rust performance:</strong> memory-safe concurrency for high-volume capture and batch PCAP.
+            <strong>Parallel live capture:</strong> on Linux each worker reads its own packets: 813K packets/s with TCP, HTTP, and TLS on, on a laptop with 8 workers.
           </li>
           <li>
             <strong>Raw packets:</strong> fingerprints come from the wire or a pcap, not from logs or a tshark/Wireshark pipeline.
@@ -227,7 +227,7 @@ const jsonLd = {
         <pre class="hp-code"><code set:html={tcpSnippet} /></pre>
         <pre class="hp-code"><code set:html={httpSnippet} /></pre>
         <pre class="hp-code"><code set:html={tlsSnippet} /></pre>
-        <p>For changes, refer to the <a href="https://github.com/biandratti/huginn-net/releases">release notes</a>.</p>
+        <p>For changes, refer to the <a href="https://github.com/biandratti/huginn-net/releases">release notes</a> and the <a href="https://github.com/biandratti/huginn-net/blob/master/MIGRATION.md">migration guide</a>.</p>
       </section>
 
       <footer class="hp-footer">

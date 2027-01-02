@@ -14,12 +14,18 @@ The format of the signatures in the [mtu] section is exceedingly simple, consist
 ## MTU Analyzed
 
 ```bash
-[TCP MTU] 1.2.3.4:1524 → 4.3.2.1:80
+[TCP MTU - Client] 1.2.3.4:1524 → 4.3.2.1:80
   Link:   DSL
   MTU:    1492
+
+[TCP MTU - Server] 4.3.2.1:80 → 1.2.3.4:1524
+  Link:   Ethernet or modem
+  MTU:    1500
 ```
+
+The one of the client comes from its SYN, and the one of the server from its SYN+ACK.
 
 ## MTU Key Fields
 
 - **Link**: The `[mtu]` label whose signature equals the calculated MTU. `1492` is `DSL` in the bundled file (with `1452` and `1454`). No match prints `???`.
-- **MTU**: The value taken from the TCP MSS option, in bytes.
+- **MTU**: The MSS plus the IP and TCP headers without options, in bytes: 40 more in IPv4, 60 more in IPv6. There is no result if the packet has no MSS.
