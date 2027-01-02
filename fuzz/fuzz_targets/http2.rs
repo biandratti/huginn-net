@@ -37,10 +37,14 @@ fn fingerprint(frames: &[Http2Frame]) -> Option<ParsedAkamai> {
     }
 }
 
-/// The same frames, with half of each HEADERS in a CONTINUATION.
+/// The same frames, with half of each HEADERS in a CONTINUATION. Not on stream 0: it is not a
+/// request, and one more frame before the request changes the positions in `malformed`.
 fn with_continuations(frames: &[Http2Frame]) -> Vec<Http2Frame> {
     let split = |frame: &Http2Frame| {
-        if frame.frame_type != Http2FrameType::Headers || frame.flags & (PADDED | PRIORITY) != 0 {
+        if frame.frame_type != Http2FrameType::Headers
+            || frame.stream_id == 0
+            || frame.flags & (PADDED | PRIORITY) != 0
+        {
             return vec![frame.clone()];
         }
         let (start, end) = frame.payload.split_at(frame.payload.len() / 2);
