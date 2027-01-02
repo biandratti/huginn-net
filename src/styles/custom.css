@@ -19,6 +19,9 @@
   --sl-color-hairline-light: #383d47;
   --sl-color-hairline-shade: #383d47;
   --here: #4a3226;
+  --sl-color-purple-low: #4a3226;
+  --sl-color-purple: #c9744f;
+  --sl-color-purple-high: #f8bfa3;
 }
 
 :root[data-theme='light'] {
@@ -37,12 +40,14 @@
   --sl-color-bg-inline-code: #efefed;
   --sl-color-hairline: #e4e4e2;
   --here: #fddccd;
+  --sl-color-purple-low: #fde9e0;
+  --sl-color-purple: #97401f;
+  --sl-color-purple-high: #6f2d14;
 }
 
 :root {
-  --sl-font: 'Schibsted Grotesk', system-ui, sans-serif;
-  --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-    'Liberation Mono', 'Courier New', monospace;
+  --sl-font: var(--font-grotesk);
+  --sl-font-mono: var(--font-code);
   --sl-text-h1: 2.2rem;
   --sl-text-h2: 1.5rem;
   --sl-text-h3: 1.2rem;
@@ -133,18 +138,6 @@ h1,
   .mod-arch__row {
     grid-template-columns: 1fr;
   }
-}
-
-.doc-decision {
-  padding: 1.15rem 1.25rem;
-  border-radius: 10px;
-  margin: 1rem 0;
-  border: 1px solid var(--sl-color-hairline);
-  background: var(--sl-color-bg-nav);
-}
-
-.doc-decision h4 {
-  margin-top: 0;
 }
 
 /* A fingerprint in parts: TCP, JA4 and Akamai */
@@ -259,6 +252,9 @@ h1,
   color: var(--sl-color-gray-3);
 }
 
+.docs-site-footer a {
+  color: var(--sl-color-text-accent);
+}
 .docs-site-footer p {
   margin: 0.35rem 0;
 }
@@ -269,4 +265,41 @@ h1,
 
 .docs-site-footer p:last-child {
   margin-bottom: 0;
+}
+
+/* On a phone the button to copy would cover the code */
+@media (max-width: 30rem) {
+  .expressive-code .copy {
+    display: none;
+  }
+}
+
+/* On a phone, in tables that compare two things, the name of the row goes above them */
+@media (max-width: 30rem) {
+  .sl-markdown-content table:has(th:first-child:empty) {
+    display: block;
+  }
+  .sl-markdown-content table:has(th:first-child:empty) :is(thead, tbody) {
+    display: block;
+  }
+  .sl-markdown-content table:has(th:first-child:empty) tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 1rem;
+    border-bottom: 1px solid var(--sl-color-gray-5);
+  }
+  .sl-markdown-content table:has(th:first-child:empty) :is(th, td) {
+    border: 0;
+    margin: 0;
+    padding: 0.35rem 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .sl-markdown-content table:has(th:first-child:empty) th:first-child {
+    display: none;
+  }
+  .sl-markdown-content table:has(th:first-child:empty) td:first-child {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
 }

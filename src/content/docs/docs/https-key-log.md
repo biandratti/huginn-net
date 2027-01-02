@@ -1,6 +1,6 @@
 ---
-title: HTTPS with a key log
-description: Read the HTTP requests of TLS connections with an SSLKEYLOGFILE.
+title: HTTPS requests with a key log
+description: Read and fingerprint the HTTP requests inside TLS 1.2 and 1.3 connections with an SSLKEYLOGFILE, in live traffic or a capture file. For test data only.
 ---
 
 Browsers, curl and others write the secrets of their TLS connections to the file that the variable `SSLKEYLOGFILE` names. With that file, the analyzer reads the HTTP requests of those connections, in TLS 1.2 and 1.3, next to their TCP and TLS fingerprints.

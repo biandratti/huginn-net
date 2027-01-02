@@ -1,6 +1,6 @@
 ---
-title: TCP Uptime
-description: TCP timestamp-based uptime estimation for client and server.
+title: TCP uptime from timestamps
+description: Estimate how long a client or a server has been running from its TCP timestamps, and when that estimate cannot be trusted on current systems.
 ---
 
 **Huginn Net** provides an estimate of how long the system has been running since its last boot for TCP traffic. Uptime is calculated separately for both client and server endpoints based on TCP timestamp analysis.

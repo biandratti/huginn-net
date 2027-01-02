@@ -1,6 +1,6 @@
 ---
-title: TCP SYN and SYN+ACK Packets
-description: TCP SYN and SYN+ACK packet analysis and signatures.
+title: "TCP fingerprinting: SYN and SYN+ACK"
+description: "Identify the operating system of clients and servers from their TCP SYN and SYN+ACK packets, with p0f signatures: TTL, MSS, window, options and quirks."
 ---
 
 SYN (client) and SYN+ACK (server) share one p0f signature layout. A match names the OS. `Dist` is the hop count guessed from TTL. It is not a location.

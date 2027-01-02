@@ -1,6 +1,6 @@
 ---
-title: Ecosystem
-description: Huginn Net ecosystem of specialized crates for network protocol analysis.
+title: "Ecosystem: crates and Cargo features"
+description: The five Rust crates of Huginn Net, what each one does, and the Cargo features to compile only the TCP, HTTP or TLS fingerprints that you need.
 ---
 
 Five crates. `huginn-net` calls the protocol crates. TCP and HTTP call `huginn-net-db` when you want a label from `p0f.fp`. TLS does not.
@@ -159,17 +159,3 @@ A field that does not fit rejects the signature. Tiers are `Specific`, `Generic`
 How labels and `Params` are produced is documented under [Matching](../matching/).
 
 The version in each snippet is the newest one on [crates.io](https://crates.io/), also if it is a release candidate.
-
-## Which Crate Should I Use?
-
-<div class="doc-decision">
-
-#### Decision Guide
-
-- **Need everything?** → Use `huginn-net`
-- **Only OS detection?** → Use `huginn-net-tcp` and `huginn-net-db`
-- **Only browser detection?** → Use `huginn-net-http` and `huginn-net-db`
-- **Only TLS analysis?** → Use `huginn-net-tls`
-- **Custom signatures?** → Use `huginn-net-db` together with `huginn-net-tcp` or `huginn-net-http`
-
-</div>

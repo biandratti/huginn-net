@@ -1,7 +1,7 @@
 ---
 import '../styles/palette.css';
 import '../styles/landing.css';
-import { Image } from 'astro:assets';
+import { Font, Image } from 'astro:assets';
 import raven from '../assets/huginn-net.png';
 
 const base = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
@@ -11,9 +11,9 @@ const licenseMit = `${github}/blob/master/LICENSE-MIT`;
 const licenseApache = `${github}/blob/master/LICENSE-APACHE`;
 const demo = 'https://huginn-proxy.duckdns.org/';
 const canonical = 'https://biandratti.github.io/huginn-net/';
-const title = 'Huginn Net · Passive TCP, HTTP, and TLS fingerprinting';
+const title = 'Huginn Net: passive TCP, HTTP and TLS fingerprinting in Rust';
 const description =
-  'Passive fingerprinting in Rust for TCP (p0f), HTTP, and TLS (JA4). Read a capture file or live traffic. No probes.';
+  'Rust library for passive network fingerprinting: operating systems (p0f), browsers and TLS clients (JA4), from live traffic or a pcap file. No probes.';
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareSourceCode',
@@ -134,17 +134,21 @@ const crates = [
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
-    <meta property="og:image" content="https://raw.githubusercontent.com/biandratti/huginn-net/master/huginn-net.png" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content={`${canonical}social.png`} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Huginn Net: every connection says what opened it" />
+    <meta property="og:locale" content="en" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <link rel="icon" href={`${base}favicon.ico`} />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Schibsted+Grotesk:wght@400..800&display=swap"
-    />
+    <link rel="sitemap" href={`${base}sitemap-index.xml`} />
+    <link rel="apple-touch-icon" href={`${base}apple-touch-icon.png`} />
+    <meta name="theme-color" content="#f3f3f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#20242c" media="(prefers-color-scheme: dark)" />
+    <Font cssVariable="--font-grotesk" preload />
+    <Font cssVariable="--font-code" preload />
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
     <script is:inline>
       // The theme chosen in the docs, if there is one.
@@ -167,15 +171,15 @@ const crates = [
         <div>
           <h1>Every connection says what opened it</h1>
           <p>
-            Huginn Net is a Rust library that reads the packets you already have, live or from a file, and names the operating
-            system, the browser and the TLS client behind them. It never sends a probe.
+            Huginn Net is a Rust library for passive network fingerprinting. It reads the packets you already have, live or from a
+            file, and names the operating system, the browser and the TLS client behind them. It never sends a probe.
           </p>
           <p class="actions">
             <a class="button" href={`${docs}overview/`}>Read the docs</a>
             <a class="button quiet" id="see-yours" href={demo}>See your own fingerprint</a>
           </p>
         </div>
-        <Image class="raven" src={raven} alt="" width={720} densities={[1, 1.5]} loading="eager" />
+        <Image class="raven" src={raven} alt="Logo of Huginn Net: a raven with a fingerprint in its eye" widths={[240, 360, 700]} sizes="(max-width: 800px) 11rem, 23rem" loading="eager" fetchpriority="high" />
       </div>
 
       <section class="wrap packet" aria-labelledby="packet-title">
@@ -193,8 +197,7 @@ const crates = [
           <div class="sig" role="group" aria-label="Fields of the signature">
             {
               fields.map((field, i) => (
-                <Fragment>
-                  {i > 0 && <i aria-hidden="true">:</i>}
+                <span class="field">
                   <button
                     type="button"
                     class={field.color}
@@ -207,7 +210,8 @@ const crates = [
                   >
                     {field.text}
                   </button>
-                </Fragment>
+                  {i < fields.length - 1 && <i aria-hidden="true">:</i>}
+                </span>
               ))
             }
           </div>
@@ -336,7 +340,7 @@ const crates = [
       <div class="wrap">
         <p>Huginn is one of the two ravens of Odin. He flies over the world, and comes back to tell what he saw.</p>
         <p>
-          Copyright © 2024–2026 Maximiliano Biandratti. <a href={licenseMit}>MIT</a> or <a href={licenseApache}>Apache 2.0</a>.
+          Copyright © 2024–{new Date().getFullYear()} Maximiliano Biandratti. <a href={licenseMit}>MIT</a> or <a href={licenseApache}>Apache 2.0</a>.
         </p>
       </div>
     </footer>

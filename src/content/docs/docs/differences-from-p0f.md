@@ -1,6 +1,6 @@
 ---
 title: Differences from p0f
-description: What huginn-net keeps from p0f v3, what it does differently on purpose, and the RFCs it follows.
+description: What Huginn Net keeps from p0f v3, what it does differently on purpose for current networks, and the RFCs that were replaced since 2012.
 ---
 
 Huginn Net is based on [p0f v3](https://lcamtuf.coredump.cx/p0f3/README), by Michal Zalewski, and brings it up to date for current networks. It is an independent project, written in Rust.

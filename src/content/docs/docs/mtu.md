@@ -1,6 +1,6 @@
 ---
-title: TCP MTU
-description: MTU analysis for TCP traffic and link type identification.
+title: TCP MTU and link type
+description: Find the MTU and the type of link of a host, such as Ethernet, PPPoE or a VPN, from the MSS option of its TCP SYN and SYN+ACK packets.
 ---
 
 The MTU signature is the link-layer size implied by the TCP MSS option. PPPoE, IPsec, and some VPN stacks show up as a different MSS than Ethernet.

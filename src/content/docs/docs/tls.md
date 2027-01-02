@@ -1,6 +1,6 @@
 ---
-title: TLS
-description: TLS ClientHello analysis and JA4 fingerprinting.
+title: TLS fingerprinting with JA4
+description: Fingerprint TLS clients from their ClientHello with JA4, and with JA4_s1, a variant that stays the same when a session is resumed. Written in Rust.
 ---
 
 Huginn Net fingerprints TLS **ClientHello on TCP** (JA4 prefix `t`) using the [JA4 specification](https://github.com/FoxIO-LLC/ja4) (FoxIO-style). JA4 over QUIC (`q`) is [planned](https://github.com/biandratti/huginn-net/issues/378). QUIC and DTLS are not read yet.

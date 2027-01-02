@@ -1,6 +1,6 @@
 ---
-title: Quick Example
-description: Quick examples for using Huginn Net ecosystem crates.
+title: Quick example in Rust
+description: Short Rust programs to fingerprint TCP, HTTP and TLS traffic from an interface or a pcap file, with one analyzer or only the crate that you need.
 ---
 
 Short programs for each crate. Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.

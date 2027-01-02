@@ -1,6 +1,6 @@
 ---
 title: Passive TCP, HTTP, and TLS fingerprinting
-description: Rust library for passive fingerprinting. TCP OS labels (p0f), HTTP browser and server labels, and JA4. PCAP or live capture, no probes.
+description: Rust library for passive network fingerprinting. Operating systems with p0f signatures, browsers and servers over HTTP, and TLS clients with JA4. No probes.
 ---
 
 Huginn Net fingerprints traffic you already have. It does not send probes.

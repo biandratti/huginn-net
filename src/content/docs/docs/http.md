@@ -1,6 +1,6 @@
 ---
-title: HTTP request and response
-description: HTTP request and response fingerprinting and signatures.
+title: "HTTP fingerprinting: p0f and Akamai"
+description: Fingerprint browsers and web servers from the order of their HTTP headers with p0f signatures, and HTTP/2 clients with the Akamai fingerprint.
 ---
 
 HTTP fingerprints follow the p0f request and response layout. The matcher compares header order and a few header values to `p0f.fp`. The `User-Agent` or `Server` substring in `expsw` is not part of the match. It only flags a header that disagrees with the signature.

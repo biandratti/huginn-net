@@ -1,6 +1,6 @@
 ---
-title: Matching
-description: How TCP and HTTP signatures are matched against the p0f database.
+title: Matching p0f signatures
+description: How TCP and HTTP fingerprints are matched with the p0f database to name the operating system, the browser or the web server, and how good each match is.
 ---
 
 When a matcher is attached (`huginn-net-db`, or the umbrella crate with `db`), each TCP SYN / SYN+ACK and each HTTP request / response is compared to the bundled `p0f.fp` signatures.
