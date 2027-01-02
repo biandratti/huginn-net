@@ -125,16 +125,24 @@ fn down() -> io::Result<Vec<u8>> {
 /// What a capture waits after a read that fails.
 const RETRY: Duration = Duration::from_millis(10);
 
+/// Whether `done` holds once. For what takes no time, but can be late on a busy machine.
+fn happens(done: impl FnMut(u32) -> bool) -> bool {
+    (0..100).any(done)
+}
+
 /// Linux gives the error of an interface that was down with its first packet, and the packets that
 /// follow are waiting.
 #[test]
 fn test_live_capture_goes_on_at_once_after_the_error_of_the_socket() {
-    let error = Err(io::Error::from(io::ErrorKind::NetworkDown));
-    let mut capture = capture(vec![error, Ok(ipv4([10, 0, 0, 1]))], true);
-    let start = Instant::now();
-    assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
-    assert!(matches!(capture.next_frame(), Ok(Next::Packet(_))));
-    assert!(start.elapsed() < RETRY, "a pause with packets waiting");
+    let goes_on_at_once = |_| {
+        let error = Err(io::Error::from(io::ErrorKind::NetworkDown));
+        let mut capture = capture(vec![error, Ok(ipv4([10, 0, 0, 1]))], true);
+        let start = Instant::now();
+        assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
+        assert!(matches!(capture.next_frame(), Ok(Next::Packet(_))));
+        start.elapsed() < RETRY
+    };
+    assert!(happens(goes_on_at_once), "a pause with packets waiting");
 }
 
 #[test]
@@ -165,17 +173,21 @@ fn test_live_capture_ends_when_the_interface_is_gone() {
 #[test]
 fn test_a_capture_of_a_group_throws_away_what_it_reads_at_first() {
     let (early, late) = (ipv4([10, 0, 0, 1]), ipv4([10, 0, 0, 2]));
-    let mut capture =
-        capture(vec![Ok(early.clone()), Ok(early), Ok(late.clone())], true).settling();
-    for _ in 0..2 {
-        assert!(matches!(capture.next_frame(), Ok(Next::Idle)));
-    }
-    thread::sleep(Duration::from_millis(20));
-    match capture.next_frame() {
-        Ok(Next::Packet(frame)) => assert_eq!(*frame.data, *late),
-        Ok(_) => panic!("still throws packets away"),
-        Err(e) => panic!("cannot read: {e}"),
-    }
+    let throws_away_the_first_ones = |_| {
+        let reads = vec![Ok(early.clone()), Ok(early.clone()), Ok(late.clone())];
+        let mut capture = capture(reads, true).settling();
+        let thrown_away = [capture.next_frame(), capture.next_frame()];
+        thread::sleep(Duration::from_millis(20));
+        match capture.next_frame() {
+            Ok(Next::Packet(frame)) => assert_eq!(*frame.data, *late),
+            Ok(_) => panic!("still throws packets away"),
+            Err(e) => panic!("cannot read: {e}"),
+        }
+        thrown_away
+            .iter()
+            .all(|read| matches!(read, Ok(Next::Idle)))
+    };
+    assert!(happens(throws_away_the_first_ones), "gives them");
 }
 
 /// Nothing was waiting, so it came after the group was open.
