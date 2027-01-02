@@ -56,21 +56,30 @@ What each fingerprint is based on, its RFCs, and what happens with data that is 
 
 > **Note:** Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.
 
+### Try it on Linux
+
+```bash
+cargo build --release --example cli -p huginn-net --features full
+sudo ./target/release/examples/cli live parallel -i <INTERFACE> -w 4
+```
+
+If `DROPPED` grows, adjust the workers and the buffer of the system to your traffic: see [lost packets](huginn-net/README.md#lost-packets).
+
 ### Choose Your Approach
 
 **For multi-protocol analysis:**
 ```toml
 [dependencies]
-huginn-net = "2.2.2"  # Complete analysis suite
+huginn-net = "3.0.0-rc.1"  # Complete analysis suite
 ```
 
 **For specific protocols:**
 ```toml
 [dependencies]
-huginn-net-tcp = "2.2.2"   # TCP/OS fingerprinting only
-huginn-net-http = "2.2.2"  # HTTP analysis only
-huginn-net-tls = "2.2.2"   # TLS/JA4 analysis only
-huginn-net-db = { version = "2.2.2", features = ["tcp", "http"] }  # signature matching for TCP/HTTP (not needed for TLS)
+huginn-net-tcp = "3.0.0-rc.1"   # TCP/OS fingerprinting only
+huginn-net-http = "3.0.0-rc.1"  # HTTP analysis only
+huginn-net-tls = "3.0.0-rc.1"   # TLS/JA4 analysis only
+huginn-net-db = { version = "3.0.0-rc.1", features = ["tcp", "http"] }  # signature matching for TCP/HTTP (not needed for TLS)
 ```
 
 ### Usage & Examples
@@ -88,7 +97,7 @@ For detailed usage examples, installation guides, and complete code samples:
 
 ## Performance
 
-Huginn-net is production-ready. On a Linux laptop, 4 workers read 406K packets/s of TCP or HTTP/1 (5 Gbps with full-size packets) with more than 99% of the fingerprints. It spreads connections across parallel workers, and adds no overhead from parsers or matchers you do not enable.
+Huginn-net is production-ready. On a Linux laptop, 4 workers read 813K packets/s of TCP or HTTP/1 (10 Gbps with full-size packets) with more than 99% of the fingerprints, and 8 workers do it with the three protocols on. It spreads connections across parallel workers, and adds no overhead from parsers or matchers you do not enable.
 
 Unlike p0f, a single-threaded program, huginn-net is a **modular Rust library** with built-in parallel processing. Cargo feature flags eliminate unused parsers at compile time, so you only pay for what you actually use, and on Linux throughput grows with the cores, because each worker reads the interface by itself. On macOS and Windows one thread reads for all the workers, and only TLS gets faster.
 

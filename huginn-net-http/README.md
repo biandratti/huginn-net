@@ -24,7 +24,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Comprehensive analysis** - Browser, server, and language detection
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - HTTP/1 at 406K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - HTTP/1 at 813K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **HTTP/1.x & HTTP/2** - Support for both major protocol versions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed HTTP headers, header ordering, language preferences, and other observable signals for custom fingerprinting and analysis
@@ -165,13 +165,13 @@ Add this to your `Cargo.toml`:
 [dependencies]
 # Pick the analyses you want via `features` (see "Cargo Features" below).
 # `full` is every fingerprint.
-huginn-net-http = { version = "2.2.2", features = ["full"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["full"] }
 # Optional: only needed if you want browser/server fingerprint matching.
 # Skip it for an observation-only build (raw HTTP signatures, Akamai
 # HTTP/2 fingerprints, etc.). With `features = ["http"]` you only pull in
 # the HTTP half of the p0f database (no TCP parser, no TCP signatures
 # embedded).
-huginn-net-db = { version = "2.2.2", features = ["http"] }
+huginn-net-db = { version = "3.0.0-rc.1", features = ["http"] }
 ```
 
 ### Cargo Features
@@ -192,16 +192,16 @@ Common opt-in patterns:
 
 ```toml
 # Every fingerprint, and the ones that later versions add.
-huginn-net-http = { version = "2.2.2", features = ["full"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["full"] }
 
 # Client-side only (request fingerprinting), no akamai, no response parsing.
-huginn-net-http = { version = "2.2.2", features = ["p0f-request"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["p0f-request"] }
 
 # Akamai HTTP/2 fingerprinting only, no p0f path compiled in at all.
-huginn-net-http = { version = "2.2.2", features = ["akamai"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["akamai"] }
 
 # Both p0f sides, no akamai.
-huginn-net-http = { version = "2.2.2", features = ["p0f-request", "p0f-response"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["p0f-request", "p0f-response"] }
 ```
 
 Without any of these features, `process_tcp_packet` short-circuits
@@ -390,13 +390,12 @@ OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric
 
 ### Lost packets
 
-**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
-On Linux, `stats().snapshot().dropped` counts them. If it grows:
+On Linux, a live capture loses packets when its buffer fills. `stats().snapshot().dropped` counts them. What to adjust depends
+on your traffic:
 
-1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
-2. Enable only the features that you need, and [filter](#filtering) the traffic.
-3. If it only grows in bursts, make the buffer of the system larger before starting:
-   `sudo sysctl -w net.core.rmem_default=8388608`.
+1. The buffer, 208 KB by default. For example, 8 MB: `sudo sysctl -w net.core.rmem_default=8388608`.
+2. The workers of [parallel mode](#parallel-mode), while there are free CPU cores.
+3. The features that you enable, and the [filters](#filtering).
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

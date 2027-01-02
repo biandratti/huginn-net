@@ -29,7 +29,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Official JA4 (TCP)** - FoxIO spec for TLS ClientHello on TCP
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 50K handshakes/s on 4 workers without missing one, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 100K handshakes/s on 4 workers without missing one, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Parallel processing** - Several threads, each one with its connections
 - **Anomalies kept** - A `server_name`, `supported_groups` or `ec_point_formats` extension that cannot be read does not change the JA4, and is reported in `malformed`, as sent and with its place among the extensions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
@@ -57,7 +57,7 @@ fingerprinting flow; that covers most TLS analysis use cases:
 
 ```toml
 [dependencies]
-huginn-net-tls = "2.2.2"
+huginn-net-tls = "3.0.0-rc.1"
 ```
 
 If you also want `JA4_s1` / `JA4_rs1` (or want to opt into every TLS
@@ -66,7 +66,7 @@ analysis this version offers, including future additions), enable the
 
 ```toml
 [dependencies]
-huginn-net-tls = { version = "2.2.2", features = ["full"] }
+huginn-net-tls = { version = "3.0.0-rc.1", features = ["full"] }
 ```
 
 ### Cargo Features
@@ -85,7 +85,7 @@ Cherry-pick `stable-v1` directly when you only want the stable JA4 variant:
 
 ```toml
 [dependencies]
-huginn-net-tls = { version = "2.2.2", features = ["stable-v1"] }
+huginn-net-tls = { version = "3.0.0-rc.1", features = ["stable-v1"] }
 ```
 
 When `stable-v1` is enabled (included by the `full` alias), `ObservableTlsClient` gains a `ja4_stable_v1: Ja4` field and output includes two extra lines:
@@ -226,13 +226,12 @@ OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric
 
 ### Lost packets
 
-**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
-On Linux, `stats().snapshot().dropped` counts them. If it grows:
+On Linux, a live capture loses packets when its buffer fills. `stats().snapshot().dropped` counts them. What to adjust depends
+on your traffic:
 
-1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
-2. Enable only the features that you need, and [filter](#filtering) the traffic.
-3. If it only grows in bursts, make the buffer of the system larger before starting:
-   `sudo sysctl -w net.core.rmem_default=8388608`.
+1. The buffer, 208 KB by default. For example, 8 MB: `sudo sysctl -w net.core.rmem_default=8388608`.
+2. The workers of [parallel mode](#parallel-mode), while there are free CPU cores.
+3. The features that you enable, and the [filters](#filtering).
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

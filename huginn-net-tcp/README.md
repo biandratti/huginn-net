@@ -24,7 +24,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 406K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 813K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Anomalies kept** - TCP options that are cut off or declare a wrong length give the p0f quirk `bad`, and are reported in `malformed`, as sent and with their place in the layout
@@ -54,13 +54,13 @@ Add this to your `Cargo.toml`:
 [dependencies]
 # Pick the TCP analyses you want via `features` (see "Cargo Features" below).
 # `full` is the convenience alias for "everything this version offers".
-huginn-net-tcp = { version = "2.2.2", features = ["full"] }
+huginn-net-tcp = { version = "3.0.0-rc.1", features = ["full"] }
 # Optional: only needed if you want OS fingerprint matching against the
 # bundled p0f database. Skip it for an observation-only build (raw TCP
 # signatures + MTU + uptime). With `features = ["tcp"]` you only pull in
 # the TCP half of the p0f database (no HTTP parser, no HTTP signatures
 # embedded).
-huginn-net-db = { version = "2.2.2", features = ["tcp"] }
+huginn-net-db = { version = "3.0.0-rc.1", features = ["tcp"] }
 ```
 
 ### Cargo Features
@@ -87,16 +87,16 @@ Common opt-in patterns:
 
 ```toml
 # Everything this version offers (forward-compatible with future axes).
-huginn-net-tcp = { version = "2.2.2", features = ["full"] }
+huginn-net-tcp = { version = "3.0.0-rc.1", features = ["full"] }
 
 # Fingerprint only clients connecting to you, no MTU/uptime.
-huginn-net-tcp = { version = "2.2.2", features = ["syn"] }
+huginn-net-tcp = { version = "3.0.0-rc.1", features = ["syn"] }
 
 # Recon: fingerprint only servers you connect to, with MTU detection.
-huginn-net-tcp = { version = "2.2.2", features = ["syn-ack", "mtu"] }
+huginn-net-tcp = { version = "3.0.0-rc.1", features = ["syn-ack", "mtu"] }
 
 # Full OS fingerprinting, no MTU/uptime.
-huginn-net-tcp = { version = "2.2.2", features = ["syn", "syn-ack"] }
+huginn-net-tcp = { version = "3.0.0-rc.1", features = ["syn", "syn-ack"] }
 ```
 
 > Fields on `TcpAnalysisResult` (`syn`, `syn_ack`, `client_mtu`, `server_mtu`,
@@ -267,13 +267,12 @@ OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric
 
 ### Lost packets
 
-**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
-On Linux, `stats().snapshot().dropped` counts them. If it grows:
+On Linux, a live capture loses packets when its buffer fills. `stats().snapshot().dropped` counts them. What to adjust depends
+on your traffic:
 
-1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
-2. Enable only the features that you need, and [filter](#filtering) the traffic.
-3. If it only grows in bursts, make the buffer of the system larger before starting:
-   `sudo sysctl -w net.core.rmem_default=8388608`.
+1. The buffer, 208 KB by default. For example, 8 MB: `sudo sysctl -w net.core.rmem_default=8388608`.
+2. The workers of [parallel mode](#parallel-mode), while there are free CPU cores.
+3. The features that you enable, and the [filters](#filtering).
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

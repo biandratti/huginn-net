@@ -6,8 +6,8 @@
 
 | Packets/s | 1 thread | 2 workers | 4 workers | 8 workers |
 |---|---|---|---|---|
-| Live capture on Linux | 587K | 910K | 1.44M | 2.57M |
-| Files, macOS and Windows | 933K | 715K | 1.01M | 813K |
+| Live capture on Linux | 571K | 847K | 1.39M | 2.47M |
+| Files, macOS and Windows | 894K | 667K | 997K | 732K |
 
 In the first row, 1 thread is parallel mode with one worker; in the second, sequential mode. Both were measured on Linux.
 
@@ -16,8 +16,8 @@ For files, one thread is enough.
 | Time per packet | |
 |---|---|
 | Read the headers of IP and TCP | 16.3 ns |
-| Without the database | 689 ns |
-| Full analysis | 784 ns |
+| Without the database | 700 ns |
+| Full analysis | 789 ns |
 
 ## HTTP/2
 

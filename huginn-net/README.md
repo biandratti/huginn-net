@@ -24,7 +24,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 0.4 us per TCP packet, 0.8 us per HTTP/1 packet and 13 us per TLS ClientHello, on one laptop core ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 813K packets/s on 8 workers, with the three protocols on and more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Parallel processing** - On Linux, several threads read an interface at once
@@ -36,13 +36,13 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 
 ### Installation
 
-Add to your `Cargo.toml`. Every feature is **opt-in** in v2.2.2; the
+Add to your `Cargo.toml`. Every feature is **opt-in**; the
 fastest path is `features = ["full"]`, which pulls in every analysis this
-version offers (and any added in future 2.x releases):
+version offers (and any added in later releases):
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = ["full"] }
+huginn-net = { version = "3.0.0-rc.1", features = ["full"] }
 ```
 
 `huginn-net-db` doesn't need to be added separately: it's an optional
@@ -82,14 +82,14 @@ Every fingerprint, and the ones that later versions add:
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = ["full"] }
+huginn-net = { version = "3.0.0-rc.1", features = ["full"] }
 ```
 
 Opt into only what you need (example: SYN-only, no MTU / uptime / SYN+ACK, both HTTP sides):
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = [
+huginn-net = { version = "3.0.0-rc.1", features = [
     "db", "tcp-syn", "http-p0f-request", "http-p0f-response",
 ] }
 ```
@@ -98,7 +98,7 @@ Drop one of the HTTP sides (example: full TCP + request-only HTTP):
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = [
+huginn-net = { version = "3.0.0-rc.1", features = [
     "db", "tcp-syn", "tcp-syn-ack", "tcp-mtu", "tcp-uptime", "http-p0f-request",
 ] }
 ```
@@ -107,7 +107,7 @@ Observation-only build (no database, no p0f matching; useful for TLS terminators
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = [
+huginn-net = { version = "3.0.0-rc.1", features = [
     "tcp-syn", "tcp-syn-ack", "tcp-mtu", "tcp-uptime",
     "http-p0f-request", "http-p0f-response",
 ] }
@@ -274,13 +274,12 @@ not count is not in its block: `None` in the snapshot, not 0.
 
 ### Lost packets
 
-**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
-On Linux, `dropped` counts them. If it grows:
+On Linux, a live capture loses packets when its buffer fills. `dropped` counts them. What to adjust depends
+on your traffic:
 
-1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
-2. Enable only the protocols that you need, and [filter](#filtering) the traffic.
-3. If it only grows in bursts, make the buffer of the system larger before starting:
-   `sudo sysctl -w net.core.rmem_default=8388608`.
+1. The buffer, 208 KB by default. For example, 8 MB: `sudo sysctl -w net.core.rmem_default=8388608`.
+2. The workers of [parallel mode](#parallel-mode), while there are free CPU cores.
+3. The protocols that you enable, and the [filters](#filtering).
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

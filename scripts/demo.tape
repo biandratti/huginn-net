@@ -1,9 +1,10 @@
-# The GIF shows only the live command. Hidden, it replays the bundled pcaps
-# through `cli file` at a slow pace, so no capture device or root is needed.
-# Pcaps are concatenated by keeping only the first 24-byte header; GNU
-# `split --filter` sends them 512 bytes at a time.
-# Build without tcp-uptime, then record from the repo root:
-#   cargo build --release --example cli -p huginn-net --features db,tcp-syn,tcp-syn-ack,tcp-mtu,http-p0f-request,http-p0f-response,tls-stable-v1
+# A real live capture with 4 workers, in a private network: no root, and no traffic of this computer.
+# Hidden, `demo-traffic.sh` sends the packets of some files of pcap/ to eth0.
+# Without tcp-uptime: the packets are sent slowly, so the uptimes would be wrong.
+# The kernel chooses the worker of each connection, and changes it at each boot: if one has no packets, use
+# other files.
+# Linux only, with socat. Record from the repo root:
+#   cargo build --release --example cli -p huginn-net --features db,tcp-syn,tcp-syn-ack,tcp-mtu,http-p0f-request,http-p0f-response,http-akamai,tls-stable-v1
 #   vhs scripts/demo.tape
 
 Output scripts/demo.gif
@@ -12,7 +13,7 @@ Set Shell "bash"
 Set FontFamily "DejaVu Sans Mono"
 Set FontSize 16
 Set Width 1760
-Set Height 700
+Set Height 860
 Set Padding 32
 Set Margin 16
 Set MarginFill "#11111b"
@@ -22,33 +23,25 @@ Set WindowBarSize 38
 Set Theme "Catppuccin Mocha"
 Set LineHeight 1.15
 Set TypingSpeed 4ms
-Set Framerate 20
+Set Framerate 12
 
 Hide
-Type "export PATH=$PWD/target/release/examples:$PATH"
-Enter
-Type "export PS1='huginn $ '"
-Enter
-Type "set +m"
-Enter
-Type "sudo() {"
-Enter
-Type "  unset RUST_LOG RUST_BACKTRACE"
-Enter
-Type "  { head -c 24 pcap/sigalg-grease.pcap; for f in pcap/sigalg-grease.pcap pcap/macos_tcp_flags.pcap pcap/tls12.pcap pcap/tls-alpn-h2.pcap pcap/ua-os-consistent-linux-syn-linux-ua.pcap pcap/http-simple-get.pcap; do tail -c +25 $f | split -b 512 --filter='cat; sleep 0.05'; sleep 0.9; done; sleep 60; } | cli -l demo.log file -f /dev/stdin"
-Enter
-Type "}"
-Enter
-Type "curl -s -o /dev/null http://example.com/ &"
+Type "unshare --user --map-root-user --net bash --norc"
 Enter
 Sleep 300ms
+Type "export PS1='huginn $ '; set +m"
+Enter
+Type "ip link add eth0 mtu 9000 type veth peer name eth1 mtu 9000 && ip link set eth0 up && ip link set eth1 up"
+Enter
+Type "sudo() { (sleep 0.8; cd pcap; exec ../scripts/demo-traffic.sh eth1 tls-split-client-hello.pcap http2-chrome-157.pcap fp_tcp_linux_ubuntu24.pcap http-simple-get.pcap sigalg-grease.pcap http2-firefox-159.pcap mysql-tls.pcap http2-curl-8.5.pcap) & $@; }"
+Enter
+Sleep 500ms
 Type "clear"
 Enter
 Show
 
 Set TypingSpeed 18ms
-Type "sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log live -i eth0"
+Type "sudo ./target/release/examples/cli -l demo.log live parallel -w 4 -i eth0"
 Enter
 
-# Cut while events are still printing.
-Sleep 11s
+Sleep 12s
