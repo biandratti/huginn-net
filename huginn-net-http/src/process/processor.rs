@@ -12,7 +12,14 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
+use crate::shared::stats::{FlowCounts, FlowMetric, Protocol, ResultKinds};
+
+const FLOW_METRICS: &[FlowMetric] = &[
+    #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
+    FlowMetric::Incomplete,
+    #[cfg(feature = "keylog")]
+    FlowMetric::Undecrypted,
+];
 
 /// Processes HTTP packets: raw filter, parsing, flow reassembly and matching.
 ///
@@ -26,6 +33,18 @@ pub struct HttpPacketProcessor {
 }
 
 impl HttpPacketProcessor {
+    /// What it counts in the metrics.
+    pub const PROTOCOL: Protocol<HttpAnalysisResult> = Protocol {
+        name: "http",
+        result_kinds: ResultKinds::new(&[
+            #[cfg(any(feature = "p0f-request", feature = "akamai"))]
+            ("request", |result| result.http_requests.len() as u64),
+            #[cfg(feature = "p0f-response")]
+            ("response", |result| result.http_response.is_some().into()),
+        ]),
+        flow_metrics: FLOW_METRICS,
+    };
+
     /// Creates a processor tracking at most `max_connections` flows.
     pub fn new(
         max_connections: usize,
@@ -62,19 +81,9 @@ impl HttpPacketProcessor {
 impl Processor for HttpPacketProcessor {
     type Output = HttpAnalysisResult;
     type Error = HuginnNetHttpError;
-    const PROTOCOL: &'static str = "http";
-    const RESULT_KINDS: ResultKinds<HttpAnalysisResult> = ResultKinds::new(&[
-        #[cfg(any(feature = "p0f-request", feature = "akamai"))]
-        ("request", |result| result.http_requests.len() as u64),
-        #[cfg(feature = "p0f-response")]
-        ("response", |result| result.http_response.is_some().into()),
-    ]);
-    const FLOW_METRICS: &'static [FlowMetric] = &[
-        #[cfg(any(feature = "p0f-request", feature = "p0f-response", feature = "akamai"))]
-        FlowMetric::Incomplete,
-        #[cfg(feature = "keylog")]
-        FlowMetric::Undecrypted,
-    ];
+    type FlowCounts = [FlowCounts; 1];
+    const NAME: &'static str = Self::PROTOCOL.name;
+    const PROTOCOLS: &'static [Protocol<HttpAnalysisResult>] = &[Self::PROTOCOL];
 
     fn process(
         &mut self,
@@ -116,8 +125,8 @@ impl Processor for HttpPacketProcessor {
         self.flows.finish(&self.processors);
     }
 
-    fn take_counts(&mut self) -> FlowCounts {
-        self.flows.take_counts()
+    fn take_counts(&mut self) -> [FlowCounts; 1] {
+        [self.flows.take_counts()]
     }
 
     fn accepts(packet: &Frame) -> bool {

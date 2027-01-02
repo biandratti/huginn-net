@@ -1,8 +1,8 @@
 //! Snapshot values and text output tests.
 
 use super::parallel_counters;
-use crate::cases::support::{FLOW_METRICS, RESULT_KINDS};
-use crate::lib::shared::stats::{Counters, FlowCounts, FlowMetric, ResultCount};
+use crate::cases::support::{PROTOCOL, RESULT_KINDS};
+use crate::lib::shared::stats::{Counters, FlowCounts, FlowMetric, Protocol, ResultCount};
 use std::num::NonZeroUsize;
 
 fn results(stats: &[ResultCount]) -> Vec<(&'static str, u64)> {
@@ -11,7 +11,7 @@ fn results(stats: &[ResultCount]) -> Vec<(&'static str, u64)> {
 
 #[test]
 fn test_sequential_snapshot() {
-    let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, None);
+    let counters = Counters::new(&PROTOCOL, None);
     let block = counters.first();
     counters.first().read.ignored.add(4);
     counters.first().read.dropped.add(Some(3));
@@ -58,7 +58,7 @@ fn test_parallel_snapshot() {
 
 #[test]
 fn test_sequential_display() {
-    let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, None);
+    let counters = Counters::new(&PROTOCOL, None);
     let work = &counters.first().work;
     work.processed.add(5);
     work.filtered.add(1);
@@ -99,7 +99,10 @@ fn test_only_the_metrics_of_the_protocol_are_reported() {
     ];
     let workers = [None, NonZeroUsize::new(2)];
     for (metrics, workers) in counted.iter().flat_map(|m| workers.map(|w| (*m, w))) {
-        let counters = Counters::new("test", &RESULT_KINDS, metrics, workers);
+        let counters = Counters::new(
+            &Protocol { name: "test", result_kinds: RESULT_KINDS, flow_metrics: metrics },
+            workers,
+        );
         counters.first().work.add_flows(FlowCounts {
             repeated: 7,
             evicted: 6,
@@ -123,7 +126,7 @@ fn test_only_the_metrics_of_the_protocol_are_reported() {
 #[test]
 fn test_packets_dropped_are_left_out_if_they_are_not_known() {
     for workers in [None, NonZeroUsize::new(2)] {
-        let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, workers);
+        let counters = Counters::new(&PROTOCOL, workers);
         counters.add_dropped(Some(2));
         counters.add_dropped(None);
         let stats = counters.snapshot();

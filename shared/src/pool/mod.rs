@@ -14,7 +14,7 @@ mod worker;
 
 pub use config::{InvalidConfig, worker_count};
 pub use error::RunError;
-pub use processor::{Outcome, Processor, process_one};
+pub use processor::{Outcome, Processor};
 pub use route::hash_connection;
 pub use runner::Run;
 pub use worker::WorkerPool;

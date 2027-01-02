@@ -7,7 +7,7 @@ fn requests(pcap: &str) -> Vec<HttpRequestOutput> {
         .with_all_requests();
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&format!("../pcap/{pcap}"), sender, None)
+        .analyze_file(format!("../pcap/{pcap}"), sender, None)
         .unwrap_or_else(|e| panic!("{pcap}: {e}"));
     receiver
         .into_iter()

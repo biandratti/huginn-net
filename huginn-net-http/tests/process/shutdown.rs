@@ -6,6 +6,7 @@ use huginn_net_http::shared::pool::{WorkerPool, worker_count};
 use huginn_net_http::shared::stats::Counters;
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
+use std::slice;
 use std::sync::{Arc, mpsc};
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
@@ -25,11 +26,11 @@ fn pcap_packets() -> Vec<Frame> {
 
 fn run() -> (u64, Arc<Counters>) {
     let workers = worker_count(2).unwrap_or_else(|e| panic!("invalid workers: {e}"));
-    let counters = Counters::for_processor::<HttpPacketProcessor>(Some(workers));
+    let counters = Counters::new(&HttpPacketProcessor::PROTOCOL, Some(workers));
     let (tx, rx) = mpsc::channel();
     let make = || HttpPacketProcessor::new(1_000, None, None, None);
-    let mut pool =
-        WorkerPool::new(workers, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
+    let mut pool = WorkerPool::new(workers, make, &tx, slice::from_ref(&counters))
+        .unwrap_or_else(|e| panic!("pool: {e}"));
     for packet in pcap_packets() {
         pool.dispatch(packet);
     }

@@ -5,6 +5,7 @@ use huginn_net_http::shared::link::{Frame, LinkType};
 use huginn_net_http::shared::pool::{Processor, WorkerPool};
 use huginn_net_http::shared::stats::Counters;
 use std::num::NonZeroUsize;
+use std::slice;
 use std::sync::mpsc;
 
 const WORKERS: NonZeroUsize = match NonZeroUsize::new(4) {
@@ -57,11 +58,11 @@ fn test_connections_spread_over_workers() {
 
 #[test]
 fn test_every_dispatched_packet_is_processed() {
-    let counters = Counters::for_processor::<HttpPacketProcessor>(Some(WORKERS));
+    let counters = Counters::new(&HttpPacketProcessor::PROTOCOL, Some(WORKERS));
     let (tx, _rx) = mpsc::channel();
     let make = || HttpPacketProcessor::new(1_000, None, None, None);
-    let mut pool =
-        WorkerPool::new(WORKERS, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
+    let mut pool = WorkerPool::new(WORKERS, make, &tx, slice::from_ref(&counters))
+        .unwrap_or_else(|e| panic!("pool: {e}"));
     for port in 40_000..40_100u16 {
         pool.dispatch(tcp_packet(([10, 0, 0, 1], port), ([10, 0, 0, 2], 80)));
     }

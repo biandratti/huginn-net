@@ -1,7 +1,7 @@
 //! Metric catalog and `AnalyzerStats::metrics` tests.
 
 use super::parallel_counters;
-use crate::cases::support::{FLOW_METRICS, RESULT_KINDS};
+use crate::cases::support::PROTOCOL;
 use crate::lib::shared::stats::{CATALOG, Counters, PACKETS_IGNORED, RESULTS};
 use std::collections::HashSet;
 
@@ -19,7 +19,7 @@ fn test_catalog_names_are_unique_and_prefixed() {
 
 #[test]
 fn test_sequential_metrics() {
-    let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, None);
+    let counters = Counters::new(&PROTOCOL, None);
     let work = &counters.first().work;
     work.processed.add(5);
     work.results[1].add(2);

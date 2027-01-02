@@ -1,7 +1,7 @@
 //! A capture file, from its first byte to the results of every protocol.
 #![no_main]
 
-use huginn_net::{AnalysisConfig, CapturedPacket, Database, FingerprintResult, HuginnNet};
+use huginn_net::{CapturedPacket, Database, FingerprintResult, HuginnNet};
 use huginn_net_http::HttpPacketProcessor;
 use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::shared::link::{Capture, Next, Source};
@@ -12,8 +12,8 @@ use std::sync::{Arc, LazyLock};
 
 const MAX_CONNECTIONS: usize = 10;
 
-static DATABASE: LazyLock<Database> =
-    LazyLock::new(|| Database::load_default().unwrap_or_else(|e| panic!("{e}")));
+static DATABASE: LazyLock<Arc<Database>> =
+    LazyLock::new(|| Arc::new(Database::load_default().unwrap_or_else(|e| panic!("{e}"))));
 
 /// The result of each packet in one crate. The three have the same code in `shared`, but each one
 /// its own types.
@@ -42,13 +42,12 @@ macro_rules! results {
     }};
 }
 
-fn analyzer(database: Option<&Database>) -> HuginnNet<'_> {
-    let config = AnalysisConfig { matcher_enabled: database.is_some(), ..Default::default() };
-    HuginnNet::new(database, MAX_CONNECTIONS, Some(config)).unwrap_or_else(|e| panic!("{e}"))
+fn analyzer() -> HuginnNet {
+    HuginnNet::new(MAX_CONNECTIONS).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The result of each packet in `huginn-net`.
-fn unified(data: &[u8], mut analyzer: HuginnNet<'_>) -> Vec<FingerprintResult> {
+fn unified(data: &[u8], mut analyzer: HuginnNet) -> Vec<FingerprintResult> {
     let mut results = Vec::new();
     let Ok(mut file) = Capture::read(Cursor::new(data.to_vec())) else {
         return results;
@@ -74,7 +73,7 @@ fn print(result: &FingerprintResult) {
 }
 
 fuzz_target!(|data: &[u8]| {
-    unified(data, analyzer(Some(&DATABASE)))
+    unified(data, analyzer().with_database(Arc::clone(&DATABASE)))
         .iter()
         .for_each(print);
 
@@ -85,7 +84,7 @@ fuzz_target!(|data: &[u8]| {
     let tcp = results!(huginn_net_tcp, data, tcp);
     let http = results!(huginn_net_http, data, http);
     let tls = results!(huginn_net_tls, data, tls);
-    let unified = unified(data, analyzer(None).with_all_http_requests());
+    let unified = unified(data, analyzer().with_all_http_requests());
     assert_eq!([tcp.len(), http.len(), tls.len()], [unified.len(); 3]);
     for (((tcp, http), tls_client), unified) in tcp.into_iter().zip(http).zip(tls).zip(unified) {
         let mut separate = FingerprintResult { tls_client, ..Default::default() };

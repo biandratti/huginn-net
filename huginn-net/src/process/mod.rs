@@ -1,3 +1,7 @@
+mod processor;
+
+pub(crate) use processor::{PacketProcessor, Settings};
+
 use crate::AnalysisConfig;
 use crate::error::HuginnNetError;
 use crate::parser::packet::{IpPacket, IpPayload, LinkType, parse_packet};

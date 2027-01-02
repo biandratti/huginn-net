@@ -154,9 +154,14 @@ fn run<P: Processor>(
     read: impl FnOnce(Run<'_, P>) -> std::result::Result<(), RunError>,
     workers: Option<NonZeroUsize>,
 ) -> Result<(u64, mpsc::Receiver<P::Output>)> {
-    let counters = Counters::for_processor::<P>(workers);
+    let counters: Vec<_> = P::PROTOCOLS
+        .iter()
+        .map(|protocol| Counters::new(protocol, workers))
+        .collect();
     let (sender, results) = mpsc::channel();
     read(Run { cancel: None, drain_delay: Duration::ZERO, results: &sender, counters: &counters })?;
+    // Every protocol processes the same packets.
+    let counters = counters.first().ok_or("no protocol")?;
     Ok((counters.snapshot().processed, results))
 }
 

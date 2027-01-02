@@ -277,6 +277,7 @@ impl Connection {
     }
 
     pub(crate) fn counts(&mut self) -> FlowCounts {
-        self.processor.take_counts()
+        let [counts] = self.processor.take_counts();
+        counts
     }
 }

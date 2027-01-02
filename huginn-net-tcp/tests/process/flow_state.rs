@@ -6,6 +6,7 @@
 use huginn_net_tcp::HostRole::{self, Client, Server};
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor};
+use huginn_net_tcp::shared::stats::FlowCounts;
 use huginn_net_tcp::{TcpAnalysisResult, TcpPacketProcessor};
 use std::time::{Duration, SystemTime};
 
@@ -374,14 +375,19 @@ fn pending(connections: u64) -> u64 {
     }
 }
 
+fn take_counts(processor: &mut TcpPacketProcessor) -> FlowCounts {
+    let [counts] = processor.take_counts();
+    counts
+}
+
 #[test]
 fn test_connections_forgotten_before_their_syn_ack_are_counted() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     clients(&mut processor, 1..=100, syn(0));
-    assert_eq!(processor.take_counts().evicted, 0, "there is room for 100");
+    assert_eq!(take_counts(&mut processor).evicted, 0, "there is room for 100");
     clients(&mut processor, 101..=150, syn(0));
-    assert_eq!(processor.take_counts().evicted, pending(50));
-    assert_eq!(processor.take_counts().evicted, 0, "counted once");
+    assert_eq!(take_counts(&mut processor).evicted, pending(50));
+    assert_eq!(take_counts(&mut processor).evicted, 0, "counted once");
 }
 
 /// After the SYN+ACK only the uptimes are left.
@@ -392,7 +398,7 @@ fn test_connections_forgotten_before_their_uptimes_are_counted() {
     clients(&mut processor, 1..=100, syn_ack(10));
     clients(&mut processor, 101..=200, syn(20));
     let expected = if cfg!(feature = "uptime") { 100 } else { 0 };
-    assert_eq!(processor.take_counts().evicted, expected);
+    assert_eq!(take_counts(&mut processor).evicted, expected);
 }
 
 #[test]
@@ -402,9 +408,9 @@ fn test_connections_forgotten_after_their_uptimes_are_not_counted() {
         clients(&mut processor, 1..=100, step);
     }
     clients(&mut processor, 101..=200, syn(300));
-    assert_eq!(processor.take_counts().evicted, 0);
+    assert_eq!(take_counts(&mut processor).evicted, 0);
     clients(&mut processor, 201..=201, syn(300));
-    assert_eq!(processor.take_counts().evicted, pending(1));
+    assert_eq!(take_counts(&mut processor).evicted, pending(1));
 }
 
 /// The age is by capture time.
@@ -413,9 +419,13 @@ fn test_connections_too_old_are_not_counted() {
     let mut processor = TcpPacketProcessor::new(100, None, None);
     clients(&mut processor, 1..=100, syn(0));
     clients(&mut processor, 101..=150, syn(30_001));
-    assert_eq!(processor.take_counts().evicted, 0);
+    assert_eq!(take_counts(&mut processor).evicted, 0);
     clients(&mut processor, 151..=250, syn(30_002));
-    assert_eq!(processor.take_counts().evicted, pending(50), "the ones that were not too old");
+    assert_eq!(
+        take_counts(&mut processor).evicted,
+        pending(50),
+        "the ones that were not too old"
+    );
 }
 
 #[test]
@@ -425,9 +435,9 @@ fn test_copies_of_a_handshake_are_counted() {
         for packet in packets {
             process(&mut processor, packet);
         }
-        let counts = processor.take_counts();
+        let counts = take_counts(&mut processor);
         assert_eq!((counts.evicted, counts.incomplete), (0, 0));
-        assert_eq!(processor.take_counts().repeated, 0, "counted once");
+        assert_eq!(take_counts(&mut processor).repeated, 0, "counted once");
         counts.repeated
     };
     let new_syn = Packet { sequence: 7, ..syn(20) };

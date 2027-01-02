@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Capture real connections on the loopback interface with the example CLIs and check that their
-# fingerprints are reported: `cli`, and the one of each protocol in parallel mode. Runs on Linux
-# and macOS.
+# fingerprints are reported: `cli` in both modes, and the one of each protocol in parallel mode. Runs
+# on Linux and macOS.
 #
 # Usage:
 #   cargo build --examples --workspace --all-features
@@ -108,7 +108,9 @@ check() {
     stop_cli
 }
 
-check cli "live" "TCP   SYN " "TCP   SYNACK " "HTTP  REQUEST " "TLS   JA4 " "large.test"
+for mode in "live single" "live parallel -w 4"; do
+    check cli "$mode" "TCP   SYN " "TCP   SYNACK " "HTTP  REQUEST " "TLS   JA4 " "large.test"
+done
 check cli-tcp "live parallel -w 4" "TCP   SYN " "TCP   SYNACK "
 check cli-http "live parallel -w 4" "HTTP  REQUEST "
 check cli-tls "live parallel -w 4" "TLS   JA4 " "large.test"

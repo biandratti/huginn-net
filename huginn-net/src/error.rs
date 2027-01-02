@@ -1,3 +1,4 @@
+use huginn_net_tcp::shared::pool::RunError;
 use thiserror::Error;
 
 /// Why an analysis failed. What failed in one protocol is in
@@ -16,10 +17,6 @@ pub enum HuginnNetError {
     #[error("At least one protocol must be enabled")]
     NoProtocol,
 
-    /// `matcher_enabled` needs a database.
-    #[error("A database is required when the matcher is enabled")]
-    NoDatabase,
-
     /// The database cannot be loaded.
     #[cfg(feature = "db")]
     #[cfg_attr(docsrs, doc(cfg(feature = "db")))]
@@ -33,4 +30,18 @@ pub enum HuginnNetError {
     /// The interface or the capture file cannot be read.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// This number of worker threads panicked in parallel mode: a bug here, not in the traffic. The
+    /// packets that they had left were not processed.
+    #[error("{0} worker(s) panicked")]
+    WorkerPanic(usize),
+}
+
+impl From<RunError> for HuginnNetError {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::Io(error) => Self::Io(error),
+            RunError::WorkerPanic(workers) => Self::WorkerPanic(workers),
+        }
+    }
 }

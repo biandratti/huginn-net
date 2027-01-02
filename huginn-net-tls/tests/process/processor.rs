@@ -27,9 +27,10 @@ fn processor(filter: Option<FilterConfig>) -> TlsPacketProcessor {
 
 #[test]
 fn test_result_kinds() {
-    assert_eq!(TlsPacketProcessor::PROTOCOL, "tls");
+    assert_eq!(TlsPacketProcessor::PROTOCOL.name, "tls");
     assert!(
-        TlsPacketProcessor::RESULT_KINDS
+        TlsPacketProcessor::PROTOCOL
+            .result_kinds
             .names()
             .eq(["client_hello"])
     );
@@ -42,7 +43,7 @@ fn test_only_the_client_hello_is_a_result() {
     for packet in pcap_packets() {
         match processor.process(&packet) {
             Ok(Outcome::Result(output)) => {
-                assert_eq!(TlsPacketProcessor::RESULT_KINDS.count(&output)[0], 1);
+                assert_eq!(TlsPacketProcessor::PROTOCOL.result_kinds.count(&output)[0], 1);
                 results = results.saturating_add(1);
             }
             Ok(Outcome::Nothing) => {}

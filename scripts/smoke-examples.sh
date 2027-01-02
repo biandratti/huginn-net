@@ -156,7 +156,7 @@ if [[ -n "$INTERFACE" ]]; then
     smoke_live cli-tcp  huginn-net-tcp  cli-tcp  "full" live single -i "$INTERFACE"
     smoke_live cli-http huginn-net-http cli-http "full" live single -i "$INTERFACE"
     smoke_live cli-tls  huginn-net-tls  cli-tls  "full" live single -i "$INTERFACE"
-    smoke_live cli      huginn-net      cli      "full" live -i "$INTERFACE"
+    smoke_live cli      huginn-net      cli      "full" live single -i "$INTERFACE"
 else
     echo
     echo "Skipping live smoke (pass -i/--interface IFACE to enable)."

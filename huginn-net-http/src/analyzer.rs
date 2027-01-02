@@ -8,6 +8,8 @@ use crate::shared::link::Capture;
 use crate::shared::pool::{InvalidConfig, Run, worker_count};
 use crate::shared::stats::{Counters, StatsHandle};
 use std::num::NonZeroUsize;
+use std::path::Path;
+use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -104,7 +106,7 @@ impl HuginnNetHttp {
             #[cfg(feature = "keylog")]
             keylog: None,
             drain_delay: Duration::ZERO,
-            counters: Counters::for_processor::<HttpPacketProcessor>(None),
+            counters: Counters::new(&HttpPacketProcessor::PROTOCOL, None),
         })
     }
 
@@ -129,7 +131,7 @@ impl HuginnNetHttp {
     pub fn with_parallel(mut self, workers: usize) -> Result<Self, InvalidConfig> {
         let workers = worker_count(workers)?;
         self.workers = Some(workers);
-        self.counters = Counters::for_processor::<HttpPacketProcessor>(Some(workers));
+        self.counters = Counters::new(&HttpPacketProcessor::PROTOCOL, Some(workers));
         Ok(self)
     }
 
@@ -191,7 +193,12 @@ impl HuginnNetHttp {
         results: &'a Sender<HttpAnalysisResult>,
         cancel: Option<&'a AtomicBool>,
     ) -> Run<'a, HttpPacketProcessor> {
-        Run { cancel, drain_delay: self.drain_delay, results, counters: &self.counters }
+        Run {
+            cancel,
+            drain_delay: self.drain_delay,
+            results,
+            counters: slice::from_ref(&self.counters),
+        }
     }
 
     /// Makes the processor of each worker, or the only one in sequential mode.
@@ -246,7 +253,7 @@ impl HuginnNetHttp {
     /// worker panicked in parallel mode. Packets read before the error are still processed.
     pub fn analyze_file(
         &mut self,
-        path: &str,
+        path: impl AsRef<Path>,
         sender: Sender<HttpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetHttpError> {

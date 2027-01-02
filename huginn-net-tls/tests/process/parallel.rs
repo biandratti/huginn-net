@@ -5,6 +5,7 @@ use huginn_net_tls::shared::link::{Frame, LinkType};
 use huginn_net_tls::shared::pool::{Processor, WorkerPool};
 use huginn_net_tls::shared::stats::Counters;
 use std::num::NonZeroUsize;
+use std::slice;
 use std::sync::{Arc, mpsc};
 
 const WORKERS: NonZeroUsize = match NonZeroUsize::new(4) {
@@ -54,11 +55,11 @@ fn test_flows_spread_over_workers() {
 
 #[test]
 fn test_packet_that_is_not_tcp_reaches_no_worker() {
-    let counters = Counters::for_processor::<TlsPacketProcessor>(Some(WORKERS));
+    let counters = Counters::new(&TlsPacketProcessor::PROTOCOL, Some(WORKERS));
     let (tx, _rx) = mpsc::channel();
     let make = || TlsPacketProcessor::new(1_000, None, Arc::from([]));
-    let mut pool =
-        WorkerPool::new(WORKERS, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
+    let mut pool = WorkerPool::new(WORKERS, make, &tx, slice::from_ref(&counters))
+        .unwrap_or_else(|e| panic!("pool: {e}"));
     pool.dispatch(Frame::new(LinkType::Ethernet, vec![0u8; 10]));
     pool.finish()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));

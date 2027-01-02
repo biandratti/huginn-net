@@ -6,6 +6,8 @@ use crate::shared::link::Capture;
 use crate::shared::pool::{InvalidConfig, Run, worker_count};
 use crate::shared::stats::{Counters, StatsHandle};
 use std::num::NonZeroUsize;
+use std::path::Path;
+use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
@@ -100,7 +102,7 @@ impl HuginnNetTls {
             filter_config: None,
             s1_excluded_extensions: Arc::from([]),
             drain_delay: Duration::ZERO,
-            counters: Counters::for_processor::<TlsPacketProcessor>(None),
+            counters: Counters::new(&TlsPacketProcessor::PROTOCOL, None),
         })
     }
 
@@ -124,7 +126,7 @@ impl HuginnNetTls {
     pub fn with_parallel(mut self, workers: usize) -> Result<Self, InvalidConfig> {
         let workers = worker_count(workers)?;
         self.workers = Some(workers);
-        self.counters = Counters::for_processor::<TlsPacketProcessor>(Some(workers));
+        self.counters = Counters::new(&TlsPacketProcessor::PROTOCOL, Some(workers));
         Ok(self)
     }
 
@@ -157,7 +159,12 @@ impl HuginnNetTls {
         results: &'a Sender<TlsClientOutput>,
         cancel: Option<&'a AtomicBool>,
     ) -> Run<'a, TlsPacketProcessor> {
-        Run { cancel, drain_delay: self.drain_delay, results, counters: &self.counters }
+        Run {
+            cancel,
+            drain_delay: self.drain_delay,
+            results,
+            counters: slice::from_ref(&self.counters),
+        }
     }
 
     /// Makes the processor of each worker, or the only one in sequential mode.
@@ -200,7 +207,7 @@ impl HuginnNetTls {
     /// worker panicked in parallel mode. Packets read before the error are still processed.
     pub fn analyze_file(
         &mut self,
-        path: &str,
+        path: impl AsRef<Path>,
         sender: Sender<TlsClientOutput>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTlsError> {

@@ -7,6 +7,7 @@ use super::pcapng::PcapNgCapture;
 use pcap_file::pcapng::blocks::SECTION_HEADER_BLOCK;
 use std::fs::File;
 use std::io::{self, Cursor, Read};
+use std::path::Path;
 
 /// The bytes of a capture file.
 pub(crate) type FileReader = Box<dyn Read + Send>;
@@ -71,10 +72,11 @@ impl Capture {
     /// # Errors
     ///
     /// If it cannot be opened, or as [`Self::read`].
-    pub fn file(path: &str) -> io::Result<Self> {
+    pub fn file(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref();
         File::open(path)
             .and_then(Self::read)
-            .map_err(|e| io::Error::new(e.kind(), format!("cannot open {path}: {e}")))
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot open {}: {e}", path.display())))
     }
 
     /// Reads a pcap or pcapng file. Its first bytes tell which one it is.

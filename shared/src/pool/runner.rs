@@ -1,7 +1,7 @@
 //! One analysis run, inline or in a worker pool.
 
 use super::error::RunError;
-use super::processor::{Processor, finish, process_one};
+use super::processor::{Processor, by_worker, finish, ignore, process_one};
 use super::worker::WorkerPool;
 use crate::shared::link::Source;
 use crate::shared::shutdown::run_capture;
@@ -19,8 +19,8 @@ pub struct Run<'a, P: Processor> {
     pub drain_delay: Duration,
     /// Where the results go.
     pub results: &'a mpsc::Sender<P::Output>,
-    /// What is counted.
-    pub counters: &'a Arc<Counters>,
+    /// What is counted: one for each of [`Processor::PROTOCOLS`].
+    pub counters: &'a [Arc<Counters>],
 }
 
 impl<P: Processor> Run<'_, P> {
@@ -39,7 +39,11 @@ impl<P: Processor> Run<'_, P> {
         mut make: impl FnMut() -> P,
     ) -> Result<(), RunError> {
         let counters = self.counters;
-        let dropped = |packets| counters.add_dropped(packets);
+        let dropped = |packets| {
+            for counters in counters {
+                counters.add_dropped(packets);
+            }
+        };
         match workers {
             Some(workers) => {
                 let mut pool = WorkerPool::new(workers, make, self.results, counters)?;
@@ -49,18 +53,21 @@ impl<P: Processor> Run<'_, P> {
                 Ok(read?)
             }
             None => {
-                counters.check_sequential()?;
-                let first = counters.first();
+                // There is only one worker.
+                let first: Vec<_> = by_worker::<P>(counters, None)?
+                    .into_iter()
+                    .flatten()
+                    .collect();
                 let mut processor = make();
                 let process = |packet| {
                     if !P::accepts(&packet) {
-                        first.read.ignored.incr();
+                        ignore(&first);
                         return true;
                     }
-                    process_one(&mut processor, &packet, self.results, &first.work)
+                    process_one(&mut processor, &packet, self.results, &first)
                 };
                 let read = run_capture(source, self.cancel, self.drain_delay, process, dropped);
-                finish(&mut processor, &first.work);
+                finish(&mut processor, &first);
                 Ok(read?)
             }
         }

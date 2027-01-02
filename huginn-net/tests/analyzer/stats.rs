@@ -8,13 +8,13 @@ use huginn_net::{
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
 const PCAP: &str = "../pcap/http-simple-get.pcap";
 
-fn read_pcap(path: &str) -> Vec<(Duration, Vec<u8>)> {
+pub(crate) fn read_pcap(path: &str) -> Vec<(Duration, Vec<u8>)> {
     let file = File::open(path).unwrap_or_else(|e| panic!("failed to open {path}: {e}"));
     let mut reader = PcapReader::new(file).unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
     let mut packets = Vec::new();
@@ -30,7 +30,7 @@ fn pcap_len() -> u64 {
 }
 
 /// Writes `packets` to a temporary pcap with the header of [`PCAP`].
-fn write_pcap(name: &str, packets: &[(Duration, Vec<u8>)]) -> PathBuf {
+pub(crate) fn write_pcap(name: &str, packets: &[(Duration, Vec<u8>)]) -> PathBuf {
     let source = File::open(PCAP).unwrap_or_else(|e| panic!("failed to open {PCAP}: {e}"));
     let header = PcapReader::new(source)
         .unwrap_or_else(|e| panic!("failed to read {PCAP}: {e}"))
@@ -53,12 +53,14 @@ fn write_pcap(name: &str, packets: &[(Duration, Vec<u8>)]) -> PathBuf {
     path
 }
 
-fn analyzer(config: AnalysisConfig) -> HuginnNet<'static> {
-    let config = AnalysisConfig { matcher_enabled: false, ..config };
-    HuginnNet::new(None, 1000, Some(config)).unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+fn analyzer(config: AnalysisConfig) -> HuginnNet {
+    HuginnNet::new(1000)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_config(config)
+        .unwrap_or_else(|e| panic!("invalid configuration: {e}"))
 }
 
-fn run(analyzer: &mut HuginnNet<'_>, path: &str) -> Vec<FingerprintResult> {
+fn run(analyzer: &mut HuginnNet, path: impl AsRef<Path>) -> Vec<FingerprintResult> {
     let (sender, receiver) = mpsc::channel();
     analyzer
         .analyze_file(path, sender, None)
@@ -189,7 +191,7 @@ fn test_not_tcp_is_no_error_and_a_broken_header_is_an_error_for_all() {
     let path = write_pcap("stages", &packets);
 
     let mut analyzer = analyzer(AnalysisConfig::default());
-    let results = run(&mut analyzer, &path.to_string_lossy());
+    let results = run(&mut analyzer, &path);
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
@@ -253,7 +255,7 @@ fn test_failing_protocol_does_not_stop_the_others() {
     let path = write_pcap("independent", &packets);
 
     let mut analyzer = analyzer(AnalysisConfig::default());
-    let results = run(&mut analyzer, &path.to_string_lossy());
+    let results = run(&mut analyzer, &path);
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
@@ -278,7 +280,7 @@ fn test_later_ip_fragment_is_an_error_for_all() {
     let path = write_pcap("fragment", &[(timestamp, fragment)]);
 
     let mut analyzer = analyzer(AnalysisConfig::default());
-    let results = run(&mut analyzer, &path.to_string_lossy());
+    let results = run(&mut analyzer, &path);
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
@@ -313,10 +315,8 @@ fn test_connections_forgotten_for_lack_of_room_are_counted() {
         .collect();
     let path = write_pcap("burst", &burst);
 
-    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-    let mut analyzer =
-        HuginnNet::new(None, 100, Some(config)).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    let results = run(&mut analyzer, &path.to_string_lossy());
+    let mut analyzer = HuginnNet::new(100).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
+    let results = run(&mut analyzer, &path);
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
@@ -349,7 +349,7 @@ fn test_what_the_end_of_the_capture_cuts_is_counted() {
     let path = write_pcap("incomplete", &[syn.clone(), syn, (timestamp, request)]);
 
     let mut analyzer = analyzer(AnalysisConfig::default());
-    let results = run(&mut analyzer, &path.to_string_lossy());
+    let results = run(&mut analyzer, &path);
     let stats = analyzer.stats().snapshot();
     let _ = std::fs::remove_file(&path);
 
@@ -365,9 +365,8 @@ fn test_what_the_end_of_the_capture_cuts_is_counted() {
 
 #[test]
 fn test_no_connections_is_refused() {
-    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-    match HuginnNet::new(None, 0, Some(config)) {
-        Err(HuginnNetError::InvalidConfig(InvalidConfig::ZeroMaxConnections)) => {}
+    match HuginnNet::new(0) {
+        Err(InvalidConfig::ZeroMaxConnections) => {}
         Err(e) => panic!("other error: {e}"),
         Ok(_) => panic!("zero connections accepted"),
     }
@@ -375,13 +374,8 @@ fn test_no_connections_is_refused() {
 
 #[test]
 fn test_no_protocol_is_refused() {
-    let config = AnalysisConfig {
-        tcp_enabled: false,
-        http_enabled: false,
-        tls_enabled: false,
-        matcher_enabled: false,
-    };
-    match HuginnNet::new(None, 1000, Some(config)) {
+    let config = AnalysisConfig { tcp_enabled: false, http_enabled: false, tls_enabled: false };
+    match analyzer(AnalysisConfig::default()).with_config(config) {
         Err(HuginnNetError::NoProtocol) => {}
         Err(e) => panic!("other error: {e}"),
         Ok(_) => panic!("an analyzer without protocols accepted"),
@@ -413,27 +407,27 @@ fn test_blocks_match_the_protocol_crates() {
         variant(|data| data.fill(0)),                                // not IP
     ]);
     let file = write_pcap("crates", &packets);
-    let path = file.to_string_lossy();
+    let path = file.as_path();
 
     let mut facade = analyzer(AnalysisConfig::default());
-    run(&mut facade, &path);
+    run(&mut facade, path);
     let stats = facade.stats().snapshot();
 
     // Results are kept until the end: they only count if the receiver is there.
     let (sender, _tcp_results) = mpsc::channel();
     let mut tcp =
         huginn_net_tcp::HuginnNetTcp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    tcp.analyze_file(&path, sender, None)
+    tcp.analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("TCP analysis failed: {e}"));
     let (sender, _http_results) = mpsc::channel();
     let mut http = huginn_net_http::HuginnNetHttp::new(1000)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    http.analyze_file(&path, sender, None)
+    http.analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("HTTP analysis failed: {e}"));
     let (sender, _tls_results) = mpsc::channel();
     let mut tls =
         huginn_net_tls::HuginnNetTls::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    tls.analyze_file(&path, sender, None)
+    tls.analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("TLS analysis failed: {e}"));
     let _ = std::fs::remove_file(&file);
 
@@ -447,7 +441,7 @@ fn test_every_http_request_is_an_option() {
     for (path, requests) in
         [("../pcap/http-keep-alive.pcap", 4), ("../pcap/http2-requests.pcap", 10)]
     {
-        let read = |mut analyzer: HuginnNet<'static>, expected: u64| {
+        let read = |mut analyzer: HuginnNet, expected: u64| {
             // Each run starts with the same options.
             for runs in 1..=2 {
                 let results = run(&mut analyzer, path);

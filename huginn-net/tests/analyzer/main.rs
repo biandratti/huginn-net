@@ -16,6 +16,7 @@ mod keylog;
 mod link_type;
 mod matching_off;
 mod observed_os;
+mod parallel;
 mod pcap_golden;
 mod runs;
 mod smoke;

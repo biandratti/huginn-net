@@ -253,7 +253,8 @@ there is nothing.
 
 ## Parallel mode
 
-In `huginn-net-tcp`, `huginn-net-http` and `huginn-net-tls`, with `with_parallel(workers)`. `huginn-net` uses one thread.
+With `with_parallel(workers)`, in every analyzer. In `HuginnNet`, each worker reads the three protocols of its
+connections.
 
 | | Live capture on Linux | Live capture on macOS and Windows, and files |
 |---|---|---|

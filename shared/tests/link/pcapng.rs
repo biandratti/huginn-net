@@ -107,7 +107,7 @@ fn test_unsupported_interface_without_packets_is_ignored() {
 #[test]
 fn test_wireshark_pcapng_with_two_interfaces() {
     let read = |name: &str| {
-        let (frames, error) = read_opened(Capture::file(&format!("../pcap/{name}")));
+        let (frames, error) = read_opened(Capture::file(format!("../pcap/{name}")));
         assert!(error.is_none(), "{name}: {error:?}");
         frames
     };

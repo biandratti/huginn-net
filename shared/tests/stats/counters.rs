@@ -1,9 +1,9 @@
 //! Counter and `StatsHandle` tests.
 
 use super::KINDS;
-use crate::cases::support::{FLOW_METRICS, RESULT_KINDS};
+use crate::cases::support::{FLOW_METRICS, PROTOCOL, RESULT_KINDS};
 use crate::lib::shared::stats::{
-    Counter, Counters, DropCounter, MAX_RESULT_KINDS, ReadSide, ResultKind, ResultKinds,
+    Counter, Counters, DropCounter, MAX_RESULT_KINDS, Protocol, ReadSide, ResultKind, ResultKinds,
     StatsHandle, WorkSide,
 };
 use std::num::NonZeroUsize;
@@ -29,7 +29,7 @@ fn test_counter_blocks_are_cache_line_aligned() {
 
 #[test]
 fn test_sequential_counters_shape() {
-    let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, None);
+    let counters = Counters::new(&PROTOCOL, None);
     assert_eq!(counters.protocol(), "test");
     assert_eq!(counters.workers().count(), 1);
     assert!(counters.snapshot().workers.is_empty());
@@ -37,14 +37,20 @@ fn test_sequential_counters_shape() {
 
 #[test]
 fn test_parallel_counters_shape() {
-    let counters = Counters::new("test", &KINDS, FLOW_METRICS, NonZeroUsize::new(3));
+    let counters = Counters::new(
+        &Protocol { name: "test", result_kinds: KINDS, flow_metrics: FLOW_METRICS },
+        NonZeroUsize::new(3),
+    );
     assert_eq!(counters.workers().count(), 3);
     assert_eq!(counters.snapshot().workers.len(), 3);
 }
 
 #[test]
 fn test_stats_handle_reads_live_counters() {
-    let counters = Counters::new("test", &KINDS, FLOW_METRICS, None);
+    let counters = Counters::new(
+        &Protocol { name: "test", result_kinds: KINDS, flow_metrics: FLOW_METRICS },
+        None,
+    );
     let handle = StatsHandle::new(Arc::clone(&counters));
     let copy = handle.clone();
     assert_eq!(handle.snapshot().processed, 0);
