@@ -27,7 +27,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **High performance** - 0.4 us per TCP packet, 0.8 us per HTTP/1 packet and 13 us per TLS ClientHello, on one laptop core ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
-- **Parallel processing** - The protocol-specific crates read an interface from several threads at once on Linux
+- **Parallel processing** - On Linux, several threads read an interface at once
 - **Typed observable data access** - Access to typed TCP signatures, HTTP headers, TLS extensions, and other observable signals for custom fingerprinting and analysis
 - **Extensible fingerprinting** - Build custom fingerprints using typed observable data (`ObservableTcp`, `ObservableHttpRequest/Response`, `ObservableTlsClient`) without being limited to predefined signatures
 - **UA vs TCP OS** - With `db` + `tcp-syn`, compare the User-Agent OS to this connection's SYN (`HttpRequestOutput.ua_os`)
@@ -103,7 +103,7 @@ huginn-net = { version = "2.2.2", features = [
 ] }
 ```
 
-Observation-only build (no database, no p0f matching; useful for TLS terminators, sidecars, or custom matchers):
+Observation-only build (no database, no p0f matching; useful for TLS terminators or sidecars):
 
 ```toml
 [dependencies]
@@ -112,8 +112,6 @@ huginn-net = { version = "2.2.2", features = [
     "http-p0f-request", "http-p0f-response",
 ] }
 ```
-
-With `db` disabled, use `HuginnNet::new_observable(max_connections, None)` instead of `HuginnNet::new(...)`.
 
 When `tls-stable-v1` is enabled (included by the `full` alias), `TlsClient` output gains two extra lines:
 
@@ -135,13 +133,11 @@ not change the key. See
   - **pcapng** files, the format of Wireshark, also through `pcap-file`
 - **One example per protocol**: TCP, HTTP and TLS, and one with all of them
 
-### Basic Usage, with database (TCP + HTTP + TLS)
-
-`HuginnNet<'a>` borrows the `Database`, so the capture runs in a scoped thread, which can use it:
+### Basic Usage
 
 ```rust
 use huginn_net::{Database, FilterConfig, FingerprintResult, HuginnNet, PortFilter, SubnetFilter};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Optional: Configure filters (can be combined)
@@ -150,68 +146,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_port_filter(PortFilter::new().destination(443).both_directions())
         .with_subnet_filter(subnet_filter);
 
-    let (sender, receiver) = mpsc::channel::<FingerprintResult>();
-
-    // The analyzer borrows the database
-    let db = Database::load_default()?;
-    let mut analyzer = HuginnNet::new(Some(&db), 1000, None)?.with_filter(filter);
-
-    std::thread::scope(|scope| {
-        scope.spawn(move || {
-            // Or a pcap or pcapng file: analyzer.analyze_file("traffic.pcap", sender, None)
-            if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
-                eprintln!("Analysis error: {e}");
-            }
-        });
-
-        for result in receiver {
-            if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
-            if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
-            if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
-            if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
-            if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
-            if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
-            for http_request in result.http_requests           { println!("{http_request}"); }
-            if let Some(http_response)      = result.http_response      { println!("{http_response}"); }
-            if let Some(tls_client)         = result.tls_client         { println!("{tls_client}"); }
-        }
-    });
-
-    Ok(())
-}
-```
-
-### Basic Usage, observation only (no database)
-
-If you build without the `db` feature (the v2.2.2 default omits it), the
-`HuginnNet::new(...)` constructor is **not compiled**. Use
-`HuginnNet::new_observable` instead to get raw TCP/HTTP signatures + JA4
-with all `*QualityMatched` fields set to `Disabled`:
-
-```rust
-// Requires `huginn-net` to be declared *without* the `db` feature in your
-// Cargo.toml, e.g. `features = ["tcp-syn", "http-p0f-request"]`.
-use huginn_net::{FingerprintResult, HuginnNet};
-use std::sync::mpsc;
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut analyzer = HuginnNet::new_observable(1000, None)?;
+    // At most 1000 connections at once. Every protocol is enabled.
+    let mut analyzer = HuginnNet::new(1000)?
+        .with_database(Arc::new(Database::load_default()?)) // feature `db`
+        .with_filter(filter);
 
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
-
     std::thread::spawn(move || {
+        // Or a pcap or pcapng file: analyzer.analyze_file("traffic.pcap", sender, None)
         if let Err(e) = analyzer.analyze_network("eth0", sender, None) {
             eprintln!("Analysis error: {e}");
         }
     });
 
     for result in receiver {
-        if let Some(tls_client) = result.tls_client { println!("{tls_client}"); }
+        if let Some(tcp_syn)            = result.tcp_syn            { println!("{tcp_syn}"); }
+        if let Some(tcp_syn_ack)        = result.tcp_syn_ack        { println!("{tcp_syn_ack}"); }
+        if let Some(tcp_client_mtu)     = result.tcp_client_mtu     { println!("{tcp_client_mtu}"); }
+        if let Some(tcp_server_mtu)     = result.tcp_server_mtu     { println!("{tcp_server_mtu}"); }
+        if let Some(tcp_client_uptime)  = result.tcp_client_uptime  { println!("{tcp_client_uptime}"); }
+        if let Some(tcp_server_uptime)  = result.tcp_server_uptime  { println!("{tcp_server_uptime}"); }
+        for http_request in result.http_requests           { println!("{http_request}"); }
+        if let Some(http_response)      = result.http_response      { println!("{http_response}"); }
+        if let Some(tls_client)         = result.tls_client         { println!("{tls_client}"); }
     }
 
     Ok(())
 }
 ```
+
+- Without `with_database` the results are the same, and the ones of TCP and HTTP say that matching is `Disabled`.
+- To leave out a protocol: `.with_config(AnalysisConfig { tls_enabled: false, ..Default::default() })?`.
+
+### Parallel mode
+
+```rust
+let mut analyzer = HuginnNet::new(1000)?.with_parallel(4)?; // 4 workers
+```
+
+Each connection has its worker, which reads the three protocols in it. `max_connections` is per worker. Take
+`stats()` after this call.
+
+> **In production, use Linux for live capture.** It is the only system where the workers read in parallel, and
+> where the packets that the system drops are counted.
+
+On macOS and Windows, and with files, one thread reads for all the workers. How it works is in
+[TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#parallel-mode).
 
 For complete working examples with signal handling, error management, and CLI options, see [`examples/cli.rs`](https://github.com/biandratti/huginn-net/blob/master/examples/cli.rs).
 
@@ -222,15 +202,14 @@ results too, next to the TCP and TLS fingerprints. It needs the feature `http-ke
 **experimental**: its API can change in a minor release.
 
 ```rust
-use huginn_net::{AnalysisConfig, FingerprintResult, HuginnNet, KeyLog};
+use huginn_net::{FingerprintResult, HuginnNet, KeyLog};
 use std::sync::mpsc;
 use std::thread;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // For a capture file: KeyLog::from_file
     let keylog = KeyLog::follow("/tmp/firefox.keys")?;
-    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-    let mut analyzer = HuginnNet::new(None, 1000, Some(config))?.with_keylog(keylog);
+    let mut analyzer = HuginnNet::new(1000)?.with_keylog(keylog);
 
     let (sender, receiver) = mpsc::channel::<FingerprintResult>();
     thread::spawn(move || {
@@ -295,10 +274,10 @@ not count is not in its block: `None` in the snapshot, not 0.
 
 ### Lost packets
 
-**Live capture loses packets if there is more traffic than one thread can read**: this crate uses one.
-On Linux, `stats().snapshot().dropped` counts them. If it grows:
+**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
+On Linux, `dropped` counts them. If it grows:
 
-1. Use the crate of each protocol in parallel mode, with enough workers.
+1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
 2. Enable only the protocols that you need, and [filter](#filtering) the traffic.
 3. If it only grows in bursts, make the buffer of the system larger before starting:
    `sudo sysctl -w net.core.rmem_default=8388608`.
@@ -310,8 +289,6 @@ On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 
 `with_drain_delay(duration)`: after the cancel signal, the capture goes on for this time (default 0), so
 open connections can finish.
-
-> **Note:** This crate provides sequential (single-threaded) analysis for all protocols. For production high-throughput scenarios, use the protocol-specific crates (`huginn-net-tcp`, `huginn-net-http`, `huginn-net-tls`) with their optimized parallel processing modes.
 
 ### Example Output
 
@@ -369,16 +346,11 @@ open connections can finish.
 
 ## Protocol-Specific Crates
 
-For production deployments or high-throughput scenarios, use the protocol-specific crates with optimized parallel processing:
+If you need only one protocol, its crate has fewer dependencies and the same modes:
 
-| Crate | Purpose | Parallel Support | Best For |
-|-------|---------|------------------|----------|
-| **[huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md)** | TCP/OS fingerprinting (p0f-style) | Yes, by connection | Live capture, connection tracking |
-| **[huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md)** | HTTP browser/server detection | Yes, by connection | Live capture, request/response matching |
-| **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Yes, by connection | Live capture, stateless processing |
-
-**Performance Notes:**
-> **When to use `huginn-net`:** Quick prototyping, general analysis, capture file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode, on Linux: it is the only system where the workers read in parallel, and where the packets that the system drops are counted.
+- [huginn-net-tcp](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tcp/README.md): SYN, SYN+ACK, MTU and uptime
+- [huginn-net-http](https://github.com/biandratti/huginn-net/blob/master/huginn-net-http/README.md): HTTP/1, HTTP/2 and Akamai
+- [huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md): JA4 and JA4_s1
 
 ## Documentation
 

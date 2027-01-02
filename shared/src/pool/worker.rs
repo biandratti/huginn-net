@@ -1,7 +1,7 @@
 //! The worker pool and its threads, when one thread reads the packets for all of them.
 
 use super::error::{RunError, ended};
-use super::processor::{Processor, finish, process_one};
+use super::processor::{Processor, by_worker, finish, ignore, process_one};
 use crate::shared::link::Frame;
 use crate::shared::stats::{Counters, WorkerCounters};
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -24,7 +24,8 @@ pub struct WorkerPool<P: Processor> {
     /// The queue of each worker.
     queues: Vec<Sender<Frame>>,
     handles: Vec<JoinHandle<()>>,
-    counters: Arc<Counters>,
+    /// One for each protocol.
+    counters: Vec<Arc<Counters>>,
     /// A worker ended before its queue was closed.
     stopped: Arc<AtomicBool>,
     workers: NonZeroUsize,
@@ -32,33 +33,33 @@ pub struct WorkerPool<P: Processor> {
 }
 
 impl<P: Processor> WorkerPool<P> {
-    /// Starts `workers`, each with a processor from `make`. `counters` must come from
-    /// [`Counters::for_processor`] with the same number.
+    /// Starts `workers`, each with a processor from `make`. `counters` are one for each
+    /// of [`Processor::PROTOCOLS`], built for the same number.
     ///
     /// # Errors
     ///
-    /// `InvalidInput` if `counters` are not for these `workers`, or the thread spawn error.
+    /// `InvalidInput` if `counters` are not for these protocols and `workers`, or the thread spawn error.
     pub fn new(
         workers: NonZeroUsize,
         mut make: impl FnMut() -> P,
         results: &mpsc::Sender<P::Output>,
-        counters: &Arc<Counters>,
+        counters: &[Arc<Counters>],
     ) -> io::Result<Self> {
-        counters.check(workers.get())?;
+        let by_worker = by_worker::<P>(counters, Some(workers))?;
         let stopped = Arc::new(AtomicBool::new(false));
         let mut queues = Vec::with_capacity(workers.get());
         let mut handles = Vec::with_capacity(workers.get());
-        for (id, counters) in counters.workers().enumerate() {
+        for (id, counters) in by_worker.into_iter().enumerate() {
             let (sender, receiver) = bounded(QUEUE_SIZE);
             let worker = Worker {
                 processor: make(),
                 packets: receiver,
                 results: results.clone(),
-                counters: Arc::clone(counters),
+                counters,
                 stopped: Stopped(Arc::clone(&stopped)),
             };
             let handle = thread::Builder::new()
-                .name(format!("{}-worker-{id}", P::PROTOCOL))
+                .name(format!("{}-worker-{id}", P::NAME))
                 .spawn(move || worker.run())?;
             queues.push(sender);
             handles.push(handle);
@@ -66,7 +67,7 @@ impl<P: Processor> WorkerPool<P> {
         Ok(Self {
             queues,
             handles,
-            counters: Arc::clone(counters),
+            counters: counters.to_vec(),
             stopped,
             workers,
             processor: PhantomData,
@@ -80,7 +81,7 @@ impl<P: Processor> WorkerPool<P> {
         match P::route(&packet) {
             Some(route) => self.queues[route % self.workers].send(packet).is_ok(),
             None => {
-                self.counters.first().read.ignored.incr();
+                ignore(self.counters.iter().map(|counters| counters.first()));
                 !self.stopped.load(Ordering::Relaxed)
             }
         }
@@ -103,21 +104,20 @@ struct Worker<P: Processor> {
     processor: P,
     packets: Receiver<Frame>,
     results: mpsc::Sender<P::Output>,
-    counters: Arc<WorkerCounters>,
+    counters: Vec<Arc<WorkerCounters>>,
     stopped: Stopped,
 }
 
 impl<P: Processor> Worker<P> {
     fn run(mut self) {
-        let counters = &self.counters.work;
         // Ends when the queue is closed and empty.
         while let Ok(packet) = self.packets.recv() {
-            if !process_one(&mut self.processor, &packet, &self.results, counters) {
-                debug!("{} worker: result receiver gone", P::PROTOCOL);
+            if !process_one(&mut self.processor, &packet, &self.results, &self.counters) {
+                debug!("{} worker: result receiver gone", P::NAME);
                 break;
             }
         }
-        finish(&mut self.processor, counters);
+        finish(&mut self.processor, &self.counters);
         drop(self.stopped);
     }
 }

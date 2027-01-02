@@ -1,12 +1,13 @@
 //! Parallel mode when each worker reads its own packets.
 
 use super::error::{RunError, ended};
-use super::processor::{Processor, finish, process_one};
+use super::processor::{Processor, by_worker, finish, ignore, process_one};
 use super::runner::Run;
 use crate::shared::link::{Next, Source};
 use crate::shared::shutdown::run_capture;
 use crate::shared::stats::WorkerCounters;
 use std::io;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, ScopedJoinHandle};
@@ -28,22 +29,25 @@ impl<P: Processor> Run<'_, P> {
         mut sources: Vec<impl Source + Send>,
         mut make: impl FnMut() -> P,
     ) -> Result<(), RunError> {
-        self.counters.check(sources.len())?;
+        let Some(workers) = NonZeroUsize::new(sources.len()) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "there are no sources").into());
+        };
+        let counters = by_worker::<P>(self.counters, Some(workers))?;
         let (cancel, drain_delay) = (self.cancel, self.drain_delay);
         let stop = AtomicBool::new(false);
         thread::scope(|scope| {
             let mut handles = Vec::with_capacity(sources.len());
             let mut started = Ok(());
-            let workers = sources.iter_mut().zip(self.counters.workers());
+            let workers = sources.iter_mut().zip(counters);
             for (id, (source, counters)) in workers.enumerate() {
                 let worker = Worker {
                     processor: make(),
                     results: self.results.clone(),
-                    counters: Arc::clone(counters),
+                    counters,
                     stop: StopOthers(&stop),
                 };
                 let spawned = thread::Builder::new()
-                    .name(format!("{}-worker-{id}", P::PROTOCOL))
+                    .name(format!("{}-worker-{id}", P::NAME))
                     .spawn_scoped(scope, move || worker.run(source, cancel, drain_delay));
                 match spawned {
                     Ok(handle) => handles.push(handle),
@@ -64,7 +68,7 @@ impl<P: Processor> Run<'_, P> {
 struct Worker<'a, P: Processor> {
     processor: P,
     results: mpsc::Sender<P::Output>,
-    counters: Arc<WorkerCounters>,
+    counters: Vec<Arc<WorkerCounters>>,
     stop: StopOthers<'a>,
 }
 
@@ -75,26 +79,30 @@ impl<P: Processor> Worker<'_, P> {
         cancel: Option<&AtomicBool>,
         drain_delay: Duration,
     ) -> io::Result<()> {
-        let WorkerCounters { read, work } = &*self.counters;
+        let counters = &self.counters;
         let stop = self.stop.0;
         let process = |packet| {
             if !P::accepts(&packet) {
-                read.ignored.incr();
+                ignore(counters);
                 return true;
             }
-            let delivered = process_one(&mut self.processor, &packet, &self.results, work);
+            let delivered = process_one(&mut self.processor, &packet, &self.results, counters);
             if !delivered {
                 stop.store(true, Ordering::Relaxed);
             }
             delivered
         };
-        let dropped = |packets| read.dropped.add(packets);
+        let dropped = |packets| {
+            for counters in counters {
+                counters.read.dropped.add(packets);
+            }
+        };
         let mut source = Stoppable { source, stop };
         let ended = run_capture(&mut source, cancel, drain_delay, process, dropped);
         if ended.is_err() {
             stop.store(true, Ordering::Relaxed);
         }
-        finish(&mut self.processor, work);
+        finish(&mut self.processor, counters);
         ended
     }
 }

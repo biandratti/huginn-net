@@ -3,7 +3,6 @@
 //! Input: one connection repeated with a new client port per copy, so the workers still have
 //! packets queued at end of file.
 
-use huginn_net_tcp::shared::pool::Processor;
 use huginn_net_tcp::{AnalyzerStats, HuginnNetTcp, TcpAnalysisResult, TcpPacketProcessor};
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::fs::File;
@@ -88,33 +87,31 @@ fn with_port(packet: &[u8], from: u16, to: u16) -> Vec<u8> {
 fn count(results: &[TcpAnalysisResult]) -> Vec<u64> {
     let counts: Vec<_> = results
         .iter()
-        .map(|result| TcpPacketProcessor::RESULT_KINDS.count(result))
+        .map(|result| TcpPacketProcessor::PROTOCOL.result_kinds.count(result))
         .collect();
-    (0..TcpPacketProcessor::RESULT_KINDS.names().count())
+    (0..TcpPacketProcessor::PROTOCOL.result_kinds.names().count())
         .map(|kind| counts.iter().map(|counts| counts[kind]).sum())
         .collect()
 }
 
 fn analyze_sequential(path: &Path) -> Vec<TcpAnalysisResult> {
-    let path = path.to_string_lossy();
     let mut analyzer =
         HuginnNetTcp::new(MAX_CONNECTIONS).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&path, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("sequential analysis failed: {e}"));
     receiver.try_iter().collect()
 }
 
 fn analyze_parallel(path: &Path, workers: usize) -> (Vec<TcpAnalysisResult>, AnalyzerStats) {
-    let path = path.to_string_lossy();
     let mut analyzer = HuginnNetTcp::new(MAX_CONNECTIONS)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .with_parallel(workers)
         .unwrap_or_else(|e| panic!("invalid workers: {e}"));
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&path, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("parallel analysis failed: {e}"));
 
     // Workers have stopped, so the stats are final.
@@ -130,7 +127,8 @@ fn assert_same_as_sequential(name: &str, workers: usize) {
     let (results, stats) = analyze_parallel(&path, workers);
     let _ = std::fs::remove_file(&path);
 
-    let expected = vec![u64::from(CONNECTIONS); TcpPacketProcessor::RESULT_KINDS.names().count()];
+    let expected =
+        vec![u64::from(CONNECTIONS); TcpPacketProcessor::PROTOCOL.result_kinds.names().count()];
     assert_eq!(sequential, expected, "sequential, by kind");
     assert_eq!(count(&results), sequential, "parallel with {workers} workers, by kind");
     let counted: Vec<u64> = stats.results.iter().map(|r| r.count).collect();

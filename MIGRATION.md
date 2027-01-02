@@ -19,7 +19,30 @@ let mut analyzer = HuginnNetTcp::new(1000)?;
 
 Same in `HuginnNetHttp` and `HuginnNetTls`: `InvalidConfig` if `max_connections` is zero.
 
-`HuginnNet::new` also refuses an `AnalysisConfig` with every protocol off.
+`HuginnNet` takes the rest in `with_*` methods, as the other three:
+
+```rust
+// before
+let db = Database::load_default()?;
+let config = AnalysisConfig { tls_enabled: false, ..Default::default() };
+let mut analyzer = HuginnNet::new(Some(&db), 1000, Some(config))?;
+
+// after
+let db = Arc::new(Database::load_default()?);
+let config = AnalysisConfig { tls_enabled: false, ..Default::default() };
+let mut analyzer = HuginnNet::new(1000)?
+    .with_database(db)
+    .with_config(config)?;
+```
+
+| Before | After |
+|---|---|
+| `HuginnNet<'a>` | `HuginnNet`. It no longer borrows the database: `thread::spawn` is enough, without `thread::scope` |
+| `HuginnNet::new(None, 1000, None)`, an error | valid: without a database the results say `Disabled` |
+| `AnalysisConfig::matcher_enabled: false` | removed: leave out `with_database` |
+| The fields `tcp_matcher` and `http_matcher` of `HuginnNet` | removed |
+| `HuginnNet::new_observable(1000, config)` | `HuginnNet::new(1000)?.with_config(config)?` |
+| An `AnalysisConfig` with every protocol off | `NoProtocol`, from `with_config` |
 
 ### Capture files
 
@@ -30,6 +53,8 @@ analyzer.analyze_pcap(path, sender, None)?;
 // after: pcap and pcapng
 analyzer.analyze_file(path, sender, None)?;
 ```
+
+`path` is now any `AsRef<Path>`. Write `&path` instead of `&path.to_string_lossy()`.
 
 ### Filters
 
@@ -56,7 +81,7 @@ analyzer.analyze_file(path, sender, None)?;
 - Remove `init_pool` and `worker_pool()`: each `analyze_*` call starts and stops its workers.
 - `WorkerPool`, `DispatchResult` and the `parallel` module are no longer public.
 
-Same in `HuginnNetHttp` and `HuginnNetTls`.
+Same in `HuginnNetHttp` and `HuginnNetTls`. `HuginnNet` has `with_parallel` too.
 
 ### Metrics
 
@@ -92,7 +117,7 @@ The error types have the same variants for the same problems:
 | `UnsupportedProtocol(name)` | the packet is not TCP |
 | `InvalidConfig(reason)` | the analyzer or its filters cannot be built like this |
 | `Io(error)` | the interface, the capture file, or the start of a thread |
-| `WorkerPanic(workers)` | a bug in parallel mode or in your matcher. Not in `HuginnNetError`, which has no workers |
+| `WorkerPanic(workers)` | a bug in parallel mode or in your matcher. |
 
 | Before | After |
 |---|---|
@@ -101,7 +126,7 @@ The error types have the same variants for the same problems:
 | `String` from `allow` and `allow_list` of `IpFilter` and `SubnetFilter` | `InvalidConfig::IpAddress(text)`, `InvalidConfig::Subnet(text)` |
 | `HuginnNetTcpError::UnexpectedPackage` | `Parse` |
 | `HuginnNetTlsError::Unknown` | removed, never returned |
-| `HuginnNetError::MissConfiguration` | `InvalidConfig`, `Io`, `Database`, `NoProtocol` or `NoDatabase` |
+| `HuginnNetError::MissConfiguration` | `InvalidConfig`, `Io`, `Database` or `NoProtocol` |
 | `HuginnNetError::{UnexpectedPackage, InvalidTcpFlags, UnsupportedEthernetType, Unknown}` | removed. What fails in one protocol is in `ObservablePackage::errors`, with the error of its crate |
 
 ### Data that has not fully arrived

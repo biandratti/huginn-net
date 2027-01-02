@@ -2,16 +2,16 @@
 
 use super::{assert_accounted, assert_io_error, assert_one_panic, counts, workers};
 use crate::cases::support::{
-    ERROR, FILTERED, FLOWS, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, RESULT_AND_ERROR,
-    TestProcessor, packet, source,
+    ERROR, FILTERED, FLOWS, IGNORED, NOTHING, PANIC, PROTOCOL, RESULT_A, RESULT_AB,
+    RESULT_AND_ERROR, TestProcessor, packet, source,
 };
 use crate::lib::shared::link::{Frame, Next, Source};
 use crate::lib::shared::pool::{Run, RunError};
 use crate::lib::shared::stats::{AnalyzerStats, Counters, WorkerStats};
-use std::io;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
+use std::{io, slice};
 
 /// Both modes.
 fn modes() -> [Option<NonZeroUsize>; 2] {
@@ -24,11 +24,13 @@ fn read(
     results: &mpsc::Sender<Vec<usize>>,
     counters: &Arc<Counters>,
 ) -> Result<(), RunError> {
-    Run { cancel: None, drain_delay: Duration::ZERO, results, counters }.read(
-        source,
-        workers,
-        TestProcessor::new,
-    )
+    Run {
+        cancel: None,
+        drain_delay: Duration::ZERO,
+        results,
+        counters: slice::from_ref(counters),
+    }
+    .read(source, workers, TestProcessor::new)
 }
 
 /// One run. Gives how it ended, the metrics and the results sent.
@@ -36,7 +38,7 @@ fn run(
     mut source: impl Source,
     workers: Option<NonZeroUsize>,
 ) -> (Result<(), RunError>, AnalyzerStats, Vec<Vec<usize>>) {
-    let counters = Counters::for_processor::<TestProcessor>(workers);
+    let counters = Counters::new(&PROTOCOL, workers);
     let (tx, rx) = mpsc::channel();
     let ended = read(&mut source, workers, &tx, &counters);
     let stats = counters.snapshot();
@@ -190,7 +192,7 @@ fn test_run_stops_when_receiver_gone() {
     for mode in modes() {
         let (tx, rx) = mpsc::channel();
         drop(rx);
-        let counters = Counters::for_processor::<TestProcessor>(mode);
+        let counters = Counters::new(&PROTOCOL, mode);
         let mut route = 0u8;
         let mut endless = move || {
             route ^= 1;
@@ -226,7 +228,7 @@ fn test_fatal_read_error_ends_the_run_after_the_queues() {
 fn test_counters_accumulate_across_runs() {
     for mode in modes() {
         let (tx, _rx) = mpsc::channel();
-        let counters = Counters::for_processor::<TestProcessor>(mode);
+        let counters = Counters::new(&PROTOCOL, mode);
         for _ in 0..2 {
             read(&mut source(every_outcome(0)), mode, &tx, &counters)
                 .unwrap_or_else(|e| panic!("run failed: {e}"));
@@ -243,7 +245,7 @@ fn test_run_rejects_counters_of_the_other_mode() {
     let (tx, _rx) = mpsc::channel();
     let [sequential, parallel] = modes();
     for (mode, counted) in [(sequential, parallel), (parallel, sequential)] {
-        let counters = Counters::for_processor::<TestProcessor>(counted);
+        let counters = Counters::new(&PROTOCOL, counted);
         let ended = read(&mut source(vec![]), mode, &tx, &counters);
         assert_io_error(&ended, io::ErrorKind::InvalidInput);
     }

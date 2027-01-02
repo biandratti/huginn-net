@@ -1,19 +1,18 @@
 //! HTTPS with the secrets of its client. What each capture has is in `pcap/README.md`.
 
-use huginn_net::{AnalysisConfig, FingerprintResult, HuginnNet, KeyLog, TlsVersion, Transport};
+use huginn_net::{FingerprintResult, HuginnNet, KeyLog, TlsVersion, Transport};
 use std::sync::mpsc::channel;
 
-fn analyze(analyzer: &mut HuginnNet<'_>, name: &str) -> Vec<FingerprintResult> {
+fn analyze(analyzer: &mut HuginnNet, name: &str) -> Vec<FingerprintResult> {
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&format!("../pcap/keylog/{name}.pcap"), sender, None)
+        .analyze_file(format!("../pcap/keylog/{name}.pcap"), sender, None)
         .unwrap_or_else(|e| panic!("not read: {e}"));
     receiver.into_iter().collect()
 }
 
-fn analyzer(keylog: KeyLog) -> HuginnNet<'static> {
-    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-    HuginnNet::new(None, 100, Some(config))
+fn analyzer(keylog: KeyLog) -> HuginnNet {
+    HuginnNet::new(100)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .with_keylog(keylog)
 }

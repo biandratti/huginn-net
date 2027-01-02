@@ -33,7 +33,7 @@ fn test_the_captures_of_the_repository_are_read_to_their_end() {
         ("ua-os-divergent-linux-syn-windows-ua.pcap", false, ethernet, 12),
         ("v6-http.pcap", false, ethernet, 55),
     ] {
-        let opened = Capture::file(&format!("../pcap/{name}"));
+        let opened = Capture::file(format!("../pcap/{name}"));
         match &opened {
             Ok(Capture::Pcap(_)) => assert!(!is_pcapng, "{name}"),
             Ok(Capture::PcapNg(_)) => assert!(is_pcapng, "{name}"),
@@ -86,6 +86,6 @@ fn test_a_file_received_byte_by_byte() {
         let bytes = std::fs::read(format!("../pcap/{name}")).unwrap_or_else(|e| panic!("{e}"));
         let (received, error) = read_opened(Capture::read(OneByte(io::Cursor::new(bytes))));
         assert!(error.is_none(), "{name}: {error:?}");
-        assert_eq!(received, read_opened(Capture::file(&format!("../pcap/{name}"))).0, "{name}");
+        assert_eq!(received, read_opened(Capture::file(format!("../pcap/{name}"))).0, "{name}");
     }
 }

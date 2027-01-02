@@ -1,6 +1,6 @@
 //! TLS ClientHello split across segments (e.g. post-quantum key shares), in and out of order.
 
-use huginn_net::{AnalysisConfig, CapturedPacket, Database, HuginnNet, LinkType};
+use huginn_net::{CapturedPacket, HuginnNet, LinkType};
 use pnet::packet::ip::IpNextHeaderProtocols;
 use pnet::packet::ipv4::MutableIpv4Packet;
 use pnet::packet::tcp::{MutableTcpPacket, TcpFlags};
@@ -102,17 +102,14 @@ fn captured(data: &[u8]) -> CapturedPacket<'_> {
     CapturedPacket { data, link: LinkType::RawIp, received: SystemTime::now() }
 }
 
-fn analyzer(db: &Database) -> HuginnNet<'_> {
-    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-    HuginnNet::new(Some(db), 1000, Some(config))
-        .unwrap_or_else(|e| panic!("construct HuginnNet: {e}"))
+fn analyzer() -> HuginnNet {
+    HuginnNet::new(1000).unwrap_or_else(|e| panic!("construct HuginnNet: {e}"))
 }
 
 /// Feeds the handshake, then `segments` as (offset from the first client data byte, bytes).
 /// Returns the SNI of every ClientHello read.
 fn read_snis(segments: &[(usize, &[u8])]) -> Vec<String> {
-    let db = Database::load_default().unwrap_or_else(|e| panic!("load p0f database: {e}"));
-    let mut analyzer = analyzer(&db);
+    let mut analyzer = analyzer();
     let client_isn = 1000u32;
     let mut snis = Vec::new();
     let mut packets = vec![
@@ -154,8 +151,7 @@ fn test_client_hello_in_one_segment_is_fingerprinted_once() {
 /// No SYN, ACK, FIN or RST: TCP rejects these flags.
 #[test]
 fn test_client_hello_is_read_from_a_packet_tcp_rejects() {
-    let db = Database::load_default().unwrap_or_else(|e| panic!("load p0f database: {e}"));
-    let mut analyzer = analyzer(&db);
+    let mut analyzer = analyzer();
     analyzer.analyze_tcp(captured(&packet(Dir::ToServer, 1000, TcpFlags::SYN, &[])));
     let hello = packet(Dir::ToServer, 1001, TcpFlags::PSH, &client_hello(0));
     assert!(analyzer.analyze_tcp(captured(&hello)).tls_client.is_some());
@@ -164,8 +160,7 @@ fn test_client_hello_is_read_from_a_packet_tcp_rejects() {
 /// FIN with RST: TCP rejects these flags, TLS still forgets the connection.
 #[test]
 fn test_connection_is_closed_by_a_packet_tcp_rejects() {
-    let db = Database::load_default().unwrap_or_else(|e| panic!("load p0f database: {e}"));
-    let mut analyzer = analyzer(&db);
+    let mut analyzer = analyzer();
     let hello = client_hello(1800);
     let (head, tail) = hello.split_at(1460);
     let tail_seq = offset(1001, head.len());

@@ -1,6 +1,7 @@
 //! `shared::pool` tests and their common helpers.
 
 mod config;
+mod protocols;
 mod readers;
 mod route;
 mod runner;

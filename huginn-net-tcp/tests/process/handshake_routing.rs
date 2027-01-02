@@ -5,6 +5,7 @@ use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{Outcome, Processor, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
 use std::num::NonZeroUsize;
+use std::slice;
 use std::sync::mpsc;
 
 const SERVER: [u8; 4] = [10, 0, 0, 2];
@@ -68,11 +69,15 @@ fn sequential(packets: &[Frame]) -> String {
 }
 
 fn parallel(packets: &[Frame], workers: NonZeroUsize) -> String {
-    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(workers));
+    let counters = Counters::new(&TcpPacketProcessor::PROTOCOL, Some(workers));
     let (tx, rx) = mpsc::channel();
-    let mut pool =
-        WorkerPool::new(workers, || TcpPacketProcessor::new(1000, None, None), &tx, &counters)
-            .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    let mut pool = WorkerPool::new(
+        workers,
+        || TcpPacketProcessor::new(1000, None, None),
+        &tx,
+        slice::from_ref(&counters),
+    )
+    .unwrap_or_else(|e| panic!("pool failed: {e}"));
     drop(tx);
     for packet in packets {
         pool.dispatch(packet.clone());

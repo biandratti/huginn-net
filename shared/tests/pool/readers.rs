@@ -2,17 +2,17 @@
 
 use super::{assert_accounted, assert_io_error, assert_one_panic, counts, workers};
 use crate::cases::support::{
-    ERROR, FLOWS, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet, source,
-    wait_until,
+    ERROR, FLOWS, IGNORED, NOTHING, PANIC, PROTOCOL, RESULT_A, RESULT_AB, TestProcessor, packet,
+    source, wait_until,
 };
 use crate::lib::shared::link::{Frame, Next, Source};
 use crate::lib::shared::pool::{Run, RunError};
 use crate::lib::shared::stats::{AnalyzerStats, Counters};
-use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::{io, slice};
 
 type Packets = Box<dyn FnMut() -> io::Result<Next> + Send>;
 
@@ -39,9 +39,9 @@ fn run(
     cancel: Option<&AtomicBool>,
     drain_delay: Duration,
 ) -> (Result<(), RunError>, AnalyzerStats, usize) {
-    let counters = Counters::for_processor::<TestProcessor>(Some(workers(sources.len())));
+    let counters = Counters::new(&PROTOCOL, Some(workers(sources.len())));
     let (tx, rx) = mpsc::channel();
-    let ended = Run { cancel, drain_delay, results: &tx, counters: &counters }
+    let ended = Run { cancel, drain_delay, results: &tx, counters: slice::from_ref(&counters) }
         .read_each(sources, TestProcessor::new);
     drop(tx);
     let stats = counters.snapshot();
@@ -86,12 +86,17 @@ fn test_cancel_stops_every_reader_after_the_drain_delay() {
 /// The other reader has no packets, so it cannot find out by sending a result.
 #[test]
 fn test_readers_without_packets_stop_when_the_receiver_is_gone() {
-    let counters = Counters::for_processor::<TestProcessor>(Some(workers(2)));
+    let counters = Counters::new(&PROTOCOL, Some(workers(2)));
     let (tx, rx) = mpsc::channel();
     drop(rx);
-    Run { cancel: None, drain_delay: Duration::ZERO, results: &tx, counters: &counters }
-        .read_each(vec![idle(), endless(0, RESULT_A)], TestProcessor::new)
-        .unwrap_or_else(|e| panic!("run failed: {e}"));
+    Run {
+        cancel: None,
+        drain_delay: Duration::ZERO,
+        results: &tx,
+        counters: slice::from_ref(&counters),
+    }
+    .read_each(vec![idle(), endless(0, RESULT_A)], TestProcessor::new)
+    .unwrap_or_else(|e| panic!("run failed: {e}"));
     let stats = counters.snapshot();
     assert_accounted(&stats);
     assert_eq!(counts(&stats.results), vec![("a", 0), ("b", 0)], "undelivered results counted");
@@ -155,10 +160,15 @@ fn test_no_source_is_closed_while_another_is_read() {
 #[test]
 fn test_readers_reject_other_counters() {
     let (tx, _rx) = mpsc::channel();
-    let sequential = Counters::for_processor::<TestProcessor>(None);
-    let of_three = Counters::for_processor::<TestProcessor>(Some(workers(3)));
+    let sequential = Counters::new(&PROTOCOL, None);
+    let of_three = Counters::new(&PROTOCOL, Some(workers(3)));
     for counters in [&sequential, &of_three] {
-        let run = Run { cancel: None, drain_delay: Duration::ZERO, results: &tx, counters };
+        let run = Run {
+            cancel: None,
+            drain_delay: Duration::ZERO,
+            results: &tx,
+            counters: slice::from_ref(counters),
+        };
         let ended = run.read_each(vec![idle(), idle()], TestProcessor::new);
         assert_io_error(&ended, io::ErrorKind::InvalidInput);
     }

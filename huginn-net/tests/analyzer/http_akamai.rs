@@ -1,10 +1,9 @@
-use huginn_net::{AnalysisConfig, HuginnNet};
+use huginn_net::HuginnNet;
 use std::sync::mpsc::channel;
 
 #[test]
 fn test_the_first_http2_request_has_the_akamai_fingerprint() {
-    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-    let mut analyzer = HuginnNet::new(None, 100, Some(config))
+    let mut analyzer = HuginnNet::new(100)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .with_all_http_requests();
     let (sender, receiver) = channel();

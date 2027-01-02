@@ -11,7 +11,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
+use crate::shared::stats::{FlowCounts, FlowMetric, Protocol, ResultKinds};
 
 /// Filters, parses, tracks and matches TCP packets.
 ///
@@ -23,6 +23,26 @@ pub struct TcpPacketProcessor {
 }
 
 impl TcpPacketProcessor {
+    /// What it counts in the metrics.
+    pub const PROTOCOL: Protocol<TcpAnalysisResult> = Protocol {
+        name: "tcp",
+        result_kinds: ResultKinds::new(&[
+            #[cfg(feature = "syn")]
+            ("syn", |result| result.syn.is_some().into()),
+            #[cfg(feature = "syn-ack")]
+            ("syn_ack", |result| result.syn_ack.is_some().into()),
+            #[cfg(feature = "mtu")]
+            ("client_mtu", |result| result.client_mtu.is_some().into()),
+            #[cfg(feature = "mtu")]
+            ("server_mtu", |result| result.server_mtu.is_some().into()),
+            #[cfg(feature = "uptime")]
+            ("client_uptime", |result| result.client_uptime.is_some().into()),
+            #[cfg(feature = "uptime")]
+            ("server_uptime", |result| result.server_uptime.is_some().into()),
+        ]),
+        flow_metrics: &[FlowMetric::Repeated],
+    };
+
     /// Creates a processor tracking at most `max_connections` flows.
     pub fn new(
         max_connections: usize,
@@ -36,22 +56,9 @@ impl TcpPacketProcessor {
 impl Processor for TcpPacketProcessor {
     type Output = TcpAnalysisResult;
     type Error = HuginnNetTcpError;
-    const PROTOCOL: &'static str = "tcp";
-    const RESULT_KINDS: ResultKinds<TcpAnalysisResult> = ResultKinds::new(&[
-        #[cfg(feature = "syn")]
-        ("syn", |result| result.syn.is_some().into()),
-        #[cfg(feature = "syn-ack")]
-        ("syn_ack", |result| result.syn_ack.is_some().into()),
-        #[cfg(feature = "mtu")]
-        ("client_mtu", |result| result.client_mtu.is_some().into()),
-        #[cfg(feature = "mtu")]
-        ("server_mtu", |result| result.server_mtu.is_some().into()),
-        #[cfg(feature = "uptime")]
-        ("client_uptime", |result| result.client_uptime.is_some().into()),
-        #[cfg(feature = "uptime")]
-        ("server_uptime", |result| result.server_uptime.is_some().into()),
-    ]);
-    const FLOW_METRICS: &'static [FlowMetric] = &[FlowMetric::Repeated];
+    type FlowCounts = [FlowCounts; 1];
+    const NAME: &'static str = Self::PROTOCOL.name;
+    const PROTOCOLS: &'static [Protocol<TcpAnalysisResult>] = &[Self::PROTOCOL];
 
     fn process(
         &mut self,
@@ -87,8 +94,8 @@ impl Processor for TcpPacketProcessor {
     // Everything comes from whole packets, so nothing is half read.
     fn finish(&mut self) {}
 
-    fn take_counts(&mut self) -> FlowCounts {
-        self.tracker.take_counts()
+    fn take_counts(&mut self) -> [FlowCounts; 1] {
+        [self.tracker.take_counts()]
     }
 
     fn accepts(packet: &Frame) -> bool {

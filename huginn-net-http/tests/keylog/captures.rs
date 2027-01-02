@@ -59,7 +59,7 @@ fn key_log(name: &str) -> KeyLog {
 fn analyze(mut analyzer: HuginnNetHttp, name: &str) -> Vec<HttpRequestOutput> {
     let (sender, receiver) = mpsc::channel();
     analyzer
-        .analyze_file(&capture(name), sender, None)
+        .analyze_file(capture(name), sender, None)
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     receiver
         .into_iter()
@@ -76,7 +76,7 @@ fn read(name: &str, keylog: KeyLog) -> (Vec<HttpRequestOutput>, Vec<HuginnNetHtt
     let mut processor = HttpPacketProcessor::new(100, None, None, None)
         .with_all_requests()
         .with_keylog(keylog);
-    let mut source = Capture::file(&capture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let mut source = Capture::file(capture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let (mut requests, mut errors) = (Vec::new(), Vec::new());
     while let Next::Packet(frame) = source
         .next_frame()

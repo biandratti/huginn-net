@@ -1,11 +1,12 @@
-//! Live capture of the three analyzers, sequential and parallel, on a real network interface.
+//! Live capture of the four analyzers, sequential and parallel, on a real network interface.
 //!
 //! Sends many connections through one end of a virtual cable and captures on the other end with
 //! `analyze_network`. For each load, counts the fingerprints that are right, incomplete, missing and
 //! wrong: with more workers, fewer packets are lost, and fewer fingerprints with them.
 //!
 //! Run it with `benches/run_live.sh`, which makes the cable in a network of its own: no root, and
-//! nothing is sent to the network of the machine. `tcp`, `http` or `tls` after it gives only that one.
+//! nothing is sent to the network of the machine. `tcp`, `http`, `tls` or `all` after it gives only that one:
+//! `all` is `HuginnNet`, which reads the three protocols.
 //! With `check`, it only looks at whether every mode gives the same, and measures nothing: for the CI.
 //!
 //! It fails if a packet is not accounted for: every one that is sent must be processed, or counted as
@@ -18,6 +19,7 @@ mod utils {
     pub(crate) mod report;
 }
 
+use huginn_net::{AnalyzerStats, HuginnNet, HuginnNetStats};
 use huginn_net_db::{Database, SharedHttpSignatureMatcher, SharedTcpSignatureMatcher};
 use huginn_net_http::HuginnNetHttp;
 use huginn_net_tcp as protocol;
@@ -109,9 +111,13 @@ impl Running {
     }
 }
 
-/// Starts `$analyzer` on `$interface`, with `$workers`, `None` in sequential mode.
+/// Starts `$analyzer` on `$interface`, with `$workers`, `None` in sequential mode. `$stats` gives its
+/// metrics.
 macro_rules! start {
-    ($analyzer:expr, $interface:expr, $workers:expr) => {{
+    ($analyzer:expr, $interface:expr, $workers:expr) => {
+        start!($analyzer, $interface, $workers, Ok)
+    };
+    ($analyzer:expr, $interface:expr, $workers:expr, $stats:expr) => {{
         let mut analyzer = $analyzer;
         if let Some(workers) = $workers {
             analyzer = analyzer.with_parallel(workers)?;
@@ -126,7 +132,8 @@ macro_rules! start {
                 .map_err(|e| e.to_string())
         });
         let counts = move || {
-            let stats = stats.snapshot();
+            let stats: Result<_> = $stats(stats.snapshot());
+            let stats = stats?;
             Ok(Counts {
                 processed: stats.processed,
                 dropped: stats
@@ -151,6 +158,11 @@ macro_rules! start {
     }};
 }
 
+/// Every protocol processes the same packets.
+fn first_protocol(stats: HuginnNetStats) -> Result<AnalyzerStats> {
+    Ok(stats.tcp.ok_or("TCP is not enabled")?)
+}
+
 type Start = Box<dyn Fn(Option<usize>) -> Result<Running>>;
 
 fn main() -> Result<()> {
@@ -161,8 +173,8 @@ fn main() -> Result<()> {
     let db = Arc::new(Database::load_default()?);
     let tcp_matcher = Arc::new(SharedTcpSignatureMatcher::from_database(&db));
     let http_matcher = Arc::new(SharedHttpSignatureMatcher::from_database(&db));
-    let (tcp, http, tls) = (read.clone(), read.clone(), read);
-    let protocols: [(&str, &str, [Load; 3], Start); 3] = [
+    let (tcp, http, tls, all) = (read.clone(), read.clone(), read.clone(), read);
+    let protocols: [(&str, &str, [Load; 3], Start); 4] = [
         (
             "TCP",
             "../pcap/macos_tcp_flags.pcap",
@@ -186,6 +198,15 @@ fn main() -> Result<()> {
             "../pcap/tls12.pcap",
             HANDSHAKES,
             Box::new(move |workers| start!(HuginnNetTls::new(MAX_CONNECTIONS)?, tls, workers)),
+        ),
+        (
+            "All",
+            "../pcap/http-simple-get.pcap",
+            NETWORK,
+            Box::new(move |workers| {
+                let analyzer = HuginnNet::new(MAX_CONNECTIONS)?;
+                start!(analyzer.with_database(db.clone()), all, workers, first_protocol)
+            }),
         ),
     ];
 

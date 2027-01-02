@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
 use huginn_net_examples_support as support;
-use support::{FilterOptions, StatsOptions, initialize_logging};
+use support::{
+    Commands, FilterOptions, LiveMode, ShutdownOptions, StatsOptions, initialize_logging,
+};
 
-use clap::{Parser, Subcommand};
+use clap::Parser;
 #[cfg(feature = "db")]
 use huginn_net::Database;
 use huginn_net::output::FingerprintResult;
@@ -13,7 +15,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
-use std::time::Duration;
 use tracing::{error, info};
 
 #[derive(Parser, Debug)]
@@ -43,23 +44,8 @@ struct Args {
     #[arg(short = 'l', long = "log-file")]
     log_file: Option<String>,
 
-    /// Seconds to keep capturing after Ctrl-C
-    #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
-    drain_delay: u64,
-}
-
-#[derive(Subcommand, Debug)]
-enum Commands {
-    Live {
-        /// Network interface name
-        #[arg(short = 'i', long)]
-        interface: String,
-    },
-    File {
-        /// Path to a pcap or pcapng file
-        #[arg(short = 'f', long)]
-        file: String,
-    },
+    #[command(flatten)]
+    shutdown: ShutdownOptions,
 }
 
 fn build_filter(filter_options: &FilterOptions) -> Option<FilterConfig> {
@@ -125,18 +111,27 @@ fn main() {
 
     let filter_config = build_filter(&args.filter);
 
-    #[cfg(feature = "db")]
-    let built = HuginnNet::new(Some(&db), support::MAX_CONNECTIONS, None);
-    #[cfg(not(feature = "db"))]
-    let built = HuginnNet::new_observable(support::MAX_CONNECTIONS, None);
-
-    let mut analyzer = match built {
+    let mut analyzer = match HuginnNet::new(support::MAX_CONNECTIONS) {
         Ok(analyzer) => analyzer,
         Err(e) => {
             error!("Failed to create HuginnNet analyzer: {e}");
             return;
         }
     };
+    #[cfg(feature = "db")]
+    {
+        analyzer = analyzer.with_database(Arc::new(db));
+    }
+    if let Commands::Live { mode: LiveMode::Parallel { workers, .. } } = &args.command {
+        info!("Using parallel mode with {workers} workers");
+        analyzer = match analyzer.with_parallel(*workers) {
+            Ok(analyzer) => analyzer,
+            Err(e) => {
+                error!("Invalid parallel configuration: {e}");
+                return;
+            }
+        };
+    }
 
     if let Some(filter_cfg) = filter_config {
         analyzer = analyzer.with_filter(filter_cfg);
@@ -165,7 +160,7 @@ fn main() {
         analyzer = analyzer.with_keylog(keylog);
     }
 
-    analyzer = analyzer.with_drain_delay(Duration::from_secs(args.drain_delay));
+    analyzer = analyzer.with_drain_delay(args.shutdown.drain_delay());
 
     let stats = analyzer.stats();
     let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {
@@ -184,30 +179,32 @@ fn main() {
         support::Snapshot { text: snapshot.to_string(), samples }
     });
 
-    // A scoped thread, because the analyzer borrows the database.
-    thread::scope(|scope| {
-        scope.spawn(move || {
-            let result = match args.command {
-                Commands::Live { interface } => {
-                    info!("Starting live capture on interface: {interface}");
-                    analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
-                }
-                Commands::File { file } => {
-                    info!("Analyzing capture file: {file}");
-                    analyzer.analyze_file(&file, sender, Some(thread_cancel_signal))
-                }
-            };
-
-            if let Err(e) = result {
-                error!("Analysis failed: {e}");
+    let analysis = thread::spawn(move || {
+        let result = match args.command {
+            Commands::Live {
+                mode: LiveMode::Single { interface } | LiveMode::Parallel { interface, .. },
+            } => {
+                info!("Starting live capture on interface: {interface}");
+                analyzer.analyze_network(&interface, sender, Some(thread_cancel_signal))
             }
-        });
+            Commands::File { file } => {
+                info!("Analyzing capture file: {file}");
+                analyzer.analyze_file(file, sender, Some(thread_cancel_signal))
+            }
+        };
 
-        // Ends when the analyzer stops, after draining.
-        for output in receiver {
-            print_human(&output);
+        if let Err(e) = result {
+            error!("Analysis failed: {e}");
         }
     });
+
+    // Ends when the analyzer stops, after draining.
+    for output in receiver {
+        print_human(&output);
+    }
+    if analysis.join().is_err() {
+        error!("The analysis thread panicked");
+    }
 
     stats_monitor.finish();
     info!("Analysis shutdown completed");

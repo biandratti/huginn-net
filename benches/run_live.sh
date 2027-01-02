@@ -7,7 +7,7 @@
 # network of the machine is not touched. If the system does not let users make namespaces, run it
 # with sudo.
 #
-# Usage: ./benches/run_live.sh [check] [tcp] [http] [tls]
+# Usage: ./benches/run_live.sh [check] [tcp] [http] [tls] [all]
 #
 # `check` only looks at whether every mode gives the same fingerprints, and measures nothing.
 

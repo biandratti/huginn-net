@@ -33,23 +33,24 @@ Each example builds with `--features full`, or with only the analyses you select
 # Build example
 cargo build --release --example cli -p huginn-net --features full
 
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log live -i <INTERFACE>
+# Live capture, one thread
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log live single -i <INTERFACE>
 
-# Live capture
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log live -i <INTERFACE>                       
+# Live capture, 4 workers
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log live parallel -i <INTERFACE> -w 4
 
 # pcap or pcapng file
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log file -f <CAPTURE_FILE>
 
 # Filtering examples
 # Filter by port, in both directions (e.g., HTTPS on port 443)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 443 live -i <INTERFACE>
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 443 live single -i <INTERFACE>
 
 # Filter by IP address
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -I 192.168.1.100 live -i <INTERFACE>
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -I 192.168.1.100 live single -i <INTERFACE>
 
 # Filter by both port and IP (both conditions must match)
-sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 443 -I 192.168.1.100 live -i <INTERFACE>
+sudo RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 443 -I 192.168.1.100 live single -i <INTERFACE>
 
 # Filter a file by port
 RUST_LOG=info RUST_BACKTRACE=1 ./target/release/examples/cli -l capture.log -p 80 file -f traffic.pcap
@@ -229,7 +230,7 @@ TCP        48,000  16.0K/s      9,000         0       3         9        0      
 - Each result kind has the color of its rows above.
 - `NO KEYS` counts the TLS connections whose secrets are not in the key log. Only HTTP has it, in a build with the key log. It is 0 without `--keylog`.
 - A column is shown if some row has its metric. `-` is a metric that the row does not have.
-- The worker rows appear in parallel mode only. `cli` is sequential and has one row per protocol (`TCP`, `HTTP`, `TLS`).
+- The worker rows appear in parallel mode only. `cli` has them for each protocol (`TCP`, `HTTP`, `TLS`).
 
 The log lines keep the text form:
 
@@ -245,7 +246,7 @@ sudo RUST_LOG=info ./target/release/examples/cli-tcp -l tcp-capture.log --stats-
 ```
 
 #### Differences between examples:
-- **`cli`**: Full analysis (TCP fingerprinting, HTTP analysis, TLS JA4, database matching), sequential only
+- **`cli`**: Full analysis (TCP fingerprinting, HTTP analysis, TLS JA4, database matching, supports sequential and parallel modes with routing by connection)
 - **`cli-tls`**: TLS-only analysis (JA4 fingerprinting, supports sequential and parallel modes with flow-based routing)
 - **`cli-tcp`**: TCP-only analysis (OS fingerprinting, MTU detection, uptime estimation, requires database, supports sequential and parallel modes with routing by connection)
 - **`cli-http`**: HTTP-only analysis (browser fingerprinting, web server detection, language detection, requires database, supports sequential and parallel modes with flow-based routing)

@@ -5,6 +5,7 @@ use huginn_net_tcp::packet_hash::hash_connection;
 use huginn_net_tcp::shared::link::{Frame, LinkType};
 use huginn_net_tcp::shared::pool::{WorkerPool, worker_count};
 use huginn_net_tcp::shared::stats::{Counters, WorkerStats};
+use std::slice;
 use std::sync::{Arc, mpsc};
 
 /// A minimal Ethernet + IPv4 + TCP frame from `src_ip`.
@@ -21,11 +22,15 @@ fn ipv4_packet(src_ip: [u8; 4]) -> Frame {
 
 fn pool(workers: usize) -> (WorkerPool<TcpPacketProcessor>, Arc<Counters>) {
     let workers = worker_count(workers).unwrap_or_else(|e| panic!("invalid workers: {e}"));
-    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(workers));
+    let counters = Counters::new(&TcpPacketProcessor::PROTOCOL, Some(workers));
     let (tx, _rx) = mpsc::channel();
-    let pool =
-        WorkerPool::new(workers, || TcpPacketProcessor::new(1000, None, None), &tx, &counters)
-            .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    let pool = WorkerPool::new(
+        workers,
+        || TcpPacketProcessor::new(1000, None, None),
+        &tx,
+        slice::from_ref(&counters),
+    )
+    .unwrap_or_else(|e| panic!("pool failed: {e}"));
     (pool, counters)
 }
 

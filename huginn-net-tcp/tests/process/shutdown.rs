@@ -6,6 +6,7 @@ use huginn_net_tcp::shared::stats::Counters;
 use huginn_net_tcp::{TcpAnalysisResult, TcpPacketProcessor};
 use pcap_file::pcap::PcapReader;
 use std::fs::File;
+use std::slice;
 use std::sync::mpsc;
 
 const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
@@ -49,11 +50,15 @@ fn syn_packets(count: u64) -> Vec<Frame> {
 fn test_finish_processes_every_queued_packet() {
     const PACKETS: u64 = 2_000;
     let workers = worker_count(1).unwrap_or_else(|e| panic!("invalid workers: {e}"));
-    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(workers));
+    let counters = Counters::new(&TcpPacketProcessor::PROTOCOL, Some(workers));
     let (tx, rx) = mpsc::channel();
-    let mut pool =
-        WorkerPool::new(workers, || TcpPacketProcessor::new(10_000, None, None), &tx, &counters)
-            .unwrap_or_else(|e| panic!("pool failed: {e}"));
+    let mut pool = WorkerPool::new(
+        workers,
+        || TcpPacketProcessor::new(10_000, None, None),
+        &tx,
+        slice::from_ref(&counters),
+    )
+    .unwrap_or_else(|e| panic!("pool failed: {e}"));
 
     for packet in syn_packets(PACKETS) {
         pool.dispatch(packet);

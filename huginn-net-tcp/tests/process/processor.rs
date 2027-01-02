@@ -37,16 +37,17 @@ fn syn_packet() -> Frame {
 
 /// The kinds of `result`, each one as many times as it has it.
 fn kinds(result: &TcpAnalysisResult) -> Vec<&'static str> {
-    TcpPacketProcessor::RESULT_KINDS
+    TcpPacketProcessor::PROTOCOL
+        .result_kinds
         .names()
-        .zip(TcpPacketProcessor::RESULT_KINDS.count(result))
+        .zip(TcpPacketProcessor::PROTOCOL.result_kinds.count(result))
         .flat_map(|(kind, count)| (0..count).map(move |_| kind))
         .collect()
 }
 
 #[test]
 fn test_result_kinds_are_the_ones_of_the_features() {
-    assert_eq!(TcpPacketProcessor::PROTOCOL, "tcp");
+    assert_eq!(TcpPacketProcessor::PROTOCOL.name, "tcp");
     let expected: Vec<&str> = [
         ("syn", cfg!(feature = "syn")),
         ("syn_ack", cfg!(feature = "syn-ack")),
@@ -58,7 +59,12 @@ fn test_result_kinds_are_the_ones_of_the_features() {
     .into_iter()
     .filter_map(|(kind, enabled)| enabled.then_some(kind))
     .collect();
-    assert!(TcpPacketProcessor::RESULT_KINDS.names().eq(expected));
+    assert!(
+        TcpPacketProcessor::PROTOCOL
+            .result_kinds
+            .names()
+            .eq(expected)
+    );
 }
 
 #[test]
@@ -72,7 +78,8 @@ fn test_syn_is_a_result_with_its_kinds() {
     };
     let mut expected = vec!["syn", "client_mtu"];
     expected.retain(|kind| {
-        TcpPacketProcessor::RESULT_KINDS
+        TcpPacketProcessor::PROTOCOL
+            .result_kinds
             .names()
             .any(|name| name == *kind)
     });

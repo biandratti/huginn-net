@@ -3,7 +3,6 @@
 use crate::captures::{over_ipv6, same_traffic, with_header};
 #[cfg(any(feature = "syn", feature = "syn-ack"))]
 use huginn_net_tcp::P0fTcp;
-use huginn_net_tcp::shared::pool::Processor;
 use huginn_net_tcp::{
     FilterConfig, HuginnNetTcp, HuginnNetTcpError, PortFilter, TcpAnalysisResult,
     TcpPacketProcessor,
@@ -43,7 +42,10 @@ fn only(port: u16) -> FilterConfig {
 fn test_every_capture_gives_the_same_results() {
     // The filter reads the same packets.
     let expected = printed(SOURCE_PCAP, SERVER_PORT);
-    assert_eq!(expected.is_empty(), TcpPacketProcessor::RESULT_KINDS.names().count() == 0);
+    assert_eq!(
+        expected.is_empty(),
+        TcpPacketProcessor::PROTOCOL.result_kinds.names().count() == 0
+    );
     for (name, capture) in same_traffic(SOURCE_PCAP) {
         assert_eq!(printed(capture.path(), SERVER_PORT), expected, "{name}");
         assert!(printed(capture.path(), 1).is_empty(), "{name}, filtered");
@@ -74,7 +76,10 @@ fn test_ipv6_extension_headers_are_read() {
     let results = |extensions| results(over_ipv6(SOURCE_PCAP, extensions).path(), SERVER_PORT);
     let expected = results(false);
     let found = results(true);
-    assert_eq!(expected.is_empty(), TcpPacketProcessor::RESULT_KINDS.names().count() == 0);
+    assert_eq!(
+        expected.is_empty(),
+        TcpPacketProcessor::PROTOCOL.result_kinds.names().count() == 0
+    );
     assert_eq!(found.len(), expected.len());
     for (found, expected) in found.into_iter().zip(expected) {
         #[cfg(any(feature = "syn", feature = "syn-ack"))]

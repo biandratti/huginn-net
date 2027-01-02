@@ -57,6 +57,17 @@ pub enum FlowMetric {
     Undecrypted,
 }
 
+/// A protocol, as the metrics see it. `T` is what is sent to the result channel.
+#[derive(Debug)]
+pub struct Protocol<T: 'static> {
+    /// `tcp`, `http` or `tls`.
+    pub name: &'static str,
+    /// The kinds of results that it can have.
+    pub result_kinds: ResultKinds<T>,
+    /// The metrics of its connections that it counts. The others are not reported.
+    pub flow_metrics: &'static [FlowMetric],
+}
+
 /// A monotonic counter with a single writer.
 ///
 /// One writer means an increment can be a plain load and store, not an atomic read-modify-write.
@@ -197,18 +208,13 @@ pub struct Counters {
 }
 
 impl Counters {
-    /// Counters for `protocol` with `result_kinds`. Only the `flow_metrics` are reported. `workers` is `None` in sequential mode.
-    pub fn new<T>(
-        protocol: &'static str,
-        result_kinds: &ResultKinds<T>,
-        flow_metrics: &'static [FlowMetric],
-        workers: Option<NonZeroUsize>,
-    ) -> Arc<Self> {
+    /// Counters for `protocol`. `workers` is `None` in sequential mode.
+    pub fn new<T>(protocol: &Protocol<T>, workers: Option<NonZeroUsize>) -> Arc<Self> {
         let others = workers.map_or(1..1, |workers| 1..workers.get());
         Arc::new(Self {
-            protocol,
-            result_kinds: result_kinds.names().collect(),
-            flow_metrics,
+            protocol: protocol.name,
+            result_kinds: protocol.result_kinds.names().collect(),
+            flow_metrics: protocol.flow_metrics,
             parallel: workers.is_some(),
             first: Arc::default(),
             others: others.map(|_| Arc::default()).collect(),
@@ -220,34 +226,20 @@ impl Counters {
         self.protocol
     }
 
-    /// Checks that these counters are for this number of workers.
+    /// Checks that these counters are for this number of workers, or for sequential mode.
     ///
     /// # Errors
     ///
     /// `InvalidInput`.
-    pub(crate) fn check(&self, workers: usize) -> io::Result<()> {
-        if self.parallel && self.workers().count() == workers {
-            return Ok(());
-        }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("the counters were not built for {workers} workers"),
-        ))
-    }
-
-    /// Checks that these counters are for sequential mode.
-    ///
-    /// # Errors
-    ///
-    /// `InvalidInput`.
-    pub(crate) fn check_sequential(&self) -> io::Result<()> {
-        if self.parallel {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "the counters were built for parallel mode",
-            ));
-        }
-        Ok(())
+    pub(crate) fn check(&self, workers: Option<NonZeroUsize>) -> io::Result<()> {
+        let error = match workers {
+            Some(workers) if !self.parallel || self.workers().count() != workers.get() => {
+                format!("the counters were not built for {workers} workers")
+            }
+            None if self.parallel => "the counters were built for parallel mode".to_string(),
+            Some(_) | None => return Ok(()),
+        };
+        Err(io::Error::new(io::ErrorKind::InvalidInput, error))
     }
 
     /// Adds the packets that the system lost, when one thread reads for every worker. Not known for
@@ -262,7 +254,7 @@ impl Counters {
     }
 
     /// The counters of the first worker, the only ones in sequential mode.
-    pub fn first(&self) -> &WorkerCounters {
+    pub fn first(&self) -> &Arc<WorkerCounters> {
         &self.first
     }
 

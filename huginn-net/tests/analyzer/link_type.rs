@@ -1,7 +1,7 @@
 //! The same traffic gives the same results however it was captured.
 
 use crate::captures::{over_ipv6, same_traffic, with_header};
-use huginn_net::{AnalysisConfig, FilterConfig, HuginnNet, PortFilter};
+use huginn_net::{FilterConfig, HuginnNet, PortFilter};
 use pcap_file::DataLink;
 use std::sync::mpsc;
 
@@ -10,8 +10,7 @@ const SOURCE_PCAP: &str = "../pcap/http-simple-get.pcap";
 /// Printed results of `path`.
 fn analyze(path: &str, filter: FilterConfig) -> Result<Vec<String>, String> {
     let (sender, receiver) = mpsc::channel();
-    let config = AnalysisConfig { matcher_enabled: false, ..Default::default() };
-    HuginnNet::new(None, 100, Some(config))
+    HuginnNet::new(100)
         .map_err(|e| e.to_string())?
         .with_filter(filter)
         .analyze_file(path, sender, None)

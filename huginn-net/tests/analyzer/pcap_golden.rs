@@ -3,7 +3,7 @@ use huginn_net_http::output::MatchQuality as HttpMatchQuality;
 use serde::Deserialize;
 use std::fs;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 #[derive(Deserialize, Debug)]
 struct PcapSnapshot {
@@ -77,8 +77,9 @@ fn load_snapshot(name: &str) -> PcapSnapshot {
 fn collect_results(pcap_path: &str) -> Vec<huginn_net::output::FingerprintResult> {
     assert!(Path::new(pcap_path).exists(), "PCAP not found: {pcap_path}");
     let db = Database::load_default().unwrap_or_else(|e| panic!("load embedded p0f database: {e}"));
-    let mut analyzer = HuginnNet::new(Some(&db), 1000, None)
-        .unwrap_or_else(|e| panic!("construct HuginnNet: {e}"));
+    let mut analyzer = HuginnNet::new(1000)
+        .unwrap_or_else(|e| panic!("construct HuginnNet: {e}"))
+        .with_database(Arc::new(db));
     let (tx, rx) = mpsc::channel();
     analyzer
         .analyze_file(pcap_path, tx, None)

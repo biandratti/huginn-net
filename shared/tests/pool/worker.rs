@@ -2,15 +2,15 @@
 
 use super::{assert_accounted, assert_io_error, assert_one_panic, workers};
 use crate::cases::support::{
-    GATE, IGNORED, NOTHING, PANIC, RESULT_A, TestProcessor, packet, wait_until,
+    GATE, IGNORED, NOTHING, PANIC, PROTOCOL, RESULT_A, TestProcessor, packet, wait_until,
 };
 use crate::lib::shared::pool::{RunError, WorkerPool};
 use crate::lib::shared::stats::Counters;
-use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
+use std::{io, slice};
 
 /// More packets than a worker can have waiting.
 const MORE_THAN_A_QUEUE: u64 = 5_000;
@@ -20,8 +20,8 @@ fn pool(
     make: impl FnMut() -> TestProcessor,
     results: &mpsc::Sender<Vec<usize>>,
 ) -> (WorkerPool<TestProcessor>, Arc<Counters>) {
-    let counters = Counters::for_processor::<TestProcessor>(Some(workers(count)));
-    let pool = WorkerPool::new(workers(count), make, results, &counters)
+    let counters = Counters::new(&PROTOCOL, Some(workers(count)));
+    let pool = WorkerPool::new(workers(count), make, results, slice::from_ref(&counters))
         .unwrap_or_else(|e| panic!("pool failed: {e}"));
     (pool, counters)
 }
@@ -115,8 +115,8 @@ fn test_a_worker_panic_ends_a_dispatch_that_waits() {
 #[test]
 fn test_pool_rejects_counters_of_another_size() {
     let (tx, _rx) = mpsc::channel();
-    let counters = Counters::for_processor::<TestProcessor>(Some(workers(3)));
-    let pool = WorkerPool::new(workers(2), TestProcessor::new, &tx, &counters);
+    let counters = Counters::new(&PROTOCOL, Some(workers(3)));
+    let pool = WorkerPool::new(workers(2), TestProcessor::new, &tx, slice::from_ref(&counters));
     let started = pool.map(|_| ()).map_err(RunError::from);
     assert_io_error(&started, io::ErrorKind::InvalidInput);
 }

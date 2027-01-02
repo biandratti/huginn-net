@@ -9,7 +9,7 @@ use crate::parser::hash::hash_connection;
 use crate::parser::packet::{IpPacket, parse_packet};
 use crate::shared::link::{Frame, may_be_tcp};
 use crate::shared::pool::{Outcome, Processor};
-use crate::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
+use crate::shared::stats::{FlowCounts, FlowMetric, Protocol, ResultKinds};
 use std::sync::Arc;
 
 /// Processes TLS packets: filter, parse, reassemble the ClientHello, compute JA4.
@@ -22,6 +22,13 @@ pub struct TlsPacketProcessor {
 }
 
 impl TlsPacketProcessor {
+    /// What it counts in the metrics.
+    pub const PROTOCOL: Protocol<TlsClientOutput> = Protocol {
+        name: "tls",
+        result_kinds: ResultKinds::new(&[("client_hello", |_| 1)]),
+        flow_metrics: &[FlowMetric::Incomplete],
+    };
+
     /// Creates a processor tracking at most `max_connections` flows.
     pub fn new(
         max_connections: usize,
@@ -35,9 +42,9 @@ impl TlsPacketProcessor {
 impl Processor for TlsPacketProcessor {
     type Output = TlsClientOutput;
     type Error = HuginnNetTlsError;
-    const PROTOCOL: &'static str = "tls";
-    const RESULT_KINDS: ResultKinds<TlsClientOutput> = ResultKinds::new(&[("client_hello", |_| 1)]);
-    const FLOW_METRICS: &'static [FlowMetric] = &[FlowMetric::Incomplete];
+    type FlowCounts = [FlowCounts; 1];
+    const NAME: &'static str = Self::PROTOCOL.name;
+    const PROTOCOLS: &'static [Protocol<TlsClientOutput>] = &[Self::PROTOCOL];
 
     fn process(
         &mut self,
@@ -66,8 +73,8 @@ impl Processor for TlsPacketProcessor {
         self.flows.finish();
     }
 
-    fn take_counts(&mut self) -> FlowCounts {
-        self.flows.take_counts()
+    fn take_counts(&mut self) -> [FlowCounts; 1] {
+        [self.flows.take_counts()]
     }
 
     fn accepts(packet: &Frame) -> bool {

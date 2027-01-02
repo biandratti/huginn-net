@@ -5,7 +5,7 @@
 
 use crate::lib::shared::link::{Capture, Frame, LinkType, Next, Source};
 use crate::lib::shared::pool::{Outcome, Processor};
-use crate::lib::shared::stats::{FlowCounts, FlowMetric, ResultKinds};
+use crate::lib::shared::stats::{FlowCounts, FlowMetric, Protocol, ResultKinds};
 use std::io;
 use std::sync::mpsc;
 use std::thread;
@@ -39,6 +39,9 @@ pub(crate) const RESULT_AND_ERROR: u8 = 8;
 pub(crate) const FLOW_METRICS: &[FlowMetric] =
     &[FlowMetric::Repeated, FlowMetric::Incomplete, FlowMetric::Undecrypted];
 
+pub(crate) const PROTOCOL: Protocol<Vec<usize>> =
+    Protocol { name: "test", flow_metrics: FLOW_METRICS, result_kinds: RESULT_KINDS };
+
 pub(crate) const RESULT_KINDS: ResultKinds<Vec<usize>> =
     ResultKinds::new(&[("a", |result| count(result, 0)), ("b", |result| count(result, 1))]);
 
@@ -68,9 +71,9 @@ impl TestProcessor {
 impl Processor for TestProcessor {
     type Output = Vec<usize>;
     type Error = String;
-    const PROTOCOL: &'static str = "test";
-    const RESULT_KINDS: ResultKinds<Vec<usize>> = RESULT_KINDS;
-    const FLOW_METRICS: &'static [FlowMetric] = FLOW_METRICS;
+    type FlowCounts = [FlowCounts; 1];
+    const NAME: &'static str = PROTOCOL.name;
+    const PROTOCOLS: &'static [Protocol<Vec<usize>>] = &[PROTOCOL];
 
     fn process(&mut self, packet: &Frame) -> Result<Outcome<Vec<usize>, String>, String> {
         self.is_used = true;
@@ -104,8 +107,8 @@ impl Processor for TestProcessor {
         }
     }
 
-    fn take_counts(&mut self) -> FlowCounts {
-        std::mem::take(&mut self.counts)
+    fn take_counts(&mut self) -> [FlowCounts; 1] {
+        [std::mem::take(&mut self.counts)]
     }
 
     fn accepts(packet: &Frame) -> bool {

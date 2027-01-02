@@ -90,25 +90,23 @@ fn client_ports(results: &[TlsClientOutput]) -> Vec<u16> {
 }
 
 fn analyze_sequential(path: &Path) -> Vec<TlsClientOutput> {
-    let path = path.to_string_lossy();
     let mut analyzer =
         HuginnNetTls::new(MAX_CONNECTIONS).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&path, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("sequential analysis failed: {e}"));
     receiver.try_iter().collect()
 }
 
 fn analyze_parallel(path: &Path, workers: usize) -> (Vec<TlsClientOutput>, AnalyzerStats) {
-    let path = path.to_string_lossy();
     let mut analyzer = HuginnNetTls::new(MAX_CONNECTIONS)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .with_parallel(workers)
         .unwrap_or_else(|e| panic!("invalid workers: {e}"));
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&path, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("parallel analysis failed: {e}"));
 
     // Workers have stopped: stats are final.

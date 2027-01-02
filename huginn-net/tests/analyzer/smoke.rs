@@ -11,7 +11,7 @@ use huginn_net::{
 };
 use huginn_net_http::output::MatchQuality as HttpMatchQuality;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 const TCP_PCAP_PATH: &str = "../pcap/macos_tcp_flags.pcap";
 const HTTP_PCAP_PATH: &str = "../pcap/http-simple-get.pcap";
@@ -19,8 +19,9 @@ const HTTP_PCAP_PATH: &str = "../pcap/http-simple-get.pcap";
 fn collect_results(pcap_path: &str) -> Vec<huginn_net::output::FingerprintResult> {
     assert!(Path::new(pcap_path).exists(), "PCAP file must exist: {pcap_path}");
     let db = Database::load_default().unwrap_or_else(|e| panic!("load embedded p0f database: {e}"));
-    let mut analyzer = HuginnNet::new(Some(&db), 1000, None)
-        .unwrap_or_else(|e| panic!("construct HuginnNet: {e}"));
+    let mut analyzer = HuginnNet::new(1000)
+        .unwrap_or_else(|e| panic!("construct HuginnNet: {e}"))
+        .with_database(Arc::new(db));
     let (tx, rx) = mpsc::channel();
     analyzer
         .analyze_file(pcap_path, tx, None)

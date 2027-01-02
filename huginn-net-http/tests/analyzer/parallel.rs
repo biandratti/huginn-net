@@ -93,25 +93,23 @@ fn count(results: &[HttpAnalysisResult]) -> (usize, usize) {
 }
 
 fn analyze_sequential(path: &Path) -> Vec<HttpAnalysisResult> {
-    let path = path.to_string_lossy();
     let mut analyzer =
         HuginnNetHttp::new(MAX_CONNECTIONS).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&path, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("sequential analysis failed: {e}"));
     receiver.try_iter().collect()
 }
 
 fn analyze_parallel(path: &Path, workers: usize) -> (Vec<HttpAnalysisResult>, AnalyzerStats) {
-    let path = path.to_string_lossy();
     let mut analyzer = HuginnNetHttp::new(MAX_CONNECTIONS)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
         .with_parallel(workers)
         .unwrap_or_else(|e| panic!("invalid workers: {e}"));
     let (sender, receiver) = channel();
     analyzer
-        .analyze_file(&path, sender, None)
+        .analyze_file(path, sender, None)
         .unwrap_or_else(|e| panic!("parallel analysis failed: {e}"));
 
     // Workers have stopped, so the stats are final.
