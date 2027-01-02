@@ -33,6 +33,7 @@ impl<P: Processor> Run<'_, P> {
         let stop = AtomicBool::new(false);
         thread::scope(|scope| {
             let mut handles = Vec::with_capacity(sources.len());
+            let mut started = Ok(());
             let workers = sources.iter_mut().zip(self.counters.workers());
             for (id, (source, counters)) in workers.enumerate() {
                 let worker = Worker {
@@ -48,11 +49,14 @@ impl<P: Processor> Run<'_, P> {
                     Ok(handle) => handles.push(handle),
                     Err(e) => {
                         stop.store(true, Ordering::Relaxed);
-                        return Err(e.into());
+                        started = Err(e);
+                        break;
                     }
                 }
             }
-            ended(handles.into_iter().map(ScopedJoinHandle::join))
+            // Also after an error: the panic of a worker that is not joined would go on here.
+            ended(handles.into_iter().map(ScopedJoinHandle::join))?;
+            Ok(started?)
         })
     }
 }
