@@ -1,14 +1,16 @@
 //! Parallel mode when each worker reads its own packets.
 
+use super::error::{RunError, ended};
 use super::processor::{Processor, finish, process_one};
 use super::runner::Run;
 use crate::shared::link::{Next, Source};
 use crate::shared::shutdown::run_capture;
 use crate::shared::stats::WorkerCounters;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
+use std::thread::{self, ScopedJoinHandle};
 use std::time::Duration;
-use std::{io, thread};
 
 impl<P: Processor> Run<'_, P> {
     /// Reads each of `sources` in its own worker, which processes its packets. Processors come from
@@ -19,13 +21,13 @@ impl<P: Processor> Run<'_, P> {
     ///
     /// # Errors
     ///
-    /// `InvalidInput` if the counters do not match `sources`, the thread spawn error, a worker panic,
-    /// or the error of a source. Any of them stops the other workers.
+    /// [`RunError::WorkerPanic`], or [`RunError::Io`]: `InvalidInput` if the counters do not match
+    /// `sources`, the thread spawn error, or the error of a source. Any of them stops the other workers.
     pub fn read_each(
         &self,
         mut sources: Vec<impl Source + Send>,
         mut make: impl FnMut() -> P,
-    ) -> io::Result<()> {
+    ) -> Result<(), RunError> {
         self.counters.check(sources.len())?;
         let (cancel, drain_delay) = (self.cancel, self.drain_delay);
         let stop = AtomicBool::new(false);
@@ -46,23 +48,11 @@ impl<P: Processor> Run<'_, P> {
                     Ok(handle) => handles.push(handle),
                     Err(e) => {
                         stop.store(true, Ordering::Relaxed);
-                        return Err(e);
+                        return Err(e.into());
                     }
                 }
             }
-            let mut panicked = 0usize;
-            let mut read = Ok(());
-            for handle in handles {
-                match handle.join() {
-                    Ok(ended) => read = read.and(ended),
-                    Err(_) => panicked = panicked.saturating_add(1),
-                }
-            }
-            if panicked > 0 {
-                let error = format!("{panicked} {} worker(s) panicked", P::PROTOCOL);
-                return Err(io::Error::other(error));
-            }
-            read
+            ended(handles.into_iter().map(ScopedJoinHandle::join))
         })
     }
 }

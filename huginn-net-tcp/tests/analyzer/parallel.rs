@@ -147,3 +147,33 @@ fn test_parallel_one_worker_drains_queue_at_end_of_pcap() {
 fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
 }
+
+/// A worker that panics is an error of its own, not one of reading.
+#[test]
+#[cfg(any(feature = "syn", feature = "syn-ack", feature = "mtu"))]
+fn test_a_panic_of_the_matcher_is_an_error() {
+    use huginn_net_tcp::matcher_api::{MtuMatch, TcpMatch, TcpMatcher};
+    use huginn_net_tcp::{HuginnNetTcpError, P0fTcp};
+
+    struct Broken;
+    impl TcpMatcher for Broken {
+        fn match_tcp_request(&self, _: &P0fTcp) -> Option<TcpMatch> {
+            panic!("broken matcher")
+        }
+        fn match_tcp_response(&self, _: &P0fTcp) -> Option<TcpMatch> {
+            panic!("broken matcher")
+        }
+        fn match_mtu(&self, _: u16) -> Option<MtuMatch> {
+            panic!("broken matcher")
+        }
+    }
+
+    let mut analyzer = HuginnNetTcp::new(MAX_CONNECTIONS)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(2)
+        .unwrap_or_else(|e| panic!("invalid workers: {e}"))
+        .with_matcher(std::sync::Arc::new(Broken));
+    let ended = analyzer.analyze_file(SOURCE_PCAP, channel().0, None);
+    // The file has one connection: one worker.
+    assert!(matches!(ended, Err(HuginnNetTcpError::WorkerPanic(1))), "{ended:?}");
+}

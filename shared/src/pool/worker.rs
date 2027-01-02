@@ -1,5 +1,6 @@
 //! The worker pool and its threads, when one thread reads the packets for all of them.
 
+use super::error::{RunError, ended};
 use super::processor::{Processor, finish, process_one};
 use crate::shared::link::Frame;
 use crate::shared::stats::{Counters, WorkerCounters};
@@ -89,19 +90,12 @@ impl<P: Processor> WorkerPool<P> {
     ///
     /// # Errors
     ///
-    /// If a worker panicked. What was left in its queue is not processed.
-    pub fn finish(self) -> io::Result<()> {
+    /// [`RunError::WorkerPanic`]. What was left in its queue is not processed.
+    pub fn finish(self) -> Result<(), RunError> {
         drop(self.queues);
-        let panicked = self
-            .handles
-            .into_iter()
-            .map(JoinHandle::join)
-            .filter(Result::is_err)
-            .count();
-        if panicked > 0 {
-            return Err(io::Error::other(format!("{panicked} {} worker(s) panicked", P::PROTOCOL)));
-        }
-        Ok(())
+        // The workers do not read: the only way to fail is a panic.
+        let workers = self.handles.into_iter().map(JoinHandle::join);
+        ended(workers.map(|worker| worker.map(Ok)))
     }
 }
 

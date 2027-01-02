@@ -1,9 +1,9 @@
 //! One analysis of a network interface.
 
+use super::error::RunError;
 use super::processor::Processor;
 use super::runner::Run;
 use crate::shared::link::LiveCapture;
-use std::io;
 use std::num::NonZeroUsize;
 use tracing::debug;
 
@@ -22,7 +22,7 @@ impl<P: Processor> Run<'_, P> {
         interface: &str,
         workers: Option<NonZeroUsize>,
         make: impl FnMut() -> P,
-    ) -> io::Result<()> {
+    ) -> Result<(), RunError> {
         #[cfg(target_os = "linux")]
         if let Some(workers) = workers {
             let captures = LiveCapture::open_group(interface, workers)?;

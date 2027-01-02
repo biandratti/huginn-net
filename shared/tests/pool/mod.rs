@@ -6,7 +6,7 @@ mod route;
 mod runner;
 mod worker;
 
-use crate::lib::shared::pool::worker_count;
+use crate::lib::shared::pool::{RunError, worker_count};
 use crate::lib::shared::stats::{AnalyzerStats, ResultCount};
 use std::io;
 use std::num::NonZeroUsize;
@@ -28,9 +28,10 @@ fn assert_accounted(stats: &AnalyzerStats) {
     }
 }
 
-fn assert_invalid_input(result: io::Result<()>) {
-    match result {
-        Err(e) => assert_eq!(e.kind(), io::ErrorKind::InvalidInput),
-        Ok(()) => panic!("mismatched counters accepted"),
-    }
+fn assert_io_error(ended: &Result<(), RunError>, kind: io::ErrorKind) {
+    assert!(matches!(ended, Err(RunError::Io(e)) if e.kind() == kind), "{ended:?}");
+}
+
+fn assert_one_panic(ended: &Result<(), RunError>) {
+    assert!(matches!(ended, Err(RunError::WorkerPanic(1))), "{ended:?}");
 }

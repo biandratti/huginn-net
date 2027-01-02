@@ -1,11 +1,11 @@
 //! One analysis run, inline or in a worker pool.
 
+use super::error::RunError;
 use super::processor::{Processor, finish, process_one};
 use super::worker::WorkerPool;
 use crate::shared::link::Source;
 use crate::shared::shutdown::run_capture;
 use crate::shared::stats::Counters;
-use std::io;
 use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
@@ -29,14 +29,15 @@ impl<P: Processor> Run<'_, P> {
     ///
     /// # Errors
     ///
-    /// `InvalidInput` if the counters do not match the mode, the thread spawn error, a worker panic,
-    /// or the error of `source`, returned after the workers finish their queues.
+    /// [`RunError::WorkerPanic`], or [`RunError::Io`]: `InvalidInput` if the counters do not match the
+    /// mode, the thread spawn error, or the error of `source`, returned after the workers finish their
+    /// queues.
     pub fn read(
         &self,
         source: &mut impl Source,
         workers: Option<NonZeroUsize>,
         mut make: impl FnMut() -> P,
-    ) -> io::Result<()> {
+    ) -> Result<(), RunError> {
         let counters = self.counters;
         let dropped = |packets| counters.add_dropped(packets);
         match workers {
@@ -45,7 +46,7 @@ impl<P: Processor> Run<'_, P> {
                 let dispatch = |packet| pool.dispatch(packet);
                 let read = run_capture(source, self.cancel, self.drain_delay, dispatch, dropped);
                 pool.finish()?;
-                read
+                Ok(read?)
             }
             None => {
                 counters.check_sequential()?;
@@ -60,7 +61,7 @@ impl<P: Processor> Run<'_, P> {
                 };
                 let read = run_capture(source, self.cancel, self.drain_delay, process, dropped);
                 finish(&mut processor, &first.work);
-                read
+                Ok(read?)
             }
         }
     }

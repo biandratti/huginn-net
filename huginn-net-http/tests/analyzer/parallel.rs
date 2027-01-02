@@ -150,3 +150,35 @@ fn test_parallel_one_worker_drains_queue_at_end_of_pcap() {
 fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
 }
+
+/// A worker that panics is an error of its own, not one of reading.
+#[test]
+#[cfg(any(feature = "p0f-request", feature = "p0f-response"))]
+fn test_a_panic_of_the_matcher_is_an_error() {
+    use huginn_net_http::{
+        HttpMatcher, HttpRequestMatch, HttpResponseMatch, HuginnNetHttpError, P0fHttpRequest,
+        P0fHttpResponse, UaOsMatch,
+    };
+
+    struct Broken;
+    impl HttpMatcher for Broken {
+        fn match_http_request(&self, _: &P0fHttpRequest) -> Option<HttpRequestMatch> {
+            panic!("broken matcher")
+        }
+        fn match_http_response(&self, _: &P0fHttpResponse) -> Option<HttpResponseMatch> {
+            panic!("broken matcher")
+        }
+        fn match_user_agent(&self, _: &str) -> Option<UaOsMatch> {
+            panic!("broken matcher")
+        }
+    }
+
+    let mut analyzer = HuginnNetHttp::new(MAX_CONNECTIONS)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(2)
+        .unwrap_or_else(|e| panic!("invalid workers: {e}"))
+        .with_matcher(std::sync::Arc::new(Broken));
+    let ended = analyzer.analyze_file(SOURCE_PCAP, channel().0, None);
+    // The file has one connection: one worker.
+    assert!(matches!(ended, Err(HuginnNetHttpError::WorkerPanic(1))), "{ended:?}");
+}

@@ -4,7 +4,7 @@
 //! is lost.
 
 use crate::protocol::shared::link::{Frame, Next};
-use crate::protocol::shared::pool::{Processor, Run, hash_connection, worker_count};
+use crate::protocol::shared::pool::{Processor, Run, RunError, hash_connection, worker_count};
 use crate::protocol::shared::stats::Counters;
 use crate::utils::connections::{Connections, thousands};
 use crate::utils::measured::Measured;
@@ -127,7 +127,7 @@ struct Totals {
 }
 
 fn totals<P: Processor>(
-    read: impl FnOnce(Run<'_, P>) -> io::Result<()>,
+    read: impl FnOnce(Run<'_, P>) -> std::result::Result<(), RunError>,
     workers: Option<NonZeroUsize>,
 ) -> Result<Totals> {
     let (processed, results) = run(read, workers)?;
@@ -136,7 +136,7 @@ fn totals<P: Processor>(
 
 /// The results in text, in order.
 fn texts<P>(
-    read: impl FnOnce(Run<'_, P>) -> io::Result<()>,
+    read: impl FnOnce(Run<'_, P>) -> std::result::Result<(), RunError>,
     workers: Option<NonZeroUsize>,
 ) -> Result<Vec<String>>
 where
@@ -151,7 +151,7 @@ where
 
 /// How many packets `read` processed, and its results.
 fn run<P: Processor>(
-    read: impl FnOnce(Run<'_, P>) -> io::Result<()>,
+    read: impl FnOnce(Run<'_, P>) -> std::result::Result<(), RunError>,
     workers: Option<NonZeroUsize>,
 ) -> Result<(u64, mpsc::Receiver<P::Output>)> {
     let counters = Counters::for_processor::<P>(workers);

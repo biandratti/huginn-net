@@ -1,12 +1,12 @@
 //! `Run::read` tests, sequential and parallel.
 
-use super::{assert_accounted, assert_invalid_input, counts, workers};
+use super::{assert_accounted, assert_io_error, assert_one_panic, counts, workers};
 use crate::cases::support::{
     ERROR, FILTERED, FLOWS, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, RESULT_AND_ERROR,
     TestProcessor, packet, source,
 };
 use crate::lib::shared::link::{Frame, Next, Source};
-use crate::lib::shared::pool::Run;
+use crate::lib::shared::pool::{Run, RunError};
 use crate::lib::shared::stats::{AnalyzerStats, Counters, WorkerStats};
 use std::io;
 use std::num::NonZeroUsize;
@@ -23,7 +23,7 @@ fn read(
     workers: Option<NonZeroUsize>,
     results: &mpsc::Sender<Vec<usize>>,
     counters: &Arc<Counters>,
-) -> io::Result<()> {
+) -> Result<(), RunError> {
     Run { cancel: None, drain_delay: Duration::ZERO, results, counters }.read(
         source,
         workers,
@@ -35,7 +35,7 @@ fn read(
 fn run(
     mut source: impl Source,
     workers: Option<NonZeroUsize>,
-) -> (io::Result<()>, AnalyzerStats, Vec<Vec<usize>>) {
+) -> (Result<(), RunError>, AnalyzerStats, Vec<Vec<usize>>) {
     let counters = Counters::for_processor::<TestProcessor>(workers);
     let (tx, rx) = mpsc::channel();
     let ended = read(&mut source, workers, &tx, &counters);
@@ -181,10 +181,7 @@ fn test_packets_dropped_are_unknown_if_the_system_does_not_say_it() {
 fn test_parallel_run_reports_a_worker_panic() {
     let packets = vec![packet(0, PANIC), packet(0, RESULT_A), packet(1, RESULT_A)];
     let (ended, ..) = run(source(packets), Some(workers(2)));
-    match ended {
-        Err(e) => assert_eq!(e.to_string(), "1 test worker(s) panicked"),
-        Ok(()) => panic!("worker panic not reported"),
-    }
+    assert_one_panic(&ended);
 }
 
 /// An endless capture stops once the result receiver is gone.
@@ -219,10 +216,7 @@ fn test_fatal_read_error_ends_the_run_after_the_queues() {
             None => Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
         };
         let (ended, stats, results) = run(broken, mode);
-        match ended {
-            Err(e) => assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof),
-            Ok(()) => panic!("fatal read error not returned"),
-        }
+        assert_io_error(&ended, io::ErrorKind::UnexpectedEof);
         assert_eq!((stats.processed, results.len()), (2, 2));
     }
 }
@@ -250,6 +244,7 @@ fn test_run_rejects_counters_of_the_other_mode() {
     let [sequential, parallel] = modes();
     for (mode, counted) in [(sequential, parallel), (parallel, sequential)] {
         let counters = Counters::for_processor::<TestProcessor>(counted);
-        assert_invalid_input(read(&mut source(vec![]), mode, &tx, &counters));
+        let ended = read(&mut source(vec![]), mode, &tx, &counters);
+        assert_io_error(&ended, io::ErrorKind::InvalidInput);
     }
 }

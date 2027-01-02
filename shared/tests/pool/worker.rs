@@ -1,11 +1,12 @@
 //! `WorkerPool` tests.
 
-use super::{assert_accounted, assert_invalid_input, workers};
+use super::{assert_accounted, assert_io_error, assert_one_panic, workers};
 use crate::cases::support::{
     GATE, IGNORED, NOTHING, PANIC, RESULT_A, TestProcessor, packet, wait_until,
 };
-use crate::lib::shared::pool::WorkerPool;
+use crate::lib::shared::pool::{RunError, WorkerPool};
 use crate::lib::shared::stats::Counters;
+use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -108,7 +109,7 @@ fn test_a_worker_panic_ends_a_dispatch_that_waits() {
     let (mut pool, _) = pool(1, TestProcessor::new, &tx);
     pool.dispatch(packet(0, PANIC));
     wait_until(|| !pool.dispatch(packet(0, NOTHING)));
-    assert!(pool.finish().is_err(), "worker panic not reported");
+    assert_one_panic(&pool.finish());
 }
 
 #[test]
@@ -116,5 +117,6 @@ fn test_pool_rejects_counters_of_another_size() {
     let (tx, _rx) = mpsc::channel();
     let counters = Counters::for_processor::<TestProcessor>(Some(workers(3)));
     let pool = WorkerPool::new(workers(2), TestProcessor::new, &tx, &counters);
-    assert_invalid_input(pool.map(|_| ()));
+    let started = pool.map(|_| ()).map_err(RunError::from);
+    assert_io_error(&started, io::ErrorKind::InvalidInput);
 }

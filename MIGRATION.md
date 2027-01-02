@@ -84,14 +84,15 @@ let snapshot: AnalyzerStats = stats.snapshot(); // one WorkerStats per worker in
 
 ### Errors
 
-The four error types have the same variants for the same problems:
+The error types have the same variants for the same problems:
 
 | Variant | What failed |
 |---|---|
 | `Parse(reason)` | the packet, or what it carries, cannot be read |
 | `UnsupportedProtocol(name)` | the packet is not TCP |
 | `InvalidConfig(reason)` | the analyzer or its filters cannot be built like this |
-| `Io(error)` | the interface, the capture file or a thread |
+| `Io(error)` | the interface, the capture file, or the start of a thread |
+| `WorkerPanic(workers)` | a bug in parallel mode or in your matcher. Not in `HuginnNetError`, which has no workers |
 
 | Before | After |
 |---|---|

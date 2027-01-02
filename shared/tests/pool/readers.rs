@@ -1,12 +1,12 @@
 //! `Run::read_each` tests: each worker reads its own packets.
 
-use super::{assert_accounted, assert_invalid_input, counts, workers};
+use super::{assert_accounted, assert_io_error, assert_one_panic, counts, workers};
 use crate::cases::support::{
     ERROR, FLOWS, IGNORED, NOTHING, PANIC, RESULT_A, RESULT_AB, TestProcessor, packet, source,
     wait_until,
 };
 use crate::lib::shared::link::{Frame, Next, Source};
-use crate::lib::shared::pool::Run;
+use crate::lib::shared::pool::{Run, RunError};
 use crate::lib::shared::stats::{AnalyzerStats, Counters};
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -38,7 +38,7 @@ fn run(
     sources: Vec<impl Source + Send>,
     cancel: Option<&AtomicBool>,
     drain_delay: Duration,
-) -> (io::Result<()>, AnalyzerStats, usize) {
+) -> (Result<(), RunError>, AnalyzerStats, usize) {
     let counters = Counters::for_processor::<TestProcessor>(Some(workers(sources.len())));
     let (tx, rx) = mpsc::channel();
     let ended = Run { cancel, drain_delay, results: &tx, counters: &counters }
@@ -106,10 +106,7 @@ fn test_a_read_error_stops_every_reader_and_is_returned() {
         } else {
             vec![idle(), broken]
         };
-        match run(sources, None, Duration::ZERO).0 {
-            Err(e) => assert_eq!(e.kind(), io::ErrorKind::NotConnected),
-            Ok(()) => panic!("the error of the source was not returned"),
-        }
+        assert_io_error(&run(sources, None, Duration::ZERO).0, io::ErrorKind::NotConnected);
     }
 }
 
@@ -117,10 +114,7 @@ fn test_a_read_error_stops_every_reader_and_is_returned() {
 fn test_a_panic_stops_every_reader_and_is_an_error() {
     let (ended, stats, _) =
         run(vec![idle(), packets(vec![packet(0, PANIC)])], None, Duration::ZERO);
-    match ended {
-        Err(e) => assert_eq!(e.to_string(), "1 test worker(s) panicked"),
-        Ok(()) => panic!("worker panic not reported"),
-    }
+    assert_one_panic(&ended);
     assert_eq!(stats.processed, 1);
 }
 
@@ -165,7 +159,8 @@ fn test_readers_reject_other_counters() {
     let of_three = Counters::for_processor::<TestProcessor>(Some(workers(3)));
     for counters in [&sequential, &of_three] {
         let run = Run { cancel: None, drain_delay: Duration::ZERO, results: &tx, counters };
-        assert_invalid_input(run.read_each(vec![idle(), idle()], TestProcessor::new));
+        let ended = run.read_each(vec![idle(), idle()], TestProcessor::new);
+        assert_io_error(&ended, io::ErrorKind::InvalidInput);
     }
 }
 
