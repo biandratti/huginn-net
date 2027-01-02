@@ -8,10 +8,12 @@ use std::fmt;
 pub struct AnalyzerStats {
     /// `tcp`, `http` or `tls`.
     pub protocol: &'static str,
-    /// Packets read. After a run, equals `ignored + processed + dropped + discarded`.
+    /// Packets read: `ignored + processed`.
     pub packets: u64,
-    /// Packets of a protocol that the analyzer does not read: today, all but TCP. Neither processed
-    /// nor queued to a worker.
+    /// Packets that the system dropped before they were read: use more workers, or fewer features.
+    /// Counted each second and at the end. 0 for files. `None` if it is not known: only Linux says it.
+    pub dropped: Option<u64>,
+    /// Packets of a protocol that the analyzer does not read: today, all but TCP. Not processed.
     pub ignored: u64,
     /// Packets that went through processing.
     pub processed: u64,
@@ -32,8 +34,8 @@ pub struct AnalyzerStats {
     pub undecrypted: Option<u64>,
     /// Results sent to the result channel, per result kind.
     pub results: Vec<ResultCount>,
-    /// Worker pool metrics, `Some` only in parallel mode.
-    pub pool: Option<PoolStats>,
+    /// Metrics of each worker. Empty in sequential mode.
+    pub workers: Vec<WorkerStats>,
 }
 
 /// Results sent for one result kind.
@@ -46,35 +48,15 @@ pub struct ResultCount {
     pub count: u64,
 }
 
-/// Worker pool metrics. Totals sum over `workers`; after a run,
-/// `dispatched == processed + discarded`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct PoolStats {
-    /// Packets queued to a worker.
-    pub dispatched: u64,
-    /// Packets not queued because a queue was full.
-    pub dropped: u64,
-    /// Packets left unprocessed at the shutdown deadline.
-    pub discarded: u64,
-    /// Per-worker metrics.
-    pub workers: Vec<WorkerStats>,
-}
-
-/// Metrics of one pool worker.
+/// Metrics of one worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WorkerStats {
     /// Worker index.
     pub id: usize,
-    /// Packets waiting in its queue (`dispatched - processed - discarded`).
-    pub queued: u64,
-    /// Packets queued to this worker.
-    pub dispatched: u64,
-    /// Packets not queued because its queue was full.
-    pub dropped: u64,
-    /// Packets left unprocessed at the shutdown deadline.
-    pub discarded: u64,
+    /// As [`AnalyzerStats::dropped`]. In live capture on Linux, by the socket of this worker. Otherwise
+    /// one thread reads for all of them, and it is in the first one.
+    pub dropped: Option<u64>,
     /// Packets this worker processed.
     pub processed: u64,
     /// Processed packets rejected by the raw filter.
@@ -117,25 +99,12 @@ impl fmt::Display for AnalyzerStats {
             "{}: packets={} ignored={} processed={} filtered={} errors={}",
             self.protocol, self.packets, self.ignored, self.processed, self.filtered, self.errors
         )?;
+        write_count(f, "dropped", self.dropped)?;
         write_count(f, "repeated", self.repeated)?;
         write_count(f, "evicted", Some(self.evicted))?;
         write_count(f, "incomplete", self.incomplete)?;
         write_count(f, "undecrypted", self.undecrypted)?;
         write_results(f, &self.results)?;
-        if let Some(pool) = &self.pool {
-            write!(f, " {pool}")?;
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Display for PoolStats {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "dispatched={} dropped={} discarded={}",
-            self.dispatched, self.dropped, self.discarded
-        )?;
         for worker in &self.workers {
             write!(f, "\n  {worker}")?;
         }
@@ -145,19 +114,11 @@ impl fmt::Display for PoolStats {
 
 impl fmt::Display for WorkerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "worker {}: queued={} dispatched={} dropped={} discarded={} processed={} filtered={} \
-             errors={}",
-            self.id,
-            self.queued,
-            self.dispatched,
-            self.dropped,
-            self.discarded,
-            self.processed,
-            self.filtered,
-            self.errors
-        )?;
+        write!(f, "worker {}:", self.id)?;
+        write_count(f, "dropped", self.dropped)?;
+        write_count(f, "processed", Some(self.processed))?;
+        write_count(f, "filtered", Some(self.filtered))?;
+        write_count(f, "errors", Some(self.errors))?;
         write_count(f, "repeated", self.repeated)?;
         write_count(f, "evicted", Some(self.evicted))?;
         write_count(f, "incomplete", self.incomplete)?;

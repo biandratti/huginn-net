@@ -8,6 +8,7 @@ For each fingerprint: what it is based on, what is read, and what happens when t
 - [TCP](#tcp), [MTU and uptime](#mtu-and-uptime), [Differences from p0f](#differences-from-p0f)
 - [HTTP/1](#http1), [HTTP/2](#http2), [Akamai HTTP/2](#akamai-http2)
 - [TLS (JA4)](#tls-ja4)
+- [Parallel mode](#parallel-mode), [Lost packets](#lost-packets)
 - [Where the errors are seen](#where-the-errors-are-seen)
 - [Specifications](#specifications)
 
@@ -249,6 +250,39 @@ there is nothing.
 | A TLS record that is empty or too large, or another one in the middle | `Err(Parse)` |
 | The ClientHello is larger than 16 KB | `Err(Parse)` |
 | A name is not UTF-8 | valid. `sni` has those bytes escaped, as `\xff`; `alpn` has the bytes as sent |
+
+## Parallel mode
+
+In `huginn-net-tcp`, `huginn-net-http` and `huginn-net-tls`, with `with_parallel(workers)`. `huginn-net` uses one thread.
+
+| | Live capture on Linux | Live capture on macOS and Windows, and files |
+|---|---|---|
+| Who reads the packets | each worker, its own | one thread, for all the workers |
+| Who chooses the worker | the kernel (`PACKET_FANOUT`) | that thread, with a hash of the addresses and ports |
+| If a worker is late | its buffer in the kernel fills, and the kernel drops packets | the thread that reads waits for it |
+
+Speed with 8 workers:
+
+| | One thread (sequential mode) | Live capture on Linux | The others |
+|---|---|---|---|
+| TCP, packets/s | 1.97M | 5.99M | 766K |
+| HTTP/1, packets/s | 933K | 2.57M | 813K |
+| TLS, ClientHellos/s | 72.9K | 238K | 227K |
+
+- A connection is never split: both directions go to the same worker. With IPv6 on Linux, from version 6.6.
+- The speeds were measured from memory, without a network, and all of them on Linux: see the [benches](benches/README.md).
+
+### Lost packets
+
+In live capture, packets wait in a buffer of the system. If they come faster than they are read, it fills and
+the system drops the new ones. A connection with a lost packet can be left without its fingerprint.
+[What to do](huginn-net-tcp/README.md#lost-packets).
+
+- `dropped` counts them, only on Linux. In parallel mode, `workers` has the ones of each worker.
+- If only one worker loses packets, it has a very large connection. More workers do not help: a connection is never split.
+- Not counted: what the network card loses (see `ip -s link`), what is still in the buffer when the capture
+  stops, and the first 10 ms of parallel mode on Linux, while the workers open the interface.
+- `net.core.rmem_default` changes the buffer of every program.
 
 ## Where the errors are seen
 

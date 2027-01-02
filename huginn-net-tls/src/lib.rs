@@ -28,12 +28,13 @@
 //!
 //! ## Parallel mode and metrics
 //!
-//! - [`HuginnNetTls::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers
-//!   by connection.
+//! - [`HuginnNetTls::with_parallel`] takes the number of workers. Each connection has
+//!   its worker. In live capture on Linux the workers read from the interface; otherwise one thread
+//!   reads the packets and queues them.
 //! - [`HuginnNetTls::stats`] returns a [`StatsHandle`]. [`StatsHandle::snapshot`] gives an
-//!   [`AnalyzerStats`], with [`PoolStats`] in parallel mode.
+//!   [`AnalyzerStats`], with a [`WorkerStats`] for each worker in parallel mode.
 //! - [`AnalyzerStats::metrics`] and [`metrics::CATALOG`] are for telemetry exporters.
-//! - [`HuginnNetTls::with_shutdown`] takes a [`ShutdownConfig`].
+//! - [`HuginnNetTls::with_drain_delay`]: how long the capture goes on after the cancel signal.
 
 /// The analyzer: [`HuginnNetTls`].
 pub mod analyzer;
@@ -84,9 +85,8 @@ pub mod raw_filter {
 pub mod metrics {
     pub use crate::shared::stats::{
         CATALOG, CONNECTIONS_EVICTED, CONNECTIONS_UNDECRYPTED, Descriptor, MESSAGES_INCOMPLETE,
-        Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED, PACKETS_ERRORS,
-        PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED, PACKETS_REPEATED, QUEUE_DEPTH,
-        RESULTS,
+        Metric, PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED,
+        PACKETS_PROCESSED, PACKETS_REPEATED, RESULTS,
     };
 }
 
@@ -106,6 +106,5 @@ pub use process::{FlowKey, ObservablePackage, TlsFlows, process_ipv4_packet, pro
 pub use shared::filter;
 pub use shared::link::{LinkType, UnsupportedLinkType};
 pub use shared::parse::{Malformed, Parsed};
-pub use shared::pool::{InvalidConfig, ParallelConfig};
-pub use shared::shutdown::ShutdownConfig;
-pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
+pub use shared::pool::InvalidConfig;
+pub use shared::stats::{AnalyzerStats, Metric, ResultCount, StatsHandle, WorkerStats};

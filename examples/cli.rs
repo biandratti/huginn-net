@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 #[cfg(feature = "db")]
 use huginn_net::Database;
 use huginn_net::output::FingerprintResult;
-use huginn_net::{FilterConfig, HuginnNet, IpFilter, PortFilter, ShutdownConfig};
+use huginn_net::{FilterConfig, HuginnNet, IpFilter, PortFilter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -165,11 +165,7 @@ fn main() {
         analyzer = analyzer.with_keylog(keylog);
     }
 
-    // Sequential: only the drain delay applies.
-    analyzer = analyzer.with_shutdown(ShutdownConfig {
-        drain_delay: Duration::from_secs(args.drain_delay),
-        ..ShutdownConfig::default()
-    });
+    analyzer = analyzer.with_drain_delay(Duration::from_secs(args.drain_delay));
 
     let stats = analyzer.stats();
     let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {

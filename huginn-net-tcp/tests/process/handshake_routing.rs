@@ -2,11 +2,10 @@
 
 use huginn_net_tcp::TcpPacketProcessor;
 use huginn_net_tcp::shared::link::{Frame, LinkType};
-use huginn_net_tcp::shared::pool::{Outcome, ParallelConfig, Processor, WorkerPool};
+use huginn_net_tcp::shared::pool::{Outcome, Processor, WorkerPool};
 use huginn_net_tcp::shared::stats::Counters;
 use std::num::NonZeroUsize;
 use std::sync::mpsc;
-use std::time::Duration;
 
 const SERVER: [u8; 4] = [10, 0, 0, 2];
 const CLIENT_PORT: u16 = 50000;
@@ -68,18 +67,17 @@ fn sequential(packets: &[Frame]) -> String {
     syn_ack_signature(results.collect::<Vec<_>>())
 }
 
-fn parallel(packets: &[Frame], workers: usize) -> String {
-    let config = ParallelConfig::new(workers).unwrap_or_else(|e| panic!("invalid config: {e}"));
-    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
+fn parallel(packets: &[Frame], workers: NonZeroUsize) -> String {
+    let counters = Counters::for_processor::<TcpPacketProcessor>(Some(workers));
     let (tx, rx) = mpsc::channel();
     let mut pool =
-        WorkerPool::new(&config, || TcpPacketProcessor::new(1000, None, None), &tx, &counters)
+        WorkerPool::new(workers, || TcpPacketProcessor::new(1000, None, None), &tx, &counters)
             .unwrap_or_else(|e| panic!("pool failed: {e}"));
     drop(tx);
     for packet in packets {
         pool.dispatch(packet.clone());
     }
-    pool.finish(Duration::from_secs(60))
+    pool.finish()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
     syn_ack_signature(rx.try_iter().collect::<Vec<_>>())
 }
@@ -99,5 +97,5 @@ fn test_syn_ack_window_uses_the_client_mss_in_both_modes() {
 
     let expected = sequential(&packets);
     assert!(expected.contains(":mss*7,"), "sequential signature: {expected}");
-    assert_eq!(parallel(&packets, workers.get()), expected);
+    assert_eq!(parallel(&packets, workers), expected);
 }

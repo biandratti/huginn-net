@@ -34,6 +34,9 @@ thiserror = { workspace = true }
 tls-parser = { workspace = true }
 tracing = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true }
+
 [dev-dependencies]
 clap = { workspace = true }
 criterion = { workspace = true }

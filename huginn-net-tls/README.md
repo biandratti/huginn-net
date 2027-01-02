@@ -29,8 +29,8 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Official JA4 (TCP)** - FoxIO spec for TLS ClientHello on TCP
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 86K pps full JA4 analysis, 89M pps TLS detection, on one core of a laptop in power-saver mode; parallel mode spreads concurrent flows across cores (see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
-- **Parallel processing** - Multi-threaded worker pool for production workloads
+- **High performance** - 50K handshakes/s on 4 workers without missing one, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **Parallel processing** - Several threads, each one with its connections
 - **Anomalies kept** - A `server_name`, `supported_groups` or `ec_point_formats` extension that cannot be read does not change the JA4, and is reported in `malformed`, as sent and with its place among the extensions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed TLS extensions, cipher suites, SNI, ALPN, and other observable signals for custom fingerprinting and analysis
@@ -43,7 +43,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **GREASE Filtering** - GREASE ignored in ciphers, extension types, signature algorithms, and curves (RFC 8701 / FoxIO JA4)
 - **SNI & ALPN** - Server Name Indication and ALPN parsing
 - **Extension Analysis** - Comprehensive TLS extension parsing
-- **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
+- **Parallel Processing** - Several threads for live network capture (high-throughput scenarios)
 - **Sequential Mode** - Single-threaded processing (for capture files and low-resource environments)
 
 ## Quick Start
@@ -183,24 +183,28 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 ### Parallel mode
 
 ```rust
-use huginn_net_tls::{HuginnNetTls, ParallelConfig};
+use huginn_net_tls::HuginnNetTls;
 
-let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
-let analyzer = HuginnNetTls::new(1000)?.with_parallel(config);
+let analyzer = HuginnNetTls::new(1000)?.with_parallel(4)?; // 4 workers
 ```
 
 Each `analyze_network` / `analyze_file` call starts the worker threads and stops them before
 returning. Both directions of a connection always go to the same worker, which keeps the
-ClientHello reassembly state; `max_connections` applies per worker. When a worker's queue
-(default 1000 packets) is full, the packet is dropped and counted rather than slowing capture
-down.
+ClientHello reassembly state; `max_connections` applies per worker.
 
-**When it helps:** with balanced traffic, many connections spread across the workers. In
-production, parallel mode was validated on such traffic and is the recommended mode for live
-capture. ClientHello processing is expensive, so the pool scales well: in the benchmarks, 8 workers processed ~3.0× the packets of sequential mode
-with 1,000 connections and ~3.5× with every packet its own flow, and nothing more with a single
-one
-([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#many-flows)).
+> **In production, use Linux for live capture.** It is the only system where the workers read in parallel, and
+> where the packets that the system drops are counted.
+
+**Live capture on Linux:** each worker reads its own packets from the interface, and the kernel
+(`PACKET_FANOUT`) gives it all those of its connections. With IPv6, use Linux 6.6 or later: before, the two
+directions of a connection can go to different workers.
+
+**Files, and live capture on other systems:** one thread reads the packets and queues them to the
+workers. If a worker is late, the reader waits for it: no packet is lost between them.
+
+**When it helps:** with many connections: 8 workers process about 3 times more handshakes per second than
+sequential mode, in live capture and with files
+([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README-TLS.md)).
 
 ### Metrics
 
@@ -208,36 +212,42 @@ one
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 evicted=0 incomplete=0 results[client_hello=1]
+// tls: packets=37 ignored=0 processed=37 filtered=0 errors=0 dropped=0 evicted=0 incomplete=0 results[client_hello=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
-sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
-`discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
-`snapshot().metrics()`; `metrics::CATALOG` lists every metric.
+sent, per kind. In parallel mode, `workers` has the same for each worker. To export them to Prometheus or
+OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
+- `dropped`: see [Lost packets](#lost-packets).
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `incomplete`: ClientHellos that started to arrive, but whose connection ended before they were
   complete, or the capture did.
 
+### Lost packets
+
+**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
+On Linux, `stats().snapshot().dropped` counts them. If it grows:
+
+1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
+2. Enable only the features that you need, and [filter](#filtering) the traffic.
+3. If it only grows in bursts, make the buffer of the system larger before starting:
+   `sudo sysctl -w net.core.rmem_default=8388608`.
+
+On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
+[More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).
+
 ### Stopping
 
 ```rust
-use huginn_net_tls::{HuginnNetTls, ParallelConfig, ShutdownConfig};
+use huginn_net_tls::HuginnNetTls;
 use std::time::Duration;
 
-let analyzer = HuginnNetTls::new(1000)?
-    .with_parallel(ParallelConfig::new(4)?)
-    .with_shutdown(ShutdownConfig {
-        drain_delay: Duration::from_secs(2),
-        shutdown_timeout: Duration::from_secs(5),
-    });
+let analyzer = HuginnNetTls::new(1000)?.with_drain_delay(Duration::from_secs(2));
 ```
 
-- `drain_delay` (default 0): keeps capturing after the cancel signal, so open connections can
-  finish.
-- `shutdown_timeout` (default 5 s, parallel mode): time for the workers to process the packets
-  still queued. The rest count as `discarded`.
+After the cancel signal, the capture goes on for this time (default 0), so open connections can finish.
+What was read is always processed before `analyze_*` returns.
 
 ### Example Output
 

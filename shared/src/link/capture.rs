@@ -31,6 +31,31 @@ pub enum Next {
     End,
 }
 
+/// Gives the frames of a capture, one at a time.
+pub trait Source {
+    /// The next frame.
+    ///
+    /// # Errors
+    ///
+    /// If the capture cannot go on: the interface no longer exists, or the file cannot be read.
+    fn next_frame(&mut self) -> io::Result<Next>;
+
+    /// How many packets the system has lost since the last call, because they were not read in time.
+    /// `None` if it does not say. A file loses none.
+    fn dropped(&mut self) -> Option<u64>;
+}
+
+/// Frames that are in memory: none is lost.
+impl<F: FnMut() -> io::Result<Next>> Source for F {
+    fn next_frame(&mut self) -> io::Result<Next> {
+        self()
+    }
+
+    fn dropped(&mut self) -> Option<u64> {
+        Some(0)
+    }
+}
+
 impl Capture {
     /// Starts capturing on a network interface.
     ///
@@ -72,17 +97,21 @@ impl Capture {
             PcapCapture::new(file).map(Self::Pcap)
         }
     }
+}
 
-    /// The next frame.
-    ///
-    /// # Errors
-    ///
-    /// If the capture cannot go on: the interface no longer exists, or the file cannot be read.
-    pub fn next_frame(&mut self) -> io::Result<Next> {
+impl Source for Capture {
+    fn next_frame(&mut self) -> io::Result<Next> {
         match self {
             Self::Live(capture) => capture.next_frame(),
             Self::Pcap(capture) => capture.next_frame(),
             Self::PcapNg(capture) => capture.next_frame(),
+        }
+    }
+
+    fn dropped(&mut self) -> Option<u64> {
+        match self {
+            Self::Live(capture) => capture.dropped(),
+            Self::Pcap(_) | Self::PcapNg(_) => Some(0),
         }
     }
 }

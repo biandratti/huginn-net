@@ -8,10 +8,7 @@ use support::{
 use clap::Parser;
 use huginn_net_db::{SharedTcpSignatureMatcher, TcpDatabase};
 use huginn_net_tcp::matcher_api::TcpMatcher;
-use huginn_net_tcp::{
-    FilterConfig, HuginnNetTcp, IpFilter, ParallelConfig, PortFilter, ShutdownConfig,
-    TcpAnalysisResult,
-};
+use huginn_net_tcp::{FilterConfig, HuginnNetTcp, IpFilter, PortFilter, TcpAnalysisResult};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -106,18 +103,15 @@ fn main() {
             }
             analyzer
         }
-        Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
-            info!("Using parallel mode with {workers} workers, queue_size={queue_size}");
-            let config = match ParallelConfig::new(*workers)
-                .and_then(|config| config.with_queue_size(*queue_size))
-            {
-                Ok(config) => config,
+        Commands::Live { mode: LiveMode::Parallel { workers, .. } } => {
+            info!("Using parallel mode with {workers} workers");
+            let mut analyzer = match analyzer.with_parallel(*workers) {
+                Ok(analyzer) => analyzer,
                 Err(e) => {
                     error!("Invalid parallel configuration: {e}");
                     return;
                 }
             };
-            let mut analyzer = analyzer.with_parallel(config);
             if let Some(ref filter_cfg) = filter_config {
                 analyzer = analyzer.with_filter(filter_cfg.clone());
                 info!("Packet filtering enabled");
@@ -135,10 +129,7 @@ fn main() {
         }
     };
 
-    analyzer = analyzer.with_shutdown(ShutdownConfig {
-        drain_delay: args.shutdown.drain_delay(),
-        shutdown_timeout: args.shutdown.shutdown_timeout(),
-    });
+    analyzer = analyzer.with_drain_delay(args.shutdown.drain_delay());
 
     let stats = analyzer.stats();
     let stats_monitor = support::StatsMonitor::start(args.stats.interval(), move || {

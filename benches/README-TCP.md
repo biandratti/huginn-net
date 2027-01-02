@@ -1,106 +1,18 @@
-# TCP Benchmark Analysis
+# TCP benchmarks
 
-Performance analysis of `huginn-net-tcp` library for OS fingerprinting, MTU detection, and uptime calculation.
+43,000 packets from 1,000 clients, read from memory. See [how to run them](README.md).
 
-> **Numbers source**: Criterion.rs medians across 5 runs of `bench_tcp` (per-run throughput = run total ÷ 43,000 packets). The inline `measure_average_time` summary printed at the end of each run uses 3–10 iterations with no warmup and can diverge from Criterion; only Criterion output is authoritative.
+| Packets/s | 1 thread | 2 workers | 4 workers | 8 workers |
+|---|---|---|---|---|
+| Live capture on Linux | 1.29M | 1.91M | 3.23M | 5.99M |
+| Files, macOS and Windows | 1.97M | 1.09M | 1.07M | 766K |
 
-> **Measured in power-saver mode** (laptop `power-saver` profile, CPU around 1 GHz on average, 2026-12-06): absolute values are well below what the same code does in a performance profile or on a server; ratios between rows hold. See the [master README](README.md).
+In the first row, 1 thread is parallel mode with one worker; in the second, sequential mode. Both were measured on Linux.
 
-## Test Data
+For files, use one thread.
 
-PCAP dataset: `macos_tcp_flags.pcap` repeated 1000x for statistical stability.
-
-| Metric | Value |
-|--------|-------|
-| Total packets per iteration | 43,000 (43 original × 1,000) |
-| SYN packets | 1,000 |
-| SYN-ACK packets | 1,000 |
-| MTU detections | 1,000 |
-| Uptime calculations | 0 (no TCP timestamp options in this PCAP) |
-
-## Performance Results
-
-### Sequential Mode (Single-Thread)
-
-| Operation | Time/Packet | Throughput | Notes |
-|-----------|-------------|------------|-------|
-| Packet Parsing | ~9 ns | ~115M pps | Ethernet/IP/TCP header parsing |
-| Full TCP Analysis | ~398 ns | ~2.51M pps | Complete flow processing |
-| With OS Matching | ~409 ns | ~2.45M pps | p0f SYN/SYN-ACK database lookup |
-| Without OS Matching | ~389 ns | ~2.57M pps | Skip OS database |
-| With MTU Matching | ~409 ns | ~2.45M pps | MTU-to-link-type database lookup |
-| Without MTU Matching | ~387 ns | ~2.58M pps | Skip link-type lookup |
-
-> Numbers are medians across 5 Criterion sessions. Per-run variance is typically ±5–10%; outlier runs are filtered out by taking the median.
-
-### Feature-Specific Performance
-
-| Feature | Without | With | Overhead | Notes |
-|---------|---------|------|----------|-------|
-| OS Matching | ~389 ns (2.57M pps) | ~409 ns (2.45M pps) | ~5% | p0f database lookup per SYN/SYN-ACK |
-| MTU/Link Matching | ~387 ns (2.58M pps) | ~409 ns (2.45M pps) | ~6% | MTU database scan |
-
-### Uptime Cache Size Impact
-
-| Cache Size | Time/Packet | Throughput | Notes |
-|------------|-------------|------------|-------|
-| Small (100) | ~391 ns | ~2.56M pps | Sufficient for this PCAP (0 uptime hits) |
-| Large (10K) | ~390 ns | ~2.56M pps | Better under real uptime tracking load |
-
-**Note**: This PCAP has 0 uptime calculations (no TCP timestamp options), so cache size differences are minimal here. Expect a larger gap in real traffic with uptime-bearing flows.
-
-### Parallel Mode (Multi-Worker)
-
-Each iteration starts the pool, dispatches all 43,000 packets (queues large enough that none is dropped), waits until every packet is processed and stops the pool.
-
-| Workers | Time/Packet | Throughput | vs Sequential | 1 Gbps CPU | 10 Gbps CPU |
-|---------|-------------|------------|---------|------------|-------------|
-| 1 (seq) | ~398 ns | ~2.51M pps | 1.00x | ~3.2% ✓ | ~32% ✓ |
-| 2 | ~902 ns | ~1.11M pps | 0.44x | ~7.3% ✓ | ~73% ✓ |
-| 4 | ~917 ns | ~1.09M pps | 0.43x | ~7.4% ✓ | ~74% ✓ |
-| 8 | ~924 ns | ~1.08M pps | 0.43x | ~7.5% ✓ | ~75% ✓ |
-
-**Key Insight**: packets are routed by connection, and this pcap is one connection, so one worker does all the work while each packet also pays a clone, a queue hop and the pool start/stop. On this workload sequential is faster, and it stays faster with many connections too: with the addresses rewritten so 2,000 host pairs share the load, 4 workers reach ~1.22M pps against ~1.59M pps sequential (see [Many flows](README.md#many-flows)). TCP processing costs about as much as dispatching a packet to a worker, and one thread dispatches every packet.
-
-### Network Capacity
-
-> **Projections, not measurements** — CPU values below are `target_pps / measured_pps × 100`, not run under sustained packet load; see the [master README](README.md) for methodology details.
-
-| Scenario | Sequential | 2 Workers | 4 Workers | 8 Workers |
-|----------|-----------|-----------|-----------|-----------|
-| 1 Gbps (81,274 pps) | ~3.2% ✓ | ~7.3% ✓ | ~7.4% ✓ | ~7.5% ✓ |
-| 10 Gbps (812,740 pps) | ~32% ✓ | ~73% ✓ | ~74% ✓ | ~75% ✓ |
-
-**TCP projects to handle 10 Gbps in all modes, even in power-saver mode.**
-
-## Key Findings
-
-### Performance Characteristics
-
-1. **Sequential**: ~2.51M pps full analysis; 10 Gbps projects to ~32% CPU on a single core
-2. **OS matching overhead**: ~5%
-3. **MTU matching overhead**: ~6%
-4. **Parallel**: 1.08–1.11M pps with 2–8 workers on this pcap; below sequential even with many hosts, because dispatch costs as much as TCP processing
-5. **Capacity**: 10 Gbps projects in every mode
-
-### Architectural Insights
-
-The pool routes packets by connection, so both directions of a connection always reach the same worker, which keeps its state in its own table (the SYN's MSS for the SYN+ACK, uptime). `max_connections` applies per worker.
-
-## Running Benchmarks
-
-```bash
-cargo bench -p huginn-net-tcp --features full --bench bench_tcp
-```
-
-For multi-run statistical analysis (5 sessions, median across runs):
-
-```bash
-./benches/run_bench.sh tcp
-```
-
-Use **Criterion output** for analysis, not the inline summary report (which uses fewer iterations and includes construction overhead per iteration).
-
----
-
-*Hardware: x86_64, 14 CPUs, `power-saver` profile. Absolute numbers are hardware-specific; ratios and overheads transfer across machines.*
+| Time per packet | |
+|---|---|
+| Read the headers | 7.7 ns |
+| Without the database | 351 ns |
+| Full analysis | 362 ns |

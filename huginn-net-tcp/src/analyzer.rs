@@ -4,14 +4,13 @@ use crate::matcher_api::TcpMatcher;
 use crate::output::TcpAnalysisResult;
 use crate::process::TcpPacketProcessor;
 use crate::shared::link::Capture;
-use crate::shared::pool::{self, InvalidConfig, ParallelConfig};
-use crate::shared::shutdown::ShutdownConfig;
+use crate::shared::pool::{InvalidConfig, Run, worker_count};
 use crate::shared::stats::{Counters, StatsHandle};
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
-use tracing::debug;
+use std::time::Duration;
 
 /// Thread-safe TCP matcher, e.g. `huginn_net_db::SharedTcpSignatureMatcher`.
 pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
@@ -59,11 +58,11 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 /// **Parallel, with metrics:**
 ///
 /// ```no_run
-/// use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
+/// use huginn_net_tcp::HuginnNetTcp;
 /// use std::sync::mpsc;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(ParallelConfig::new(4)?);
+/// let mut analyzer = HuginnNetTcp::new(1000)?.with_parallel(4)?;
 /// let stats = analyzer.stats(); // readable from any thread
 /// let (tx, rx) = mpsc::channel();
 /// analyzer.analyze_file("capture.pcap", tx, None)?;
@@ -74,9 +73,9 @@ pub type SharedTcpMatcher = Arc<dyn TcpMatcher + Send + Sync>;
 pub struct HuginnNetTcp {
     matcher: Option<SharedTcpMatcher>,
     max_connections: NonZeroUsize,
-    parallel: Option<ParallelConfig>,
+    workers: Option<NonZeroUsize>,
     filter_config: Option<FilterConfig>,
-    shutdown_config: ShutdownConfig,
+    drain_delay: Duration,
     counters: Arc<Counters>,
 }
 
@@ -104,29 +103,36 @@ impl HuginnNetTcp {
         Ok(Self {
             matcher: None,
             max_connections,
-            parallel: None,
+            workers: None,
             filter_config: None,
-            shutdown_config: ShutdownConfig::default(),
+            drain_delay: Duration::ZERO,
             counters: Counters::for_processor::<TcpPacketProcessor>(None),
         })
     }
 
-    /// Configure how analysis stops (builder pattern). See [`ShutdownConfig`].
-    pub fn with_shutdown(mut self, config: ShutdownConfig) -> Self {
-        self.shutdown_config = config;
+    /// How long the capture goes on after the cancel signal, so that open connections can finish
+    /// (builder pattern). Zero by default.
+    pub fn with_drain_delay(mut self, drain_delay: Duration) -> Self {
+        self.drain_delay = drain_delay;
         self
     }
 
     /// Enable parallel processing (builder pattern).
     ///
-    /// Each `analyze_*` call runs its own pool of `config.workers()` threads. Packets are routed
-    /// by connection.
+    /// Each `analyze_*` call runs `workers` threads, and each connection has its worker. In
+    /// live capture on Linux the workers read from the interface, and the kernel shares the
+    /// connections. Otherwise one more thread reads the packets and queues them to the workers,
+    /// which is slower than sequential mode.
     ///
     /// Resets the metrics: take [`Self::stats`] after this call.
-    pub fn with_parallel(mut self, config: ParallelConfig) -> Self {
-        self.parallel = Some(config);
-        self.counters = Counters::for_processor::<TcpPacketProcessor>(Some(&config));
-        self
+    ///
+    /// # Errors
+    /// [`InvalidConfig::ZeroWorkers`] if `workers` is zero.
+    pub fn with_parallel(mut self, workers: usize) -> Result<Self, InvalidConfig> {
+        let workers = worker_count(workers)?;
+        self.workers = Some(workers);
+        self.counters = Counters::for_processor::<TcpPacketProcessor>(Some(workers));
+        Ok(self)
     }
 
     /// Plug in a TCP fingerprint matcher (builder pattern).
@@ -148,30 +154,23 @@ impl HuginnNetTcp {
         StatsHandle::new(Arc::clone(&self.counters))
     }
 
-    /// Runs one analysis, sequential or with a fresh worker pool.
-    fn process_with(
-        &mut self,
-        mut capture: Capture,
-        sender: Sender<TcpAnalysisResult>,
-        cancel_signal: Option<Arc<AtomicBool>>,
-    ) -> Result<(), HuginnNetTcpError> {
-        let processor = || {
+    fn run<'a>(
+        &'a self,
+        results: &'a Sender<TcpAnalysisResult>,
+        cancel: Option<&'a AtomicBool>,
+    ) -> Run<'a, TcpPacketProcessor> {
+        Run { cancel, drain_delay: self.drain_delay, results, counters: &self.counters }
+    }
+
+    /// Makes the processor of each worker, or the only one in sequential mode.
+    fn processors(&self) -> impl Fn() -> TcpPacketProcessor + '_ {
+        || {
             TcpPacketProcessor::new(
                 self.max_connections.get(),
                 self.matcher.as_ref().map(Arc::clone),
                 self.filter_config.clone(),
             )
-        };
-        pool::run(
-            || capture.next_frame(),
-            cancel_signal.as_deref(),
-            &self.shutdown_config,
-            self.parallel.as_ref(),
-            processor,
-            &sender,
-            &self.counters,
-        )?;
-        Ok(())
+        }
     }
 
     /// Analyzes TCP packets from a live network interface.
@@ -186,10 +185,12 @@ impl HuginnNetTcp {
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let capture = Capture::interface(interface_name)?;
-        debug!("Using network interface: {interface_name}");
-
-        self.process_with(capture, sender, cancel_signal)
+        self.run(&sender, cancel_signal.as_deref()).read_interface(
+            interface_name,
+            self.workers,
+            self.processors(),
+        )?;
+        Ok(())
     }
 
     /// Analyzes TCP packets from a pcap or pcapng file.
@@ -205,8 +206,12 @@ impl HuginnNetTcp {
         sender: Sender<TcpAnalysisResult>,
         cancel_signal: Option<Arc<AtomicBool>>,
     ) -> Result<(), HuginnNetTcpError> {
-        let capture = Capture::file(path)?;
-
-        self.process_with(capture, sender, cancel_signal)
+        let mut capture = Capture::file(path)?;
+        self.run(&sender, cancel_signal.as_deref()).read(
+            &mut capture,
+            self.workers,
+            self.processors(),
+        )?;
+        Ok(())
     }
 }

@@ -2,11 +2,10 @@
 
 use huginn_net_tls::TlsPacketProcessor;
 use huginn_net_tls::shared::link::{Frame, LinkType};
-use huginn_net_tls::shared::pool::{ParallelConfig, Processor, WorkerPool};
+use huginn_net_tls::shared::pool::{Processor, WorkerPool};
 use huginn_net_tls::shared::stats::Counters;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
 
 const WORKERS: NonZeroUsize = match NonZeroUsize::new(4) {
     Some(workers) => workers,
@@ -55,17 +54,15 @@ fn test_flows_spread_over_workers() {
 
 #[test]
 fn test_packet_that_is_not_tcp_reaches_no_worker() {
-    let config = ParallelConfig::new(WORKERS.get()).unwrap_or_else(|e| panic!("config: {e}"));
-    let counters = Counters::for_processor::<TlsPacketProcessor>(Some(&config));
+    let counters = Counters::for_processor::<TlsPacketProcessor>(Some(WORKERS));
     let (tx, _rx) = mpsc::channel();
     let make = || TlsPacketProcessor::new(1_000, None, Arc::from([]));
     let mut pool =
-        WorkerPool::new(&config, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
+        WorkerPool::new(WORKERS, make, &tx, &counters).unwrap_or_else(|e| panic!("pool: {e}"));
     pool.dispatch(Frame::new(LinkType::Ethernet, vec![0u8; 10]));
-    pool.finish(Duration::from_secs(60))
+    pool.finish()
         .unwrap_or_else(|e| panic!("finish failed: {e}"));
 
     let stats = counters.snapshot();
     assert_eq!((stats.packets, stats.ignored, stats.processed), (1, 1, 0));
-    assert_eq!(stats.pool.map(|p| p.dispatched), Some(0));
 }

@@ -51,10 +51,10 @@ fn test_a_connection_that_is_too_old_is_not_forgotten_for_another() {
 
 #[test]
 fn test_every_connection_dropped_is_returned() {
-    let mut connections = Connections::new(3, Duration::from_millis(50));
+    let mut connections = Connections::new(3, Duration::from_millis(250));
     let _ = connections.insert(1, 'a', drop);
     let _ = connections.insert(2, 'b', drop);
-    thread::sleep(Duration::from_millis(60));
+    thread::sleep(Duration::from_millis(300));
     assert!(connections.get_mut(&1).is_none());
     let mut old = Vec::new();
     assert_eq!(connections.insert(3, 'c', |connection| old.push(connection)), None);

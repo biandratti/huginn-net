@@ -1,11 +1,11 @@
 //! Real clients. What each one sent is in `tests/snapshots/keylog/`, as its server logged it: see `pcap/README.md`.
 
 use huginn_net_http::HuginnNetHttpError::Decrypt;
-use huginn_net_http::shared::link::{Capture, Next};
+use huginn_net_http::shared::link::{Capture, Next, Source};
 use huginn_net_http::shared::pool::{Outcome, Processor};
 use huginn_net_http::{
     DecryptError, HttpPacketProcessor, HttpRequestOutput, HuginnNetHttp, HuginnNetHttpError,
-    KeyLog, ParallelConfig, TlsVersion, Transport, http::Version,
+    KeyLog, TlsVersion, Transport, http::Version,
 };
 use serde::Deserialize;
 use std::sync::mpsc;
@@ -131,7 +131,10 @@ fn assert_request(name: &str, read: &HttpRequestOutput, expected: &Expected) {
 
 #[test]
 fn every_request_is_as_the_server_read_it() {
-    let parallel = ParallelConfig::new(2).unwrap_or_else(|e| panic!("{e}"));
+    let parallel = || {
+        let parallel = analyzer().with_parallel(2);
+        parallel.unwrap_or_else(|e| panic!("{e}"))
+    };
     for name in CAPTURES {
         let expected = expected(name);
         let followed = || {
@@ -140,9 +143,9 @@ fn every_request_is_as_the_server_read_it() {
         };
         for (analyzer, keylog) in [
             (analyzer(), key_log(name)),
-            (analyzer().with_parallel(parallel), key_log(name)),
+            (parallel(), key_log(name)),
             (analyzer(), followed()),
-            (analyzer().with_parallel(parallel), followed()),
+            (parallel(), followed()),
         ] {
             let analyzer = analyzer.with_all_requests().with_keylog(keylog);
             let requests = analyze(analyzer, name);

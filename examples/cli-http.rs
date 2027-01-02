@@ -8,10 +8,7 @@ use support::{
 use clap::Parser;
 use huginn_net_db::{HttpDatabase, SharedHttpSignatureMatcher};
 use huginn_net_http::matcher_api::HttpMatcher;
-use huginn_net_http::{
-    FilterConfig, HttpAnalysisResult, HuginnNetHttp, IpFilter, ParallelConfig, PortFilter,
-    ShutdownConfig,
-};
+use huginn_net_http::{FilterConfig, HttpAnalysisResult, HuginnNetHttp, IpFilter, PortFilter};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -110,23 +107,20 @@ fn main() {
         return;
     }
 
-    let shutdown = ShutdownConfig {
-        drain_delay: args.shutdown.drain_delay(),
-        shutdown_timeout: args.shutdown.shutdown_timeout(),
-    };
-
     let mut analyzer = match HuginnNetHttp::new(support::MAX_CONNECTIONS) {
-        Ok(analyzer) => analyzer.with_matcher(matcher).with_shutdown(shutdown),
+        Ok(analyzer) => analyzer
+            .with_matcher(matcher)
+            .with_drain_delay(args.shutdown.drain_delay()),
         Err(e) => {
             error!("Failed to create the analyzer: {e}");
             return;
         }
     };
     match &args.command {
-        Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
+        Commands::Live { mode: LiveMode::Parallel { workers, .. } } => {
             info!("Initializing HTTP analyzer with {workers} worker threads (flow-based routing)");
-            match ParallelConfig::new(*workers).and_then(|c| c.with_queue_size(*queue_size)) {
-                Ok(config) => analyzer = analyzer.with_parallel(config),
+            match analyzer.with_parallel(*workers) {
+                Ok(parallel) => analyzer = parallel,
                 Err(e) => {
                     error!("Invalid parallel configuration: {e}");
                     return;

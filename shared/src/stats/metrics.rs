@@ -62,28 +62,12 @@ pub const CONNECTIONS_UNDECRYPTED: Descriptor = counter(
     "TLS connections whose secrets are not in the key log (HTTP with a key log only)",
     "{connection}",
 );
-/// `huginn_net.packets.dispatched`
-pub const PACKETS_DISPATCHED: Descriptor =
-    counter("huginn_net.packets.dispatched", "Packets queued to a worker", "{packet}");
 /// `huginn_net.packets.dropped`
 pub const PACKETS_DROPPED: Descriptor = counter(
     "huginn_net.packets.dropped",
-    "Packets not queued because a queue was full",
+    "Packets that the system dropped because they were not read in time (Linux only)",
     "{packet}",
 );
-/// `huginn_net.packets.discarded`
-pub const PACKETS_DISCARDED: Descriptor = counter(
-    "huginn_net.packets.discarded",
-    "Packets still queued when the shutdown timeout expired",
-    "{packet}",
-);
-/// `huginn_net.queue.depth`
-pub const QUEUE_DEPTH: Descriptor = Descriptor {
-    name: "huginn_net.queue.depth",
-    description: "Packets waiting in a worker queue",
-    unit: "{packet}",
-    monotonic: false,
-};
 /// `huginn_net.results`
 pub const RESULTS: Descriptor =
     counter("huginn_net.results", "Results sent to the result channel", "{result}");
@@ -98,10 +82,7 @@ pub const CATALOG: &[Descriptor] = &[
     CONNECTIONS_EVICTED,
     MESSAGES_INCOMPLETE,
     CONNECTIONS_UNDECRYPTED,
-    PACKETS_DISPATCHED,
     PACKETS_DROPPED,
-    PACKETS_DISCARDED,
-    QUEUE_DEPTH,
     RESULTS,
 ];
 
@@ -127,25 +108,20 @@ pub struct Metric {
     pub value: u64,
 }
 
-/// The metrics that the protocol counts.
-fn counted(
-    repeated: Option<u64>,
-    incomplete: Option<u64>,
-    undecrypted: Option<u64>,
+/// The metrics that are not always known.
+fn known(
+    values: [(&'static Descriptor, Option<u64>); 4],
 ) -> impl Iterator<Item = (&'static Descriptor, u64)> {
-    [
-        (&PACKETS_REPEATED, repeated),
-        (&MESSAGES_INCOMPLETE, incomplete),
-        (&CONNECTIONS_UNDECRYPTED, undecrypted),
-    ]
-    .into_iter()
-    .filter_map(|(descriptor, value)| Some((descriptor, value?)))
+    values
+        .into_iter()
+        .filter_map(|(descriptor, value)| Some((descriptor, value?)))
 }
 
 impl AnalyzerStats {
-    /// The value of each metric of the catalog that the protocol counts: per worker in parallel mode, analyzer totals in sequential mode.
+    /// The value of each metric of the catalog that the protocol counts and that is known: per worker in
+    /// parallel mode, analyzer totals in sequential mode.
     /// Ignored packets reach no worker, so they are always a total.
-    /// Pool totals are left to the backend.
+    /// The totals of the workers are left to the backend.
     pub fn metrics(&self) -> impl Iterator<Item = Metric> {
         let protocol = self.protocol;
         let mut metrics = Vec::new();
@@ -162,38 +138,39 @@ impl AnalyzerStats {
             });
         };
         push(&PACKETS_IGNORED, None, None, self.ignored);
-        match &self.pool {
-            Some(pool) => {
-                for w in &pool.workers {
-                    let worker = Some(w.id);
-                    push(&PACKETS_PROCESSED, worker, None, w.processed);
-                    push(&PACKETS_FILTERED, worker, None, w.filtered);
-                    push(&PACKETS_ERRORS, worker, None, w.errors);
-                    push(&CONNECTIONS_EVICTED, worker, None, w.evicted);
-                    for (descriptor, value) in counted(w.repeated, w.incomplete, w.undecrypted) {
-                        push(descriptor, worker, None, value);
-                    }
-                    push(&PACKETS_DISPATCHED, worker, None, w.dispatched);
-                    push(&PACKETS_DROPPED, worker, None, w.dropped);
-                    push(&PACKETS_DISCARDED, worker, None, w.discarded);
-                    push(&QUEUE_DEPTH, worker, None, w.queued);
-                    for r in &w.results {
-                        push(&RESULTS, worker, Some(r.kind), r.count);
-                    }
-                }
+        for w in &self.workers {
+            let worker = Some(w.id);
+            push(&PACKETS_PROCESSED, worker, None, w.processed);
+            push(&PACKETS_FILTERED, worker, None, w.filtered);
+            push(&PACKETS_ERRORS, worker, None, w.errors);
+            push(&CONNECTIONS_EVICTED, worker, None, w.evicted);
+            for (descriptor, value) in known([
+                (&PACKETS_DROPPED, w.dropped),
+                (&PACKETS_REPEATED, w.repeated),
+                (&MESSAGES_INCOMPLETE, w.incomplete),
+                (&CONNECTIONS_UNDECRYPTED, w.undecrypted),
+            ]) {
+                push(descriptor, worker, None, value);
             }
-            None => {
-                push(&PACKETS_PROCESSED, None, None, self.processed);
-                push(&PACKETS_FILTERED, None, None, self.filtered);
-                push(&PACKETS_ERRORS, None, None, self.errors);
-                push(&CONNECTIONS_EVICTED, None, None, self.evicted);
-                for (descriptor, value) in counted(self.repeated, self.incomplete, self.undecrypted)
-                {
-                    push(descriptor, None, None, value);
-                }
-                for r in &self.results {
-                    push(&RESULTS, None, Some(r.kind), r.count);
-                }
+            for r in &w.results {
+                push(&RESULTS, worker, Some(r.kind), r.count);
+            }
+        }
+        if self.workers.is_empty() {
+            push(&PACKETS_PROCESSED, None, None, self.processed);
+            push(&PACKETS_FILTERED, None, None, self.filtered);
+            push(&PACKETS_ERRORS, None, None, self.errors);
+            push(&CONNECTIONS_EVICTED, None, None, self.evicted);
+            for (descriptor, value) in known([
+                (&PACKETS_DROPPED, self.dropped),
+                (&PACKETS_REPEATED, self.repeated),
+                (&MESSAGES_INCOMPLETE, self.incomplete),
+                (&CONNECTIONS_UNDECRYPTED, self.undecrypted),
+            ]) {
+                push(descriptor, None, None, value);
+            }
+            for r in &self.results {
+                push(&RESULTS, None, Some(r.kind), r.count);
             }
         }
         metrics.into_iter()

@@ -111,7 +111,8 @@ fn test_stats_account_for_every_packet_per_protocol() {
         assert_eq!(block.packets, pcap_len());
         assert_eq!(block.processed, block.packets);
         assert_eq!((block.filtered, block.errors), (0, 0));
-        assert!(block.pool.is_none());
+        assert_eq!(block.dropped, Some(0));
+        assert!(block.workers.is_empty());
     }
     assert!(kind(block(&stats.tcp, "tcp"), "syn") > 0);
     assert!(kind(block(&stats.http, "http"), "request") > 0);

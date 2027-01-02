@@ -1,151 +1,101 @@
-//! `JA4_s1` list cost: hardcoded denylist vs the caller workaround.
+//! Cost of `JA4_s1`, from a `ClientHello` that is already read. In `bench_tls.rs`, the time of a whole
+//! packet hides it.
 //!
-//! Measures at `ClientHello` level. Packet benches in `bench_tls.rs` sit around
-//! 5.6 µs/packet, dominated by TCP reassembly; tens of nanoseconds in the
-//! extension filter are invisible there.
-//!
-//! The workaround (drop a caller-supplied denylist from `ClientHello::extensions`,
-//! then `generate_ja4()`) is byte-identical to `generate_ja4_stable_v1()` when
-//! the list is `S1_SESSION_EXTENSIONS`. `generate_ja4_stable_v1_excluding`
-//! is the labeled form of that path: empty `excluded` delegates to the
-//! hardcoded method; a non-empty list clones and drops those IDs, then calls s1.
+//! Compares the list of the crate with the two ways to leave out more extensions:
+//! `generate_ja4_stable_v1_excluding`, and to remove them from the `ClientHello` and make a JA4.
 //!
 //! ```bash
 //! cargo bench -p huginn-net-tls --bench bench_ja4s1 --features stable-v1
 //! ```
 
-use criterion::{Criterion, criterion_group, criterion_main};
+mod utils {
+    pub(crate) mod measured;
+    pub(crate) mod paint;
+    pub(crate) mod report;
+}
+
+use huginn_net_tls::packet_parser::{IpPacket, parse_packet};
+use huginn_net_tls::shared::link::{Capture, Next, Source};
 use huginn_net_tls::{
-    ClientHello, Ja4, LinkType, S1_SESSION_EXTENSIONS, TlsFlows, packet_parser,
-    process_ipv4_packet, process_ipv6_packet,
+    ClientHello, Ja4, S1_SESSION_EXTENSIONS, TlsFlows, process_ipv4_packet, process_ipv6_packet,
 };
-use pcap_file::pcap::PcapReader;
-use std::fs::File;
+use std::error::Error;
 use std::hint::black_box;
 use std::time::Duration;
+use utils::measured::Measured;
+use utils::report;
 
-/// Captures holding a ClientHello, tried in order until one parses.
-/// Anchored at the crate manifest so the bench does not depend on cwd.
-const PCAP_CANDIDATES: [&str; 3] = [
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../pcap/macos_safari_tls_extensions.pcap"),
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../pcap/tls12.pcap"),
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../pcap/tls-alpn-h2.pcap"),
-];
+/// It has an extension that `JA4_s1` leaves out.
+const PCAP: &str = "../pcap/macos_safari_tls_extensions.pcap";
+/// Types that a caller could add to the list.
+const MORE: [u16; 3] = [0x7550, 0x0aaa, 0xca34];
 
-/// Hypothetical extra session types a caller would add to widen the denylist.
-const EXTRA_IDS: [u16; 3] = [0x7550, 0x0aaa, 0xca34];
-
-criterion_group!(ja4s1_benches, bench_ja4s1_list_cost);
-criterion_main!(ja4s1_benches);
-
-fn process_tls_packet(
-    packet: &[u8],
-    link: LinkType,
-    tcp_flows: &mut TlsFlows,
-) -> Option<huginn_net_tls::TlsClientOutput> {
-    match packet_parser::parse_packet(packet, link) {
-        packet_parser::IpPacket::Ipv4(ipv4) => {
-            process_ipv4_packet(&ipv4, tcp_flows, &[]).ok().flatten()
-        }
-        packet_parser::IpPacket::Ipv6(ipv6) => {
-            process_ipv6_packet(&ipv6, tcp_flows, &[]).ok().flatten()
-        }
-        packet_parser::IpPacket::CutOff | packet_parser::IpPacket::None => None,
+fn main() -> Result<(), Box<dyn Error>> {
+    let hello = first_client_hello()?;
+    let of_the_crate = hello.generate_ja4_stable_v1();
+    let removed = without(&hello, S1_SESSION_EXTENSIONS);
+    if of_the_crate.full.value() != removed.full.value() {
+        return Err(format!("two values of JA4_s1: {of_the_crate:?} and {removed:?}").into());
     }
-}
+    let more = [S1_SESSION_EXTENSIONS, &MORE].concat();
 
-/// First real ClientHello from the candidate captures, via the public packet API.
-fn load_signature() -> Option<(ClientHello, &'static str)> {
-    for path in PCAP_CANDIDATES {
-        let Ok(file) = File::open(path) else {
-            continue;
-        };
-        let Ok(mut reader) = PcapReader::new(file) else {
-            continue;
-        };
-        let Ok(link) = LinkType::from_datalink(reader.header().datalink) else {
-            continue;
-        };
-        let mut tcp_flows = TlsFlows::new(256);
-        while let Some(Ok(pkt)) = reader.next_packet() {
-            if let Some(out) = process_tls_packet(pkt.data(), link, &mut tcp_flows) {
-                return Some((out.sig.client_hello, path));
-            }
-        }
-    }
-    None
-}
-
-fn s1_via_prefilter(sig: &ClientHello, deny: &[u16]) -> Ja4 {
-    let mut custom = sig.clone();
-    custom.extensions.retain(|e| !deny.contains(e));
-    custom.generate_ja4()
-}
-
-fn bench_ja4s1_list_cost(c: &mut Criterion) {
-    let Some((sig, path)) = load_signature() else {
-        eprintln!("bench_ja4s1: no ClientHello found in {PCAP_CANDIDATES:?}, skipping");
-        return;
-    };
-
-    let session_dropped = sig
-        .extensions
-        .iter()
-        .filter(|e| S1_SESSION_EXTENSIONS.contains(e))
-        .count();
-    let canonical = sig.generate_ja4_stable_v1();
-    let emulated = s1_via_prefilter(&sig, S1_SESSION_EXTENSIONS);
-
-    println!("JA4_s1 list cost");
-    println!("  capture:               {path}");
-    println!("  extensions:            {}", sig.extensions.len());
-    println!("  ciphers:               {}", sig.cipher_suites.len());
-    println!("  session types dropped: {session_dropped}");
-    println!("  JA4:                   {}", sig.generate_ja4().full.value());
-    println!("  JA4_s1:                {}", canonical.full.value());
-    println!("--------------------");
-    println!("Equivalence (canonical list, value only):");
-    println!("  generate_ja4_stable_v1  {}", canonical.full.value());
-    println!("  pre-filter + ja4        {}", emulated.full.value());
-    println!(
-        "  full equal: {}   raw equal: {}   tags: {} vs {}",
-        canonical.full.value() == emulated.full.value(),
-        canonical.raw.value() == emulated.raw.value(),
-        canonical.full.variant_name(),
-        emulated.full.variant_name()
-    );
-    println!("--------------------");
-
-    let mut wider = S1_SESSION_EXTENSIONS.to_vec();
-    wider.extend_from_slice(&EXTRA_IDS);
-
-    let mut group = c.benchmark_group("JA4_S1_ListCost");
+    let (measured, mut criterion) = Measured::start();
+    let mut group = criterion.benchmark_group("JA4_S1_ListCost");
     group.warm_up_time(Duration::from_secs(1));
     group.measurement_time(Duration::from_secs(3));
-
-    group.bench_function("ja4_official", |b| b.iter(|| black_box(black_box(&sig).generate_ja4())));
-
+    group.bench_function("ja4_official", |b| b.iter(|| black_box(&hello).generate_ja4()));
     group.bench_function("s1_canonical_hardcoded", |b| {
-        b.iter(|| black_box(black_box(&sig).generate_ja4_stable_v1()))
+        b.iter(|| black_box(&hello).generate_ja4_stable_v1());
     });
-
-    group.bench_function("s1_prefilter_canonical_list", |b| {
-        b.iter(|| black_box(s1_via_prefilter(black_box(&sig), black_box(S1_SESSION_EXTENSIONS))))
-    });
-
-    group.bench_function("s1_prefilter_wider_list", |b| {
-        b.iter(|| black_box(s1_via_prefilter(black_box(&sig), black_box(&wider))))
-    });
-
     group.bench_function("s1_excluding_empty", |b| {
-        b.iter(|| black_box(black_box(&sig).generate_ja4_stable_v1_excluding(&[])))
+        b.iter(|| black_box(&hello).generate_ja4_stable_v1_excluding(black_box(&[])));
     });
-
     group.bench_function("s1_excluding_three", |b| {
-        b.iter(|| {
-            black_box(black_box(&sig).generate_ja4_stable_v1_excluding(black_box(&EXTRA_IDS)))
-        })
+        b.iter(|| black_box(&hello).generate_ja4_stable_v1_excluding(black_box(&MORE)));
     });
-
+    group.bench_function("s1_prefilter_canonical_list", |b| {
+        b.iter(|| without(black_box(&hello), black_box(S1_SESSION_EXTENSIONS)));
+    });
+    group.bench_function("s1_prefilter_wider_list", |b| {
+        b.iter(|| without(black_box(&hello), black_box(&more)));
+    });
     group.finish();
+    criterion.final_summary();
+
+    report::finish(&measured.costs(
+        "TLS",
+        "Cost of the fingerprint only",
+        &[
+            ("JA4", "JA4_S1_ListCost/ja4_official"),
+            ("JA4_s1", "JA4_S1_ListCost/s1_canonical_hardcoded"),
+            ("JA4_s1, excluding nothing", "JA4_S1_ListCost/s1_excluding_empty"),
+            ("JA4_s1, excluding 3 types", "JA4_S1_ListCost/s1_excluding_three"),
+            ("Remove its types, then JA4", "JA4_S1_ListCost/s1_prefilter_canonical_list"),
+            ("  and 3 types more", "JA4_S1_ListCost/s1_prefilter_wider_list"),
+        ],
+        1,
+    )?)
+}
+
+/// The JA4 of `hello` without the extensions of `types`.
+fn without(hello: &ClientHello, types: &[u16]) -> Ja4 {
+    let mut hello = hello.clone();
+    hello.extensions.retain(|kind| !types.contains(kind));
+    hello.generate_ja4()
+}
+
+fn first_client_hello() -> Result<ClientHello, Box<dyn Error>> {
+    let mut capture = Capture::file(PCAP)?;
+    let mut flows = TlsFlows::new(256);
+    while let Next::Packet(packet) = capture.next_frame()? {
+        let found = match parse_packet(&packet.data, packet.link) {
+            IpPacket::Ipv4(ip) => process_ipv4_packet(&ip, &mut flows, &[])?,
+            IpPacket::Ipv6(ip) => process_ipv6_packet(&ip, &mut flows, &[])?,
+            IpPacket::CutOff | IpPacket::None => None,
+        };
+        if let Some(found) = found {
+            return Ok(found.sig.client_hello);
+        }
+    }
+    Err(format!("no ClientHello in {PCAP}").into())
 }

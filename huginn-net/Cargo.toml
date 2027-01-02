@@ -68,6 +68,12 @@ serde_json = { workspace = true }
 [lints]
 workspace = true
 
+[[bench]]
+name = "bench_live"
+path = "../benches/bench_live.rs"
+harness = false
+required-features = ["full"]
+
 [[example]]
 name = "cli"
 path = "../examples/cli.rs"

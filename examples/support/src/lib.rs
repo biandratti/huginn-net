@@ -28,26 +28,17 @@ pub struct FilterOptions {
     pub ip: Option<String>,
 }
 
-/// How the analyzer stops after Ctrl-C or at the end of a capture file.
+/// How the analyzer stops after Ctrl-C.
 #[derive(clap::Args, Debug)]
 pub struct ShutdownOptions {
     /// Seconds to keep capturing after Ctrl-C
     #[arg(long = "drain-delay", value_name = "SECS", default_value_t = 0)]
     pub drain_delay: u64,
-
-    /// Seconds for parallel workers to finish queued packets after capture stops; the rest
-    /// are discarded
-    #[arg(long = "shutdown-timeout", value_name = "SECS", default_value_t = 5)]
-    pub shutdown_timeout: u64,
 }
 
 impl ShutdownOptions {
     pub fn drain_delay(&self) -> Duration {
         Duration::from_secs(self.drain_delay)
-    }
-
-    pub fn shutdown_timeout(&self) -> Duration {
-        Duration::from_secs(self.shutdown_timeout)
     }
 }
 
@@ -91,9 +82,6 @@ pub enum LiveMode {
 
         #[arg(short = 'w', long = "workers")]
         workers: usize,
-
-        #[arg(short = 'q', long = "queue-size", default_value = "1000")]
-        queue_size: usize,
     },
 }
 

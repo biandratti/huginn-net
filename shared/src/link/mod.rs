@@ -4,6 +4,8 @@
 //! from the bytes of a packet.
 
 mod capture;
+#[cfg(target_os = "linux")]
+mod drops;
 mod endpoints;
 mod frame;
 mod link_type;
@@ -13,7 +15,10 @@ mod payload;
 mod pcap;
 mod pcapng;
 
-pub use capture::{Capture, Next};
+pub use capture::{Capture, Next, Source};
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use drops::{Reply, read_reply};
 pub(crate) use endpoints::TcpPeers;
 pub use endpoints::{TcpEndpoints, may_be_tcp};
 pub use frame::Frame;

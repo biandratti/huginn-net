@@ -1,21 +1,18 @@
 //! `shared::pool` tests and their common helpers.
 
 mod config;
+mod readers;
 mod route;
 mod runner;
 mod worker;
 
-use crate::lib::shared::pool::ParallelConfig;
+use crate::lib::shared::pool::{RunError, worker_count};
 use crate::lib::shared::stats::{AnalyzerStats, ResultCount};
 use std::io;
-use std::time::Duration;
+use std::num::NonZeroUsize;
 
-const LONG: Duration = Duration::from_secs(60);
-
-fn parallel(workers: usize, queue_size: usize) -> ParallelConfig {
-    ParallelConfig::new(workers)
-        .and_then(|c| c.with_queue_size(queue_size))
-        .unwrap_or_else(|e| panic!("invalid config: {e}"))
+fn workers(workers: usize) -> NonZeroUsize {
+    worker_count(workers).unwrap_or_else(|e| panic!("invalid number of workers: {e}"))
 }
 
 fn counts(results: &[ResultCount]) -> Vec<(&'static str, u64)> {
@@ -24,30 +21,17 @@ fn counts(results: &[ResultCount]) -> Vec<(&'static str, u64)> {
 
 /// Every packet read is accounted for once a run has ended.
 fn assert_accounted(stats: &AnalyzerStats) {
-    let (dropped, discarded) = stats
-        .pool
-        .as_ref()
-        .map_or((0, 0), |p| (p.dropped, p.discarded));
-    let accounted = stats
-        .ignored
-        .saturating_add(stats.processed)
-        .saturating_add(dropped)
-        .saturating_add(discarded);
-    assert_eq!(
-        stats.packets, accounted,
-        "packets != ignored + processed + dropped + discarded: {stats}"
-    );
-    if let Some(pool) = &stats.pool {
-        for w in &pool.workers {
-            assert_eq!(w.queued, 0, "worker {} still has queued packets", w.id);
-            assert_eq!(w.dispatched, w.processed.saturating_add(w.discarded), "worker {}", w.id);
-        }
+    assert_eq!(stats.packets, stats.ignored.saturating_add(stats.processed), "{stats}");
+    if !stats.workers.is_empty() {
+        let processed: u64 = stats.workers.iter().map(|w| w.processed).sum();
+        assert_eq!(stats.processed, processed, "{stats}");
     }
 }
 
-fn assert_invalid_input(result: io::Result<()>) {
-    match result {
-        Err(e) => assert_eq!(e.kind(), io::ErrorKind::InvalidInput),
-        Ok(()) => panic!("mismatched counters accepted"),
-    }
+fn assert_io_error(ended: &Result<(), RunError>, kind: io::ErrorKind) {
+    assert!(matches!(ended, Err(RunError::Io(e)) if e.kind() == kind), "{ended:?}");
+}
+
+fn assert_one_panic(ended: &Result<(), RunError>) {
+    assert!(matches!(ended, Err(RunError::WorkerPanic(1))), "{ended:?}");
 }

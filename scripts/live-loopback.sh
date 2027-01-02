@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
-# Capture real connections on the loopback interface with the unified CLI and check that their
-# TCP, HTTP and TLS fingerprints are reported. Runs on Linux and macOS.
+# Capture real connections on the loopback interface with the example CLIs and check that their
+# fingerprints are reported: `cli`, and the one of each protocol in parallel mode. Runs on Linux
+# and macOS.
 #
 # Usage:
-#   cargo build --example cli -p huginn-net --features full
+#   cargo build --examples --workspace --all-features
 #   sudo scripts/live-loopback.sh
 #
 # Needs python3 and an interface the process can open (root / CAP_NET_RAW).
@@ -12,36 +13,33 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLI="${CLI:-$ROOT/target/debug/examples/cli}"
+EXAMPLES="${EXAMPLES:-$ROOT/target/debug/examples}"
 case "$(uname -s)" in
     Darwin) INTERFACE=lo0 ;;
     *) INTERFACE=lo ;;
 esac
 
-echo "Capturing on $INTERFACE with $CLI"
-
 DIR="$(mktemp -d "${TMPDIR:-/tmp}/huginn-live.XXXXXX")"
 CLI_PID=""
-cleanup() {
+stop_cli() {
     if [[ -n "$CLI_PID" ]]; then
         kill "$CLI_PID" 2>/dev/null || true
         # Without this, bash 3.2 (macOS) prints "Terminated".
         wait "$CLI_PID" 2>/dev/null || true
+        CLI_PID=""
     fi
+}
+cleanup() {
+    stop_cli
     rm -rf "$DIR"
 }
 trap cleanup EXIT
-OUT="$DIR/out.txt"
 
-"$CLI" --log-file "$DIR/cli.log" live -i "$INTERFACE" >"$OUT" 2>&1 &
-CLI_PID=$!
-
-# Traffic repeats until everything is seen: there is no signal that the capture has started.
-python3 - "$OUT" <<'PY' && status=0 || status=$?
+# Sends traffic until every one of the texts is in the file.
+cat >"$DIR/traffic.py" <<'PY'
 import socket, ssl, sys, time
 
-out = sys.argv[1]
-expected = ["TCP   SYN ", "TCP   SYNACK ", "HTTP  REQUEST ", "TLS   JA4 ", "large.test"]
+out, expected = sys.argv[1], sys.argv[2:]
 
 def client_hello():
     incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
@@ -89,10 +87,29 @@ print("FAILED, not reported after 30 s:", ", ".join(name.strip() for name in mis
 sys.exit(1)
 PY
 
-if [[ "$status" != 0 ]]; then
-    echo "--- output on $INTERFACE"
-    head -40 "$OUT"
-    echo "--- log"
-    head -40 "$DIR/cli.log" 2>/dev/null || true
-fi
-exit "$status"
+# Args: cli live_mode expected_text... (live_mode is split in words)
+failed=0
+check() {
+    local cli="$1" mode="$2" out="$DIR/$1.txt" log="$DIR/$1.log"
+    shift 2
+    echo
+    echo "== $cli $mode on $INTERFACE"
+    # shellcheck disable=SC2086
+    "$EXAMPLES/$cli" --log-file "$log" $mode -i "$INTERFACE" >"$out" 2>&1 &
+    CLI_PID=$!
+    # Traffic repeats until everything is seen: there is no signal that the capture has started.
+    if ! python3 "$DIR/traffic.py" "$out" "$@"; then
+        failed=1
+        echo "--- output"
+        head -40 "$out"
+        echo "--- log"
+        head -40 "$log" 2>/dev/null || true
+    fi
+    stop_cli
+}
+
+check cli "live" "TCP   SYN " "TCP   SYNACK " "HTTP  REQUEST " "TLS   JA4 " "large.test"
+check cli-tcp "live parallel -w 4" "TCP   SYN " "TCP   SYNACK "
+check cli-http "live parallel -w 4" "HTTP  REQUEST "
+check cli-tls "live parallel -w 4" "TLS   JA4 " "large.test"
+exit "$failed"

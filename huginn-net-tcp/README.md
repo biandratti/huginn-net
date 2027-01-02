@@ -24,7 +24,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
-- **Exceptional performance** - 2.51M pps for full analysis, 115M pps packet parsing, on one core of a laptop in power-saver mode (fewer features enabled means higher throughput; see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 406K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Anomalies kept** - TCP options that are cut off or declare a wrong length give the p0f quirk `bad`, and are reported in `malformed`, as sent and with their place in the layout
@@ -39,7 +39,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
   - ⚠️ **Limited on modern systems**: Linux 4.10+ and current macOS start the TCP timestamps at a random number, so the uptime is not the real one, and Windows does not send timestamps by default, so there is usually none
   - Works best on: Legacy systems, embedded devices, IoT hardware, and some server distributions
 - **Quality Scoring** - Confidence metrics for all matches
-- **Parallel Processing** - Multi-threaded worker pool for live network capture (high-throughput scenarios)
+- **Parallel Processing** - Several threads for live network capture (high-throughput scenarios)
 - **Sequential Mode** - Single-threaded processing (for capture files and low-resource environments)
 
 ## Quick Start
@@ -224,22 +224,29 @@ All filters support both Allow (allowlist) and Deny (denylist) modes. See the [f
 ### Parallel mode
 
 ```rust
-use huginn_net_tcp::{HuginnNetTcp, ParallelConfig};
+use huginn_net_tcp::HuginnNetTcp;
 
-let config = ParallelConfig::new(4)?.with_queue_size(1000)?; // InvalidConfig if either is 0
-let analyzer = HuginnNetTcp::new(1000)?.with_parallel(config);
+let analyzer = HuginnNetTcp::new(1000)?.with_parallel(4)?; // 4 workers
 ```
 
 Each `analyze_network` / `analyze_file` call starts the worker threads and stops them before
 returning. Both directions of a connection always go to the same worker, which keeps that
-connection's state (the SYN's MSS for the SYN+ACK, uptime samples); `max_connections` applies per worker. When a worker's queue (default 1000 packets) is
-full, the packet is dropped and counted rather than slowing capture down.
+connection's state (the SYN's MSS for the SYN+ACK, uptime samples); `max_connections` applies per worker.
 
-**When it helps:** with balanced traffic, many connections spread across the workers. In
-production, parallel mode was validated on such traffic and is the recommended mode for live
-capture. The benchmarks measure the cost of each stage to compare changes; their pcap is one
-connection, so its parallel numbers show the dispatch cost, not the scaling
-([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#parallel-mode)).
+> **In production, use Linux for live capture.** It is the only system where the workers read in parallel, and
+> where the packets that the system drops are counted.
+
+**Live capture on Linux:** each worker reads its own packets from the interface, and the kernel
+(`PACKET_FANOUT`) gives it all those of its connections. With IPv6, use Linux 6.6 or later: before, the two
+directions of a connection can go to different workers.
+
+**Files, and live capture on other systems:** one thread reads the packets and queues them to the
+workers. If a worker is late, the reader waits for it: no packet is lost between them.
+
+**When it helps:** in live capture on Linux with many connections: 8 workers process about 3 times more packets
+per second than sequential mode. On macOS and Windows, and with files, use sequential mode: it is faster,
+because handing a packet to a worker costs more than processing it
+([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README-TCP.md)).
 
 ### Metrics
 
@@ -247,35 +254,41 @@ connection, so its parallel numbers show the dispatch cost, not the scaling
 let stats = analyzer.stats(); // clone it and read it from any thread
 // ... analyze_network / analyze_file runs ...
 println!("{}", stats.snapshot());
-// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
+// tcp: packets=43 ignored=0 processed=43 filtered=0 errors=0 dropped=0 repeated=0 evicted=0 results[syn=1 syn_ack=1 client_mtu=1 server_mtu=1 client_uptime=1 server_uptime=1]
 ```
 
 The snapshot counts packets (`ignored`: not TCP, `processed`, `filtered`, `errors`) and the results
-sent, per kind. In parallel mode it also has the pool: `dispatched`, `dropped` (queue full) and
-`discarded` (left in the queue at shutdown). To export them to Prometheus or OpenTelemetry, use
-`snapshot().metrics()`; `metrics::CATALOG` lists every metric.
+sent, per kind. In parallel mode, `workers` has the same for each worker. To export them to Prometheus or
+OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric.
 
+- `dropped`: see [Lost packets](#lost-packets).
 - `evicted`: connections dropped for lack of room. If it grows, raise `max_connections`.
 - `repeated`: copies of a SYN or SYN+ACK, which are not reported again.
+
+### Lost packets
+
+**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
+On Linux, `stats().snapshot().dropped` counts them. If it grows:
+
+1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
+2. Enable only the features that you need, and [filter](#filtering) the traffic.
+3. If it only grows in bursts, make the buffer of the system larger before starting:
+   `sudo sysctl -w net.core.rmem_default=8388608`.
+
+On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
+[More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).
 
 ### Stopping
 
 ```rust
-use huginn_net_tcp::{HuginnNetTcp, ParallelConfig, ShutdownConfig};
+use huginn_net_tcp::HuginnNetTcp;
 use std::time::Duration;
 
-let analyzer = HuginnNetTcp::new(1000)?
-    .with_parallel(ParallelConfig::new(4)?)
-    .with_shutdown(ShutdownConfig {
-        drain_delay: Duration::from_secs(2),
-        shutdown_timeout: Duration::from_secs(5),
-    });
+let analyzer = HuginnNetTcp::new(1000)?.with_drain_delay(Duration::from_secs(2));
 ```
 
-- `drain_delay` (default 0): keeps capturing after the cancel signal, so open connections can
-  finish.
-- `shutdown_timeout` (default 5 s, parallel mode): time for the workers to process the packets
-  still queued. The rest count as `discarded`.
+After the cancel signal, the capture goes on for this time (default 0), so open connections can finish.
+What was read is always processed before `analyze_*` returns.
 
 ### Example Output
 

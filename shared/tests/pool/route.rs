@@ -56,17 +56,20 @@ fn test_both_directions_of_an_ipv6_connection_hash_the_same() {
 
 #[test]
 fn test_connections_of_one_client_spread_over_workers() {
-    let workers = 4;
-    let mut used = [false; 4];
-    for port in 50000..50064u16 {
-        let hash = hash(&ipv4((CLIENT.0, port), SERVER));
-        let worker = hash
-            .unwrap_or_else(|| panic!("no connection"))
-            .checked_rem(workers)
-            .unwrap_or(0);
-        used[worker] = true;
+    let mut connections = [0u32; 4];
+    for port in 50000..51000u16 {
+        let Some(hash) = hash(&ipv4((CLIENT.0, port), SERVER)) else {
+            panic!("no connection");
+        };
+        connections[hash % 4] += 1;
     }
-    assert!(used.iter().filter(|&&u| u).count() > 1);
+    // 250 each, if it were exact.
+    assert!(
+        connections
+            .iter()
+            .all(|worker| (200..=300).contains(worker)),
+        "{connections:?}"
+    );
 }
 
 #[test]

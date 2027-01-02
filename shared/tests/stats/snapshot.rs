@@ -13,7 +13,8 @@ fn results(stats: &[ResultCount]) -> Vec<(&'static str, u64)> {
 fn test_sequential_snapshot() {
     let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, None);
     let block = counters.first();
-    counters.ignored().add(4);
+    counters.first().read.ignored.add(4);
+    counters.first().read.dropped.add(Some(3));
     block.work.processed.add(5);
     block.work.filtered.add(1);
     block.work.errors.add(2);
@@ -25,21 +26,21 @@ fn test_sequential_snapshot() {
     let stats = counters.snapshot();
     assert_eq!(stats.protocol, "test");
     assert_eq!(stats.packets, 9, "packets = ignored + processed");
-    assert_eq!(stats.ignored, 4);
+    assert_eq!((stats.ignored, stats.dropped), (4, Some(3)));
     assert_eq!(stats.processed, 5);
     assert_eq!(stats.filtered, 1);
     assert_eq!(stats.errors, 2);
     assert_eq!((stats.repeated, stats.evicted), (Some(7), 6));
     assert_eq!((stats.incomplete, stats.undecrypted), (Some(8), Some(9)));
     assert_eq!(results(&stats.results), vec![("a", 0), ("b", 3)]);
-    assert!(stats.pool.is_none());
+    assert!(stats.workers.is_empty());
 }
 
 #[test]
 fn test_parallel_snapshot() {
     let stats = parallel_counters().snapshot();
-    assert_eq!(stats.packets, 22, "packets = ignored + dispatched + dropped");
-    assert_eq!(stats.ignored, 7);
+    assert_eq!(stats.packets, 18, "packets = ignored + processed");
+    assert_eq!((stats.ignored, stats.dropped), (7, Some(3)));
     assert_eq!(stats.processed, 11);
     assert_eq!(stats.filtered, 1);
     assert_eq!(stats.errors, 0);
@@ -47,17 +48,12 @@ fn test_parallel_snapshot() {
     assert_eq!(flows, (Some(10), 8, Some(6), Some(11)), "of both workers");
     assert_eq!(results(&stats.results), vec![("a", 4)]);
 
-    let Some(pool) = stats.pool else {
-        panic!("parallel stats without pool")
+    let [w0, w1] = stats.workers.as_slice() else {
+        panic!("not two workers: {stats}")
     };
-    assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (13, 2, 1));
-    assert_eq!(pool.workers.len(), 2);
-    let (w0, w1) = (&pool.workers[0], &pool.workers[1]);
-    assert_eq!(w0.id, 0);
-    assert_eq!(w0.queued, 3, "queued = dispatched - processed - discarded");
+    assert_eq!((w0.id, w0.dropped, w0.processed), (0, Some(2), 6));
     assert_eq!(results(&w0.results), vec![("a", 4)]);
-    assert_eq!(w1.id, 1);
-    assert_eq!(w1.queued, 0, "queued saturates at zero");
+    assert_eq!((w1.id, w1.dropped, w1.processed), (1, Some(1), 5));
 }
 
 #[test]
@@ -71,21 +67,19 @@ fn test_sequential_display() {
     work.results[1].add(1);
     assert_eq!(
         counters.snapshot().to_string(),
-        "test: packets=5 ignored=0 processed=5 filtered=1 errors=1 repeated=0 evicted=0 \
+        "test: packets=5 ignored=0 processed=5 filtered=1 errors=1 dropped=0 repeated=0 evicted=0 \
          incomplete=0 undecrypted=0 results[a=2 b=1]"
     );
 }
 
 #[test]
 fn test_parallel_display() {
-    let expected = "test: packets=22 ignored=7 processed=11 filtered=1 errors=0 repeated=10 \
-                    evicted=8 incomplete=6 undecrypted=11 results[a=4] dispatched=13 dropped=2 discarded=1\n  \
-                    worker 0: queued=3 dispatched=10 dropped=2 discarded=1 processed=6 \
-                    filtered=1 errors=0 repeated=9 evicted=5 incomplete=2 undecrypted=3 \
-                    results[a=4]\n  \
-                    worker 1: queued=0 dispatched=3 dropped=0 discarded=0 processed=5 \
-                    filtered=0 errors=0 repeated=1 evicted=3 incomplete=4 undecrypted=8 \
-                    results[a=0]";
+    let expected = "test: packets=18 ignored=7 processed=11 filtered=1 errors=0 dropped=3 \
+                    repeated=10 evicted=8 incomplete=6 undecrypted=11 results[a=4]\n  \
+                    worker 0: dropped=2 processed=6 filtered=1 errors=0 repeated=9 evicted=5 \
+                    incomplete=2 undecrypted=3 results[a=4]\n  \
+                    worker 1: dropped=1 processed=5 filtered=0 errors=0 repeated=1 evicted=3 \
+                    incomplete=4 undecrypted=8 results[a=0]";
     assert_eq!(parallel_counters().snapshot().to_string(), expected);
 }
 
@@ -123,5 +117,22 @@ fn test_only_the_metrics_of_the_protocol_are_reported() {
             assert_eq!(stats.metrics().any(|m| m.name == name), is_counted, "{name}");
             assert_eq!(stats.to_string().contains(text), is_counted, "{stats}");
         }
+    }
+}
+
+#[test]
+fn test_packets_dropped_are_left_out_if_they_are_not_known() {
+    for workers in [None, NonZeroUsize::new(2)] {
+        let counters = Counters::new("test", &RESULT_KINDS, FLOW_METRICS, workers);
+        counters.add_dropped(Some(2));
+        counters.add_dropped(None);
+        let stats = counters.snapshot();
+        assert_eq!(stats.dropped, None);
+        assert!(!stats.to_string().contains("dropped"), "{stats}");
+        assert!(
+            stats
+                .metrics()
+                .all(|m| m.name != "huginn_net.packets.dropped")
+        );
     }
 }

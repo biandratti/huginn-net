@@ -1,9 +1,9 @@
 //! The trait each protocol crate implements, and the counting around it.
 
-use super::config::ParallelConfig;
 use crate::shared::link::Frame;
 use crate::shared::stats::{Counters, FlowCounts, FlowMetric, ResultKinds, WorkSide};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, mpsc};
 use tracing::debug;
 
@@ -58,9 +58,8 @@ pub trait Processor: Send + 'static {
 }
 
 impl Counters {
-    /// Counters for `P`; `parallel` is `None` in sequential mode.
-    pub fn for_processor<P: Processor>(parallel: Option<&ParallelConfig>) -> Arc<Self> {
-        let workers = parallel.map(|config| config.workers);
+    /// Counters for `P`; `workers` is `None` in sequential mode.
+    pub fn for_processor<P: Processor>(workers: Option<NonZeroUsize>) -> Arc<Self> {
         Self::new(P::PROTOCOL, &P::RESULT_KINDS, P::FLOW_METRICS, workers)
     }
 }

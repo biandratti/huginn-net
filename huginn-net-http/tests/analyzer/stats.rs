@@ -2,7 +2,6 @@
 
 use huginn_net_http::{
     AnalyzerStats, HttpAnalysisResult, HuginnNetHttp, HuginnNetHttpError, InvalidConfig,
-    ParallelConfig,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -31,8 +30,10 @@ fn kind(stats: &AnalyzerStats, kind: &str) -> u64 {
         .map_or(0, |r| r.count)
 }
 
-fn parallel(workers: usize) -> ParallelConfig {
-    ParallelConfig::new(workers).unwrap_or_else(|e| panic!("invalid config: {e}"))
+fn parallel(workers: usize) -> HuginnNetHttp {
+    HuginnNetHttp::new(1000)
+        .and_then(|analyzer| analyzer.with_parallel(workers))
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
 }
 
 fn assert_results_match(stats: &AnalyzerStats, results: &[HttpAnalysisResult]) {
@@ -52,25 +53,19 @@ fn test_sequential_stats_account_for_every_packet() {
     assert_eq!(stats.protocol, "http");
     assert_eq!((stats.packets, stats.processed), (PCAP_PACKETS, PCAP_PACKETS));
     assert_eq!((stats.filtered, stats.errors), (0, 0));
-    assert!(stats.pool.is_none());
+    assert!(stats.workers.is_empty());
     assert_eq!((kind(&stats, "request"), kind(&stats, "response")), (1, 1));
     assert_results_match(&stats, &results);
 }
 
 #[test]
 fn test_parallel_stats_account_for_every_packet() {
-    let mut analyzer = HuginnNetHttp::new(1000)
-        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .with_parallel(parallel(2));
+    let mut analyzer = parallel(2);
     let results = run(&mut analyzer);
     let stats = analyzer.stats().snapshot();
 
-    let pool = stats
-        .pool
-        .as_ref()
-        .unwrap_or_else(|| panic!("parallel stats without pool"));
-    assert_eq!(pool.workers.len(), 2);
-    assert_eq!((pool.dispatched, pool.dropped, pool.discarded), (PCAP_PACKETS, 0, 0));
+    assert_eq!(stats.workers.len(), 2);
+    assert_eq!(stats.dropped, Some(0));
     assert_eq!(stats.processed, PCAP_PACKETS);
     assert_results_match(&stats, &results);
 }
@@ -80,9 +75,7 @@ fn test_parallel_stats_account_for_every_packet() {
 fn test_counters_accumulate_over_runs() {
     for mut analyzer in [
         HuginnNetHttp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}")),
-        HuginnNetHttp::new(1000)
-            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-            .with_parallel(parallel(2)),
+        parallel(2),
     ] {
         let first = run(&mut analyzer);
         let second = run(&mut analyzer);
@@ -97,9 +90,7 @@ fn test_counters_accumulate_over_runs() {
 /// A handle taken before the run sees monotonic counters that end at the final values.
 #[test]
 fn test_stats_readable_from_another_thread() {
-    let mut analyzer = HuginnNetHttp::new(1000)
-        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .with_parallel(parallel(2));
+    let mut analyzer = parallel(2);
     let handle = analyzer.stats();
     let done = Arc::new(AtomicBool::new(false));
     let reader = {
@@ -134,8 +125,8 @@ fn test_no_connections_is_refused() {
 }
 
 #[test]
-fn test_invalid_parallel_config_converts_to_analyzer_error() {
-    let error = match ParallelConfig::new(0) {
+fn test_no_workers_is_refused() {
+    let error = match HuginnNetHttp::new(1000).and_then(|analyzer| analyzer.with_parallel(0)) {
         Ok(_) => panic!("zero workers accepted"),
         Err(e) => HuginnNetHttpError::from(e),
     };
@@ -151,7 +142,7 @@ fn test_every_request_is_an_option() {
         for (mut analyzer, expected) in [
             (new(), 1),
             (new().with_all_requests(), requests),
-            (new().with_all_requests().with_parallel(parallel(2)), requests),
+            (parallel(2).with_all_requests(), requests),
         ] {
             let results = run_file(&mut analyzer, path);
             let sent: usize = results.iter().map(|r| r.http_requests.len()).sum();
@@ -166,12 +157,7 @@ fn test_every_request_is_an_option() {
 #[test]
 fn test_only_what_is_counted_is_reported() {
     let analyzer = HuginnNetHttp::new(1000).unwrap_or_else(|e| panic!("invalid analyzer: {e}"));
-    for analyzer in [
-        analyzer,
-        HuginnNetHttp::new(1000)
-            .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-            .with_parallel(parallel(2)),
-    ] {
+    for analyzer in [analyzer, parallel(2)] {
         let stats = analyzer.stats().snapshot();
         let counted = (stats.repeated, stats.incomplete, stats.undecrypted);
         assert_eq!(counted, (None, Some(0), cfg!(feature = "keylog").then_some(0)));

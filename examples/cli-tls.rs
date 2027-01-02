@@ -6,10 +6,7 @@ use support::{
 };
 
 use clap::Parser;
-use huginn_net_tls::{
-    FilterConfig, HuginnNetTls, IpFilter, ParallelConfig, PortFilter, ShutdownConfig,
-    TlsClientOutput,
-};
+use huginn_net_tls::{FilterConfig, HuginnNetTls, IpFilter, PortFilter, TlsClientOutput};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -87,15 +84,12 @@ fn main() {
             return;
         }
     };
-    analyzer = analyzer.with_shutdown(ShutdownConfig {
-        drain_delay: args.shutdown.drain_delay(),
-        shutdown_timeout: args.shutdown.shutdown_timeout(),
-    });
+    analyzer = analyzer.with_drain_delay(args.shutdown.drain_delay());
     match &args.command {
-        Commands::Live { mode: LiveMode::Parallel { workers, queue_size, .. } } => {
-            info!("Using parallel mode: workers={workers}, queue_size={queue_size}");
-            match ParallelConfig::new(*workers).and_then(|c| c.with_queue_size(*queue_size)) {
-                Ok(config) => analyzer = analyzer.with_parallel(config),
+        Commands::Live { mode: LiveMode::Parallel { workers, .. } } => {
+            info!("Using parallel mode: workers={workers}");
+            match analyzer.with_parallel(*workers) {
+                Ok(parallel) => analyzer = parallel,
                 Err(e) => {
                     error!("Invalid parallel configuration: {e}");
                     return;

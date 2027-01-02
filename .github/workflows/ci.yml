@@ -136,8 +136,8 @@ jobs:
         run: cargo clippy --all-features --all-targets -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --all-features
-      - name: Build CLI
-        run: cargo build --example cli -p huginn-net --features full
+      - name: Build CLIs
+        run: cargo build --examples --workspace --all-features
       - name: Live capture on loopback
         run: sudo ./scripts/live-loopback.sh
 
@@ -247,10 +247,15 @@ jobs:
         run: cargo check --examples -p huginn-net --features full
       - name: Smoke example CLIs (PCAP)
         run: ./scripts/smoke-examples.sh
-      - name: Build CLI
-        run: cargo build --example cli -p huginn-net --features full
+      - name: Build CLIs
+        run: cargo build --examples --workspace --all-features
       - name: Live capture on loopback
         run: sudo ./scripts/live-loopback.sh
+      # Ubuntu does not let users make the network namespace of the script.
+      - name: Parallel live capture gives the same as one thread
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          ./benches/run_live.sh check
       - name: Check benchmarks
         run: cargo check --benches -p huginn-net --features full
 
@@ -271,11 +276,8 @@ jobs:
           for protocol in TCP HTTP TLS; do grep "^$protocol " cli.txt; done
 
   package:
-    name: Package ${{ matrix.crate }}
+    name: Package
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        crate: [huginn-net-tcp, huginn-net-http, huginn-net-tls]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -285,8 +287,8 @@ jobs:
         with:
           toolchain: stable
       # src/shared is a symlink to ../../shared/src; catch packaging breakage before publish.
-      - name: Package ${{ matrix.crate }}
-        run: cargo package -p ${{ matrix.crate }}
+      - name: Package the protocol crates
+        run: cargo package -p huginn-net-tcp -p huginn-net-http -p huginn-net-tls
 
   feature-matrix:
     name: Feature matrix
@@ -304,12 +306,8 @@ jobs:
         run: ./scripts/feature-matrix.sh
 
   fuzz:
-    name: Fuzz ${{ matrix.target }}
+    name: Fuzz
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [capture, http1, http2, keylog, tcp, tls]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -320,8 +318,18 @@ jobs:
           toolchain: nightly
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --locked
-      - name: Fuzz for one minute
-        run: ./scripts/fuzz.sh ${{ matrix.target }}
+      - name: Fuzz each parser for one minute
+        run: |
+          failed=""
+          for target in $(cargo +nightly fuzz list); do
+            echo "::group::$target"
+            ./scripts/fuzz.sh "$target" || failed="$failed $target"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Failed:$failed"
+            exit 1
+          fi
 
   test:
     runs-on: ubuntu-latest

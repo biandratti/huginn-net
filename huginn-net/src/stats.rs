@@ -2,7 +2,7 @@
 //!
 //! Each enabled protocol is counted as its own crate's analyzer would count it: every TCP packet
 //! is `processed` once per protocol, and each result counts under its protocol. Blocks are
-//! [`AnalyzerStats`] with `pool` always `None` (sequential).
+//! [`AnalyzerStats`] without `workers` (sequential).
 //!
 //! Same counters as the protocol crates (catalog in [`huginn_net_tcp::metrics`]): monotonic and
 //! cumulative across `analyze_*` calls.
@@ -116,7 +116,7 @@ const HTTP_FLOWS: &[FlowMetric] = &[
 const TLS_FLOWS: &[FlowMetric] = &[FlowMetric::Incomplete];
 
 /// Written only by the thread running `analyze_*`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ProtocolCounters {
     tcp: Option<Arc<Counters>>,
     http: Option<Arc<Counters>>,
@@ -148,7 +148,14 @@ impl ProtocolCounters {
 
     pub(crate) fn ignored(&self) {
         for counters in [&self.tcp, &self.http, &self.tls].into_iter().flatten() {
-            counters.ignored().incr();
+            counters.first().read.ignored.incr();
+        }
+    }
+
+    /// Adds the packets that the system lost: none of the protocols saw them.
+    pub(crate) fn dropped(&self, packets: Option<u64>) {
+        for counters in [&self.tcp, &self.http, &self.tls].into_iter().flatten() {
+            counters.add_dropped(packets);
         }
     }
 

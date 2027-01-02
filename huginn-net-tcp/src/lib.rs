@@ -50,14 +50,15 @@
 //!
 //! ## Parallel mode and metrics
 //!
-//! [`HuginnNetTcp::with_parallel`] takes a [`ParallelConfig`]. Packets are routed to workers by
-//! connection.
+//! [`HuginnNetTcp::with_parallel`] takes the number of workers. Each connection has its
+//! worker. In live capture on Linux the workers read from the interface; otherwise one thread reads
+//! the packets and queues them.
 //!
 //! [`HuginnNetTcp::stats`] returns a [`StatsHandle`]. Its [`StatsHandle::snapshot`] is an
-//! [`AnalyzerStats`], with [`PoolStats`] in parallel mode. Use [`AnalyzerStats::metrics`] and
+//! [`AnalyzerStats`], with a [`WorkerStats`] for each worker in parallel mode. Use [`AnalyzerStats::metrics`] and
 //! [`metrics::CATALOG`] for telemetry export.
 //!
-//! [`HuginnNetTcp::with_shutdown`] takes a [`ShutdownConfig`].
+//! [`HuginnNetTcp::with_drain_delay`]: how long the capture goes on after the cancel signal.
 
 /// The analyzer: [`HuginnNetTcp`].
 pub mod analyzer;
@@ -93,9 +94,8 @@ pub use process::{ConnectionTracker, process_ipv4_packet, process_ipv6_packet};
 pub use shared::filter;
 pub use shared::link::{LinkType, UnsupportedLinkType};
 pub use shared::parse::Malformed;
-pub use shared::pool::{InvalidConfig, ParallelConfig};
-pub use shared::shutdown::ShutdownConfig;
-pub use shared::stats::{AnalyzerStats, Metric, PoolStats, ResultCount, StatsHandle, WorkerStats};
+pub use shared::pool::InvalidConfig;
+pub use shared::stats::{AnalyzerStats, Metric, ResultCount, StatsHandle, WorkerStats};
 pub use tcp::observable::{ObservableTcp, P0fTcp};
 #[cfg(feature = "uptime")]
 pub use uptime::{ObservableUptime, TcpTimestamp};
@@ -138,9 +138,8 @@ pub mod packet_parser {
 pub mod metrics {
     pub use crate::shared::stats::{
         CATALOG, CONNECTIONS_EVICTED, CONNECTIONS_UNDECRYPTED, Descriptor, MESSAGES_INCOMPLETE,
-        Metric, PACKETS_DISCARDED, PACKETS_DISPATCHED, PACKETS_DROPPED, PACKETS_ERRORS,
-        PACKETS_FILTERED, PACKETS_IGNORED, PACKETS_PROCESSED, PACKETS_REPEATED, QUEUE_DEPTH,
-        RESULTS,
+        Metric, PACKETS_DROPPED, PACKETS_ERRORS, PACKETS_FILTERED, PACKETS_IGNORED,
+        PACKETS_PROCESSED, PACKETS_REPEATED, RESULTS,
     };
 }
 

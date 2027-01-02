@@ -4,10 +4,7 @@
 //! packets queued at end of file.
 
 use huginn_net_tcp::shared::pool::Processor;
-use huginn_net_tcp::{
-    AnalyzerStats, HuginnNetTcp, ParallelConfig, ShutdownConfig, TcpAnalysisResult,
-    TcpPacketProcessor,
-};
+use huginn_net_tcp::{AnalyzerStats, HuginnNetTcp, TcpAnalysisResult, TcpPacketProcessor};
 use pcap_file::pcap::{PcapPacket, PcapReader, PcapWriter};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -19,8 +16,6 @@ const SOURCE_PCAP: &str = "../pcap/macos_tcp_flags.pcap";
 const SOURCE_PACKETS: u64 = 43;
 const CONNECTIONS: u16 = 500;
 const MAX_CONNECTIONS: usize = 10_000;
-/// Large enough that `dispatch` never drops a packet.
-const QUEUE_SIZE: usize = 100_000;
 
 /// Writes `SOURCE_PCAP` repeated `CONNECTIONS` times, each copy with its own client port.
 fn synthetic_pcap(name: &str) -> PathBuf {
@@ -111,30 +106,12 @@ fn analyze_sequential(path: &Path) -> Vec<TcpAnalysisResult> {
     receiver.try_iter().collect()
 }
 
-/// Every packet is accounted for after the run.
-fn assert_accounted(stats: &AnalyzerStats) {
-    let pool = stats
-        .pool
-        .as_ref()
-        .unwrap_or_else(|| panic!("parallel stats without pool"));
-    assert_eq!(stats.packets, pool.dispatched.saturating_add(pool.dropped));
-    assert_eq!(pool.dispatched, stats.processed.saturating_add(pool.discarded));
-    assert!(pool.workers.iter().all(|w| w.queued == 0), "packets still queued: {stats}");
-}
-
-fn analyze_parallel(
-    path: &Path,
-    workers: usize,
-    shutdown: ShutdownConfig,
-) -> (Vec<TcpAnalysisResult>, AnalyzerStats) {
+fn analyze_parallel(path: &Path, workers: usize) -> (Vec<TcpAnalysisResult>, AnalyzerStats) {
     let path = path.to_string_lossy();
-    let config = ParallelConfig::new(workers)
-        .and_then(|c| c.with_queue_size(QUEUE_SIZE))
-        .unwrap_or_else(|e| panic!("invalid config: {e}"));
     let mut analyzer = HuginnNetTcp::new(MAX_CONNECTIONS)
         .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
-        .with_parallel(config)
-        .with_shutdown(shutdown);
+        .with_parallel(workers)
+        .unwrap_or_else(|e| panic!("invalid workers: {e}"));
     let (sender, receiver) = channel();
     analyzer
         .analyze_file(&path, sender, None)
@@ -142,26 +119,22 @@ fn analyze_parallel(
 
     // Workers have stopped, so the stats are final.
     let stats = analyzer.stats().snapshot();
-    assert_accounted(&stats);
-    assert_eq!(
-        stats.pool.as_ref().map(|p| p.dropped),
-        Some(0),
-        "dispatch dropped packets, the queue is too small"
-    );
+    assert_eq!(stats.packets, u64::from(CONNECTIONS).saturating_mul(SOURCE_PACKETS));
+    assert_eq!((stats.processed, stats.dropped), (stats.packets, Some(0)));
     (receiver.try_iter().collect(), stats)
 }
 
 fn assert_same_as_sequential(name: &str, workers: usize) {
     let path = synthetic_pcap(name);
     let sequential = count(&analyze_sequential(&path));
-    let (results, stats) = analyze_parallel(&path, workers, ShutdownConfig::default());
+    let (results, stats) = analyze_parallel(&path, workers);
     let _ = std::fs::remove_file(&path);
 
     let expected = vec![u64::from(CONNECTIONS); TcpPacketProcessor::RESULT_KINDS.names().count()];
-    let discarded = stats.pool.map_or(0, |p| p.discarded);
     assert_eq!(sequential, expected, "sequential, by kind");
-    assert_eq!(discarded, 0, "parallel with {workers} workers discarded packets");
     assert_eq!(count(&results), sequential, "parallel with {workers} workers, by kind");
+    let counted: Vec<u64> = stats.results.iter().map(|r| r.count).collect();
+    assert_eq!(counted, sequential, "the results counted");
 }
 
 /// Packets still queued at end of file are processed.
@@ -175,15 +148,32 @@ fn test_parallel_reports_like_sequential() {
     assert_same_as_sequential("workers", 4);
 }
 
-/// The results counted are the ones sent, also when the shutdown deadline discards packets.
+/// A worker that panics is an error of its own, not one of reading.
 #[test]
-fn test_parallel_zero_shutdown_timeout_counts_the_results_sent() {
-    let path = synthetic_pcap("timeout");
-    let shutdown = ShutdownConfig { shutdown_timeout: Duration::ZERO, ..Default::default() };
-    let (results, stats) = analyze_parallel(&path, 1, shutdown);
-    let _ = std::fs::remove_file(&path);
+#[cfg(any(feature = "syn", feature = "syn-ack", feature = "mtu"))]
+fn test_a_panic_of_the_matcher_is_an_error() {
+    use huginn_net_tcp::matcher_api::{MtuMatch, TcpMatch, TcpMatcher};
+    use huginn_net_tcp::{HuginnNetTcpError, P0fTcp};
 
-    assert_eq!(stats.packets, u64::from(CONNECTIONS).saturating_mul(SOURCE_PACKETS));
-    let counted: Vec<u64> = stats.results.iter().map(|r| r.count).collect();
-    assert_eq!(counted, count(&results));
+    struct Broken;
+    impl TcpMatcher for Broken {
+        fn match_tcp_request(&self, _: &P0fTcp) -> Option<TcpMatch> {
+            panic!("broken matcher")
+        }
+        fn match_tcp_response(&self, _: &P0fTcp) -> Option<TcpMatch> {
+            panic!("broken matcher")
+        }
+        fn match_mtu(&self, _: u16) -> Option<MtuMatch> {
+            panic!("broken matcher")
+        }
+    }
+
+    let mut analyzer = HuginnNetTcp::new(MAX_CONNECTIONS)
+        .unwrap_or_else(|e| panic!("invalid analyzer: {e}"))
+        .with_parallel(2)
+        .unwrap_or_else(|e| panic!("invalid workers: {e}"))
+        .with_matcher(std::sync::Arc::new(Broken));
+    let ended = analyzer.analyze_file(SOURCE_PCAP, channel().0, None);
+    // The file has one connection: one worker.
+    assert!(matches!(ended, Err(HuginnNetTcpError::WorkerPanic(1))), "{ended:?}");
 }

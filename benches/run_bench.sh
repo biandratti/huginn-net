@@ -1,103 +1,129 @@
 #!/usr/bin/env bash
+#
+# Runs all the benches some times, and makes one report with the median of each number.
+#
+# Usage: ./benches/run_bench.sh [tcp|http|tls]   # without it, the three protocols
+#        RUNS=1 ./benches/run_bench.sh           # one run, not three. Each one takes about 8 minutes
+#
+# The numbers of the READMEs are with `powerprofilesctl set power-saver`.
+#
+# In benches/reports/, with the branch, the commit and the time in the name:
+#   .txt  the report
+#   .tsv  every number of every run
+#   .log  what the benches print, to look for a failure
+
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-# ---------------------------------------------------------------------------
-# run_bench.sh — Run a huginn-net benchmark 5 times and save output to .txt
-#
-# Usage:
-#   ./benches/run_bench.sh <tls|http|tcp>
-#
-# Output:
-#   benches/reports/bench_<type>_<branch>_<commit>_<timestamp>.txt
-# ---------------------------------------------------------------------------
-
-BENCH_TYPE="${1:-}"
-
-if [[ -z "$BENCH_TYPE" ]]; then
-    echo "Usage: $0 <tls|http|tcp>"
-    exit 1
-fi
-
-# Bench targets declare required-features; cargo skips them unless enabled.
-case "$BENCH_TYPE" in
-    tcp)
-        PACKAGE="huginn-net-tcp"
-        FEATURES="full"
-        ;;
-    http)
-        PACKAGE="huginn-net-http"
-        FEATURES="full"
-        ;;
-    tls)
-        PACKAGE="huginn-net-tls"
-        FEATURES=""
-        ;;
+RUNS="${RUNS:-3}"
+PROTOCOLS=(tcp http tls)
+case "${1:-}" in
+    "") ;;
+    tcp | http | tls) PROTOCOLS=("$1") ;;
     *)
-        echo "Error: unknown bench type '$BENCH_TYPE'. Must be one of: tls, http, tcp"
+        echo "Usage: $0 [tcp|http|tls]" >&2
         exit 1
         ;;
 esac
 
-RUNS=5
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPORTS_DIR="${SCRIPT_DIR}/reports"
-mkdir -p "$REPORTS_DIR"
-
-GIT_BRANCH=$(git -C "$SCRIPT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "no-branch")
-GIT_COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || echo "no-commit")
-TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
-
-# Sanitize branch name for use in filename (replace / and spaces)
-SAFE_BRANCH="${GIT_BRANCH//\//-}"
-SAFE_BRANCH="${SAFE_BRANCH// /_}"
-
-OUTPUT_FILE="${REPORTS_DIR}/bench_${BENCH_TYPE}_${SAFE_BRANCH}_${GIT_COMMIT}_${TIMESTAMP}.txt"
-
-CARGO_BENCH=(cargo bench -p "$PACKAGE")
-if [[ -n "$FEATURES" ]]; then
-    CARGO_BENCH+=(--features "$FEATURES")
+BENCHES=()
+if [[ "$(uname -s)" == Linux ]]; then
+    BENCHES+=(live)
+else
+    echo "Live capture is only measured on Linux."
 fi
-
-# ---------------------------------------------------------------------------
-# Header
-# ---------------------------------------------------------------------------
-{
-    echo "==============================================================================="
-    echo "  huginn-net benchmark report"
-    echo "==============================================================================="
-    echo "  Type      : ${BENCH_TYPE}"
-    echo "  Package   : ${PACKAGE}"
-    echo "  Features  : ${FEATURES:-"(none)"}"
-    echo "  Branch    : ${GIT_BRANCH}"
-    echo "  Commit    : ${GIT_COMMIT}"
-    echo "  Date      : $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "  Runs      : ${RUNS}"
-    echo "==============================================================================="
-    echo ""
-} | tee "$OUTPUT_FILE"
-
-# ---------------------------------------------------------------------------
-# Runs
-# ---------------------------------------------------------------------------
-for i in $(seq 1 $RUNS); do
-    {
-        echo "-------------------------------------------------------------------------------"
-        echo "  RUN ${i} / ${RUNS}  —  $(date '+%H:%M:%S')"
-        echo "-------------------------------------------------------------------------------"
-        echo ""
-    } | tee -a "$OUTPUT_FILE"
-
-    "${CARGO_BENCH[@]}" 2>&1 | tee -a "$OUTPUT_FILE"
-
-    echo "" | tee -a "$OUTPUT_FILE"
+for protocol in "${PROTOCOLS[@]}"; do
+    BENCHES+=("$protocol")
+    if [[ "$protocol" == tls ]]; then
+        BENCHES+=(ja4s1)
+    fi
 done
 
-# ---------------------------------------------------------------------------
-# Footer
-# ---------------------------------------------------------------------------
-{
-    echo "==============================================================================="
-    echo "  All ${RUNS} runs completed"
-    echo "  Report saved to: ${OUTPUT_FILE}"
-    echo "==============================================================================="
-} | tee -a "$OUTPUT_FILE"
+bench() {
+    case "$1" in
+        live) ./benches/run_live.sh "${PROTOCOLS[@]}" ;;
+        ja4s1) cargo bench -q -p huginn-net-tls --features stable-v1 --bench bench_ja4s1 ;;
+        tls) cargo bench -q -p huginn-net-tls --bench bench_tls ;;
+        *) cargo bench -q -p "huginn-net-$1" --features full --bench "bench_$1" ;;
+    esac
+}
+
+branch="$(git rev-parse --abbrev-ref HEAD)"
+commit="$(git rev-parse --short HEAD)"
+if ! git diff --quiet HEAD; then
+    commit="$commit, with changes"
+fi
+mkdir -p benches/reports
+name="$PWD/benches/reports/bench_${branch//\//-}_${commit%%,*}_$(date +%Y%m%d_%H%M%S)"
+export BENCH_RESULTS="$name.tsv"
+
+if [[ -t 1 ]]; then
+    export CLICOLOR_FORCE=1
+fi
+no_colors() {
+    sed $'s/\x1b\\[[0-9;]*[A-Za-z]//g' "$@"
+}
+ticker=
+trap 'stop_seconds; rm -f "$name.tables"; if [[ -f "$name.log" ]]; then no_colors "$name.log" >"$name.plain"; mv "$name.plain" "$name.log"; fi' EXIT
+
+# Counts the seconds after $1 on the screen, until stop_seconds.
+start_seconds() {
+    if [[ -t 1 ]]; then
+        while printf '\r%s %s s' "$1" "$SECONDS"; do sleep 1; done &
+        ticker=$!
+    fi
+}
+stop_seconds() {
+    if [[ -n "$ticker" ]]; then
+        kill "$ticker"
+        wait "$ticker" 2>/dev/null || true
+        ticker=
+    fi
+}
+
+# Live capture shows its tables while it runs. The others only have the output of Criterion.
+run() {
+    if [[ "$1" == live ]]; then
+        bench live 2>&1 | tee -a "$name.log"
+    else
+        bench "$1" >>"$name.log" 2>&1
+    fi
+}
+
+# The report of the runs that are done.
+report() {
+    echo "huginn-net benches"
+    echo
+    echo "  Code  $branch, $commit"
+    echo "  Date  $(date '+%Y-%m-%d %H:%M')"
+    echo "  CPU   $(nproc 2>/dev/null || sysctl -n hw.ncpu) threads, $(powerprofilesctl get 2>/dev/null || echo unknown) profile"
+    echo "  Runs  $1 (each number is the median)"
+    echo
+    cat "$name.tables"
+}
+
+for run in $(seq "$RUNS"); do
+    for each in "${BENCHES[@]}"; do
+        title="$(printf 'Run %s of %s: %-6s' "$run" "$RUNS" "$each")"
+        SECONDS=0
+        if [[ "$each" == live ]]; then
+            echo "$title"
+        else
+            start_seconds "$title"
+        fi
+        if ! run "$each"; then
+            stop_seconds
+            echo
+            echo "$title failed"
+            tail -n 20 "$name.log"
+            exit 1
+        fi
+        stop_seconds
+        printf '\r%s %s s\n' "$title" "$SECONDS"
+    done
+    report "$run" | no_colors >"$name.txt"
+    echo
+    cat "$name.tables"
+done
+
+echo "Report: $name.txt"
