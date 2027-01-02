@@ -273,6 +273,15 @@ Speed with 8 workers:
 - A connection is never split: both directions go to the same worker. With IPv6 on Linux, from version 6.6.
 - The speeds were measured from memory, without a network, and all of them on Linux: see the [benches](benches/README.md).
 
+### IP fragments
+
+A router can split an IPv4 packet, and only its first part has the ports. In live capture on Linux the kernel joins
+the parts before it chooses the worker.
+
+- It gives the joined packet to one program only. If two read the same interface in parallel mode, or two analyzers do,
+  only one of them has it. `HuginnNet` reads the three protocols with one.
+- IPv6 fragments are not joined. Only the sender can split an IPv6 packet, not a router (RFC 8200, 4.5).
+
 ### Lost packets
 
 In live capture, packets wait in a buffer of the system. If they come faster than they are read, it fills and

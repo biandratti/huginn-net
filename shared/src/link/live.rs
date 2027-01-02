@@ -173,7 +173,9 @@ impl LiveCapture {
             linux_fanout: Some(FanoutOption {
                 group_id,
                 fanout_type,
-                defrag: false,
+                // Only the first fragment has the ports that choose the reader, so the kernel joins them
+                // before it chooses. Only IPv4.
+                defrag: true,
                 rollover: false,
             }),
             ..Self::config()

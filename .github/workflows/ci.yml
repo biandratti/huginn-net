@@ -256,6 +256,8 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           ./benches/run_live.sh check
+      - name: Live capture of fragmented packets
+        run: ./scripts/live-fragments.sh
       - name: Check benchmarks
         run: cargo check --benches -p huginn-net --features full
 
