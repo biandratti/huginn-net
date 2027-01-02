@@ -36,13 +36,13 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 
 ### Installation
 
-Add to your `Cargo.toml`. Every feature is **opt-in** in v2.2.2; the
+Add to your `Cargo.toml`. Every feature is **opt-in**; the
 fastest path is `features = ["full"]`, which pulls in every analysis this
-version offers (and any added in future 2.x releases):
+version offers (and any added in later releases):
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = ["full"] }
+huginn-net = { version = "3.0.0-rc.1", features = ["full"] }
 ```
 
 `huginn-net-db` doesn't need to be added separately: it's an optional
@@ -82,14 +82,14 @@ Every fingerprint, and the ones that later versions add:
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = ["full"] }
+huginn-net = { version = "3.0.0-rc.1", features = ["full"] }
 ```
 
 Opt into only what you need (example: SYN-only, no MTU / uptime / SYN+ACK, both HTTP sides):
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = [
+huginn-net = { version = "3.0.0-rc.1", features = [
     "db", "tcp-syn", "http-p0f-request", "http-p0f-response",
 ] }
 ```
@@ -98,7 +98,7 @@ Drop one of the HTTP sides (example: full TCP + request-only HTTP):
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = [
+huginn-net = { version = "3.0.0-rc.1", features = [
     "db", "tcp-syn", "tcp-syn-ack", "tcp-mtu", "tcp-uptime", "http-p0f-request",
 ] }
 ```
@@ -107,7 +107,7 @@ Observation-only build (no database, no p0f matching; useful for TLS terminators
 
 ```toml
 [dependencies]
-huginn-net = { version = "2.2.2", features = [
+huginn-net = { version = "3.0.0-rc.1", features = [
     "tcp-syn", "tcp-syn-ack", "tcp-mtu", "tcp-uptime",
     "http-p0f-request", "http-p0f-response",
 ] }

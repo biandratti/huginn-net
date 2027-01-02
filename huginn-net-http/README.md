@@ -165,13 +165,13 @@ Add this to your `Cargo.toml`:
 [dependencies]
 # Pick the analyses you want via `features` (see "Cargo Features" below).
 # `full` is every fingerprint.
-huginn-net-http = { version = "2.2.2", features = ["full"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["full"] }
 # Optional: only needed if you want browser/server fingerprint matching.
 # Skip it for an observation-only build (raw HTTP signatures, Akamai
 # HTTP/2 fingerprints, etc.). With `features = ["http"]` you only pull in
 # the HTTP half of the p0f database (no TCP parser, no TCP signatures
 # embedded).
-huginn-net-db = { version = "2.2.2", features = ["http"] }
+huginn-net-db = { version = "3.0.0-rc.1", features = ["http"] }
 ```
 
 ### Cargo Features
@@ -192,16 +192,16 @@ Common opt-in patterns:
 
 ```toml
 # Every fingerprint, and the ones that later versions add.
-huginn-net-http = { version = "2.2.2", features = ["full"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["full"] }
 
 # Client-side only (request fingerprinting), no akamai, no response parsing.
-huginn-net-http = { version = "2.2.2", features = ["p0f-request"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["p0f-request"] }
 
 # Akamai HTTP/2 fingerprinting only, no p0f path compiled in at all.
-huginn-net-http = { version = "2.2.2", features = ["akamai"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["akamai"] }
 
 # Both p0f sides, no akamai.
-huginn-net-http = { version = "2.2.2", features = ["p0f-request", "p0f-response"] }
+huginn-net-http = { version = "3.0.0-rc.1", features = ["p0f-request", "p0f-response"] }
 ```
 
 Without any of these features, `process_tcp_packet` short-circuits

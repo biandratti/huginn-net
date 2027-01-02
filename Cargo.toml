@@ -20,7 +20,7 @@ default-members = [
 resolver = "3"
 
 [workspace.package]
-version = "2.2.2"
+version = "3.0.0-rc.1"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
@@ -37,12 +37,12 @@ ctrlc = "3.5.4"
 hkdf = "0.13.0"
 hmac = { version = "0.13.0", features = ["zeroize"] }
 httparse = "1.10.1"
-huginn-net = { path = "huginn-net", version = "2.2.2" }
-huginn-net-db = { path = "huginn-net-db", version = "2.2.2" }
+huginn-net = { path = "huginn-net", version = "3.0.0-rc.1" }
+huginn-net-db = { path = "huginn-net-db", version = "3.0.0-rc.1" }
 huginn-net-examples-support = { path = "examples/support" }
-huginn-net-http = { path = "huginn-net-http", version = "2.2.2" }
-huginn-net-tcp = { path = "huginn-net-tcp", version = "2.2.2" }
-huginn-net-tls = { path = "huginn-net-tls", version = "2.2.2" }
+huginn-net-http = { path = "huginn-net-http", version = "3.0.0-rc.1" }
+huginn-net-tcp = { path = "huginn-net-tcp", version = "3.0.0-rc.1" }
+huginn-net-tls = { path = "huginn-net-tls", version = "3.0.0-rc.1" }
 libfuzzer-sys = "0.4.13"
 
 linked-hash-map = "0.5.6"
