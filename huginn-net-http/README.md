@@ -24,7 +24,7 @@ This crate provides HTTP-based passive fingerprinting capabilities. It analyzes 
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Comprehensive analysis** - Browser, server, and language detection
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - HTTP/1 at 406K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - HTTP/1 at 813K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **HTTP/1.x & HTTP/2** - Support for both major protocol versions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Typed observable data access** - Access to typed HTTP headers, header ordering, language preferences, and other observable signals for custom fingerprinting and analysis
@@ -390,13 +390,17 @@ OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric
 
 ### Lost packets
 
-**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
-On Linux, `stats().snapshot().dropped` counts them. If it grows:
+**For live capture on Linux, make the buffer of the system larger before starting:**
+
+```bash
+sudo sysctl -w net.core.rmem_default=8388608   # 8 MB, until the next reboot
+```
+
+The default one, 208 KB, fills when many packets come at once, such as when a web page loads, and the
+system drops the rest. `stats().snapshot().dropped` counts them. If it still grows:
 
 1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
 2. Enable only the features that you need, and [filter](#filtering) the traffic.
-3. If it only grows in bursts, make the buffer of the system larger before starting:
-   `sudo sysctl -w net.core.rmem_default=8388608`.
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

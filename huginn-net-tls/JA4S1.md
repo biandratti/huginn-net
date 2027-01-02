@@ -113,14 +113,14 @@ in power-saver mode.
 | operation | time |
 |-----------|------|
 | `generate_ja4` | 4.00 µs |
-| `generate_ja4_stable_v1` | 4.36 µs |
-| `generate_ja4_stable_v1_excluding`, nothing | 4.39 µs |
-| `generate_ja4_stable_v1_excluding`, 3 types | 4.69 µs |
-| remove the types of s1, then `generate_ja4` | 4.59 µs |
-| remove 3 types more, then `generate_ja4` | 4.65 µs |
+| `generate_ja4_stable_v1` | 4.30 µs |
+| `generate_ja4_stable_v1_excluding`, nothing | 4.31 µs |
+| `generate_ja4_stable_v1_excluding`, 3 types | 4.64 µs |
+| remove the types of s1, then `generate_ja4` | 4.54 µs |
+| remove 3 types more, then `generate_ja4` | 4.56 µs |
 
-Official JA4 is about 8% cheaper (no denylist). A whole TLS packet takes
-12.0 µs: cost is not why the feature exists.
+Official JA4 is about 7% cheaper (no denylist). A whole TLS packet takes
+11.7 µs: cost is not why the feature exists.
 
 ## References
 

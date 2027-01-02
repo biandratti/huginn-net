@@ -266,9 +266,9 @@ Speed with 8 workers:
 
 | | One thread (sequential mode) | Live capture on Linux | The others |
 |---|---|---|---|
-| TCP, packets/s | 1.97M | 5.99M | 766K |
-| HTTP/1, packets/s | 933K | 2.57M | 813K |
-| TLS, ClientHellos/s | 72.9K | 238K | 227K |
+| TCP, packets/s | 1.94M | 6.13M | 752K |
+| HTTP/1, packets/s | 894K | 2.47M | 732K |
+| TLS, ClientHellos/s | 74.7K | 248K | 231K |
 
 - A connection is never split: both directions go to the same worker. With IPv6 on Linux, from version 6.6.
 - The speeds were measured from memory, without a network, and all of them on Linux: see the [benches](benches/README.md).
@@ -280,10 +280,11 @@ the system drops the new ones. A connection with a lost packet can be left witho
 [What to do](huginn-net-tcp/README.md#lost-packets).
 
 - `dropped` counts them, only on Linux. In parallel mode, `workers` has the ones of each worker.
-- If only one worker loses packets, it has a very large connection. More workers do not help: a connection is never split.
+- If only one worker loses packets, it has a very large connection. More workers do not help, as a connection is never split: a larger buffer does.
 - Not counted: what the network card loses (see `ip -s link`), what is still in the buffer when the capture
   stops, and the first 10 ms of parallel mode on Linux, while the workers open the interface.
-- `net.core.rmem_default` changes the buffer of every program.
+- `net.core.rmem_default` is the size of the buffer of each worker. It changes the one of every program, and only
+  of those started after. To keep it after a reboot, set it in a file of `/etc/sysctl.d/`.
 
 ## Where the errors are seen
 

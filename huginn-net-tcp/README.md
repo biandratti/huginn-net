@@ -24,7 +24,7 @@ This crate provides TCP-based passive fingerprinting capabilities using p0f-styl
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Same results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 406K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 813K packets/s on 4 workers with more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Comprehensive testing** - Full unit and integration test coverage
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Anomalies kept** - TCP options that are cut off or declare a wrong length give the p0f quirk `bad`, and are reported in `malformed`, as sent and with their place in the layout
@@ -267,13 +267,17 @@ OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric
 
 ### Lost packets
 
-**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
-On Linux, `stats().snapshot().dropped` counts them. If it grows:
+**For live capture on Linux, make the buffer of the system larger before starting:**
+
+```bash
+sudo sysctl -w net.core.rmem_default=8388608   # 8 MB, until the next reboot
+```
+
+The default one, 208 KB, fills when many packets come at once, such as when a web page loads, and the
+system drops the rest. `stats().snapshot().dropped` counts them. If it still grows:
 
 1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
 2. Enable only the features that you need, and [filter](#filtering) the traffic.
-3. If it only grows in bursts, make the buffer of the system larger before starting:
-   `sudo sysctl -w net.core.rmem_default=8388608`.
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

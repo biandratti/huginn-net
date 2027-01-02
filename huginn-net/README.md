@@ -24,7 +24,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - 0.4 us per TCP packet, 0.8 us per HTTP/1 packet and 13 us per TLS ClientHello, on one laptop core ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 813K packets/s on 8 workers, with the three protocols on and more than 99% of the fingerprints, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Parallel processing** - On Linux, several threads read an interface at once
@@ -274,13 +274,17 @@ not count is not in its block: `None` in the snapshot, not 0.
 
 ### Lost packets
 
-**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
-On Linux, `dropped` counts them. If it grows:
+**For live capture on Linux, make the buffer of the system larger before starting:**
+
+```bash
+sudo sysctl -w net.core.rmem_default=8388608   # 8 MB, until the next reboot
+```
+
+The default one, 208 KB, fills when many packets come at once, such as when a web page loads, and the
+system drops the rest. `dropped` counts them. If it still grows:
 
 1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
 2. Enable only the protocols that you need, and [filter](#filtering) the traffic.
-3. If it only grows in bursts, make the buffer of the system larger before starting:
-   `sudo sysctl -w net.core.rmem_default=8388608`.
 
 On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
 [More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).

@@ -2,8 +2,10 @@
 #
 # Runs all the benches some times, and makes one report with the median of each number.
 #
-# Usage: ./benches/run_bench.sh [tcp|http|tls]   # without it, the three protocols
-#        RUNS=1 ./benches/run_bench.sh           # one run, not three. Each one takes about 8 minutes
+# Usage: ./benches/run_bench.sh                     # everything
+#        ./benches/run_bench.sh live                # only live capture (Linux)
+#        ./benches/run_bench.sh tcp                 # only one protocol: tcp, http or tls
+#        RUNS=1 ./benches/run_bench.sh              # one run, not three
 #
 # The numbers of the READMEs are with `powerprofilesctl set power-saver`.
 #
@@ -17,11 +19,16 @@ cd "$(dirname "$0")/.."
 
 RUNS="${RUNS:-3}"
 PROTOCOLS=(tcp http tls)
-case "${1:-}" in
+LIVE=(tcp http tls all)
+case "$*" in
     "") ;;
-    tcp | http | tls) PROTOCOLS=("$1") ;;
+    live) PROTOCOLS=() ;;
+    tcp | http | tls)
+        PROTOCOLS=("$1")
+        LIVE=("$1")
+        ;;
     *)
-        echo "Usage: $0 [tcp|http|tls]" >&2
+        echo "Usage: $0 [live|tcp|http|tls]" >&2
         exit 1
         ;;
 esac
@@ -31,8 +38,12 @@ if [[ "$(uname -s)" == Linux ]]; then
     BENCHES+=(live)
 else
     echo "Live capture is only measured on Linux."
+    if [[ "$*" == live ]]; then
+        exit 1
+    fi
 fi
-for protocol in "${PROTOCOLS[@]}"; do
+# The `+` is for bash 3.2 (macOS), where an empty list is an error.
+for protocol in ${PROTOCOLS[@]+"${PROTOCOLS[@]}"}; do
     BENCHES+=("$protocol")
     if [[ "$protocol" == tls ]]; then
         BENCHES+=(ja4s1)
@@ -41,7 +52,7 @@ done
 
 bench() {
     case "$1" in
-        live) ./benches/run_live.sh "${PROTOCOLS[@]}" ;;
+        live) ./benches/run_live.sh "${LIVE[@]}" ;;
         ja4s1) cargo bench -q -p huginn-net-tls --features stable-v1 --bench bench_ja4s1 ;;
         tls) cargo bench -q -p huginn-net-tls --bench bench_tls ;;
         *) cargo bench -q -p "huginn-net-$1" --features full --bench "bench_$1" ;;
@@ -94,10 +105,13 @@ run() {
 report() {
     echo "huginn-net benches"
     echo
-    echo "  Code  $branch, $commit"
-    echo "  Date  $(date '+%Y-%m-%d %H:%M')"
-    echo "  CPU   $(nproc 2>/dev/null || sysctl -n hw.ncpu) threads, $(powerprofilesctl get 2>/dev/null || echo unknown) profile"
-    echo "  Runs  $1 (each number is the median)"
+    echo "  Code    $branch, $commit"
+    echo "  Date    $(date '+%Y-%m-%d %H:%M')"
+    echo "  CPU     $(nproc 2>/dev/null || sysctl -n hw.ncpu) threads, $(powerprofilesctl get 2>/dev/null || echo unknown) profile"
+    if [[ "$(uname -s)" == Linux ]]; then
+        echo "  Buffer  $(sysctl -n net.core.rmem_default) bytes (net.core.rmem_default)"
+    fi
+    echo "  Runs    $1 (each number is the median)"
     echo
     cat "$name.tables"
 }

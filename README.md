@@ -56,6 +56,18 @@ What each fingerprint is based on, its RFCs, and what happens with data that is 
 
 > **Note:** Live capture needs root or `CAP_NET_RAW` on Linux, root on macOS, and [Npcap](https://npcap.com) on Windows.
 
+### Try it on Linux
+
+```bash
+# A larger buffer, 8 MB until the next reboot: the default one loses packets
+sudo sysctl -w net.core.rmem_default=8388608
+
+cargo build --release --example cli -p huginn-net --features full
+sudo ./target/release/examples/cli live parallel -i <INTERFACE> -w 4
+```
+
+More about the buffer in [lost packets](huginn-net/README.md#lost-packets).
+
 ### Choose Your Approach
 
 **For multi-protocol analysis:**
@@ -88,7 +100,7 @@ For detailed usage examples, installation guides, and complete code samples:
 
 ## Performance
 
-Huginn-net is production-ready. On a Linux laptop, 4 workers read 406K packets/s of TCP or HTTP/1 (5 Gbps with full-size packets) with more than 99% of the fingerprints. It spreads connections across parallel workers, and adds no overhead from parsers or matchers you do not enable.
+Huginn-net is production-ready. On a Linux laptop, 4 workers read 813K packets/s of TCP or HTTP/1 (10 Gbps with full-size packets) with more than 99% of the fingerprints, and 8 workers do it with the three protocols on. It spreads connections across parallel workers, and adds no overhead from parsers or matchers you do not enable.
 
 Unlike p0f, a single-threaded program, huginn-net is a **modular Rust library** with built-in parallel processing. Cargo feature flags eliminate unused parsers at compile time, so you only pay for what you actually use, and on Linux throughput grows with the cores, because each worker reads the interface by itself. On macOS and Windows one thread reads for all the workers, and only TLS gets faster.
 
