@@ -73,70 +73,69 @@ h1,
   color: var(--sl-color-white);
 }
 
-/* The three crates and what joins them */
+/* The five crates. Each one is joined to those that it uses, and pointing at it fades the others. */
 .mod-arch {
-  text-align: center;
-  margin: 2em 0;
-}
-
-.mod-arch__name {
-  display: block;
-  font-family: var(--sl-font-mono);
-  font-size: 0.85rem;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--sl-color-white);
-  overflow-wrap: anywhere;
-}
-
-.mod-arch__sub {
-  display: block;
-  font-size: 0.85rem;
-  line-height: 1.3;
-  color: var(--sl-color-gray-3);
-}
-
-.mod-arch__arrow {
-  margin: 0.8rem 0;
-  font-size: 0.9rem;
-  color: var(--sl-color-gray-3);
-}
-
-.mod-arch__row {
+  --gap: 1.75rem;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.625rem;
+  gap: var(--gap) 0.625rem;
   max-width: 42rem;
-  margin-inline: auto;
+  margin: 1.5rem auto 2rem;
 }
-
-.mod-arch :is(.mod-arch__suite, .mod-arch__col, .mod-arch__db) {
+.mod-arch a {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 0.25rem;
-  min-width: 0;
-  padding: 0.85rem 0.75rem;
-  border-radius: 4px;
-  background: var(--sl-color-gray-6);
+  padding: 0.85rem 0.5rem;
+  border-radius: 6px;
+  background: var(--c);
+  color: var(--on-pastel);
+  font-size: 0.85rem;
+  line-height: 1.3;
+  text-align: center;
+  text-decoration: none;
+  transition: opacity 0.18s, transform 0.18s;
 }
-
-.mod-arch :is(.mod-arch__suite, .mod-arch__db) {
-  max-width: 42rem;
-  margin-inline: auto;
+.mod-arch b {
+  font-family: var(--sl-font-mono);
+  font-weight: 600;
 }
-
-.mod-arch .mod-arch__suite {
-  background: var(--here);
+.mod-arch__suite {
+  grid-column: 1 / -1;
 }
-.mod-arch .mod-arch__suite .mod-arch__sub {
-  color: var(--sl-color-gray-2);
+.mod-arch__db {
+  grid-column: 1 / 3;
 }
-
-@media (max-width: 40rem) {
-  .mod-arch__row {
-    grid-template-columns: 1fr;
+.mod-arch :is(.mod-arch__tcp, .mod-arch__http, .mod-arch__tls)::before,
+.mod-arch :is(.mod-arch__tcp, .mod-arch__http)::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: var(--gap);
+  background: var(--sl-color-gray-4);
+}
+.mod-arch a::before {
+  bottom: 100%;
+}
+.mod-arch a::after {
+  top: 100%;
+}
+.mod-arch a:is(:hover, :focus-visible) {
+  transform: scale(1.03);
+}
+.mod-arch:has(.mod-arch__tcp:is(:hover, :focus-visible)) a:not(.mod-arch__tcp, .mod-arch__db),
+.mod-arch:has(.mod-arch__http:is(:hover, :focus-visible)) a:not(.mod-arch__http, .mod-arch__db),
+.mod-arch:has(.mod-arch__tls:is(:hover, :focus-visible)) a:not(.mod-arch__tls),
+.mod-arch:has(.mod-arch__db:is(:hover, :focus-visible)) a:not(.mod-arch__db) {
+  opacity: 0.3;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mod-arch a {
+    transition: none;
   }
 }
 

@@ -7,31 +7,12 @@ Five crates. `huginn-net` calls the protocol crates. TCP and HTTP call `huginn-n
 
 ## Modular Architecture
 
-<div class="mod-arch">
-  <div class="mod-arch__suite">
-    <span class="mod-arch__name">huginn-net</span>
-    <span class="mod-arch__sub">TCP, HTTP, TLS</span>
-  </div>
-  <div class="mod-arch__arrow">↓ Uses ↓</div>
-  <div class="mod-arch__row not-content">
-    <div class="mod-arch__col mod-arch__col--tcp">
-      <span class="mod-arch__name">huginn-net-tcp</span>
-      <span class="mod-arch__sub">TCP analysis</span>
-    </div>
-    <div class="mod-arch__col mod-arch__col--http">
-      <span class="mod-arch__name">huginn-net-http</span>
-      <span class="mod-arch__sub">HTTP analysis</span>
-    </div>
-    <div class="mod-arch__col mod-arch__col--tls">
-      <span class="mod-arch__name">huginn-net-tls</span>
-      <span class="mod-arch__sub">TLS analysis</span>
-    </div>
-  </div>
-  <div class="mod-arch__arrow">↓ TCP & HTTP use ↓</div>
-  <div class="mod-arch__db">
-    <span class="mod-arch__name">huginn-net-db</span>
-    <span class="mod-arch__sub">p0f signatures</span>
-  </div>
+<div class="mod-arch not-content">
+  <a class="mod-arch__suite peach" href="#huginn-net"><b>huginn-net</b><span>TCP, HTTP and TLS</span></a>
+  <a class="mod-arch__tcp blue" href="#huginn-net-tcp"><b>huginn-net-tcp</b><span>TCP analysis</span></a>
+  <a class="mod-arch__http sage" href="#huginn-net-http"><b>huginn-net-http</b><span>HTTP analysis</span></a>
+  <a class="mod-arch__tls lilac" href="#huginn-net-tls"><b>huginn-net-tls</b><span>TLS analysis</span></a>
+  <a class="mod-arch__db butter" href="#huginn-net-db"><b>huginn-net-db</b><span>p0f signatures</span></a>
 </div>
 
 ## Crates Overview
