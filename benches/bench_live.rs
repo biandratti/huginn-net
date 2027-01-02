@@ -6,6 +6,7 @@
 //!
 //! Run it with `benches/run_live.sh`, which makes the cable in a network of its own: no root, and
 //! nothing is sent to the network of the machine. `tcp`, `http` or `tls` after it gives only that one.
+//! With `check`, it only looks at whether every mode gives the same, and measures nothing: for the CI.
 //!
 //! It fails if a packet is not accounted for: every one that is sent must be processed, or counted as
 //! dropped. Also if a worker gets no packets, or if parallel mode does not give the results of sequential
@@ -47,7 +48,9 @@ const SENDERS: usize = 4;
 /// Packets that a sender sends together.
 const TOGETHER: usize = 8;
 /// What an analyzer needs to open the interface.
-const START: Duration = Duration::from_millis(200);
+const START: Duration = Duration::from_millis(500);
+/// More than it takes to process a few packets, also on a busy machine.
+const LATE: Duration = Duration::from_secs(5);
 /// How long each load is sent.
 const MEASURED: Duration = Duration::from_secs(1);
 /// A packet is counted before its result is sent.
@@ -98,9 +101,11 @@ struct Running {
 }
 
 impl Running {
-    fn stop(self) -> Result<()> {
+    /// Gives the results since the last time that they were taken.
+    fn stop(self) -> Result<Vec<String>> {
         self.cancel.store(true, Ordering::Relaxed);
-        Ok(self.thread.join().map_err(|_| "the analyzer panicked")??)
+        self.thread.join().map_err(|_| "the analyzer panicked")??;
+        Ok((self.results)())
     }
 }
 
@@ -185,10 +190,11 @@ fn main() -> Result<()> {
     ];
 
     // Cargo adds options of its own.
-    let only: Vec<String> = std::env::args()
+    let (only_check, only): (Vec<String>, Vec<String>) = std::env::args()
         .skip(1)
         .filter(|name| !name.starts_with("--"))
-        .collect();
+        .partition(|name| name == "check");
+    let mut checked = 0usize;
     let mut cells = Vec::new();
     for (name, pcap, loads, start) in protocols {
         if !only.is_empty()
@@ -201,6 +207,10 @@ fn main() -> Result<()> {
         let Connections { packets, packets_each } = Connections::of(pcap, CONNECTIONS)?;
         println!("\n{name}");
         let known = check(&start, &send, &packets)?;
+        checked = checked.saturating_add(1);
+        if !only_check.is_empty() {
+            continue;
+        }
         let bench = Bench {
             incomplete: known
                 .iter()
@@ -214,8 +224,11 @@ fn main() -> Result<()> {
         };
         cells.extend(bench.run(name, &loads)?);
     }
-    if cells.is_empty() {
+    if checked == 0 {
         return Err(format!("no protocol is {only:?}").into());
+    }
+    if !only_check.is_empty() {
+        return Ok(());
     }
     report::finish(&cells)
 }
@@ -246,15 +259,14 @@ fn check(start: &Start, send: &str, packets: &[Frame]) -> Result<HashSet<String>
             }
             let sent_at = Instant::now();
             while (running.counts)()?.processed < sent {
-                if sent_at.elapsed() > START {
+                if sent_at.elapsed() > LATE {
                     return Err(format!("{workers:?} workers: packets lost").into());
                 }
                 thread::yield_now();
             }
         }
-        thread::sleep(LAST_RESULT);
-        let (counts, mut results) = ((running.counts)()?, (running.results)());
-        running.stop()?;
+        let counts = (running.counts)()?;
+        let mut results = running.stop()?;
         results.sort_unstable();
         if (counts.processed, counts.dropped) != (sent, 0) {
             return Err(format!("{workers:?} workers: {sent} packets sent, but {counts:?}").into());

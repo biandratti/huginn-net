@@ -385,7 +385,7 @@ For production deployments or high-throughput scenarios, use the protocol-specif
 | **[huginn-net-tls](https://github.com/biandratti/huginn-net/blob/master/huginn-net-tls/README.md)** | TLS/JA4 fingerprinting | Yes, by connection | Live capture, stateless processing |
 
 **Performance Notes:**
-> **When to use `huginn-net`:** Quick prototyping, general analysis, capture file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode.
+> **When to use `huginn-net`:** Quick prototyping, general analysis, capture file analysis, or when you need all protocols analyzed simultaneously. For production systems analyzing live network traffic at high rates (1+ Gbps), use the protocol-specific crates with parallel mode, on Linux: it is the only system where the workers read in parallel, and where the packets that the system drops are counted.
 
 ## Documentation
 

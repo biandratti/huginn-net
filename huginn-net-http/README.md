@@ -353,6 +353,9 @@ Each `analyze_network` / `analyze_file` call starts the worker threads and stops
 returning. Both directions of a connection always go to the same worker, which keeps that flow's
 reassembly state, so a request and its response are paired; `max_connections` applies per worker.
 
+> **In production, use Linux for live capture.** It is the only system where the workers read in parallel, and
+> where the packets that the system drops are counted.
+
 **Live capture on Linux:** each worker reads its own packets from the interface, and the kernel
 (`PACKET_FANOUT`) gives it all those of its connections. With IPv6, use Linux 6.6 or later: before, the two
 directions of a connection can go to different workers.

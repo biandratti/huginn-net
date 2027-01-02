@@ -92,6 +92,8 @@ Huginn-net is production-ready. On a Linux laptop, 4 workers read 406K packets/s
 
 Unlike p0f, a single-threaded program, huginn-net is a **modular Rust library** with built-in parallel processing. Cargo feature flags eliminate unused parsers at compile time, so you only pay for what you actually use, and on Linux throughput grows with the cores, because each worker reads the interface by itself. On macOS and Windows one thread reads for all the workers, and only TLS gets faster.
 
+> **In production, use Linux for live capture.** It is the only system where the workers read in parallel, and where the packets that the system drops are counted.
+
 See [benches/README.md](benches/README.md) for the numbers, and how they were measured.
 
 ## What It Recognizes

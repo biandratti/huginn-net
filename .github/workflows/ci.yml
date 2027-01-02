@@ -136,8 +136,8 @@ jobs:
         run: cargo clippy --all-features --all-targets -- -D warnings
       - name: Test workspace
         run: cargo test --workspace --all-features
-      - name: Build CLI
-        run: cargo build --example cli -p huginn-net --features full
+      - name: Build CLIs
+        run: cargo build --examples --workspace --all-features
       - name: Live capture on loopback
         run: sudo ./scripts/live-loopback.sh
 
@@ -247,10 +247,15 @@ jobs:
         run: cargo check --examples -p huginn-net --features full
       - name: Smoke example CLIs (PCAP)
         run: ./scripts/smoke-examples.sh
-      - name: Build CLI
-        run: cargo build --example cli -p huginn-net --features full
+      - name: Build CLIs
+        run: cargo build --examples --workspace --all-features
       - name: Live capture on loopback
         run: sudo ./scripts/live-loopback.sh
+      # Ubuntu does not let users make the network namespace of the script.
+      - name: Parallel live capture gives the same as one thread
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          ./benches/run_live.sh check
       - name: Check benchmarks
         run: cargo check --benches -p huginn-net --features full
 
