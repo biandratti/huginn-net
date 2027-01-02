@@ -35,4 +35,9 @@ impl Frame {
             .ok_or_else(|| invalid("packet time out of range"))?;
         Ok(Self { link, received, data: data.into() })
     }
+
+    /// The IP packet `data`, whose last fragment was captured at `received`.
+    pub(crate) fn joined(received: SystemTime, data: Vec<u8>) -> Self {
+        Self { link: LinkType::RawIp, received, data: data.into_boxed_slice() }
+    }
 }

@@ -125,6 +125,8 @@ impl DropCounter {
 pub struct ReadSide {
     /// Packets read but not processed.
     pub ignored: Counter,
+    /// Packets whose fragments could not be joined. Reported as processed, with an error.
+    pub not_joined: Counter,
     /// Packets that the system lost.
     pub dropped: DropCounter,
 }
@@ -318,12 +320,15 @@ impl Counters {
     fn read_worker(&self, id: usize, counters: &WorkerCounters) -> WorkerStats {
         let flow =
             |metric, counter: &Counter| self.flow_metrics.contains(&metric).then(|| counter.get());
+        // They did not reach the worker.
+        let not_joined = counters.read.not_joined.get();
+        let with_not_joined = |counter: &Counter| counter.get().saturating_add(not_joined);
         WorkerStats {
             id,
             dropped: counters.read.dropped.get(),
-            processed: counters.work.processed.get(),
+            processed: with_not_joined(&counters.work.processed),
             filtered: counters.work.filtered.get(),
-            errors: counters.work.errors.get(),
+            errors: with_not_joined(&counters.work.errors),
             repeated: flow(FlowMetric::Repeated, &counters.work.repeated),
             evicted: counters.work.evicted.get(),
             incomplete: flow(FlowMetric::Incomplete, &counters.work.incomplete),

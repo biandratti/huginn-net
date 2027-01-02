@@ -90,27 +90,33 @@ impl<'a> From<&'a Ipv4Packet<'_>> for IpPayload<'a> {
 impl<'a> From<&'a Ipv6Packet<'_>> for IpPayload<'a> {
     #[inline]
     fn from(packet: &'a Ipv6Packet<'_>) -> Self {
-        let (data, length) = match packet.get_payload_length() {
-            0 => to_the_end(packet.packet(), Ipv6Packet::minimum_packet_size()),
-            length => (packet.payload(), usize::from(length)),
-        };
-        let mut payload = Self {
-            protocol: packet.get_next_header(),
-            data,
-            length,
-            extensions: 0,
-            is_fragment: false,
-            is_later_fragment: false,
-        };
+        let mut payload = Self::after_ipv6_header(packet);
         // After the header of a later fragment there is no other one.
         while !payload.is_later_fragment && payload.skip_extension().is_some() {}
         payload
     }
 }
 
-impl IpPayload<'_> {
+impl<'a> IpPayload<'a> {
+    /// What follows the IPv6 header: an extension header, if it has any.
+    #[inline]
+    pub(crate) fn after_ipv6_header(packet: &'a Ipv6Packet<'_>) -> Self {
+        let (data, length) = match packet.get_payload_length() {
+            0 => to_the_end(packet.packet(), Ipv6Packet::minimum_packet_size()),
+            length => (packet.payload(), usize::from(length)),
+        };
+        Self {
+            protocol: packet.get_next_header(),
+            data,
+            length,
+            extensions: 0,
+            is_fragment: false,
+            is_later_fragment: false,
+        }
+    }
+
     /// Skips the IPv6 extension header it starts with. `None` if it has none, or it is cut off.
-    fn skip_extension(&mut self) -> Option<()> {
+    pub(crate) fn skip_extension(&mut self) -> Option<()> {
         let header = ExtensionPacket::new(self.data)?;
         let length = usize::from(header.get_hdr_ext_len());
         let size = match self.protocol {

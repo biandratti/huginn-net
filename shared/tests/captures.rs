@@ -114,6 +114,38 @@ fn tagged(frame: &[u8], tags: &[u8]) -> Vec<u8> {
     [addresses, tags, rest].concat()
 }
 
+/// The IPv4 packets of `source` split into fragments of 24 bytes: the first one does not have all of the
+/// TCP header. With `backwards`, the last one comes first.
+fn fragments(source: &str, backwards: bool) -> Packets {
+    const SIZE: usize = 24;
+    let mut packets = Vec::new();
+    for (time, frame) in frames(source, <[u8]>::to_vec) {
+        assert_eq!(frame[ETHERNET_HEADER], 0x45, "IPv4 without options");
+        let (headers, _) = frame.split_at(ETHERNET_HEADER.saturating_add(IPV4_HEADER));
+        let total = usize::from(u16::from_be_bytes([frame[16], frame[17]]));
+        let data = &frame[ETHERNET_HEADER..][IPV4_HEADER..total];
+        let mut parts: Vec<Vec<u8>> = (0usize..)
+            .step_by(SIZE)
+            .zip(data.chunks(SIZE))
+            .map(|(offset, chunk)| {
+                let mut part = [headers, chunk].concat();
+                let more = u16::from(offset.saturating_add(chunk.len()) < data.len()) << 13;
+                let flags = u16::from_be_bytes([frame[20], frame[21]]) | more;
+                let length = len(&part[ETHERNET_HEADER..]).to_be_bytes();
+                part[16..18].copy_from_slice(&length[2..]);
+                let offset = len(&data[..offset]) as u16 / 8;
+                part[20..22].copy_from_slice(&(flags | offset).to_be_bytes());
+                part
+            })
+            .collect();
+        if backwards {
+            parts.reverse();
+        }
+        packets.extend(parts.into_iter().map(|part| (time, part)));
+    }
+    packets
+}
+
 /// Captures with the same results as `source`, and what they are.
 pub(crate) fn same_traffic(source: &str) -> Vec<(&'static str, Capture)> {
     let mut sll = [0u8; 16];
@@ -141,6 +173,8 @@ pub(crate) fn same_traffic(source: &str) -> Vec<(&'static str, Capture)> {
         ("VLAN", vlan(&[0x81, 0x00, 0x00, 0x05])),
         ("two VLAN tags", vlan(&[0x88, 0xA8, 0x00, 0x05, 0x81, 0x00, 0x00, 0x07])),
         ("no total length", pcap(DataLink::ETHERNET, &frames(source, no_total_length))),
+        ("fragments", pcap(DataLink::ETHERNET, &fragments(source, false))),
+        ("fragments backwards", pcap(DataLink::ETHERNET, &fragments(source, true))),
         ("pcapng", pcapng(&[(DataLink::ETHERNET, frames(source, <[u8]>::to_vec))])),
         (
             "pcapng with two link types",
