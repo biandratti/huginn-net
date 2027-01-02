@@ -29,7 +29,7 @@ parsed yet. The FoxIO series implemented here is client-TCP only.
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Official JA4 (TCP)** - FoxIO spec for TLS ClientHello on TCP
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - live capture on Linux without loss: 25K ClientHellos per second with one thread and 108K with 4 workers, on a laptop in power-saver mode (see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 50K handshakes/s on 4 workers without missing one, in live capture on a Linux laptop ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Parallel processing** - Several threads, each one with its connections
 - **Anomalies kept** - A `server_name`, `supported_groups` or `ec_point_formats` extension that cannot be read does not change the JA4, and is reported in `malformed`, as sent and with its place among the extensions
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
@@ -199,9 +199,9 @@ directions of a connection can go to different workers.
 **Files, and live capture on other systems:** one thread reads the packets and queues them to the
 workers. If a worker is late, the reader waits for it: no packet is lost between them.
 
-**When it helps:** in live capture on Linux with many connections, where it is the recommended mode. In the
-benchmarks, 4 workers read 4.3x the packets of one thread. With a file it also helps: 1.8x
-([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md#live-capture)).
+**When it helps:** with many connections: 8 workers process about 3 times more handshakes per second than
+sequential mode, in live capture and with files
+([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README-TLS.md)).
 
 ### Metrics
 

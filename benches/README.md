@@ -1,65 +1,33 @@
 # Benchmarks
 
-Measured on a laptop (x86_64, 14 CPUs) with the `power-saver` profile, 2027-01-01. The numbers are low on purpose: a server or another profile is faster. Each one is the median of 5 runs.
+```bash
+powerprofilesctl set power-saver   # the profile of the numbers below
+./benches/run_bench.sh
+powerprofilesctl set balanced
+```
+
+Takes about 30 minutes and leaves a report in `benches/reports/`. Add `tcp`, `http` or `tls` to run only one.
 
 ## Live capture
 
-What an analyzer reads from a network interface on Linux, where each worker reads its own packets:
+Correct fingerprints reading from a network interface on Linux:
 
-| Protocol | Workers | Without loss | Most it reads | vs Sequential |
-|----------|---------|--------------|---------------|---------------|
-| **TCP** | 1 (seq) | 189K pps | 322K pps | 1.00x |
-| | 2 | 292K pps | 624K pps | 1.94x |
-| | 4 | 442K pps | 1,011K pps | 3.14x |
-| | 8 | 615K pps | 979K pps | 3.04x |
-| **HTTP/1** | 1 (seq) | 147K pps | 293K pps | 1.00x |
-| | 2 | 260K pps | 474K pps | 1.62x |
-| | 4 | 401K pps | 811K pps | 2.77x |
-| | 8 | 621K pps | 952K pps | 3.25x |
-| **TLS** | 1 (seq) | 25K pps | 29K pps | 1.00x |
-| | 2 | 51K pps | 58K pps | 2.00x |
-| | 4 | 108K pps | 124K pps | 4.28x |
-| | 8 | 109K pps | 224K pps | 7.72x |
+| | 1 thread | 2 workers | 4 workers | 8 workers |
+|---|---|---|---|---|
+| TCP, 81K packets/s | 100% | 100% | 100% | 100% |
+| TCP, 406K packets/s | 74.1% | 99.8% | 100% | 100% |
+| TCP, 813K packets/s | 29.0% | 78.6% | 99.9% | 99.9% |
+| HTTP/1, 81K packets/s | 100% | 100% | 100% | 100% |
+| HTTP/1, 406K packets/s | 38.8% | 98.0% | 99.7% | 100% |
+| HTTP/1, 813K packets/s | 16.6% | 40.4% | 97.4% | 99.0% |
+| TLS, 10K handshakes/s | 100% | 100% | 100% | 100% |
+| TLS, 50K handshakes/s | 76.0% | 99.5% | 100% | 100% |
+| TLS, 100K handshakes/s | 46.6% | 72.3% | 98.1% | 99.2% |
 
-- **Without loss**: the highest rate at which no packet is dropped. Use this one to choose a mode.
-- **Most it reads**: when packets come faster than it can read, so many are dropped. "vs Sequential" compares this one.
-- 1 Gbps with packets of the usual size is 81K pps: TCP and HTTP/1 read it without loss with one thread. 10 Gbps is 813K pps: no mode read it without loss on this laptop.
-- In TLS every packet is a ClientHello, the most expensive one. Real traffic has few.
-- "Without loss" changes from one run to the next: sequential TCP gave from 111K to 243K pps.
+Median of 3 runs on a 14-CPU laptop in power-saver mode, January 2027.
+81K, 406K and 813K packets/s are 1, 5 and 10 Gbps with full-size packets (1,500 bytes). The ones sent are smaller.
 
-The bench sends 10,000 connections again and again through a virtual cable. It needs no root, and does not touch the network of the machine. It fails if a packet is neither processed nor counted in `dropped`, or if parallel mode does not give the results of sequential mode. In its report, the high `dropped` is on purpose: it sends much more than can be read.
+The results depend on the machine, and this laptop also sends the traffic. Expect fewer losses on a server with
+faster or more free cores. To check yours, see [lost packets](../huginn-net-tcp/README.md#lost-packets).
 
-## Analysis only, from memory
-
-What it costs to process a packet, without reading it from the interface. Use these to compare a change with the code before it.
-
-| Protocol | Time/Packet | Throughput | Details |
-|----------|-------------|------------|---------|
-| **TCP** | ~373 ns | ~2.68M pps | [TCP](README-TCP.md) |
-| **HTTP/1** | ~832 ns | ~1.20M pps | [HTTP](README-HTTP.md) |
-| **TLS** | ~11.2 us | ~89K pps | [TLS](README-TLS.md) |
-
-Parallel mode from memory, against sequential mode or one reader:
-
-| Workers | TCP | HTTP/1 | TLS |
-|---------|-----|--------|-----|
-| **Queues** (files, macOS and Windows): 2 | 0.45x | 0.68x | 1.02x |
-| 4 | 0.45x | 0.88x | 1.81x |
-| 8 | 0.42x | 0.83x | 3.08x |
-| **Readers** (live capture on Linux): 2 | 1.62x | 1.58x | 1.55x |
-| 4 | 3.26x | 3.02x | 3.22x |
-| 8 | 5.51x | 6.20x | 5.70x |
-
-- With queues, one thread reads for all the workers. To hand a packet to a worker costs as much as to process it, or more, except in TLS.
-- The readers were measured with the `balanced` profile.
-- Each run fails if a packet or a result is lost.
-
-## Run them
-
-```bash
-./benches/run_bench.sh live   # Linux, about 15 minutes
-./benches/run_bench.sh tcp    # also http and tls
-RUNS=1 ./benches/run_bench.sh live   # one run, not five
-```
-
-The reports go to `benches/reports/`. For `tcp`, `http` and `tls`, use the numbers of Criterion: the summary at the end of each run has few iterations.
+Speed without the network: [TCP](README-TCP.md), [HTTP](README-HTTP.md), [TLS](README-TLS.md).

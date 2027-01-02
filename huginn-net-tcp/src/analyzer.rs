@@ -121,7 +121,8 @@ impl HuginnNetTcp {
     ///
     /// Each `analyze_*` call runs `workers` threads, and each connection has its worker. In
     /// live capture on Linux the workers read from the interface, and the kernel shares the
-    /// connections. Otherwise one more thread reads the packets and queues them to the workers.
+    /// connections. Otherwise one more thread reads the packets and queues them to the workers,
+    /// which is slower than sequential mode.
     ///
     /// Resets the metrics: take [`Self::stats`] after this call.
     ///

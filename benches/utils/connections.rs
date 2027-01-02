@@ -1,10 +1,10 @@
 //! Repeats a capture as many connections, each one of its own client.
 //!
 //! Every packet of a connection goes to the same worker. The same connection repeated would give all
-//! the work to one of them, and the others would do nothing.
+//! the work to one of them, and the others would do nothing. The connections are mixed, as in a network.
 
 use crate::protocol::packet_parser::{IpPacket, parse_packet};
-use crate::protocol::shared::link::{Frame, TcpEndpoints};
+use crate::protocol::shared::link::{Capture, Frame, Next, Source, TcpEndpoints};
 use pnet::packet::Packet;
 use std::error::Error;
 use std::net::IpAddr;
@@ -12,11 +12,38 @@ use std::net::IpAddr;
 /// Port of the first client. The next ones follow.
 const FIRST_PORT: u16 = 10_000;
 
+/// Connections that are open at the same time. A sender of the live bench has its own.
+pub(crate) const OPEN: usize = 25;
+
+/// The packets of many connections.
+pub(crate) struct Connections {
+    /// One packet of each of the `OPEN` connections in turn.
+    pub(crate) packets: Vec<Frame>,
+    pub(crate) packets_each: usize,
+}
+
+impl Connections {
+    /// `pcap`, a capture of one connection, `repeat` times.
+    pub(crate) fn of(pcap: &str, repeat: usize) -> Result<Self, Box<dyn Error>> {
+        let mut capture = Capture::file(pcap)?;
+        let mut connection = Vec::new();
+        while let Next::Packet(frame) = capture.next_frame()? {
+            connection.push(frame);
+        }
+        let packets_each = connection.len();
+        let repeated = repeat_connections(&connection, repeat)?;
+        let mut packets = Vec::with_capacity(repeated.len());
+        for open in repeated.chunks(packets_each.saturating_mul(OPEN)) {
+            for turn in 0..packets_each {
+                packets.extend(open.iter().skip(turn).step_by(packets_each).cloned());
+            }
+        }
+        Ok(Self { packets, packets_each })
+    }
+}
+
 /// `packets`, a capture of one connection, `repeat` times. The client is who sends the first one.
-pub(crate) fn repeat_connections(
-    packets: &[Frame],
-    repeat: usize,
-) -> Result<Vec<Frame>, Box<dyn Error>> {
+fn repeat_connections(packets: &[Frame], repeat: usize) -> Result<Vec<Frame>, Box<dyn Error>> {
     let first = packets.first().ok_or("the capture is empty")?;
     let ends = TcpEndpoints::of(&first.data, first.link).ok_or("the first packet is not TCP")?;
     let client = (ends.src_ip, ends.src_port);
@@ -78,4 +105,17 @@ fn write(data: &mut [u8], at: usize, value: u16) -> Result<(), Box<dyn Error>> {
         .ok_or("a packet is cut off")?;
     place.copy_from_slice(&value.to_be_bytes());
     Ok(())
+}
+
+/// `12345` as `12,345`.
+pub(crate) fn thousands(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && digits.len().saturating_sub(place) % 3 == 0 {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }

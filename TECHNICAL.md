@@ -8,6 +8,7 @@ For each fingerprint: what it is based on, what is read, and what happens when t
 - [TCP](#tcp), [MTU and uptime](#mtu-and-uptime), [Differences from p0f](#differences-from-p0f)
 - [HTTP/1](#http1), [HTTP/2](#http2), [Akamai HTTP/2](#akamai-http2)
 - [TLS (JA4)](#tls-ja4)
+- [Parallel mode](#parallel-mode)
 - [Where the errors are seen](#where-the-errors-are-seen)
 - [Specifications](#specifications)
 
@@ -249,6 +250,29 @@ there is nothing.
 | A TLS record that is empty or too large, or another one in the middle | `Err(Parse)` |
 | The ClientHello is larger than 16 KB | `Err(Parse)` |
 | A name is not UTF-8 | valid. `sni` has those bytes escaped, as `\xff`; `alpn` has the bytes as sent |
+
+## Parallel mode
+
+In `huginn-net-tcp`, `huginn-net-http` and `huginn-net-tls`, with `with_parallel(workers)`. `huginn-net` uses one thread.
+
+| | Live capture on Linux | Live capture on macOS and Windows, and files |
+|---|---|---|
+| Who reads the packets | each worker, its own | one thread, for all the workers |
+| Who chooses the worker | the kernel (`PACKET_FANOUT`) | that thread, with a hash of the addresses and ports |
+| If a worker is late | its buffer in the kernel fills, and the kernel drops packets | the thread that reads waits for it |
+
+Speed with 8 workers:
+
+| | One thread (sequential mode) | Live capture on Linux | The others |
+|---|---|---|---|
+| TCP, packets/s | 1.97M | 5.99M | 766K |
+| HTTP/1, packets/s | 933K | 2.57M | 813K |
+| TLS, ClientHellos/s | 72.9K | 238K | 227K |
+
+- A connection is never split: both directions go to the same worker. With IPv6 on Linux, from version 6.6.
+- While the thread that reads waits, in live capture, the system can drop packets too.
+- The speeds were measured from memory, without a network, and all of them on Linux: see the [benches](benches/README.md).
+- Packets that the system drops: [lost packets](huginn-net-tcp/README.md#lost-packets).
 
 ## Where the errors are seen
 

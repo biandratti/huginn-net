@@ -24,7 +24,7 @@ Only TCP traffic is read. UDP, including QUIC and HTTP/3, is counted as `ignored
 - **No third-party tools** - No tshark, wireshark, or external tools required
 - **Multi-protocol support** - TCP, HTTP, and TLS analysis in one unified interface
 - **Pure Rust implementation** - No system libraries required
-- **High performance** - to analyze a packet takes 0.4 us in TCP, 0.8 us in HTTP/1 and 11 us for a TLS ClientHello, on one core of a laptop in power-saver mode (see [benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
+- **High performance** - 0.4 us per TCP packet, 0.8 us per HTTP/1 packet and 13 us per TLS ClientHello, on one laptop core ([benches](https://github.com/biandratti/huginn-net/blob/master/benches/README.md))
 - **Same TCP results as p0f** - Compared with p0f 3.09b on the same captures (see [the differences](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#differences-from-p0f))
 - **Type-safe architecture** - Prevents entire classes of bugs at compile time
 - **Parallel processing** - The protocol-specific crates read an interface from several threads at once on Linux

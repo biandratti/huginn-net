@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
 # Live capture bench (Linux): sends connections through a virtual cable (veth) and captures them
-# with the analyzers, sequential and parallel. Takes about 3 minutes.
+# with the analyzers, sequential and parallel. `run_bench.sh` runs it too.
 #
 # The cable is in a network namespace of its own, which ends with the script: no root, and the
 # network of the machine is not touched. If the system does not let users make namespaces, run it
 # with sudo.
 #
-# Usage: ./benches/run_live.sh
+# Usage: ./benches/run_live.sh [tcp] [http] [tls]
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,4 +25,4 @@ unshare --user --map-root-user --net bash -euc '
         ip link set "$interface" up
     done
     LIVE_SEND=live-send LIVE_READ=live-read "$@"
-' bash "${BENCH[@]}" --offline
+' bash "${BENCH[@]}" --offline -- "$@"

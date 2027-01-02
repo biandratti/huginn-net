@@ -1,51 +1,82 @@
 //! Live capture of the three analyzers, sequential and parallel, on a real network interface.
 //!
-//! Sends many connections through one end of a virtual cable, faster than they can be read, and
-//! captures on the other end with `analyze_network`. Run it with `benches/run_live.sh`, which makes
-//! the cable in a network of its own: no root, and nothing is sent to the network of the machine.
+//! Sends many connections through one end of a virtual cable and captures on the other end with
+//! `analyze_network`. For each load, counts the fingerprints that are right, incomplete, missing and
+//! wrong: with more workers, fewer packets are lost, and fewer fingerprints with them.
 //!
-//! It also looks for the highest rate at which no packet is dropped.
+//! Run it with `benches/run_live.sh`, which makes the cable in a network of its own: no root, and
+//! nothing is sent to the network of the machine. `tcp`, `http` or `tls` after it gives only that one.
 //!
 //! It fails if a packet is not accounted for: every one that is sent must be processed, or counted as
-//! dropped. Also if parallel mode does not give the results of sequential mode.
+//! dropped. Also if a worker gets no packets, or if parallel mode does not give the results of sequential
+//! mode.
 
-mod connections;
+mod utils {
+    pub(crate) mod connections;
+    pub(crate) mod paint;
+    pub(crate) mod report;
+}
 
-use connections::repeat_connections;
 use huginn_net_db::{Database, SharedHttpSignatureMatcher, SharedTcpSignatureMatcher};
 use huginn_net_http::HuginnNetHttp;
 use huginn_net_tcp as protocol;
 use huginn_net_tcp::HuginnNetTcp;
-use huginn_net_tcp::shared::link::{Capture, Frame, Next, Source};
+use huginn_net_tcp::shared::link::Frame;
 use huginn_net_tls::HuginnNetTls;
 use pnet::datalink::{self, Channel, Config, DataLinkSender};
+use std::collections::HashSet;
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use utils::connections::{Connections, OPEN, thousands};
+use utils::paint::{GREEN, RED, YELLOW, paint};
+use utils::report::{self, Cell, Unit};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-/// Connections sent, each one of its own client.
-const CONNECTIONS: usize = 10_000;
-/// Few, so that an analyzer has forgotten a connection when it is sent again, also if it reads only
-/// some of the packets. It would skip one that it remembers.
-const MAX_CONNECTIONS: usize = 100;
-/// Packets sent to check the results.
-const CHECKED: usize = 10_000;
+/// Connections, each one of its own client. After the last one, the first is sent again.
+const CONNECTIONS: usize = 12_000;
+/// More than the ones that are open, and few, so that an analyzer has forgotten a connection when it is
+/// sent again. It would skip one that it remembers.
+const MAX_CONNECTIONS: usize = 200;
 /// Workers of each mode, `None` in sequential mode.
 const MODES: [Option<usize>; 4] = [None, Some(2), Some(4), Some(8)];
 const SENDERS: usize = 4;
-const ROUNDS: usize = 3;
+/// Packets that a sender sends together.
+const TOGETHER: usize = 8;
 /// What an analyzer needs to open the interface.
 const START: Duration = Duration::from_millis(200);
+/// How long each load is sent.
 const MEASURED: Duration = Duration::from_secs(1);
-/// Rates tried to find the highest one without loss. Each one halves the error: with 6, it is 3% of what
-/// is read when the packets come without a pause.
-const RATES: usize = 6;
-/// Packets that a sender sends together when it has a rate.
-const TOGETHER: usize = 8;
+/// A packet is counted before its result is sent.
+const LAST_RESULT: Duration = Duration::from_millis(20);
+
+/// How many packets are sent each second.
+#[derive(Clone, Copy)]
+struct Load {
+    name: &'static str,
+    rate: f64,
+}
+
+/// What 1, 5 and 10 Gbps are with full-size packets, of 1,500 bytes. The ones sent are smaller.
+const NETWORK: [Load; 3] = [
+    Load { name: " 81K packets/s", rate: 81_274.0 },
+    Load { name: "406K packets/s", rate: 406_370.0 },
+    Load { name: "813K packets/s", rate: 812_740.0 },
+];
+/// Every packet is a ClientHello.
+const HANDSHAKES: [Load; 3] = [
+    Load { name: " 10K handshakes/s", rate: 10_000.0 },
+    Load { name: " 50K handshakes/s", rate: 50_000.0 },
+    Load { name: "100K handshakes/s", rate: 100_000.0 },
+];
+
+/// `part` of `all` in percent, cut and not rounded: it is 100 only if nothing is missing.
+fn percent(part: u64, all: u64) -> f64 {
+    (part as f64 / all as f64 * 10_000.0).floor() / 100.0
+}
 
 /// The metrics that matter here. Each crate has its own type of them.
 #[derive(Debug)]
@@ -53,57 +84,37 @@ struct Counts {
     processed: u64,
     /// What the system dropped.
     dropped: u64,
-    results: u64,
-    /// Processed by each worker. Empty in sequential mode.
+    /// What each worker processed, and what it did not read in time. Empty in sequential mode.
     workers: Vec<u64>,
 }
 
 /// An analyzer that reads from the interface in its own thread.
 struct Running {
     counts: Box<dyn Fn() -> Result<Counts>>,
+    /// The results since the last call, in text, in any order.
+    results: Box<dyn Fn() -> Vec<String>>,
     cancel: Arc<AtomicBool>,
     thread: JoinHandle<std::result::Result<(), String>>,
-    results: JoinHandle<Vec<String>>,
 }
 
 impl Running {
-    /// Its metrics, and its results in text, in any order.
-    fn stop(self) -> Result<(Counts, Vec<String>)> {
+    fn stop(self) -> Result<()> {
         self.cancel.store(true, Ordering::Relaxed);
-        self.thread.join().map_err(|_| "the analyzer panicked")??;
-        let results = self.results.join().map_err(|_| "the results panicked")?;
-        Ok(((self.counts)()?, results))
+        Ok(self.thread.join().map_err(|_| "the analyzer panicked")??)
     }
 }
 
-/// How an analyzer is started.
-#[derive(Clone, Copy)]
-struct Mode {
-    /// `None` in sequential mode.
-    workers: Option<usize>,
-    /// Whether the results are wanted. To write them takes longer than to get them.
-    keeps_results: bool,
-}
-
-/// Starts `$analyzer` on `$interface`, as `$mode` says.
+/// Starts `$analyzer` on `$interface`, with `$workers`, `None` in sequential mode.
 macro_rules! start {
-    ($analyzer:expr, $interface:expr, $mode:expr) => {{
+    ($analyzer:expr, $interface:expr, $workers:expr) => {{
         let mut analyzer = $analyzer;
-        if let Some(workers) = $mode.workers {
+        if let Some(workers) = $workers {
             analyzer = analyzer.with_parallel(workers)?;
         }
         let stats = analyzer.stats();
         let cancel = Arc::new(AtomicBool::new(false));
         let (stop, interface) = (Arc::clone(&cancel), $interface.to_string());
         let (sender, results) = mpsc::channel();
-        let keeps_results = $mode.keeps_results;
-        let results = thread::spawn(move || {
-            results
-                .iter()
-                .filter(|_| keeps_results)
-                .map(|result| format!("{result:?}"))
-                .collect()
-        });
         let thread = thread::spawn(move || {
             analyzer
                 .analyze_network(&interface, sender, Some(stop))
@@ -116,20 +127,26 @@ macro_rules! start {
                 dropped: stats
                     .dropped
                     .ok_or("the system does not count what it drops")?,
-                results: stats.results.iter().map(|result| result.count).sum(),
                 workers: stats
                     .workers
                     .iter()
-                    .map(|worker| worker.processed)
-                    .collect(),
+                    .map(|worker| Some(worker.processed.saturating_add(worker.dropped?)))
+                    .collect::<Option<_>>()
+                    .ok_or("the system does not count what it drops")?,
             })
         };
+        let results = move || {
+            results
+                .try_iter()
+                .map(|result| format!("{result:?}"))
+                .collect()
+        };
         thread::sleep(START);
-        Ok(Running { counts: Box::new(counts), cancel, thread, results })
+        Ok(Running { counts: Box::new(counts), results: Box::new(results), cancel, thread })
     }};
 }
 
-type Start = Box<dyn Fn(Mode) -> Result<Running>>;
+type Start = Box<dyn Fn(Option<usize>) -> Result<Running>>;
 
 fn main() -> Result<()> {
     let (Ok(send), Ok(read)) = (std::env::var("LIVE_SEND"), std::env::var("LIVE_READ")) else {
@@ -140,46 +157,67 @@ fn main() -> Result<()> {
     let tcp_matcher = Arc::new(SharedTcpSignatureMatcher::from_database(&db));
     let http_matcher = Arc::new(SharedHttpSignatureMatcher::from_database(&db));
     let (tcp, http, tls) = (read.clone(), read.clone(), read);
-    let protocols: [(&str, &str, Start); 3] = [
+    let protocols: [(&str, &str, [Load; 3], Start); 3] = [
         (
             "TCP",
             "../pcap/macos_tcp_flags.pcap",
-            Box::new(move |mode| {
+            NETWORK,
+            Box::new(move |workers| {
                 let analyzer = HuginnNetTcp::new(MAX_CONNECTIONS)?;
-                start!(analyzer.with_matcher(tcp_matcher.clone()), tcp, mode)
+                start!(analyzer.with_matcher(tcp_matcher.clone()), tcp, workers)
             }),
         ),
         (
             "HTTP/1",
             "../pcap/http-simple-get.pcap",
-            Box::new(move |mode| {
+            NETWORK,
+            Box::new(move |workers| {
                 let analyzer = HuginnNetHttp::new(MAX_CONNECTIONS)?;
-                start!(analyzer.with_matcher(http_matcher.clone()), http, mode)
+                start!(analyzer.with_matcher(http_matcher.clone()), http, workers)
             }),
         ),
         (
             "TLS",
             "../pcap/tls12.pcap",
-            Box::new(move |mode| start!(HuginnNetTls::new(MAX_CONNECTIONS)?, tls, mode)),
+            HANDSHAKES,
+            Box::new(move |workers| start!(HuginnNetTls::new(MAX_CONNECTIONS)?, tls, workers)),
         ),
     ];
 
-    for (name, pcap, start) in protocols {
-        let packets = repeat_connections(&read_pcap(pcap)?, CONNECTIONS)?;
-        println!("{name}");
-        check(&start, &send, &packets)?;
-        measure(&start, &send, &packets)?;
+    // Cargo adds options of its own.
+    let only: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|name| !name.starts_with("--"))
+        .collect();
+    let mut cells = Vec::new();
+    for (name, pcap, loads, start) in protocols {
+        if !only.is_empty()
+            && !only
+                .iter()
+                .any(|only| name.to_lowercase().starts_with(only))
+        {
+            continue;
+        }
+        let Connections { packets, packets_each } = Connections::of(pcap, CONNECTIONS)?;
+        println!("\n{name}");
+        let known = check(&start, &send, &packets)?;
+        let bench = Bench {
+            incomplete: known
+                .iter()
+                .filter_map(|result| without_syn(result))
+                .collect(),
+            known,
+            start,
+            send: &send,
+            packets: &packets,
+            packets_each,
+        };
+        cells.extend(bench.run(name, &loads)?);
     }
-    Ok(())
-}
-
-fn read_pcap(path: &str) -> Result<Vec<Frame>> {
-    let mut capture = Capture::file(path)?;
-    let mut frames = Vec::new();
-    while let Next::Packet(frame) = capture.next_frame()? {
-        frames.push(frame);
+    if cells.is_empty() {
+        return Err(format!("no protocol is {only:?}").into());
     }
-    Ok(frames)
+    report::finish(&cells)
 }
 
 fn open_sender(interface: &str) -> Result<Box<dyn DataLinkSender>> {
@@ -193,13 +231,12 @@ fn open_sender(interface: &str) -> Result<Box<dyn DataLinkSender>> {
     }
 }
 
-/// Sends some connections, no more than can be read, so that no packet is lost. Parallel mode must give the same results
-/// as sequential mode: with a connection split between two workers, they would be others.
-fn check(start: &Start, send: &str, packets: &[Frame]) -> Result<()> {
-    let packets: Vec<&Frame> = packets.iter().take(CHECKED).collect();
+/// Sends every connection, no faster than it is read, so that no packet is lost. Gives the results. All
+/// the modes must give the same: with a connection split between two workers, they would be others.
+fn check(start: &Start, send: &str, packets: &[Frame]) -> Result<HashSet<String>> {
     let mut sequential = Vec::new();
     for workers in MODES {
-        let running = start(Mode { workers, keeps_results: true })?;
+        let running = start(workers)?;
         let mut sender = open_sender(send)?;
         let mut sent = 0u64;
         for some in packets.chunks(16) {
@@ -215,12 +252,12 @@ fn check(start: &Start, send: &str, packets: &[Frame]) -> Result<()> {
                 thread::yield_now();
             }
         }
-        let (counts, mut results) = running.stop()?;
+        thread::sleep(LAST_RESULT);
+        let (counts, mut results) = ((running.counts)()?, (running.results)());
+        running.stop()?;
         results.sort_unstable();
         if (counts.processed, counts.dropped) != (sent, 0) {
-            return Err(
-                format!("{workers:?} workers: not {} packets: {counts:?}", packets.len()).into()
-            );
+            return Err(format!("{workers:?} workers: {sent} packets sent, but {counts:?}").into());
         }
         if counts.workers.contains(&0) {
             return Err(format!("a worker got no packets: {counts:?}").into());
@@ -232,213 +269,296 @@ fn check(start: &Start, send: &str, packets: &[Frame]) -> Result<()> {
                     format!("{workers:?} workers: not the results of sequential mode").into()
                 );
             }
-            Some(_) => println!(
-                "  {} packets, the {} results of sequential mode, with workers that read {:?}",
-                packets.len(),
-                results.len(),
-                counts.workers
-            ),
+            Some(_) => {}
         }
     }
-    Ok(())
+    let given = sequential.len();
+    let known: HashSet<String> = sequential.into_iter().collect();
+    if known.len() != given || given == 0 || given % CONNECTIONS != 0 {
+        return Err(format!("{given} results, {} of them different", known.len()).into());
+    }
+    println!(
+        "  {} {} connections sent slowly: every mode gave the same {} fingerprints\n",
+        paint(GREEN, "ok"),
+        thousands(CONNECTIONS as u64),
+        thousands(given as u64)
+    );
+    Ok(known)
 }
 
-/// What happens in a second, and in the whole round.
-struct Round {
-    processed: f64,
-    results: f64,
-    /// Part of the packets that the system dropped.
-    lost: f64,
-    /// Packets sent, all of them processed or counted as dropped.
-    sent: u64,
+/// The result of a SYN+ACK when its SYN was lost: the same, but it does not say the MSS of the client.
+/// `None` if the result does not have it.
+fn without_syn(result: &str) -> Option<String> {
+    let (before, mss) = result.split_once("peer_mss: Some(")?;
+    let (_, after) = mss.split_once(')')?;
+    Some(format!("{before}peer_mss: None{after}"))
 }
 
-/// Sends from several threads without a pause, and measures how many packets are processed.
-fn measure(start: &Start, send: &str, packets: &[Frame]) -> Result<()> {
-    let mut sequential = None;
-    for workers in MODES {
-        let mut rounds = Vec::with_capacity(ROUNDS);
-        for _ in 0..ROUNDS {
-            rounds.push(round(start, send, packets, workers)?);
-        }
-        rounds.sort_by(|a, b| a.processed.total_cmp(&b.processed));
-        let sent: u64 = rounds.iter().map(|round| round.sent).sum();
-        let Round { processed, results, lost, .. } = rounds.get(ROUNDS / 2).ok_or("no rounds")?;
-        let base = *sequential.get_or_insert(*processed);
-        let mode = match workers {
-            None => "sequential".to_string(),
-            Some(workers) => format!("{workers} workers"),
-        };
-        let lossless = match without_loss(start, send, packets, workers, *processed)? {
-            Lossless::UpTo(rate) => format!("{:.0}K pps", rate / 1e3),
-            Lossless::AllSent(rate) => format!("{:.0}K pps or more", rate / 1e3),
-            Lossless::None => "not at any rate tried".to_string(),
-        };
-        println!("  {mode:10} without loss: {lossless}");
+/// What is sent, and what it must give.
+struct Bench<'a> {
+    start: Start,
+    send: &'a str,
+    packets: &'a [Frame],
+    /// Packets of each connection.
+    packets_each: usize,
+    /// The result of every connection.
+    known: HashSet<String>,
+    /// The results that say less, because another packet was lost.
+    incomplete: HashSet<String>,
+}
+
+impl Bench<'_> {
+    /// Prints what each load gave. For the report, gives the part of the fingerprints that is right.
+    fn run(&self, protocol: &str, loads: &[Load]) -> Result<Vec<Cell>> {
         println!(
-            "  {mode:10} {:6.0}K pps  {:.2}x   {:5.0}K results/s   {:4.1}% dropped   \
-             all the {sent} packets sent are accounted for",
-            processed / 1e3,
-            processed / base,
-            results / 1e3,
-            lost * 100.0,
+            "  {:10} | {:17} | {:23} | {:>16} | {:>17} | {:>10} | {:>8} | {:>7}",
+            "Mode",
+            "Load",
+            "% of each worker",
+            "Packets lost",
+            "Fingerprints ok",
+            "Incomplete",
+            "Missing",
+            "Wrong"
+        );
+        println!("  {}", "-".repeat(129));
+        let mut cells = Vec::new();
+        for workers in MODES {
+            let mut session = Session::open(self, workers)?;
+            let mut name = mode_name(workers);
+            for load in loads {
+                let given = session.send(load.rate)?;
+                given.print(&name, load);
+                name.clear();
+                cells.push(Cell {
+                    protocol: protocol.to_string(),
+                    table: "Fingerprints ok, live".to_string(),
+                    row: load.name.to_string(),
+                    column: mode_name(workers),
+                    unit: Unit::Percent,
+                    value: given.right as f64 / given.expected as f64 * 100.0,
+                });
+            }
+            session.running.stop()?;
+        }
+        Ok(cells)
+    }
+}
+
+fn mode_name(workers: Option<usize>) -> String {
+    match workers {
+        None => "1 thread".to_string(),
+        Some(workers) => format!("{workers} workers"),
+    }
+}
+
+/// What a load gave.
+struct Given {
+    /// Packets sent each second.
+    rate: f64,
+    sent: u64,
+    lost: u64,
+    /// Packets for each worker. Empty in sequential mode.
+    shares: Vec<u64>,
+    /// Fingerprints of the connections sent.
+    expected: u64,
+    right: u64,
+    /// Given, but saying less.
+    incomplete: u64,
+    /// Not one of the fingerprints of the connections sent, or more times than it was sent.
+    wrong: u64,
+}
+
+impl Given {
+    fn is_perfect(&self) -> bool {
+        self.right == self.expected && self.wrong == 0
+    }
+
+    fn part_right(&self) -> f64 {
+        percent(self.right, self.expected)
+    }
+
+    /// Green if every fingerprint is right, yellow if it is nearly so.
+    fn paint(&self, text: &str) -> String {
+        let color = if self.is_perfect() {
+            GREEN
+        } else if self.part_right() >= 99.0 && self.wrong == 0 {
+            YELLOW
+        } else {
+            RED
+        };
+        paint(color, text)
+    }
+
+    fn print(&self, mode: &str, load: &Load) {
+        let right = self.part_right();
+        let missing = self
+            .expected
+            .saturating_sub(self.right)
+            .saturating_sub(self.incomplete);
+        let fingerprints = format!(
+            "{:>9} {right:>6.2}% | {:>10} | {:>8} | {:>7}",
+            thousands(self.right),
+            thousands(self.incomplete),
+            thousands(missing),
+            thousands(self.wrong)
+        );
+        let lost = self.lost as f64 / self.sent as f64 * 100.0;
+        let shares: Vec<String> = self
+            .shares
+            .iter()
+            .map(|&packets| format!("{:.0}", packets as f64 / self.sent as f64 * 100.0))
+            .collect();
+        println!(
+            "  {mode:10} | {:17} | {:23} | {:>9} {lost:>5.1}% | {}{}",
+            load.name,
+            shares.join(" "),
+            thousands(self.lost),
+            self.paint(&fingerprints),
+            if self.rate < load.rate * 0.95 {
+                format!("   only {:.0}K pps sent", self.rate / 1e3)
+            } else {
+                String::new()
+            }
         );
     }
-    Ok(())
 }
 
-fn round(start: &Start, send: &str, packets: &[Frame], workers: Option<usize>) -> Result<Round> {
-    let running = start(Mode { workers, keeps_results: false })?;
-    let (stop, sent) = (AtomicBool::new(false), AtomicU64::new(0));
-    // A connection is sent by one thread, in order.
-    let of_each = packets.len().div_ceil(SENDERS);
-    let mut senders = Vec::with_capacity(SENDERS);
-    for _ in 0..SENDERS {
-        senders.push(open_sender(send)?);
-    }
-    let (before, after, seconds) = thread::scope(|scope| {
-        for (mut sender, packets) in senders.into_iter().zip(packets.chunks(of_each)) {
-            let (stop, sent) = (&stop, &sent);
-            scope.spawn(move || {
-                for some in packets.chunks(64).cycle() {
-                    let ok = some
-                        .iter()
-                        .filter(|packet| matches!(sender.send_to(&packet.data, None), Some(Ok(()))))
-                        .count();
-                    sent.fetch_add(ok as u64, Ordering::Relaxed);
-                    if stop.load(Ordering::Relaxed) {
-                        return;
-                    }
-                }
-            });
-        }
-        thread::sleep(START);
-        let (before, from) = ((running.counts)(), Instant::now());
-        thread::sleep(MEASURED);
-        let (after, seconds) = ((running.counts)(), from.elapsed().as_secs_f64());
-        stop.store(true, Ordering::Relaxed);
-        (before, after, seconds)
-    });
-    // What is in the sockets is still read.
-    thread::sleep(START);
-    let (end, _) = running.stop()?;
-    let sent = sent.into_inner();
-    if end.processed.checked_add(end.dropped) != Some(sent) {
-        return Err(format!("{workers:?} workers: {sent} packets sent, but {end:?}").into());
-    }
-    let (before, after) = (before?, after?);
-    let rate = |before: u64, after: u64| after.saturating_sub(before) as f64 / seconds;
-    Ok(Round {
-        processed: rate(before.processed, after.processed),
-        results: rate(before.results, after.results),
-        lost: end.dropped as f64 / sent as f64,
-        sent,
-    })
-}
-
-/// The highest rate at which every packet is processed.
-enum Lossless {
-    UpTo(f64),
-    /// The senders cannot send more.
-    AllSent(f64),
-    /// Some packet was dropped at every rate.
-    None,
-}
-
-/// Looks for the highest rate without a dropped packet, between 0 and twice `read`, which is what the
-/// mode reads when the packets come without a pause.
-fn without_loss(
-    start: &Start,
-    send: &str,
-    packets: &[Frame],
+/// An analyzer, and who sends to it.
+struct Session<'a> {
+    bench: &'a Bench<'a>,
     workers: Option<usize>,
-    read: f64,
-) -> Result<Lossless> {
-    let running = start(Mode { workers, keeps_results: false })?;
-    let mut senders = Vec::with_capacity(SENDERS);
-    for _ in 0..SENDERS {
-        senders.push(open_sender(send)?);
+    running: Running,
+    senders: Vec<Box<dyn DataLinkSender>>,
+    /// Packets sent until now.
+    sent: u64,
+    /// The next connection of each sender.
+    next: usize,
+}
+
+impl<'a> Session<'a> {
+    fn open(bench: &'a Bench<'a>, workers: Option<usize>) -> Result<Self> {
+        let mut senders = Vec::with_capacity(SENDERS);
+        for _ in 0..SENDERS {
+            senders.push(open_sender(bench.send)?);
+        }
+        let running = (bench.start)(workers)?;
+        let mut session = Self { bench, workers, running, senders, sent: 0, next: 0 };
+        // Its threads are new, and the CPU is idle.
+        session.send(10_000.0)?;
+        Ok(session)
     }
-    let mut sent = 0u64;
-    // Sends at a rate. Gives the real one, and the packets dropped.
-    let mut lost_at = |rate: f64| -> Result<(f64, u64)> {
-        let before = (running.counts)()?.dropped;
-        let from = Instant::now();
-        let now = send_at(rate, &mut senders, packets);
-        let real = now as f64 / from.elapsed().as_secs_f64();
-        sent = sent.saturating_add(now);
-        // What the system dropped is known when there is nothing more to read.
-        let sent_at = Instant::now();
-        loop {
-            let counts = (running.counts)()?;
-            if counts.processed.checked_add(counts.dropped) == Some(sent) {
-                return Ok((real, counts.dropped.saturating_sub(before)));
+
+    /// Sends whole connections at `rate`, and waits for what they give.
+    fn send(&mut self, rate: f64) -> Result<Given> {
+        let Bench { packets, packets_each, known, .. } = self.bench;
+        let share = packets.len().div_ceil(SENDERS);
+        let connections =
+            rate * MEASURED.as_secs_f64() / packets_each.saturating_mul(SENDERS) as f64;
+        // Only whole groups of connections.
+        let connections = (connections.ceil() as usize).next_multiple_of(OPEN);
+        let from = self.next.saturating_mul(*packets_each);
+        let count = connections.saturating_mul(*packets_each);
+        self.next = self.next.saturating_add(connections) % (CONNECTIONS / SENDERS);
+        let to_send: Vec<Vec<&Frame>> = packets
+            .chunks(share)
+            .map(|share| share.iter().cycle().skip(from).take(count).collect())
+            .collect();
+        let before = (self.running.counts)()?;
+
+        let pause = Duration::from_secs_f64((TOGETHER * SENDERS) as f64 / rate);
+        let started = Instant::now();
+        thread::scope(|scope| {
+            let threads: Vec<_> = self
+                .senders
+                .iter_mut()
+                .zip(&to_send)
+                .map(|(sender, packets)| scope.spawn(move || send_all(sender, packets, pause)))
+                .collect();
+            for thread in threads {
+                thread.join().map_err(|_| "a sender panicked")??;
             }
-            if sent_at.elapsed() > MEASURED {
+            Ok::<(), Box<dyn Error>>(())
+        })?;
+        let sent = count.saturating_mul(SENDERS) as u64;
+        let rate = sent as f64 / started.elapsed().as_secs_f64();
+        self.sent = self.sent.saturating_add(sent);
+
+        // What the system dropped is known when there is nothing more to read.
+        let waiting = Instant::now();
+        let after = loop {
+            let counts = (self.running.counts)()?;
+            if counts.processed.checked_add(counts.dropped) == Some(self.sent) {
+                break counts;
+            }
+            if waiting.elapsed() > MEASURED {
+                let (workers, sent) = (self.workers, self.sent);
                 return Err(
                     format!("{workers:?} workers: {sent} packets sent, but {counts:?}").into()
                 );
             }
             thread::sleep(Duration::from_millis(1));
+        };
+        thread::sleep(LAST_RESULT);
+
+        let shares: Vec<u64> = after
+            .workers
+            .iter()
+            .zip(&before.workers)
+            .map(|(after, before)| after.saturating_sub(*before))
+            .collect();
+        if shares.contains(&0) {
+            return Err(format!("a worker got no packets: {shares:?}").into());
         }
-    };
-    // Its threads are new, and the CPU is idle.
-    lost_at(read / 2.0)?;
-    let (mut low, mut high) = (0.0, read * 2.0);
-    let mut found = Lossless::None;
-    for _ in 0..RATES {
-        let rate = (low + high) / 2.0;
-        let (real, lost) = lost_at(rate)?;
-        if lost > 0 {
-            high = rate;
-        } else if real < rate * 0.95 {
-            found = Lossless::AllSent(real);
-            break;
-        } else {
-            found = Lossless::UpTo(real);
-            low = rate;
-        }
+
+        let results = (self.running.results)();
+        let of_each = known.len() / CONNECTIONS;
+        let expected = connections.saturating_mul(SENDERS).saturating_mul(of_each) as u64;
+        let count = |some: &HashSet<String>| {
+            results
+                .iter()
+                .filter(|result| some.contains(*result))
+                .count() as u64
+        };
+        let (right, incomplete) = (count(known).min(expected), count(&self.bench.incomplete));
+        Ok(Given {
+            rate,
+            sent,
+            lost: after.dropped.saturating_sub(before.dropped),
+            shares,
+            expected,
+            right,
+            incomplete,
+            wrong: (results.len() as u64)
+                .saturating_sub(right)
+                .saturating_sub(incomplete),
+        })
     }
-    running.stop()?;
-    Ok(found)
 }
 
-/// Sends `rate` packets each second, in all, for a while. Gives how many it sent: fewer, if the senders
-/// are late, as they do not hurry after that.
-fn send_at(rate: f64, senders: &mut [Box<dyn DataLinkSender>], packets: &[Frame]) -> u64 {
-    let pause = Duration::from_secs_f64((TOGETHER * SENDERS) as f64 / rate);
-    let of_each = packets.len().div_ceil(SENDERS);
-    let sent = AtomicU64::new(0);
-    thread::scope(|scope| {
-        for (sender, packets) in senders.iter_mut().zip(packets.chunks(of_each)) {
-            let sent = &sent;
-            scope.spawn(move || {
-                let from = Instant::now();
-                let mut next = from;
-                for some in packets.chunks(TOGETHER).cycle() {
-                    while Instant::now() < next {
-                        std::hint::spin_loop();
-                    }
-                    let now = Instant::now();
-                    if now.duration_since(from) > MEASURED {
-                        return;
-                    }
-                    // A short delay is made up for, a long one would end in a burst.
-                    if now.duration_since(next) > pause {
-                        next = now;
-                    }
-                    let Some(after) = next.checked_add(pause) else {
-                        return;
-                    };
-                    next = after;
-                    let ok = some
-                        .iter()
-                        .filter(|packet| matches!(sender.send_to(&packet.data, None), Some(Ok(()))))
-                        .count();
-                    sent.fetch_add(ok as u64, Ordering::Relaxed);
-                }
-            });
+/// Sends `packets`, some of them together and then a pause.
+fn send_all(
+    sender: &mut Box<dyn DataLinkSender>,
+    packets: &[&Frame],
+    pause: Duration,
+) -> std::result::Result<(), String> {
+    let mut next = Instant::now();
+    for some in packets.chunks(TOGETHER) {
+        while Instant::now() < next {
+            std::hint::spin_loop();
         }
-    });
-    sent.into_inner()
+        // A short delay is made up for, a long one would end in a burst.
+        let now = Instant::now();
+        if now.duration_since(next) > pause {
+            next = now;
+        }
+        next = next.checked_add(pause).ok_or("the clock ended")?;
+        for packet in some {
+            match sender.send_to(&packet.data, None) {
+                Some(Ok(())) => {}
+                other => return Err(format!("not sent: {other:?}")),
+            }
+        }
+    }
+    Ok(())
 }

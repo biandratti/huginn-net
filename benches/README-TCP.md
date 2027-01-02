@@ -1,16 +1,18 @@
 # TCP benchmarks
 
-The cost of each part, from memory and in one thread. For live capture and parallel mode, and how it was measured, see [the main page](README.md).
+43,000 packets from 1,000 clients, read from memory. See [how to run them](README.md).
 
-Each iteration is `macos_tcp_flags.pcap` 1,000 times: 43,000 packets, with 1,000 SYN, 1,000 SYN+ACK, 2,000 MTU and 2,000 uptime results.
+| Packets/s | 1 thread | 2 workers | 4 workers | 8 workers |
+|---|---|---|---|---|
+| Live capture on Linux | 1.29M | 1.91M | 3.23M | 5.99M |
+| Files, macOS and Windows | 1.97M | 1.09M | 1.07M | 766K |
 
-| Operation | Time/Packet | Throughput |
-|-----------|-------------|------------|
-| Packet parsing | ~18 ns | ~55M pps |
-| **Full analysis** | ~373 ns | ~2.68M pps |
-| Without OS matching | ~357 ns | ~2.80M pps |
-| With MTU matching | ~380 ns | ~2.63M pps |
-| Without MTU matching | ~374 ns | ~2.67M pps |
+In the first row, 1 thread is parallel mode with one worker; in the second, sequential mode. Both were measured on Linux.
 
-- OS matching costs ~4%, and MTU matching ~2%.
-- The size of the connection table (100 or 10,000) makes no difference here: it is one connection, repeated.
+For files, use one thread.
+
+| Time per packet | |
+|---|---|
+| Read the headers | 7.7 ns |
+| Without the database | 351 ns |
+| Full analysis | 362 ns |
