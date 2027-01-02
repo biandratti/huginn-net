@@ -1,0 +1,36 @@
+---
+import { Font } from 'astro:assets';
+import Default from '@astrojs/starlight/components/Head.astro';
+
+const { entry, lastUpdated } = Astro.locals.starlightRoute;
+const home = new URL(import.meta.env.BASE_URL.replace(/\/?$/, '/'), Astro.site).href;
+const url = new URL(Astro.url.pathname, Astro.site).href;
+const author = { '@type': 'Person', name: 'Maximiliano Biandratti' };
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'TechArticle',
+      headline: entry.data.title,
+      description: entry.data.description,
+      url,
+      image: `${home}social.png`,
+      inLanguage: 'en',
+      author,
+      dateModified: lastUpdated?.toISOString(),
+    },
+    {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Huginn Net', item: home },
+        { '@type': 'ListItem', position: 2, name: entry.data.title, item: url },
+      ],
+    },
+  ],
+};
+---
+
+<Default><slot /></Default>
+<Font cssVariable="--font-grotesk" preload />
+<Font cssVariable="--font-code" />
+{entry.id === '404' ? <meta name="robots" content="noindex" /> : <script is:inline type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}

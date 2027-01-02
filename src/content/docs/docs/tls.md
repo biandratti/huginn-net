@@ -1,9 +1,9 @@
 ---
-title: TLS
-description: TLS ClientHello analysis and JA4 fingerprinting.
+title: TLS fingerprinting with JA4
+description: Fingerprint TLS clients from their ClientHello with JA4, and with JA4_s1, a variant that stays the same when a session is resumed. Written in Rust.
 ---
 
-Huginn Net fingerprints TLS **ClientHello on TCP** (JA4 prefix `t`) using the [JA4 specification](https://github.com/FoxIO-LLC/ja4) (FoxIO-style). JA4 over QUIC (`q`) and DTLS are on the roadmap; those packets are not parsed yet.
+Huginn Net fingerprints TLS **ClientHello on TCP** (JA4 prefix `t`) using the [JA4 specification](https://github.com/FoxIO-LLC/ja4) (FoxIO-style). JA4 over QUIC (`q`) is [planned](https://github.com/biandratti/huginn-net/issues/378). QUIC and DTLS are not read yet.
 
 ## TLS Signature (JA4)
 
@@ -18,16 +18,16 @@ JA4 packs the ClientHello into three segments: a readable prefix and two 12-char
 <div class="tcp-sig-formula"><strong>Format:</strong> three segments separated by underscores. First a readable <strong>prefix</strong>, then two <strong>12-character</strong> hex hashes (truncated SHA-256: sorted cipher suites, then sorted extensions plus signature algorithms).<span style="display:block;margin-top:0.35rem;opacity:0.88;font-size:0.88em;line-height:1.35;">The prefix bundles transport, TLS version, SNI mode, GREASE-free cipher and extension counts, and ALPN; the colored boxes below expand each piece.</span></div>
 
 <div class="tcp-sig-example ja4-sig-hl">
-<div class="tcp-sig-part c1"><code>t</code><span class="tcp-sig-k">transport</span></div>
-<div class="tcp-sig-part c2"><code>13</code><span class="tcp-sig-k">TLS ver</span></div>
-<div class="tcp-sig-part c3"><code>d</code><span class="tcp-sig-k">SNI</span></div>
-<div class="tcp-sig-part c4"><code>15</code><span class="tcp-sig-k">#ciphers</span></div>
-<div class="tcp-sig-part c1"><code>16</code><span class="tcp-sig-k">#exts</span></div>
-<div class="tcp-sig-part c2"><code>h2</code><span class="tcp-sig-k">ALPN</span></div>
+<div class="tcp-sig-part butter"><code>t</code><span class="tcp-sig-k">transport</span></div>
+<div class="tcp-sig-part peach"><code>13</code><span class="tcp-sig-k">TLS ver</span></div>
+<div class="tcp-sig-part pink"><code>d</code><span class="tcp-sig-k">SNI</span></div>
+<div class="tcp-sig-part lilac"><code>15</code><span class="tcp-sig-k">#ciphers</span></div>
+<div class="tcp-sig-part blue"><code>16</code><span class="tcp-sig-k">#exts</span></div>
+<div class="tcp-sig-part sand"><code>h2</code><span class="tcp-sig-k">ALPN</span></div>
 <span class="tcp-sig-sep">_</span>
-<div class="ja4-sig-hashbox"><code>8daaf6152771</code><span class="tcp-sig-k">cipher hash (12)</span></div>
+<div class="ja4-sig-hashbox sage"><code>8daaf6152771</code><span class="tcp-sig-k">cipher hash (12)</span></div>
 <span class="tcp-sig-sep">_</span>
-<div class="ja4-sig-hashbox"><code>02713d6af862</code><span class="tcp-sig-k">ext + sig algs (12)</span></div>
+<div class="ja4-sig-hashbox peach"><code>02713d6af862</code><span class="tcp-sig-k">ext + sig algs (12)</span></div>
 </div>
 
 <p class="tcp-sig-note"><strong>Example:</strong> Chrome on Linux, ClientHello to Cloudflare: <code>t13d1516h2_8daaf6152771_02713d6af862</code></p>
@@ -74,7 +74,7 @@ Extensions dropped for **`stable-v1`** (filtered **before** hashing):
 | `0x0029`           | Pre-shared key ([RFC 8446](https://datatracker.ietf.org/doc/html/rfc8446)) |
 | `0x002a`           | Early data ([RFC 8446](https://datatracker.ietf.org/doc/html/rfc8446) §4.2.10; only with PSK) |
 
-To widen the denylist locally (not comparable across deployments), use `Signature::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. Empty `excluded` is the canonical list.
+To widen the denylist locally (not comparable across deployments), use `ClientHello::generate_ja4_stable_v1_excluding` or `HuginnNetTls::with_s1_excluded_extensions`. Empty `excluded` is the canonical list.
 
 ## TLS Key Fields
 
@@ -86,3 +86,21 @@ To widen the denylist locally (not comparable across deployments), use `Signatur
 - **JA4_ro**: JA4 raw fingerprint with original order (unsorted, full).
 - **JA4_s1**: Huginn stable JA4 (hashed), only with **`stable-v1`**; `generate_ja4()` minus `S1_SESSION_EXTENSIONS` (see table above).
 - **JA4_rs1**: Stable JA4 raw (full lists), pair of **JA4_s1**; same **`stable-v1`** gate.
+
+## Without an analyzer
+
+If you have the bytes of the connection, for example in a proxy, pass them from the start:
+
+```rust
+use huginn_net_tls::{Parsed, parse_tls_client_hello};
+
+if let Parsed::Complete(parsed) = parse_tls_client_hello(&data)? {
+    println!("{} {:?}", parsed.ja4, parsed.client_hello.sni);
+}
+```
+
+`Parsed::Incomplete` means that more bytes are needed. `TlsClientHelloReader::add_bytes` keeps them for you.
+
+## Broken ClientHellos
+
+If a part that JA4 does not use is broken, such as the content of `server_name`, you get the JA4, and that part in `client_hello.malformed`. If JA4 needs it, there is no result. Each case is in [TECHNICAL.md](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#tls-ja4).

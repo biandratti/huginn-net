@@ -1,6 +1,6 @@
 ---
-title: TCP SYN and SYN+ACK Packets
-description: TCP SYN and SYN+ACK packet analysis and signatures.
+title: "TCP fingerprinting: SYN and SYN+ACK"
+description: "Identify the operating system of clients and servers from their TCP SYN and SYN+ACK packets, with p0f signatures: TTL, MSS, window, options and quirks."
 ---
 
 SYN (client) and SYN+ACK (server) share one p0f signature layout. A match names the OS. `Dist` is the hop count guessed from TTL. It is not a location.
@@ -18,21 +18,21 @@ For TCP traffic, **SYN** (client) and **SYN+ACK** (server) fingerprints share th
 <div class="tcp-sig-formula">sig = ver : ittl : olen : mss : wsize , scale : olayout : quirks : pclass</div>
 
 <div class="tcp-sig-example">
-<div class="tcp-sig-part c1"><code>4</code><span class="tcp-sig-k">ver</span></div>
+<div class="tcp-sig-part butter"><code>4</code><span class="tcp-sig-k">ver</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c2"><code>120+8</code><span class="tcp-sig-k">ittl</span></div>
+<div class="tcp-sig-part peach"><code>120+8</code><span class="tcp-sig-k">ittl</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c3"><code>0</code><span class="tcp-sig-k">olen</span></div>
+<div class="tcp-sig-part butter"><code>0</code><span class="tcp-sig-k">olen</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c4"><code>1452</code><span class="tcp-sig-k">mss</span></div>
+<div class="tcp-sig-part pink"><code>1452</code><span class="tcp-sig-k">mss</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c1"><code>65535,0</code><span class="tcp-sig-k">wsize, scale</span></div>
+<div class="tcp-sig-part lilac"><code>65535,0</code><span class="tcp-sig-k">wsize, scale</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part wide c2"><code>mss,nop,nop,sok</code><span class="tcp-sig-k">olayout</span></div>
+<div class="tcp-sig-part wide sage"><code>mss,nop,nop,sok</code><span class="tcp-sig-k">olayout</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c3"><code>df,id+</code><span class="tcp-sig-k">quirks</span></div>
+<div class="tcp-sig-part blue"><code>df,id+</code><span class="tcp-sig-k">quirks</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c4"><code>0</code><span class="tcp-sig-k">pclass</span></div>
+<div class="tcp-sig-part sand"><code>0</code><span class="tcp-sig-k">pclass</span></div>
 </div>
 
 <p class="tcp-sig-note"><strong>Example</strong> (Windows XP): <code style="word-break:break-all;">4:120+8:0:1452:65535,0:mss,nop,nop,sok:df,id+:0</code></p>
@@ -46,9 +46,9 @@ For TCP traffic, **SYN** (client) and **SYN+ACK** (server) fingerprints share th
 | `ver`     | Signature for IPv4 ('4'), IPv6 ('6').                                                                                                                                                                                                                                                                                        |
 | `ittl`    | Initial TTL used by the OS. Almost all operating systems use 64, 128, or 255; ancient versions of Windows sometimes used 32, and several obscure systems sometimes resort to odd values such as 60.                                                                                                                                           |
 | `olen`    | Length of IPv4 options or IPv6 extension headers.                                                                                                                                                                                                                                                                                           |
-| `mss`     | Maximum segment size, if specified in TCP options. Special value of '\*' can be used to denote that MSS varies depending on the parameters of sender's network link, and should not be a part of the signature. In this case, MSS will be used to guess the type of network hookup according to the [mtu] rules.                              |
-| `wsize`   | Window size. Can be expressed as a fixed value, but many operating systems set it to a multiple of MSS or MTU, or a multiple of some random integer. P0f automatically detects these cases, and allows notation such as 'mss\*4', 'mtu\*4', or '%8192' to be used. Wildcard ('\*') is possible too.                                             |
-| `scale`   | Window scaling factor, if specified in TCP options. Fixed value or '\*'.                                                                                                                                                                                                                                                                    |
+| `mss`     | Maximum segment size, if specified in TCP options. In a signature of the database, `*` says that the MSS varies depending on the parameters of sender's network link, and should not be a part of the signature. In this case, MSS will be used to guess the type of network hookup according to the [mtu] rules.                              |
+| `wsize`   | Window size. Can be expressed as a fixed value, but many operating systems set it to a multiple of MSS or MTU, or a multiple of some random integer. P0f automatically detects these cases, and allows notation such as 'mss\*4', 'mtu\*4', or '%8192' to be used. In a signature of the database it can be `*`.                                             |
+| `scale`   | Window scaling factor. `0` if the packet does not have that option. In a signature of the database it can be `*`.                                                                                                                                                                                                                                                                    |
 | `olayout` | Comma-delimited layout and ordering of TCP options, if any. This is one of the most valuable TCP fingerprinting signals. See supported values below.                                                                                                                                                                                       |
 | `quirks`  | Comma-delimited properties and quirks observed in IP or TCP headers. See supported values below.                                                                                                                                                                                                                                           |
 | `pclass`  | Payload size classification: '0' for zero, '+' for non-zero, '\*' for any. The packets we fingerprint right now normally have no payloads, but some corner cases exist.                                                                                                                                                                    |

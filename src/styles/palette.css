@@ -1,0 +1,25 @@
+/* The parts of a fingerprint, on the home page and in the docs. The text on them is always --on-pastel. */
+:root {
+  --on-pastel: #14213a;
+}
+.butter {
+  --c: #f8e4a0;
+}
+.peach {
+  --c: #fbcbae;
+}
+.pink {
+  --c: #f8c1d3;
+}
+.lilac {
+  --c: #d8c9f8;
+}
+.sand {
+  --c: #e6dccf;
+}
+.blue {
+  --c: #b9d4fa;
+}
+.sage {
+  --c: #cde8b5;
+}
