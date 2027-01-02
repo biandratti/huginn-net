@@ -4,6 +4,7 @@
 
 mod connections;
 mod filter;
+mod fragments;
 mod link;
 mod pool;
 mod reassembly;

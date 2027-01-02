@@ -5,7 +5,7 @@ use crate::cases::support::{
     ERROR, FILTERED, FLOWS, IGNORED, NOTHING, PANIC, PROTOCOL, RESULT_A, RESULT_AB,
     RESULT_AND_ERROR, TestProcessor, packet, source,
 };
-use crate::lib::shared::link::{Frame, Next, Source};
+use crate::lib::shared::link::{Frame, LinkType, Next, Source};
 use crate::lib::shared::pool::{Run, RunError};
 use crate::lib::shared::stats::{AnalyzerStats, Counters, WorkerStats};
 use std::num::NonZeroUsize;
@@ -128,6 +128,32 @@ fn test_ignored_packets_are_counted_but_not_processed() {
         let (stats, results) = run_ok(source(packets), mode);
         assert_eq!((stats.packets, stats.ignored, stats.processed, stats.errors), (3, 2, 1, 0));
         assert_eq!(results.len(), 1);
+    }
+}
+
+/// Its first fragment is in the capture, and the others are not. The reader counts it, for every
+/// processor.
+#[test]
+fn test_a_packet_that_cannot_be_joined_is_an_error() {
+    let mut first = vec![0u8; 28];
+    first[0] = 0x45;
+    first[3] = 28;
+    first[6] = 0x20;
+    first[9] = 6;
+    for mode in modes() {
+        let fragment = Frame::new(LinkType::RawIp, first.clone());
+        let (stats, results) =
+            run_ok(source(vec![fragment.clone(), fragment, packet(1, RESULT_A)]), mode);
+        assert_eq!((stats.packets, stats.processed, stats.errors), (2, 2, 1));
+        assert_eq!(results.len(), 1);
+        if mode.is_some() {
+            let workers: Vec<_> = stats
+                .workers
+                .iter()
+                .map(|w| (w.processed, w.errors))
+                .collect();
+            assert_eq!(workers, [(1, 1), (1, 0)]);
+        }
     }
 }
 

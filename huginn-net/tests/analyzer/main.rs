@@ -9,6 +9,7 @@
 
 #[path = "../../../shared/tests/captures.rs"]
 mod captures;
+mod fragments;
 #[cfg(feature = "http-akamai")]
 mod http_akamai;
 #[cfg(feature = "http-keylog")]

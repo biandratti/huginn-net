@@ -101,7 +101,7 @@ The software (`expsw`) does not reject an HTTP signature, as in p0f: if it does 
 | Odd but valid, such as a sequence number of 0 | a p0f quirk, such as `seq-`. Not in `malformed` |
 | Flags that cannot be together: SYN+FIN, SYN+RST, FIN+RST; or none of SYN, ACK, FIN, RST | `Err(InvalidTcpFlags)` |
 | The TCP header is cut off, or a length is wrong | `Err(Parse)` |
-| An IP fragment | `Err(Parse)` |
+| An IP fragment that is not [joined](#ip-fragments) | `Err(Parse)` |
 
 `bad` is in both places because it is part of the p0f signature: `malformed` says which option it was.
 
@@ -275,12 +275,30 @@ Speed with 8 workers:
 
 ### IP fragments
 
-A router can split an IPv4 packet, and only its first part has the ports. In live capture on Linux the kernel joins
-the parts before it chooses the worker.
+A router can split an IPv4 packet, and only its first part has the ports. So the parts are joined before the worker is
+chosen:
 
-- It gives the joined packet to one program only. If two read the same interface in parallel mode, or two analyzers do,
-  only one of them has it. `HuginnNet` reads the three protocols with one.
-- IPv6 fragments are not joined. Only the sender can split an IPv6 packet, not a router (RFC 8200, 4.5).
+| | Who joins them |
+|---|---|
+| Files, sequential mode, and macOS and Windows | the library, IPv4 and IPv6 |
+| Parallel live capture on Linux | the kernel, only IPv4 |
+
+- A joined packet counts once in `packets`, and one that cannot be joined is one of the `errors`. The ones of the kernel
+  are not counted.
+- The kernel gives the joined packet to one program only. If two read the same interface in parallel mode, or two
+  analyzers do, only one of them has it. `HuginnNet` reads the three protocols with one.
+- The functions that take one packet, such as `HuginnNet::analyze_tcp`, do not join them.
+
+When the library cannot join a packet (RFC 791, 3.2, and RFC 8200, 4.5):
+
+| What is wrong | Result |
+|---|---|
+| A part comes again | skipped |
+| Two parts overlap, one is after the last one, or has a wrong length | the packet is an error. The same in IPv4 |
+| The capture does not have all of a part | the packet is an error |
+| The packet is larger than 65,535 bytes | an error |
+| A part is missing 30 seconds after the first one that came, or at the end | an error |
+| More than 4 MB are waiting | the oldest packet is an error |
 
 ### Lost packets
 

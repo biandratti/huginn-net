@@ -17,6 +17,13 @@ added later:
 | curl 8.5: GET, POST, POST in chunks, GET | `http-keep-alive.pcap` |
 | Node 24, 10 requests, 2 of them with trailers | `http2-requests.pcap` |
 
+Two connections through a Linux 6.14 router, whose next network has an MTU of 600. The same ones before the router and
+after it, where the request and the ClientHello are in three fragments each:
+
+| From | Files |
+|---|---|
+| curl 8.5 with a long cookie, and `openssl s_client` 3.0.13 with long ALPN names | `ip-fragments-before.pcap`, `ip-fragments.pcap` |
+
 HTTPS with the secrets of each client, in `keylog/`: the `.keys` file next to each `.pcap`. Real clients and a
 local server, in a network without other traffic, with a test certificate. The secrets open nothing else:
 

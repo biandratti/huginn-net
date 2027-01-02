@@ -20,6 +20,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "fragments"
+path = "fuzz_targets/fragments.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "http1"
 path = "fuzz_targets/http1.rs"
 test = false

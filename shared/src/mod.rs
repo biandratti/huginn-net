@@ -6,6 +6,7 @@
 
 pub mod connections;
 pub mod filter;
+pub mod fragments;
 pub mod link;
 pub mod parse;
 pub mod pool;

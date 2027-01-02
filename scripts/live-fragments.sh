@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Capture connections whose packets were split by a router, with `cli` in parallel mode, and check that
-# every HTTP request and TLS ClientHello is reported. Only on Linux. The network of the test is a
+# Capture connections whose packets were split by a router, with `cli` in both modes, and check that every
+# HTTP request and TLS ClientHello is reported. Only on Linux. The network of the test is a
 # private one: client - router - server, with a smaller MTU after the router.
 #
 # Usage:
@@ -79,40 +79,48 @@ find_missing() {
     done
 }
 
-nsenter -t "$SERVER_NET" -n "$CLI" --log-file "$DIR/log.txt" live parallel -w 4 -i eth0 \
-    >"$DIR/out.txt" 2>&1 &
-# There is no signal that the capture has started.
-ready=""
-for _ in {1..10}; do
-    http ready ""
-    if grep -qF "ready." "$DIR/out.txt"; then ready=1 && break; fi
-    sleep 0.5
-done
-
 padding="$(printf 'a%.0s' {1..200})"
-missing=()
-if [[ -n "$ready" ]]; then
-    before="$(split)"
-    for ((i = 0; i < CONNECTIONS; i++)); do
-        http "http-$i" "$padding$padding$padding$padding$padding$padding"
-        tls "tls-$i" "$padding"
+# Args: live_mode (split in words)
+check() {
+    local before pid
+    echo "== cli live $1"
+    : >"$DIR/out.txt"
+    # shellcheck disable=SC2086
+    nsenter -t "$SERVER_NET" -n "$CLI" --log-file "$DIR/log.txt" live $1 -i eth0 >"$DIR/out.txt" 2>&1 &
+    pid=$!
+    # There is no signal that the capture has started.
+    missing=("the first request, which is not split")
+    for _ in {1..10}; do
+        http ready ""
+        if grep -qF "ready." "$DIR/out.txt"; then missing=() && break; fi
+        sleep 0.5
     done
-    echo "packets split by the router: $(($(split) - before))"
-    if (($(split) - before < 2 * CONNECTIONS)); then
-        echo "FAILED: the router has to split a packet of each connection"
+    if ((${#missing[@]} == 0)); then
+        before="$(split)"
+        for ((i = 0; i < CONNECTIONS; i++)); do
+            http "http-$i" "$padding$padding$padding$padding$padding$padding"
+            tls "tls-$i" "$padding"
+        done
+        if (($(split) - before < 2 * CONNECTIONS)); then
+            echo "FAILED: the router has to split a packet of each connection"
+            exit 1
+        fi
+        for _ in {1..50}; do
+            find_missing
+            if ((${#missing[@]} == 0)); then break; fi
+            sleep 0.1
+        done
+    fi
+    kill -KILL "$pid"
+    # Without this, bash prints "Killed".
+    wait "$pid" 2>/dev/null || true
+    if ((${#missing[@]} > 0)); then
+        echo "FAILED, not reported: ${missing[*]}"
+        tail -20 "$DIR/log.txt"
         exit 1
     fi
-    for _ in {1..50}; do
-        find_missing
-        if ((${#missing[@]} == 0)); then break; fi
-        sleep 0.1
-    done
-else
-    missing=("the first request, which is not split")
-fi
-if ((${#missing[@]} > 0)); then
-    echo "FAILED, not reported: ${missing[*]}"
-    tail -20 "$DIR/log.txt"
-    exit 1
-fi
-echo "OK: live capture reported $CONNECTIONS requests and $CONNECTIONS ClientHellos"
+    echo "OK: live capture reported $CONNECTIONS requests and $CONNECTIONS ClientHellos"
+}
+
+check "single"
+check "parallel -w 4"

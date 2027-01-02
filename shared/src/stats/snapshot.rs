@@ -8,7 +8,7 @@ use std::fmt;
 pub struct AnalyzerStats {
     /// `tcp`, `http` or `tls`.
     pub protocol: &'static str,
-    /// Packets read: `ignored + processed`.
+    /// Packets read: `ignored + processed`. One joined from its IP fragments counts once.
     pub packets: u64,
     /// Packets that the system dropped before they were read: use more workers, or fewer features.
     /// Counted each second and at the end. 0 for files. `None` if it is not known: only Linux says it.
@@ -19,7 +19,7 @@ pub struct AnalyzerStats {
     pub processed: u64,
     /// Processed packets rejected by the raw filter.
     pub filtered: u64,
-    /// Processed packets whose processing failed.
+    /// Processed packets whose processing failed, or whose IP fragments could not be joined.
     pub errors: u64,
     /// Copies of a SYN or SYN+ACK, which are not reported again. `None` where they are not counted: only
     /// TCP does.
@@ -61,7 +61,8 @@ pub struct WorkerStats {
     pub processed: u64,
     /// Processed packets rejected by the raw filter.
     pub filtered: u64,
-    /// Packets whose processing failed.
+    /// As [`AnalyzerStats::errors`]. Where one thread reads for every worker, the packets that it could
+    /// not join are in the first one.
     pub errors: u64,
     /// As [`AnalyzerStats::repeated`].
     pub repeated: Option<u64>,
