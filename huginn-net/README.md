@@ -295,23 +295,16 @@ not count is not in its block: `None` in the snapshot, not 0.
 
 ### Lost packets
 
-**Live capture can lose packets if the traffic is very high.** They wait in a buffer of the system until they
-are read. If they come faster than that, for long or in a short burst, the buffer fills and the system drops
-the new ones. Every passive tool has this limit: it cannot ask the sender to wait. A connection with a lost
-packet can be left without its fingerprint.
+**Live capture loses packets if there is more traffic than one thread can read**: this crate uses one.
+On Linux, `stats().snapshot().dropped` counts them. If it grows:
 
-- On Linux, `stats().snapshot().dropped` counts them. Watch it.
-- On macOS and Windows they are not counted: `dropped` is `None`, which does not mean 0.
-- When the capture stops, what is still in the buffer is not read, and not counted.
-- What the network card loses is not counted here: see `ip -s link`.
+1. Use the crate of each protocol in parallel mode, with enough workers.
+2. Enable only the protocols that you need, and [filter](#filtering) the traffic.
+3. If it only grows in bursts, make the buffer of the system larger before starting:
+   `sudo sysctl -w net.core.rmem_default=8388608`.
 
-If `dropped` grows, turn off the protocols that you do not need, or use the crate of each protocol in
-parallel mode, which is for this.
-
-If it only grows in bursts, make the buffer larger before starting, for example
-`sudo sysctl -w net.core.rmem_default=8388608`. It changes the default of every program.
-
-With a file nothing is lost: `dropped` is always 0.
+On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
+[More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).
 
 ### Stopping
 

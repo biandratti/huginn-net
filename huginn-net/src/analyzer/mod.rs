@@ -440,9 +440,6 @@ impl<'a> HuginnNet<'a> {
 
     /// Captures and analyzes packets on the specified network interface.
     ///
-    /// If the traffic is faster than the analyzer reads, the system drops packets. On Linux,
-    /// [`AnalyzerStats::dropped`](crate::AnalyzerStats::dropped) counts them.
-    ///
     /// Sends `FingerprintResult` through the provided channel.
     ///
     /// # Parameters

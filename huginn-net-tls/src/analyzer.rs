@@ -173,9 +173,6 @@ impl HuginnNetTls {
 
     /// Analyzes TLS packets from a live network interface.
     ///
-    /// If the traffic is faster than the analyzer reads, the system drops packets. On Linux,
-    /// [`AnalyzerStats::dropped`](crate::AnalyzerStats::dropped) counts them.
-    ///
     /// # Errors
     ///
     /// If the interface is not found or cannot be opened, disappears while

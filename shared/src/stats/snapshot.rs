@@ -10,9 +10,8 @@ pub struct AnalyzerStats {
     pub protocol: &'static str,
     /// Packets read: `ignored + processed`.
     pub packets: u64,
-    /// Packets that were never read: they arrived faster than the analyzer reads, and the system
-    /// dropped them. Counted each second and at the end. Always 0 for files. `None` if the system does
-    /// not say it: only Linux does.
+    /// Packets that the system dropped before they were read: use more workers, or fewer features.
+    /// Counted each second and at the end. 0 for files. `None` if it is not known: only Linux says it.
     pub dropped: Option<u64>,
     /// Packets of a protocol that the analyzer does not read: today, all but TCP. Not processed.
     pub ignored: u64,

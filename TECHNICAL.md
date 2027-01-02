@@ -8,7 +8,7 @@ For each fingerprint: what it is based on, what is read, and what happens when t
 - [TCP](#tcp), [MTU and uptime](#mtu-and-uptime), [Differences from p0f](#differences-from-p0f)
 - [HTTP/1](#http1), [HTTP/2](#http2), [Akamai HTTP/2](#akamai-http2)
 - [TLS (JA4)](#tls-ja4)
-- [Parallel mode](#parallel-mode)
+- [Parallel mode](#parallel-mode), [Lost packets](#lost-packets)
 - [Where the errors are seen](#where-the-errors-are-seen)
 - [Specifications](#specifications)
 
@@ -270,9 +270,19 @@ Speed with 8 workers:
 | TLS, ClientHellos/s | 72.9K | 238K | 227K |
 
 - A connection is never split: both directions go to the same worker. With IPv6 on Linux, from version 6.6.
-- While the thread that reads waits, in live capture, the system can drop packets too.
 - The speeds were measured from memory, without a network, and all of them on Linux: see the [benches](benches/README.md).
-- Packets that the system drops: [lost packets](huginn-net-tcp/README.md#lost-packets).
+
+### Lost packets
+
+In live capture, packets wait in a buffer of the system. If they come faster than they are read, it fills and
+the system drops the new ones. A connection with a lost packet can be left without its fingerprint.
+[What to do](huginn-net-tcp/README.md#lost-packets).
+
+- `dropped` counts them, only on Linux. In parallel mode, `workers` has the ones of each worker.
+- If only one worker loses packets, it has a very large connection. More workers do not help: a connection is never split.
+- Not counted: what the network card loses (see `ip -s link`), what is still in the buffer when the capture
+  stops, and the first 10 ms of parallel mode on Linux, while the workers open the interface.
+- `net.core.rmem_default` changes the buffer of every program.
 
 ## Where the errors are seen
 

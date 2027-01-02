@@ -267,27 +267,16 @@ OpenTelemetry, use `snapshot().metrics()`; `metrics::CATALOG` lists every metric
 
 ### Lost packets
 
-**Live capture can lose packets if the traffic is very high.** They wait in a buffer of the system until they
-are read. If they come faster than that, for long or in a short burst, the buffer fills and the system drops
-the new ones. Every passive tool has this limit: it cannot ask the sender to wait. A connection with a lost
-packet can be left without its fingerprint.
+**Live capture loses packets if its settings do not fit the traffic**, such as too few workers.
+On Linux, `stats().snapshot().dropped` counts them. If it grows:
 
-- On Linux, `stats().snapshot().dropped` counts them. Watch it.
-- On macOS and Windows they are not counted: `dropped` is `None`, which does not mean 0.
-- When the capture stops, what is still in the buffer is not read, and not counted.
-- In parallel mode on Linux, the first 10 ms are not read, while the workers open the interface.
-- What the network card loses is not counted here: see `ip -s link`.
+1. Use [parallel mode](#parallel-mode), with more workers while there are free CPU cores.
+2. Enable only the features that you need, and [filter](#filtering) the traffic.
+3. If it only grows in bursts, make the buffer of the system larger before starting:
+   `sudo sysctl -w net.core.rmem_default=8388608`.
 
-If `dropped` grows:
-
-1. Use [parallel mode](#parallel-mode), and more workers while there are free CPU cores.
-2. Look at `dropped` of each one in `workers`. If only one loses packets, it has a very large connection: a
-   connection is never split, so more workers do not help.
-3. Do less work for each packet: enable only the features that you need, and use a [filter](#filtering).
-4. If it only grows in bursts, make the buffer larger before starting, for example
-   `sudo sysctl -w net.core.rmem_default=8388608`. It changes the default of every program.
-
-With a file nothing is lost: `dropped` is always 0.
+On macOS and Windows `dropped` is `None`: not known. With files nothing is lost.
+[More details](https://github.com/biandratti/huginn-net/blob/master/TECHNICAL.md#lost-packets).
 
 ### Stopping
 
