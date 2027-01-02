@@ -18,21 +18,21 @@ For TCP traffic, **SYN** (client) and **SYN+ACK** (server) fingerprints share th
 <div class="tcp-sig-formula">sig = ver : ittl : olen : mss : wsize , scale : olayout : quirks : pclass</div>
 
 <div class="tcp-sig-example">
-<div class="tcp-sig-part c1"><code>4</code><span class="tcp-sig-k">ver</span></div>
+<div class="tcp-sig-part butter"><code>4</code><span class="tcp-sig-k">ver</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c2"><code>120+8</code><span class="tcp-sig-k">ittl</span></div>
+<div class="tcp-sig-part peach"><code>120+8</code><span class="tcp-sig-k">ittl</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c3"><code>0</code><span class="tcp-sig-k">olen</span></div>
+<div class="tcp-sig-part butter"><code>0</code><span class="tcp-sig-k">olen</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c4"><code>1452</code><span class="tcp-sig-k">mss</span></div>
+<div class="tcp-sig-part pink"><code>1452</code><span class="tcp-sig-k">mss</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c1"><code>65535,0</code><span class="tcp-sig-k">wsize, scale</span></div>
+<div class="tcp-sig-part lilac"><code>65535,0</code><span class="tcp-sig-k">wsize, scale</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part wide c2"><code>mss,nop,nop,sok</code><span class="tcp-sig-k">olayout</span></div>
+<div class="tcp-sig-part wide aqua"><code>mss,nop,nop,sok</code><span class="tcp-sig-k">olayout</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c3"><code>df,id+</code><span class="tcp-sig-k">quirks</span></div>
+<div class="tcp-sig-part blue"><code>df,id+</code><span class="tcp-sig-k">quirks</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part c4"><code>0</code><span class="tcp-sig-k">pclass</span></div>
+<div class="tcp-sig-part sage"><code>0</code><span class="tcp-sig-k">pclass</span></div>
 </div>
 
 <p class="tcp-sig-note"><strong>Example</strong> (Windows XP): <code style="word-break:break-all;">4:120+8:0:1452:65535,0:mss,nop,nop,sok:df,id+:0</code></p>

@@ -1,5 +1,5 @@
 ---
-title: Http request and response
+title: HTTP request and response
 description: HTTP request and response fingerprinting and signatures.
 ---
 
@@ -15,7 +15,7 @@ For HTTP traffic, signature layout is as follows:
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ver`     | `0` HTTP/1.0, `1` HTTP/1.1, `2` HTTP/2, `3` HTTP/3, or `*` for any. The analyzer reads HTTP/1 and HTTP/2.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `horder`  | Comma-separated, ordered list of headers that should appear in matching traffic. Substrings to match within each of these headers may be specified using a name=[value] notation. The signature will be matched even if other headers appear in between, as long as the list itself is matched in the specified sequence. Headers that usually do appear in the traffic, but may go away (e.g. Accept-Language if the user has no languages defined, or Referer if no referring site exists) should be prefixed with '?', e.g. "?Referer". P0f will accept their disappearance, but will not allow them to appear at any other location. |
-| `habsent` | Comma-separated list of headers that must \*not\* appear in matching traffic. This is particularly useful for noting the absence of standard headers (e.g. 'Host'), or for differentiating between otherwise very similar signatures.                                                                                                                                                                                                                                                                                                       |
+| `habsent` | Comma-separated list of headers that must not appear in matching traffic. This is particularly useful for noting the absence of standard headers (e.g. 'Host'), or for differentiating between otherwise very similar signatures.                                                                                                                                                                                                                                                                                                       |
 | `expsw`   | Expected substring in 'User-Agent' or 'Server'. This is not used to match traffic, and merely serves to detect dishonest software. If you want to explicitly match User-Agent, you need to do this in the 'horder' section.                                                                                                                                                                                                                                                                                                               |
 
 ## HTTP Request
@@ -85,13 +85,13 @@ p0f HTTP signatures are for HTTP/1. An HTTP/2 request gets one too, but the bund
 <div class="tcp-sig-formula"><strong>SETTINGS</strong> | <strong>WINDOW_UPDATE</strong> | <strong>PRIORITY</strong> | <strong>pseudo-headers</strong></div>
 
 <div class="tcp-sig-example akamai-sig-flow">
-<div class="tcp-sig-part wide c1"><code>1:65536;2:0;4:6291456;6:262144</code><span class="tcp-sig-k">SETTINGS (id:value;…)</span></div>
+<div class="tcp-sig-part wide aqua"><code>1:65536;2:0;4:6291456;6:262144</code><span class="tcp-sig-k">SETTINGS (id:value;…)</span></div>
 <span class="tcp-sig-sep">|</span>
-<div class="tcp-sig-part c2"><code>15663105</code><span class="tcp-sig-k">WINDOW_UPDATE</span></div>
+<div class="tcp-sig-part peach"><code>15663105</code><span class="tcp-sig-k">WINDOW_UPDATE</span></div>
 <span class="tcp-sig-sep">|</span>
-<div class="tcp-sig-part c3"><code>0</code><span class="tcp-sig-k">PRIORITY</span></div>
+<div class="tcp-sig-part butter"><code>0</code><span class="tcp-sig-k">PRIORITY</span></div>
 <span class="tcp-sig-sep">|</span>
-<div class="tcp-sig-part c4"><code>m,a,s,p</code><span class="tcp-sig-k">:method :authority …</span></div>
+<div class="tcp-sig-part lilac"><code>m,a,s,p</code><span class="tcp-sig-k">:method :authority …</span></div>
 </div>
 
 <p class="tcp-sig-note"><strong>Example</strong> (Chrome 157): <code style="word-break:break-all;">1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p</code></p>

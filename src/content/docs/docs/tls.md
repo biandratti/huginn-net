@@ -18,16 +18,16 @@ JA4 packs the ClientHello into three segments: a readable prefix and two 12-char
 <div class="tcp-sig-formula"><strong>Format:</strong> three segments separated by underscores. First a readable <strong>prefix</strong>, then two <strong>12-character</strong> hex hashes (truncated SHA-256: sorted cipher suites, then sorted extensions plus signature algorithms).<span style="display:block;margin-top:0.35rem;opacity:0.88;font-size:0.88em;line-height:1.35;">The prefix bundles transport, TLS version, SNI mode, GREASE-free cipher and extension counts, and ALPN; the colored boxes below expand each piece.</span></div>
 
 <div class="tcp-sig-example ja4-sig-hl">
-<div class="tcp-sig-part c1"><code>t</code><span class="tcp-sig-k">transport</span></div>
-<div class="tcp-sig-part c2"><code>13</code><span class="tcp-sig-k">TLS ver</span></div>
-<div class="tcp-sig-part c3"><code>d</code><span class="tcp-sig-k">SNI</span></div>
-<div class="tcp-sig-part c4"><code>15</code><span class="tcp-sig-k">#ciphers</span></div>
-<div class="tcp-sig-part c1"><code>16</code><span class="tcp-sig-k">#exts</span></div>
-<div class="tcp-sig-part c2"><code>h2</code><span class="tcp-sig-k">ALPN</span></div>
+<div class="tcp-sig-part butter"><code>t</code><span class="tcp-sig-k">transport</span></div>
+<div class="tcp-sig-part peach"><code>13</code><span class="tcp-sig-k">TLS ver</span></div>
+<div class="tcp-sig-part pink"><code>d</code><span class="tcp-sig-k">SNI</span></div>
+<div class="tcp-sig-part lilac"><code>15</code><span class="tcp-sig-k">#ciphers</span></div>
+<div class="tcp-sig-part blue"><code>16</code><span class="tcp-sig-k">#exts</span></div>
+<div class="tcp-sig-part sage"><code>h2</code><span class="tcp-sig-k">ALPN</span></div>
 <span class="tcp-sig-sep">_</span>
-<div class="ja4-sig-hashbox"><code>8daaf6152771</code><span class="tcp-sig-k">cipher hash (12)</span></div>
+<div class="ja4-sig-hashbox aqua"><code>8daaf6152771</code><span class="tcp-sig-k">cipher hash (12)</span></div>
 <span class="tcp-sig-sep">_</span>
-<div class="ja4-sig-hashbox"><code>02713d6af862</code><span class="tcp-sig-k">ext + sig algs (12)</span></div>
+<div class="ja4-sig-hashbox peach"><code>02713d6af862</code><span class="tcp-sig-k">ext + sig algs (12)</span></div>
 </div>
 
 <p class="tcp-sig-note"><strong>Example:</strong> Chrome on Linux, ClientHello to Cloudflare: <code>t13d1516h2_8daaf6152771_02713d6af862</code></p>

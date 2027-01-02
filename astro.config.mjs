@@ -44,7 +44,7 @@ export default defineConfig({
           href: 'https://github.com/biandratti/huginn-net',
         },
       ],
-      customCss: ['./src/styles/custom.css'],
+      customCss: ['./src/styles/palette.css', './src/styles/custom.css'],
       head: [
         {
           tag: 'link',
@@ -65,7 +65,7 @@ export default defineConfig({
           tag: 'link',
           attrs: {
             rel: 'stylesheet',
-            href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,600;1,400&display=swap',
+            href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,600;1,400&family=Schibsted+Grotesk:wght@400..800&display=swap',
           },
         },
         {
