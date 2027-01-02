@@ -1,46 +1,50 @@
-/* The night blue of the raven on the sky that it flies over. The colours of the fingerprints are in palette.css. */
+/* Neutral, with peach as the only accent. The colours of the fingerprints are in palette.css. */
 :root {
   color-scheme: light;
-  --sky: #cddff8;
-  --dusk: #ebe5fb;
-  --bar: #b9a6ec;
+  --hero: #f3f3f2;
+  --dusk: #fde9e0;
+  --bar: #f2b196;
   --bg: #ffffff;
-  --panel: #eff4fc;
+  --panel: #f5f5f4;
   --packet: #ffffff;
-  --ink: #14213a;
-  --soft: #46556f;
-  --line: #cfdaea;
-  --link: #3550a8;
+  --ink: #171d29;
+  --soft: #515764;
+  --line: #dededc;
+  --link: #97401f;
   --mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
-    --sky: #283f69;
-    --dusk: #232347;
-    --bar: #9d8ad6;
-    --bg: #101b2f;
-    --panel: #1a2944;
-    --packet: #101b2f;
-    --ink: #edf3fc;
-    --soft: #b4c2d9;
-    --line: #33456a;
-    --link: #b9d4fa;
+    --hero: #20242c;
+    --dusk: #34271f;
+    --bar: #d6957a;
+    --bg: #14171d;
+    --panel: #20242c;
+    --packet: #14171d;
+    --ink: #f1f2f4;
+    --soft: #b6bac3;
+    --line: #383d47;
+    --link: #f8bfa3;
   }
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --sky: #283f69;
-  --dusk: #232347;
-  --bar: #9d8ad6;
-  --bg: #101b2f;
-  --panel: #1a2944;
-  --packet: #101b2f;
-  --ink: #edf3fc;
-  --soft: #b4c2d9;
-  --line: #33456a;
-  --link: #b9d4fa;
+  --hero: #20242c;
+  --dusk: #34271f;
+  --bar: #d6957a;
+  --bg: #14171d;
+  --panel: #20242c;
+  --packet: #14171d;
+  --ink: #f1f2f4;
+  --soft: #b6bac3;
+  --line: #383d47;
+  --link: #f8bfa3;
+}
+
+html {
+  font-size: 93.75%;
 }
 
 * {
@@ -52,7 +56,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 17px/1.55 'Schibsted Grotesk', system-ui, sans-serif;
+  font: 1rem/1.55 'Schibsted Grotesk', system-ui, sans-serif;
   overflow-x: clip;
 }
 
@@ -69,7 +73,7 @@ fieldset {
 }
 
 h1 {
-  font-size: clamp(2.3rem, 5vw, 4rem);
+  font-size: clamp(2.1rem, 4.2vw, 3.5rem);
   font-weight: 750;
   line-height: 1.02;
   letter-spacing: -0.035em;
@@ -77,7 +81,7 @@ h1 {
 }
 
 h2 {
-  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  font-size: clamp(1.45rem, 2.6vw, 1.95rem);
   font-weight: 700;
   line-height: 1.12;
   letter-spacing: -0.025em;
@@ -106,7 +110,7 @@ a {
 }
 
 .hero {
-  background: var(--sky);
+  background: var(--hero);
   overflow: hidden;
 }
 .hero a {
@@ -143,26 +147,25 @@ a {
 
 .intro {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2rem clamp(2rem, 7vw, 6rem);
   align-items: center;
-}
-.intro > div {
-  padding-block: 2rem 4.5rem;
+  padding-block: clamp(1.5rem, 4vw, 3.25rem) clamp(2.5rem, 5vw, 4rem);
 }
 .intro p {
   max-width: 36rem;
   margin-top: 1.4rem;
-  font-size: 1.15rem;
+  font-size: 1.1rem;
   text-wrap: pretty;
 }
 .raven {
-  /* Its transparent corners are over the menu: let the clicks through */
-  pointer-events: none;
+  --w: clamp(15rem, 30vw, 23rem);
   display: block;
-  width: 128%;
-  max-width: none;
+  width: var(--w);
   height: auto;
-  margin: -5.5rem -14% -7rem;
+  /* The file has empty borders. They are over other things, so they let the clicks through */
+  margin: calc(var(--w) * -0.13) calc(var(--w) * -0.07) calc(var(--w) * -0.14) calc(var(--w) * -0.1);
+  pointer-events: none;
 }
 
 .actions {
@@ -221,7 +224,7 @@ a {
   display: grid;
   grid-template-columns: repeat(16, minmax(0, 1fr));
   gap: clamp(3px, 0.45vw, 6px);
-  font: clamp(0.62rem, 1.2vw, 0.95rem) / 1 var(--mono);
+  font: clamp(0.75rem, 1.2vw, 0.95rem) / 1 var(--mono);
   color: var(--soft);
 }
 .hex span {
@@ -282,7 +285,7 @@ a {
 }
 .verdict {
   margin-top: 0.9rem;
-  font-size: clamp(1.3rem, 2.4vw, 1.7rem);
+  font-size: clamp(1.25rem, 2.1vw, 1.55rem);
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -290,6 +293,9 @@ a {
 /* Sections */
 main > section {
   padding-block: clamp(3.5rem, 7vw, 6rem);
+}
+main > .updated {
+  padding-top: 0;
 }
 .from {
   font-size: 0.95rem;
@@ -315,7 +321,7 @@ h2 + .after {
   border-top: 1px solid var(--line);
 }
 .protocols h3 {
-  font-size: 1.5rem;
+  font-size: 1.3rem;
   line-height: 1.2;
   letter-spacing: -0.02em;
 }
@@ -328,7 +334,7 @@ h2 + .after {
 .protocols code {
   display: block;
   overflow-wrap: anywhere;
-  font: 0.8rem/2 var(--mono);
+  font: 0.83rem/2 var(--mono);
 }
 .protocols code span {
   background: var(--c);
@@ -337,6 +343,25 @@ h2 + .after {
   padding: 0.12rem 0.22rem;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+
+.updated table {
+  width: 100%;
+  margin-top: 2rem;
+  border-collapse: collapse;
+}
+.updated :is(th, td) {
+  padding: 0.85rem 1.5rem 0.85rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+.updated :is(td:first-child, [scope='row']) {
+  width: 24%;
+}
+.updated tbody td:nth-child(2) {
+  width: 30%;
+  color: var(--soft);
 }
 
 .speed {
@@ -449,7 +474,7 @@ h2 + .after {
 }
 
 footer {
-  background: var(--sky);
+  background: var(--hero);
   padding-block: 2.5rem;
 }
 footer .wrap {
@@ -472,13 +497,9 @@ footer a {
   .speed .wrap {
     grid-template-columns: minmax(0, 1fr);
   }
-  .intro > div {
-    padding-block: 1rem 1.5rem;
-  }
   .raven {
+    --w: 11rem;
     grid-row: 1;
-    width: min(78%, 21rem);
-    margin: -2.2rem auto -2rem -2rem;
   }
   .reading {
     border-left: 0;
@@ -496,6 +517,23 @@ footer a {
 }
 
 @media (max-width: 500px) {
+  .updated thead td {
+    display: none;
+  }
+  .updated tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    padding-block: 0.8rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .updated :is(th, td, tbody td:nth-child(2), [scope='row']) {
+    width: auto;
+    padding: 0.15rem 1rem 0.15rem 0;
+    border: 0;
+  }
+  .updated [scope='row'] {
+    grid-column: 1 / -1;
+  }
   .hex {
     grid-template-columns: repeat(8, minmax(0, 1fr));
     font-size: 0.9rem;

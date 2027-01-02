@@ -28,11 +28,11 @@ For TCP traffic, **SYN** (client) and **SYN+ACK** (server) fingerprints share th
 <span class="tcp-sig-sep">:</span>
 <div class="tcp-sig-part lilac"><code>65535,0</code><span class="tcp-sig-k">wsize, scale</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part wide aqua"><code>mss,nop,nop,sok</code><span class="tcp-sig-k">olayout</span></div>
+<div class="tcp-sig-part wide sage"><code>mss,nop,nop,sok</code><span class="tcp-sig-k">olayout</span></div>
 <span class="tcp-sig-sep">:</span>
 <div class="tcp-sig-part blue"><code>df,id+</code><span class="tcp-sig-k">quirks</span></div>
 <span class="tcp-sig-sep">:</span>
-<div class="tcp-sig-part sage"><code>0</code><span class="tcp-sig-k">pclass</span></div>
+<div class="tcp-sig-part sand"><code>0</code><span class="tcp-sig-k">pclass</span></div>
 </div>
 
 <p class="tcp-sig-note"><strong>Example</strong> (Windows XP): <code style="word-break:break-all;">4:120+8:0:1452:65535,0:mss,nop,nop,sok:df,id+:0</code></p>

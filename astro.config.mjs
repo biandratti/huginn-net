@@ -87,6 +87,7 @@ export default defineConfig({
             { label: 'Overview', slug: 'docs/overview' },
             { label: 'Ecosystem', slug: 'docs/ecosystem' },
             { label: 'Matching', slug: 'docs/matching' },
+            { label: 'Differences from p0f', slug: 'docs/differences-from-p0f' },
             { label: 'Quick example', slug: 'docs/quick-example' },
             { label: 'Live capture and files', slug: 'docs/capture' },
           ],

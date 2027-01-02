@@ -42,14 +42,14 @@ const fields = [
   { color: 'pink', text: '1460', name: 'MSS', bytes: [42, 43], note: '1460 plus 40 bytes of headers is an MTU of 1500: Ethernet.' },
   { color: 'lilac', text: '65535,4', name: 'Window and scale', bytes: [34, 35, 47], note: 'The first window that the system offers, and its scale.' },
   {
-    color: 'aqua',
+    color: 'sage',
     text: 'mss,nop,ws,nop,nop,ts,sok,eol+1',
     name: 'Order of the TCP options',
     bytes: [40, 44, 45, 48, 49, 50, 60, 62, 63],
     note: 'Each system writes its options in its own order. This is what tells the most.',
   },
   { color: 'blue', text: 'df,id+', name: 'Quirks', bytes: [4, 5, 6], note: '"Do not fragment" is set, and the packet has an ID anyway.' },
-  { color: 'sage', text: '0', name: 'Payload', bytes: [2, 3], note: '64 bytes in total: only headers.' },
+  { color: 'sand', text: '0', name: 'Payload', bytes: [2, 3], note: '64 bytes in total: only headers.' },
 ];
 const fieldOf = (byte: number) => fields.findIndex((field) => field.bytes.includes(byte));
 const hint = 'Each colour is a field. Point at one, or tap it, to see what it says.';
@@ -61,7 +61,7 @@ const protocols = [
     gives: 'The operating system, with p0f signatures. Also the MTU and the uptime of both sides.',
     print: [
       ['4', 'butter'], [':'], ['64+0', 'peach'], [':'], ['0', 'butter'], [':'], ['1460', 'pink'], [':'], ['65535,6', 'lilac'], [':'],
-      ['mss,nop,ws,nop,nop,ts,sok,eol+1', 'aqua'], [':'], ['df,ecn', 'blue'], [':'], ['0', 'sage'],
+      ['mss,nop,ws,nop,nop,ts,sok,eol+1', 'sage'], [':'], ['df,ecn', 'blue'], [':'], ['0', 'sand'],
     ],
     is: 'iOS or macOS',
     href: `${docs}syn-ack-packet/`,
@@ -71,7 +71,7 @@ const protocols = [
     from: 'HTTP/1 and HTTP/2 headers, HTTP/2 frames',
     gives: 'The browser, the web server and the language, with p0f signatures. The Akamai fingerprint of HTTP/2 clients.',
     print: [
-      ['1:65536;2:0;4:6291456;6:262144', 'aqua'], ['|'], ['15663105', 'peach'], ['|'], ['0', 'butter'], ['|'], ['m,a,s,p', 'lilac'],
+      ['1:65536;2:0;4:6291456;6:262144', 'sage'], ['|'], ['15663105', 'peach'], ['|'], ['0', 'butter'], ['|'], ['m,a,s,p', 'lilac'],
     ],
     is: 'Chrome 157',
     href: `${docs}http/`,
@@ -81,12 +81,25 @@ const protocols = [
     from: 'ClientHello',
     gives: 'JA4, and JA4_s1, which stays the same when a session is resumed.',
     print: [
-      ['t', 'butter'], ['13', 'peach'], ['d', 'pink'], ['15', 'lilac'], ['16', 'blue'], ['h2', 'sage'], ['_'],
-      ['8daaf6152771', 'aqua'], ['_'], ['02713d6af862', 'peach'],
+      ['t', 'butter'], ['13', 'peach'], ['d', 'pink'], ['15', 'lilac'], ['16', 'blue'], ['h2', 'sand'], ['_'],
+      ['8daaf6152771', 'sage'], ['_'], ['02713d6af862', 'peach'],
     ],
     is: 'Chrome on Linux',
     href: `${docs}tls/`,
   },
+];
+
+// TECHNICAL.md of 3.0.0-rc.1, "Differences from p0f".
+const changes = [
+  {
+    what: 'Uptime',
+    p0f: 'Also compares packets of different connections',
+    huginn: 'Stays in one connection: systems can now start each one at a random number (RFC 7323)',
+  },
+  { what: 'TLS connections', p0f: 'Stops following them', huginn: 'Follows them, with uptime and JA4' },
+  { what: 'IPv6 with extension headers', p0f: 'Ignored', huginn: 'Read (RFC 8200)' },
+  { what: 'HTTP/2', p0f: 'Not read', huginn: 'Read, with the Akamai fingerprint' },
+  { what: 'Signatures', p0f: 'p0f.fp', huginn: 'The same file, with changes from 2025 and 2026' },
 ];
 
 // benches/README.md of 3.0.0-rc.1: HuginnNet, 813K packets/s.
@@ -234,6 +247,33 @@ const crates = [
         </p>
       </section>
 
+      <section class="wrap updated">
+        <h2>p0f, brought up to date</h2>
+        <p class="after">
+          Huginn Net keeps the signatures and the method of p0f v3, and its TCP was compared with p0f 3.09b on the same captures. It
+          differs on purpose where networks have changed.
+        </p>
+        <table>
+          <thead>
+            <tr><td></td><th scope="col">p0f 3.09b</th><th scope="col">Huginn Net</th></tr>
+          </thead>
+          <tbody>
+            {
+              changes.map((c) => (
+                <tr>
+                  <th scope="row">{c.what}</th>
+                  <td>{c.p0f}</td>
+                  <td>{c.huginn}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+        <p class="after">
+          See <a href={`${docs}differences-from-p0f/`}>all the differences, and the RFCs that were replaced</a> since 2012.
+        </p>
+      </section>
+
       <section class="speed">
         <div class="wrap">
           <div>
@@ -346,14 +386,14 @@ const crates = [
           ? values.flatMap((value, i): Part[] => (i > 0 ? [[separator], [value, colors[i]]] : [[value, colors[i]]]))
           : undefined;
       const tcpParts = (sig: string) =>
-        join(sig.split(':'), ['butter', 'peach', 'butter', 'pink', 'lilac', 'aqua', 'blue', 'sage'], ':');
-      const akamaiParts = (sig: string) => join(sig.split('|'), ['aqua', 'peach', 'butter', 'lilac'], '|');
+        join(sig.split(':'), ['butter', 'peach', 'butter', 'pink', 'lilac', 'sage', 'blue', 'sand'], ':');
+      const akamaiParts = (sig: string) => join(sig.split('|'), ['sage', 'peach', 'butter', 'lilac'], '|');
       const ja4Parts = (sig: string): Part[] | undefined => {
         const m = /^([tqd])(..)([di])(\d\d)(\d\d)(..)_([0-9a-f]{12})_([0-9a-f]{12})$/.exec(sig);
         if (!m) return undefined;
-        const colors = ['butter', 'peach', 'pink', 'lilac', 'blue', 'sage'];
+        const colors = ['butter', 'peach', 'pink', 'lilac', 'blue', 'sand'];
         const prefix = m.slice(1, 7).map((text, i): Part => [text, colors[i]]);
-        return [...prefix, ['_'], [m[7], 'aqua'], ['_'], [m[8], 'peach']];
+        return [...prefix, ['_'], [m[7], 'sage'], ['_'], [m[8], 'peach']];
       };
       const print = (parts: Part[]) => {
         const code = document.createElement('code');

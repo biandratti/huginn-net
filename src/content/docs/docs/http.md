@@ -85,7 +85,7 @@ p0f HTTP signatures are for HTTP/1. An HTTP/2 request gets one too, but the bund
 <div class="tcp-sig-formula"><strong>SETTINGS</strong> | <strong>WINDOW_UPDATE</strong> | <strong>PRIORITY</strong> | <strong>pseudo-headers</strong></div>
 
 <div class="tcp-sig-example akamai-sig-flow">
-<div class="tcp-sig-part wide aqua"><code>1:65536;2:0;4:6291456;6:262144</code><span class="tcp-sig-k">SETTINGS (id:value;…)</span></div>
+<div class="tcp-sig-part wide sage"><code>1:65536;2:0;4:6291456;6:262144</code><span class="tcp-sig-k">SETTINGS (id:value;…)</span></div>
 <span class="tcp-sig-sep">|</span>
 <div class="tcp-sig-part peach"><code>15663105</code><span class="tcp-sig-k">WINDOW_UPDATE</span></div>
 <span class="tcp-sig-sep">|</span>

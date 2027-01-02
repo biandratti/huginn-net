@@ -23,9 +23,9 @@ JA4 packs the ClientHello into three segments: a readable prefix and two 12-char
 <div class="tcp-sig-part pink"><code>d</code><span class="tcp-sig-k">SNI</span></div>
 <div class="tcp-sig-part lilac"><code>15</code><span class="tcp-sig-k">#ciphers</span></div>
 <div class="tcp-sig-part blue"><code>16</code><span class="tcp-sig-k">#exts</span></div>
-<div class="tcp-sig-part sage"><code>h2</code><span class="tcp-sig-k">ALPN</span></div>
+<div class="tcp-sig-part sand"><code>h2</code><span class="tcp-sig-k">ALPN</span></div>
 <span class="tcp-sig-sep">_</span>
-<div class="ja4-sig-hashbox aqua"><code>8daaf6152771</code><span class="tcp-sig-k">cipher hash (12)</span></div>
+<div class="ja4-sig-hashbox sage"><code>8daaf6152771</code><span class="tcp-sig-k">cipher hash (12)</span></div>
 <span class="tcp-sig-sep">_</span>
 <div class="ja4-sig-hashbox peach"><code>02713d6af862</code><span class="tcp-sig-k">ext + sig algs (12)</span></div>
 </div>
